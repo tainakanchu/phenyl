@@ -26,7 +26,7 @@ const logoutAction = (env: any) =>
 describe("[H6] logout while a push is in flight", () => {
   // CORRECT: a response for a request issued before logout/reset should be
   // discarded silently: state stays the initial state (entities {}, no error).
-  it("current behavior (BUG): diff push response after reset sets a spurious error (getEntityInfo throws inside try)", async () => {
+  it("fixed (was BUG): diff push response after reset is discarded silently (no spurious error)", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p = env.push();
@@ -41,14 +41,14 @@ describe("[H6] logout while a push is in flight", () => {
     await push.deliver();
     await p;
     expect(env.state().entities).toEqual({});
-    expect(env.state().error).toMatchObject({ actionTag: expect.any(String) });
-    expect(env.state().error.message).toMatch(/LocalStateFinder#getEntityInfo\(\)\. No entityName found: "counter"/);
+    expect(env.state().error).toBeUndefined();
     expect(env.state().network.requests).toEqual([]);
+    expect(env.state().unreachedCommits).toEqual([]);
     expect((await env.serverEntity()).n).toBe(1); // push was applied on the server anyway
   });
 
   // CORRECT: entities stays {} after logout (previous user's data must not reappear).
-  it("current behavior (BUG): full-entity push response after reset re-creates the entity of the logged-out session", async () => {
+  it("fixed (was BUG): full-entity push response after reset does not re-create the entity of the logged-out session", async () => {
     const env = await createSyncEnv({ lenientPush: true });
     env.follow(null);
     env.commit(A);
@@ -60,9 +60,9 @@ describe("[H6] logout while a push is in flight", () => {
     expect(env.state().entities).toEqual({});
 
     await push.deliver();
+    expect(push.serverResult.hasEntity).toBe(1);
     await p;
-    expect(Object.keys(env.state().entities)).toEqual([ENTITY]);
-    expect(env.state().entities[ENTITY][env.id].origin.n).toBe(1);
+    expect(env.state().entities).toEqual({});
     expect(env.state().error).toBeUndefined();
   });
 
@@ -188,7 +188,11 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
 
   // CORRECT: when local commits are discarded/replaced (full-entity pull),
   // the unreached entry for them should be removed (unreachedCommits === []).
-  it("current behavior (BUG): full-entity pull leaves a stale unreached entry; repush then pushes an unrelated later commit", async () => {
+  // Since the [H5] fix a full-entity pull keeps the local commits, so the
+  // entry stays valid and repush sends the commit it was recorded for.
+  // (Commits can still be discarded by a "phenyl/follow" action, which does
+  // not touch unreachedCommits; that case is not covered here.)
+  it("fixed (was BUG): full-entity pull keeps the unreached commit, so repush pushes it (not a later commit)", async () => {
     const env = await createSyncEnv();
     env.follow(null);
     env.commit(A);
@@ -198,17 +202,20 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     const pp = env.pull();
     await env.take("pull").deliver();
     await pp;
-    expect(env.info().commits).toEqual([]);
+    expect(env.info().commits).toEqual([A]);
     expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
 
     env.commit(B); // never attempted
     const r = env.repush();
     await flush();
     const re = env.take("push");
-    expect(re.payload.operations).toEqual([B]);
+    expect(re.payload.operations).toEqual([A]);
     await re.deliver();
     await r;
-    expect((await env.serverEntity()).n).toBe(10);
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().commits).toEqual([B]);
+    expect(env.state().unreachedCommits).toEqual([]);
   });
 
   // CORRECT (NEW issue): repush should skip/drop entries for entities that are
@@ -299,7 +306,7 @@ describe("[H9] pushAndCommit", () => {
   // origin.n === 100, commits === [B], head.n === 110.
   // Cause: synchronize() slices entityInfo.commits by operations.length, which
   // includes the pushAndCommit op that was never in commits.
-  it("current behavior (BUG): a commit made during pushAndCommit is dropped on success", async () => {
+  it("fixed (was BUG): a commit made during pushAndCommit survives on success", async () => {
     const env = await createSyncEnv();
     const p = env.pushAndCommit(C);
     await flush();
@@ -309,14 +316,14 @@ describe("[H9] pushAndCommit", () => {
     await call.deliver();
     await p;
     expect(env.info().origin.n).toBe(100);
-    expect(env.info().commits).toEqual([]); // B lost
-    expect(env.head().n).toBe(100);
+    expect(env.info().commits).toEqual([B]);
+    expect(env.head().n).toBe(110);
     expect((await env.serverEntity()).n).toBe(100);
   });
 
   // CORRECT: with pre-existing commits [A] and B committed during flight:
   // origin.n === 101, commits === [B], head.n === 111.
-  it("current behavior (BUG): with pre-existing commits, the commit made during flight is dropped", async () => {
+  it("fixed (was BUG): with pre-existing commits, the commit made during flight survives", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p = env.pushAndCommit(C);
@@ -327,7 +334,9 @@ describe("[H9] pushAndCommit", () => {
     await call.deliver();
     await p;
     expect(env.info().origin.n).toBe(101);
-    expect(env.info().commits).toEqual([]);
+    expect(env.info().commits).toEqual([B]);
+    expect(env.head().n).toBe(111);
+    expect((await env.serverEntity()).n).toBe(101);
   });
 });
 
@@ -380,12 +389,13 @@ describe("[H11] response ordering inversion", () => {
   // CORRECT: a pull response computed before a later push must not roll the
   // versionId back: after it arrives versionId === v1, origin.n === 1; the next
   // pull returns no ops and local == server == 1.
-  it("current behavior (BUG): stale pull response rolls versionId back -> next pull applies A again", async () => {
+  it("fixed (was BUG): stale pull response is ignored (no versionId rollback, no double application)", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     const pp = env.pull();
     const pull = env.take("pull");
     await pull.executeOnServer(); // server answers "nothing new since v0"
+    expect(pull.payload.versionId).toBe(v0);
 
     env.commit(A);
     const p = env.push();
@@ -397,18 +407,106 @@ describe("[H11] response ordering inversion", () => {
 
     pull.release(); // old response arrives late
     await pp;
-    expect(env.info().versionId).toBe(v0); // rolled back
+    expect(env.info().versionId).toBe(v1);
     expect(env.info().origin.n).toBe(1);
 
     const pp2 = env.pull();
     const pull2 = env.take("pull");
-    expect(pull2.payload.versionId).toBe(v0);
+    expect(pull2.payload.versionId).toBe(v1);
     await pull2.deliver();
+    expect(pull2.serverResult).toMatchObject({ pulled: 1, operations: [] });
     await pp2;
-    expect(env.info().origin.n).toBe(2); // A applied twice locally
+    expect(env.info().origin.n).toBe(1);
     expect((await env.serverEntity()).n).toBe(1);
   });
 
   // The reverse inversion (push executed first, pull response delivered first)
   // is covered by [H4].
+});
+
+describe("[core] stale responses (versionId moved while a request is in flight)", () => {
+  const patchAction = (env: any, prevVersionId: string, versionId: string, operation: any) => ({
+    type: "phenyl/patch",
+    payload: { entityName: ENTITY, id: env.id, prevVersionId, versionId, operation },
+    tag: "patch-tag",
+  });
+
+  it("stale push response is not applied to origin; pushed commits are removed and a follow-up pull converges", async () => {
+    const env = await createSyncEnv();
+    const v0 = env.inserted.versionId;
+    env.commit(A);
+    const p = env.push();
+    const push = env.take("push");
+    // Another client updates the entity; its VersionDiff arrives first.
+    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    await env.store.dispatch(patchAction(env, v0, res.versionId, C));
+    expect(env.info().origin.n).toBe(100);
+    expect(env.head().n).toBe(101);
+
+    await push.deliver(); // server: 100 + 1 = 101; response is a diff from v0
+    await flush();
+    const followUp = env.take("pull");
+    expect(followUp.payload.versionId).toBe(res.versionId);
+    // While the follow-up pull is in flight, A is no longer a local commit.
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin.n).toBe(100);
+    await followUp.deliver();
+    const result = await p;
+    expect(result.type).toBe("phenyl/assign");
+    expect(env.info().origin.n).toBe(101);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().versionId).toBe(await env.serverVersionId());
+    expect((await env.serverEntity()).n).toBe(101);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.state().error).toBeUndefined();
+  });
+
+  it("a failing follow-up pull is stored in state.error with the push tag; dispatch still resolves", async () => {
+    const env = await createSyncEnv();
+    const v0 = env.inserted.versionId;
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    await env.store.dispatch(patchAction(env, v0, res.versionId, C));
+    await push.deliver();
+    await flush();
+    env.take("pull").fail(networkFailed());
+    await p;
+    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin.n).toBe(100); // stays behind until the next pull
+  });
+
+  it("pushAndCommit with a stale response does not add the op locally; the follow-up pull brings it", async () => {
+    const env = await createSyncEnv();
+    const v0 = env.inserted.versionId;
+    const p = env.pushAndCommit(A);
+    await flush();
+    const push = env.take("push");
+    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    await env.store.dispatch(patchAction(env, v0, res.versionId, C));
+    env.commit(B);
+    await push.deliver();
+    await flush();
+    expect(env.info().commits).toEqual([B]);
+    await env.take("pull").deliver();
+    await p;
+    expect(env.info().origin.n).toBe(101);
+    expect(env.info().commits).toEqual([B]);
+    expect(env.head().n).toBe(111);
+    expect((await env.serverEntity()).n).toBe(101);
+  });
+
+  it("pull response for an entity unfollowed meanwhile is ignored (entity not re-created)", async () => {
+    const env = await createSyncEnv();
+    const pp = env.pull();
+    const pull = env.take("pull");
+    await env.store.dispatch(env.actions.unfollow(ENTITY, env.id));
+    await pull.deliver();
+    await pp;
+    expect(env.state().entities[ENTITY]).toEqual({});
+    expect(env.state().error).toBeUndefined();
+  });
 });

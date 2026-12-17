@@ -2,7 +2,8 @@
  * Pure-function differential baseline for LocalStateUpdater.
  * Pins the exact update operations returned today so that refactors of the
  * sync layer can detect any behavioral change. Values here are CURRENT
- * behavior (including the known patch() bug, see [H2] in sync-reliability.test.ts).
+ * behavior. patch() was fixed to delegate to applyVersionDiff of
+ * @phenyl/sync-core (see [H2] in sync-reliability.test.ts).
  */
 import { update } from "sp2";
 import { LocalStateUpdater } from "../../src/local-state-updater";
@@ -219,7 +220,7 @@ describe("LocalStateUpdater characterization", () => {
   });
 
   describe("patch", () => {
-    it("matching prevVersionId: bumps versionId; origin unchanged; operation ignored (BUG, see [H2])", () => {
+    it("fixed (was BUG, see [H2]): matching prevVersionId applies the operation to origin and rebases commits", () => {
       const state = makeState();
       const op = LocalStateUpdater.patch(state, {
         entityName: "counter",
@@ -230,13 +231,47 @@ describe("LocalStateUpdater characterization", () => {
       } as any);
       expect(op).toEqual({
         $set: {
-          "entities.counter.e1.origin": { id: "e1", n: 0 },
+          "entities.counter.e1.origin": { id: "e1", n: 100 },
           "entities.counter.e1.versionId": "v1",
-          "entities.counter.e1.head": { id: "e1", n: 1 },
+          "entities.counter.e1.head": { id: "e1", n: 101 },
         },
       });
-      // sp2 update with no operations returns the same reference.
-      expect(op.$set!["entities.counter.e1.origin"]).toBe(state.entities.counter.e1.origin);
+    });
+    it("matching prevVersionId without operation -> {} (legacy bumped versionId, see [H2])", () => {
+      expect(
+        LocalStateUpdater.patch(makeState(), {
+          entityName: "counter",
+          id: "e1",
+          prevVersionId: "v0",
+          versionId: "v1",
+        })
+      ).toEqual({});
+    });
+    it("head stays null when there are no local commits", () => {
+      const op = LocalStateUpdater.patch(makeState(), {
+        entityName: "counter",
+        id: "e2",
+        prevVersionId: "w0",
+        versionId: "w1",
+        operation: B,
+      } as any);
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e2.origin": { id: "e2", n: 15 },
+          "entities.counter.e2.versionId": "w1",
+          "entities.counter.e2.head": null,
+        },
+      });
+    });
+    it("throws for an unknown entity (unchanged)", () => {
+      expect(() =>
+        LocalStateUpdater.patch(makeState(), {
+          entityName: "counter",
+          id: "zz",
+          prevVersionId: "a",
+          versionId: "b",
+        })
+      ).toThrow(/No id found in entityName: "counter"/);
     });
     it("non-matching prevVersionId -> {}", () => {
       expect(

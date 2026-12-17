@@ -17,6 +17,12 @@ import {
   UserEntityNameOf,
 } from "@phenyl/interfaces";
 import { LocalStateFinder } from "./local-state-finder";
+import { applyVersionDiff } from "@phenyl/sync-core";
+import {
+  originChangeToOperation,
+  toSyncState,
+  toVersionDiffInput,
+} from "./sync-core-adapter";
 
 type RevertCommand<N extends string> = {
   entityName: N;
@@ -256,37 +262,30 @@ export class LocalStateUpdater {
 
   /**
    * Apply the given VersionDiff as a patch.
-   * If the diff's prevVersionId isn't equal to registered versionId, no operation is returned.
-   * If it equals, applied to origin.
+   * If the diff's prevVersionId isn't equal to registered versionId, or the
+   * diff carries no operation, no operation is returned.
+   * If it equals, the diff's operation is applied to origin, versionId is
+   * updated and the local commits are re-applied on top (head).
+   * Delegates to `applyVersionDiff` of `@phenyl/sync-core`.
+   * Error is thrown when no entity is registered.
    */
   static patch<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
     state: LocalStateOf<TM>,
     versionDiff: VersionDiff<EN>
   ): GeneralUpdateOperation {
-    const { entityName, id, versionId, prevVersionId } = versionDiff;
+    const { entityName, id } = versionDiff;
     const entityInfo = LocalStateFinder.getEntityInfo(state, {
       id,
       entityName,
-    }); // Not applicable diff.
-
-    if (entityInfo.versionId !== prevVersionId) {
+    });
+    const { state: next, outcome } = applyVersionDiff(
+      toSyncState(entityInfo),
+      toVersionDiffInput(versionDiff)
+    );
+    if (outcome.type !== "applied") {
       return {};
     }
-
-    const newOrigin = update(entityInfo.origin);
-    const newHead = update(newOrigin, ...entityInfo.commits);
-    return {
-      $set: {
-        [createDocumentPath("entities", entityName, id, "origin")]: newOrigin,
-        [createDocumentPath(
-          "entities",
-          entityName,
-          id,
-          "versionId"
-        )]: versionId,
-        [createDocumentPath("entities", entityName, id, "head")]: newHead,
-      },
-    };
+    return originChangeToOperation(entityName, id, next);
   }
 
   /**
@@ -323,6 +322,12 @@ export class LocalStateUpdater {
 
   /**
    * Apply the master commits, then apply the given local commits.
+   *
+   * @deprecated No longer used by the middleware, which uses
+   * `applyPushResult` of `@phenyl/sync-core` instead. This function does not
+   * check that `localCommits` is a prefix of the local commits nor that the
+   * versionId is unchanged since the push was sent (see
+   * test/spec/sync-reliability*.test.ts [H3] [H9]).
    */
   static synchronize<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
     state: LocalStateOf<TM>,

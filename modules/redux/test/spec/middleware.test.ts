@@ -727,6 +727,7 @@ describe("middlewareHandler", () => {
             id: insertedPatient.entity.id,
             prevVersionId: insertedPatient.versionId,
             versionId: "new versionId",
+            operation: { $set: { name: "Patched" } },
           },
           tag: "",
         };
@@ -736,19 +737,32 @@ describe("middlewareHandler", () => {
           {
             $set: {
               [`entities.patient.${insertedPatient.entity.id}.origin`]: {
-                name: "Shin Suzuki",
+                name: "Patched",
                 email: "shinout@example.com",
                 id: insertedPatient.entity.id,
               },
               [`entities.patient.${insertedPatient.entity.id}.versionId`]: "new versionId",
-              [`entities.patient.${insertedPatient.entity.id}.head`]: {
-                name: "Shin Suzuki",
-                email: "shinout@example.com",
-                id: insertedPatient.entity.id,
-              },
+              [`entities.patient.${insertedPatient.entity.id}.head`]: null,
             },
           },
         ]);
+      });
+      // Behavior change: a VersionDiff without an operation used to bump the
+      // versionId without changing origin (see [H2] in sync-reliability.test.ts).
+      it("ignores a VersionDiff without an operation", async () => {
+        const action = {
+          type: "phenyl/patch" as const,
+          payload: {
+            entityName: "patient" as const,
+            id: insertedPatient.entity.id,
+            prevVersionId: insertedPatient.versionId,
+            versionId: "new versionId",
+          },
+          tag: "",
+        };
+        const { type, payload } = await middlewareHandler.patch(action);
+        assert.strictEqual(type, "phenyl/assign");
+        assert.deepStrictEqual(payload, [{}]);
       });
     });
 

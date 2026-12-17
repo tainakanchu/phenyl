@@ -282,22 +282,34 @@ describe("LocalStateUpdater", () => {
       });
       assert.deepStrictEqual(operation, {});
     });
-    it("applies the given VersionDiff as a patch", () => {
+    it("does not return operations if the diff has no operation", () => {
       const operation = LocalStateUpdater.patch(state, {
         entityName: "user",
         id: "user1",
         prevVersionId: "1",
         versionId: "2",
       });
+      assert.deepStrictEqual(operation, {});
+    });
+    it("applies the given VersionDiff as a patch", () => {
+      const operation = LocalStateUpdater.patch(state, {
+        entityName: "user",
+        id: "user1",
+        prevVersionId: "1",
+        versionId: "2",
+        operation: { $set: { age: 3 } },
+      } as any);
       assert.deepStrictEqual(operation, {
         $set: {
           "entities.user.user1.head": {
             id: "user1",
             name: "userHead1",
+            age: 3,
           },
           "entities.user.user1.origin": {
             id: "user1",
             name: "userOrigin1",
+            age: 3,
           },
           "entities.user.user1.versionId": "2",
         },

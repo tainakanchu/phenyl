@@ -27,10 +27,34 @@ import {
   PullActionOf,
   ResponseEntityOf,
 } from "@phenyl/interfaces";
-import { GeneralUpdateOperation } from "sp2";
+import { GeneralUpdateOperation, update } from "sp2";
+import {
+  applyPullResult,
+  applyPushResult,
+  findConfirmedPrefixLength,
+  EntitySyncState,
+  PullResult,
+  PushResult,
+  SentPush,
+} from "@phenyl/sync-core";
 import { ActionCreator } from "./action-creator";
+import {
+  entityInfoToOperation,
+  originChangeToOperation,
+  toSyncState,
+} from "./sync-core-adapter";
 
 type Next = Dispatch<AnyAction>;
+
+/**
+ * Result of applying a push response to the current LocalState of one entity.
+ * `operation` is null when the entity is no longer in the LocalState
+ * (unfollowed, or reset by logout) and the response must be ignored.
+ */
+type PushResponseApplication = {
+  operation: GeneralUpdateOperation | null;
+  needsPull: boolean;
+};
 
 export type MiddlewareOptions<TM extends GeneralTypeMap> = {
   client: RestApiClient<TM>;
@@ -209,7 +233,10 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       entityName,
       versionId,
     };
+    // What was sent, captured before awaiting the response.
+    const sent: SentPush = { baseVersionId: versionId, operations: commits };
     const ops = [];
+    let needsPull = false;
 
     try {
       const result = await this.client.push(pushCommand, this.sessionId);
@@ -223,29 +250,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         )
       );
 
-      if (result.hasEntity) {
-        ops.push(
-          LocalStateUpdater.follow(
-            this.state,
-            entityName,
-            result.entity,
-            result.versionId
-          )
-        );
-      } else {
-        ops.push(
-          LocalStateUpdater.synchronize(
-            this.state,
-            {
-              entityName,
-              id,
-              operations: result.operations,
-              versionId: result.versionId,
-            },
-            commits
-          )
-        );
-      }
+      const applied = this.applyPushResponse(entityName, id, sent, result);
+      if (applied.operation) ops.push(applied.operation);
+      needsPull = applied.needsPull;
     } catch (e) {
       ops.push(LocalStateUpdater.error(e, action.tag));
 
@@ -270,7 +277,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
     }
 
-    return this.assignToState(...ops);
+    return this.assignAndPullIfNeeded(
+      ops,
+      needsPull,
+      entityName,
+      id,
+      action.tag
+    );
   }
 
   /**
@@ -311,7 +324,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       entityName,
       versionId,
     };
+    // What was sent, captured before awaiting the response.
+    const sent: SentPush = {
+      baseVersionId: versionId,
+      operations: commitsToPush,
+    };
     const ops = [];
+    let needsPull = false;
 
     try {
       const result = await this.client.push(pushCommand, this.sessionId);
@@ -327,29 +346,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         );
       }
 
-      if (result.hasEntity) {
-        ops.push(
-          LocalStateUpdater.follow(
-            this.state,
-            entityName,
-            result.entity,
-            result.versionId
-          )
-        );
-      } else {
-        ops.push(
-          LocalStateUpdater.synchronize(
-            this.state,
-            {
-              entityName,
-              id,
-              operations: result.operations,
-              versionId: result.versionId,
-            },
-            commitsToPush
-          )
-        );
-      }
+      const applied = this.applyPushResponse(entityName, id, sent, result);
+      if (applied.operation) ops.push(applied.operation);
+      needsPull = applied.needsPull;
     } catch (e) {
       ops.push(LocalStateUpdater.error(e, action.tag));
 
@@ -374,7 +373,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
     }
 
-    return this.assignToState(...ops);
+    return this.assignAndPullIfNeeded(
+      ops,
+      needsPull,
+      entityName,
+      id,
+      action.tag
+    );
   }
 
   /**
@@ -404,6 +409,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         entityName,
         versionId,
       };
+      // What was sent, captured before awaiting the response.
+      const sent: SentPush = { baseVersionId: versionId, operations };
+      let needsPull = false;
 
       try {
         const result = await this.client.push(pushCommand, this.sessionId);
@@ -411,37 +419,23 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
           LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
         );
 
-        if (result.hasEntity) {
-          ops.push(
-            LocalStateUpdater.follow(
-              this.state,
-              entityName,
-              result.entity,
-              result.versionId
-            )
-          );
-        } else {
-          ops.push(
-            LocalStateUpdater.synchronize(
-              this.state,
-              {
-                entityName,
-                id,
-                operations: result.operations,
-                versionId: result.versionId,
-              },
-              operations
-            )
-          );
-        }
+        const applied = this.applyPushResponse(entityName, id, sent, result);
+        if (applied.operation) ops.push(applied.operation);
+        needsPull = applied.needsPull;
       } catch (e) {
         ops.push(LocalStateUpdater.error(e, action.tag));
       } finally {
         ops.push(
           LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
         );
-        await this.assignToState(...ops);
       }
+      await this.assignAndPullIfNeeded(
+        ops,
+        needsPull,
+        entityName,
+        id,
+        action.tag
+      );
     }
 
     return this.assignToState();
@@ -537,10 +531,17 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
-   * Apply the VersionDiff.
+   * Apply the VersionDiff (see `applyVersionDiff` of `@phenyl/sync-core`).
+   * The diff is applied only when it carries an operation and starts at the
+   * local versionId; otherwise the state is left unchanged (no automatic pull).
+   * A diff for an entity that is not followed is ignored (no state change).
    */
   async patch<EN extends EntityNameOf<TM>>(action: PatchAction<EN>) {
     const versionDiff = action.payload;
+    const { entityName, id } = versionDiff;
+    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
+      return this.assignToState();
+    }
     return this.assignToState(LocalStateUpdater.patch(this.state, versionDiff));
   }
 
@@ -570,7 +571,10 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       entityName,
       versionId,
     };
+    // What was sent, captured before awaiting the response.
+    const sent: SentPush = { baseVersionId: versionId, operations };
     const ops = [];
+    let needsPull = false;
 
     try {
       const result = await this.client.push(pushCommand, this.sessionId);
@@ -583,36 +587,167 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         )
       );
 
-      if (result.hasEntity) {
-        ops.push(
-          LocalStateUpdater.follow(
-            this.state,
-            entityName,
-            result.entity,
-            result.versionId
-          )
-        );
-      } else {
-        ops.push(
-          LocalStateUpdater.synchronize(
-            this.state,
-            {
-              entityName,
-              id,
-              operations: result.operations,
-              versionId: result.versionId,
-            },
-            operations
-          )
-        );
-      }
+      const applied = this.applyPushAndCommitResponse(
+        entityName,
+        id,
+        commits,
+        operation,
+        sent,
+        result
+      );
+      if (applied.operation) ops.push(applied.operation);
+      needsPull = applied.needsPull;
     } catch (e) {
       ops.push(LocalStateUpdater.error(e, action.tag));
     } finally {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
     }
 
-    return this.assignToState(...ops);
+    return this.assignAndPullIfNeeded(
+      ops,
+      needsPull,
+      entityName,
+      id,
+      action.tag
+    );
+  }
+
+  /**
+   * Request a pull for the entity and apply the response.
+   * Rejects when the request fails or when the entity is not followed at the
+   * time of the request.
+   */
+  private async pullEntity<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ) {
+    const { versionId } = LocalStateFinder.getEntityInfo(this.state, {
+      entityName,
+      id,
+    });
+    const pullQuery = {
+      id,
+      entityName,
+      versionId,
+    };
+    const result = await this.client.pull(pullQuery, this.sessionId);
+
+    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
+      // Unfollowed or reset (logout) while the request was in flight.
+      return this.assignToState();
+    }
+    const current = toSyncState(
+      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+    );
+    const { state, outcome } = applyPullResult(
+      current,
+      { baseVersionId: versionId },
+      result as PullResult<ResponseEntityOf<TM, EN>>
+    );
+    if (outcome.type !== "applied") {
+      // The versionId moved while the request was in flight: the response
+      // is stale and must not roll the state back.
+      return this.assignToState();
+    }
+    return this.assignToState(originChangeToOperation(entityName, id, state));
+  }
+
+  /**
+   * Compute the new entity info from a push response.
+   * Must be called synchronously right before assigning the result.
+   */
+  private applyPushResponse<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string,
+    sent: SentPush,
+    result: PushResult<ResponseEntityOf<TM, EN>>
+  ): PushResponseApplication {
+    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
+      // Unfollowed or reset (logout) while the request was in flight.
+      return { operation: null, needsPull: false };
+    }
+    const current = toSyncState(
+      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+    );
+    const { state, outcome } = applyPushResult(current, sent, result);
+    return {
+      operation: entityInfoToOperation(entityName, id, state),
+      needsPull: outcome.type === "stale",
+    };
+  }
+
+  /**
+   * Like `applyPushResponse`, for pushAndCommit: the pushed `operation` was
+   * sent after `commitsAtSend` but was never added to the local commits.
+   *
+   * If `commitsAtSend` is still a prefix of the current commits, the result is
+   * applied to a virtual state in which `operation` is placed right after
+   * them, so that commits made while the request was in flight are kept.
+   * Otherwise the result is applied to the current state (stale path): the
+   * operation is never added locally, and the follow-up pull brings it from
+   * the server.
+   */
+  private applyPushAndCommitResponse<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string,
+    commitsAtSend: GeneralUpdateOperation[],
+    operation: GeneralUpdateOperation,
+    sent: SentPush,
+    result: PushResult<ResponseEntityOf<TM, EN>>
+  ): PushResponseApplication {
+    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
+      return { operation: null, needsPull: false };
+    }
+    const current = toSyncState(
+      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+    );
+    const n = findConfirmedPrefixLength(current.commits, commitsAtSend);
+    let base: EntitySyncState<ResponseEntityOf<TM, EN>> = current;
+    if (n >= 0) {
+      const commits = [
+        ...commitsAtSend,
+        operation,
+        ...current.commits.slice(n),
+      ];
+      base = {
+        origin: current.origin,
+        versionId: current.versionId,
+        commits,
+        head: update(current.origin, ...commits) as ResponseEntityOf<TM, EN>,
+      };
+    }
+    const { state, outcome } = applyPushResult(base, sent, result);
+    return {
+      operation: entityInfoToOperation(entityName, id, state),
+      needsPull: outcome.type === "stale",
+    };
+  }
+
+  /**
+   * Assign `ops`, then, when a push response was stale, pull the entity so
+   * that the returned promise resolves with a consistent state. Errors of the
+   * follow-up pull are stored in `state.error` with the given tag.
+   * Resolves with the assign action of `ops` (the push result).
+   */
+  private async assignAndPullIfNeeded<EN extends EntityNameOf<TM>>(
+    ops: GeneralUpdateOperation[],
+    needsPull: boolean,
+    entityName: EN,
+    id: string,
+    tag: string
+  ) {
+    const assigned = await this.assignToState(...ops);
+    if (
+      needsPull &&
+      LocalStateFinder.hasEntity(this.state, { entityName, id })
+    ) {
+      try {
+        await this.pullEntity(entityName, id);
+      } catch (e) {
+        await this.assignToState(LocalStateUpdater.error(e, tag));
+      }
+    }
+    return assigned;
   }
 
   /**
@@ -623,43 +758,19 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
-   * Pull the differences from CentralState, then rebase the diffs.
+   * Pull the differences from CentralState, then rebase the local commits on
+   * them (see `applyPullResult` of `@phenyl/sync-core`). Local commits are
+   * kept for both diff and full-entity responses.
+   *
+   * A response is ignored (no state change) when the entity is no longer
+   * followed or when its versionId has moved since the request was sent.
+   *
+   * Unlike the other network actions, a failing pull is not recorded in
+   * `state.error`: the returned promise rejects (kept for compatibility).
    */
   async pull<EN extends EntityNameOf<TM>>(action: PullActionOf<TM, EN>) {
     const { id, entityName } = action.payload;
-    const { versionId } = LocalStateFinder.getEntityInfo(
-      this.state,
-      action.payload
-    );
-    const pullQuery = {
-      id,
-      entityName,
-      versionId,
-    };
-    const result = await this.client.pull(pullQuery, this.sessionId);
-    const ops = [];
-
-    if (result.pulled) {
-      ops.push(
-        LocalStateUpdater.rebase(this.state, {
-          entityName,
-          id,
-          operations: result.operations,
-          versionId: result.versionId,
-        })
-      );
-    } else {
-      ops.push(
-        LocalStateUpdater.follow(
-          this.state,
-          entityName,
-          result.entity,
-          result.versionId
-        )
-      );
-    }
-
-    return this.assignToState(...ops);
+    return this.pullEntity(entityName, id);
   }
 
   /**

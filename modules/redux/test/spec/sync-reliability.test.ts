@@ -13,7 +13,7 @@
  * manually (see ../sync-helper.ts). Operations are $inc so that double
  * application is visible: A = +1, B = +10, C = +100.
  */
-import { createSyncEnv, A, B, C, ENTITY } from "../sync-helper";
+import { createSyncEnv, A, B, C, ENTITY, flush } from "../sync-helper";
 
 describe("[H1] commit during an in-flight push", () => {
   it("current behavior (OK): diff response (hasEntity: 0) keeps the commit made during the push", async () => {
@@ -51,7 +51,7 @@ describe("[H1] commit during an in-flight push", () => {
   // (Note: the default server validator rejects pushes with versionId null /
   // unknown, so a full-entity push response only happens with a custom
   // validatePushCommand; we enable such a lenient server here.)
-  it("current behavior (BUG): full-entity response (hasEntity: 1) drops the commit made during the push (push)", async () => {
+  it("fixed (was BUG): full-entity response (hasEntity: 1) keeps the commit made during the push (push)", async () => {
     const env = await createSyncEnv({ lenientPush: true });
     env.follow(null); // unknown versionId -> server answers with the full entity
     env.commit(A);
@@ -64,14 +64,24 @@ describe("[H1] commit during an in-flight push", () => {
 
     const info = env.info();
     expect(info.origin.n).toBe(1);
-    expect(info.commits).toEqual([]); // B is lost
-    expect(info.head).toBeNull();
-    expect(env.head().n).toBe(1); // should be 11
-    expect((await env.serverEntity()).n).toBe(1); // B never reaches the server
+    expect(info.commits).toEqual([B]);
+    expect(info.head.n).toBe(11);
+    expect(env.head().n).toBe(11);
+    expect((await env.serverEntity()).n).toBe(1);
+
+    // B can be pushed afterwards and reaches the server.
+    const p2 = env.push();
+    const call2 = env.take("push");
+    expect(call2.payload.operations).toEqual([B]);
+    await call2.deliver();
+    await p2;
+    expect(env.info().commits).toEqual([]);
+    expect(env.head().n).toBe(11);
+    expect((await env.serverEntity()).n).toBe(11);
   });
 
   // CORRECT: same as above via commitAndPush: origin.n === 1, commits === [B], head.n === 11.
-  it("current behavior (BUG): full-entity response drops the commit made during the push (commitAndPush)", async () => {
+  it("fixed (was BUG): full-entity response keeps the commit made during the push (commitAndPush)", async () => {
     const env = await createSyncEnv({ lenientPush: true });
     env.follow(null);
     const p = env.commitAndPush(A);
@@ -79,8 +89,9 @@ describe("[H1] commit during an in-flight push", () => {
     env.commit(B);
     await call.deliver();
     await p;
-    expect(env.info().commits).toEqual([]);
-    expect(env.head().n).toBe(1);
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().commits).toEqual([B]);
+    expect(env.head().n).toBe(11);
   });
 
   // CORRECT (NEW issue): the origin stored locally must not contain server
@@ -117,7 +128,7 @@ describe("[H2] patch action (VersionDiff)", () => {
   // CORRECT: after patching with {operation: C, prevVersionId: v0, versionId: v1}:
   // versionId === v1 AND origin.n === 100 (same as the server).
   // A following pull from v1 then correctly returns no ops and local == server == 100.
-  it("current behavior (BUG): patch bumps versionId but does not apply the operation -> permanent divergence", async () => {
+  it("fixed (was BUG): patch applies the operation and bumps versionId -> no divergence", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     // Another client updates the entity on the server.
@@ -136,21 +147,21 @@ describe("[H2] patch action (VersionDiff)", () => {
       tag: "patch-tag",
     });
     expect(env.info().versionId).toBe(res.versionId);
-    expect(env.info().origin.n).toBe(0); // should be 100
+    expect(env.info().origin.n).toBe(100);
 
-    // Pull from the bumped versionId never delivers the change.
+    // A following pull from v1 returns no ops; local == server.
     const pp = env.pull();
     const call = env.take("pull");
     expect(call.payload.versionId).toBe(res.versionId);
     await call.deliver();
     expect(call.serverResult).toMatchObject({ pulled: 1, operations: [] });
     await pp;
-    expect(env.info().origin.n).toBe(0);
-    expect((await env.serverEntity()).n).toBe(100); // diverged for good
+    expect(env.info().origin.n).toBe(100);
+    expect((await env.serverEntity()).n).toBe(100);
   });
 
   // CORRECT: head.n === 101 (C applied to origin, local commit A rebased on top).
-  it("current behavior (BUG): patch with local commits rebases commits onto the unchanged origin", async () => {
+  it("fixed (was BUG): patch with local commits rebases commits onto the patched origin", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     env.commit(A);
@@ -160,8 +171,9 @@ describe("[H2] patch action (VersionDiff)", () => {
       payload: { entityName: ENTITY, id: env.id, prevVersionId: v0, versionId: res.versionId, operation: C },
       tag: "patch-tag",
     });
+    expect(env.info().origin.n).toBe(100);
     expect(env.info().commits).toEqual([A]);
-    expect(env.head().n).toBe(1);
+    expect(env.head().n).toBe(101);
   });
 
   it("current behavior (OK): patch with non-matching prevVersionId is ignored", async () => {
@@ -173,6 +185,34 @@ describe("[H2] patch action (VersionDiff)", () => {
       tag: "patch-tag",
     });
     expect(env.info()).toBe(before);
+  });
+
+  // Behavior change: a matching diff without an operation used to bump the
+  // versionId without changing origin ([H2] above). It is now ignored, so that
+  // a later pull from the unchanged versionId delivers the change.
+  it("patch without operation is ignored (no versionId bump)", async () => {
+    const env = await createSyncEnv();
+    const before = env.info();
+    await env.store.dispatch({
+      type: "phenyl/patch",
+      payload: { entityName: ENTITY, id: env.id, prevVersionId: before.versionId, versionId: "x" },
+      tag: "patch-tag",
+    });
+    expect(env.info()).toBe(before);
+  });
+
+  // Behavior change: legacy patch threw (rejected dispatch) for an entity that
+  // is not followed. It is now a no-op.
+  it("patch for an entity that is not followed is a no-op", async () => {
+    const env = await createSyncEnv();
+    const before = env.state();
+    const result = await env.store.dispatch({
+      type: "phenyl/patch",
+      payload: { entityName: ENTITY, id: "unknown", prevVersionId: "a", versionId: "b", operation: C },
+      tag: "patch-tag",
+    });
+    expect(result).toMatchObject({ type: "phenyl/assign", payload: [] });
+    expect(env.state()).toBe(before);
   });
 
   // CORRECT: every published VersionDiff for a single-entity update / push
@@ -203,7 +243,7 @@ describe("[H3] two concurrent pushes of the same entity", () => {
   // CORRECT: push#2 should only carry commits not already in flight ([B]) or be
   // serialized after push#1; final server.n === 11, local origin.n === 11,
   // commits === [].
-  it("current behavior (BUG): A is applied twice on the server and three times locally", async () => {
+  it("current behavior (BUG): A is applied twice on the server; B stays in commits and would be pushed again", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     env.commit(A);
@@ -220,16 +260,22 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([B]);
 
+    // push#2's response is stale (versionId moved): it is not applied to
+    // origin; only the leading pushed ops matching commits ([] here, since
+    // [A,B] does not start with B) are removed, and a follow-up pull runs.
     await c2.deliver();
+    await flush();
+    await env.take("pull").deliver();
     await p2;
     expect((await env.serverEntity()).n).toBe(12); // A twice: 1 + 1 + 10
-    expect(env.info().origin.n).toBe(13); // A three times locally
-    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin.n).toBe(12); // == server, but server is wrong
+    expect(env.info().commits).toEqual([B]); // B still pending -> pushed twice
+    expect(env.head().n).toBe(22);
     expect(env.info().versionId).toBe(await env.serverVersionId());
   });
 
   // CORRECT: same as above (server 11, local 11).
-  it("current behavior (BUG): both executed on server before either response arrives -> same divergence", async () => {
+  it("current behavior (BUG): both executed on server before either response arrives -> same result", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -242,16 +288,21 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     c1.release();
     await p1;
     c2.release();
+    await flush();
+    await env.take("pull").deliver();
     await p2;
     expect((await env.serverEntity()).n).toBe(12);
-    expect(env.info().origin.n).toBe(13);
+    expect(env.info().origin.n).toBe(12);
+    expect(env.info().commits).toEqual([B]);
   });
 });
 
 describe("[H4] pull resolving while a push is in flight", () => {
   // CORRECT: after both responses, origin.n === 1 (== server), commits === [],
   // and while only the pull has arrived head.n should be 1 (not 2).
-  it("current behavior (BUG): pushed op is applied twice to local origin", async () => {
+  // The final state is fixed (stale push response is not applied; the
+  // follow-up pull converges). The interim state is still wrong (see below).
+  it("fixed (was BUG): pushed op is no longer applied twice to local origin", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p = env.push();
@@ -271,17 +322,43 @@ describe("[H4] pull resolving while a push is in flight", () => {
     expect(env.head().n).toBe(2); // A shown twice
 
     push.release();
+    await flush();
+    // versionId moved (v0 -> v1) while the push was in flight: stale response,
+    // A is removed from commits and a pull from v1 is performed.
+    const followUp = env.take("pull");
+    expect(followUp.payload.versionId).toBe(v1);
+    await followUp.deliver();
     await p;
     expect(push.serverResult.operations).toEqual([]);
-    expect(env.info().origin.n).toBe(2); // should be 1
+    expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([]);
+    expect(env.head().n).toBe(1);
+    expect(env.info().versionId).toBe(v1);
     expect((await env.serverEntity()).n).toBe(1);
+  });
+
+  // CORRECT: while only the pull has arrived, head.n === 1. A pull response
+  // that already contains the in-flight op cannot be detected as such under
+  // the current protocol (no operation ids), so the op is shown twice until
+  // the push response arrives.
+  it("current behavior (BUG): while only the pull has arrived, the in-flight op is shown twice in head", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    env.push();
+    const push = env.take("push");
+    await push.executeOnServer();
+    const pp = env.pull();
+    await env.take("pull").deliver();
+    await pp;
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().commits).toEqual([A]);
+    expect(env.head().n).toBe(2);
   });
 });
 
 describe("[H5] pull with full-entity response while local commits exist", () => {
   // CORRECT: origin.n === 100 (server state), commits === [A], head.n === 101.
-  it("current behavior (BUG): local unpushed commits are discarded by follow()", async () => {
+  it("fixed (was BUG): local unpushed commits are kept (rebased onto the full entity)", async () => {
     const env = await createSyncEnv();
     env.follow(null); // unknown version -> pull returns the full entity
     env.commit(A);
@@ -294,8 +371,8 @@ describe("[H5] pull with full-entity response while local commits exist", () => 
     expect(pull.serverResult.entity.n).toBe(100);
     await pp;
     expect(env.info().origin.n).toBe(100);
-    expect(env.info().commits).toEqual([]); // A lost
-    expect(env.head().n).toBe(100);
+    expect(env.info().commits).toEqual([A]);
+    expect(env.head().n).toBe(101);
   });
 
   it("current behavior (OK): pull with diff response rebases local commits", async () => {
