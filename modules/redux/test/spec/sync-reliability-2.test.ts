@@ -256,16 +256,23 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
 
   // CORRECT (NEW issue): repush should skip/drop entries for entities that are
   // no longer followed; unreachedCommits === [] and repush resolves.
-  it("current behavior (BUG): unreached entry for an unfollowed entity makes every repush reject", async () => {
+  // Fixed: unfollow removes the entries of the entity, and repush drops (does
+  // not throw on) entries whose entity is missing (see sync-reliability-3).
+  it("fixed (was BUG): unfollow removes the unreached entry of the entity; repush resolves without a request", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
     env.take("push").fail(networkFailed());
     await p1;
-    await env.store.dispatch(env.actions.unfollow(ENTITY, env.id));
-    await expect(env.repush()).rejects.toThrow(/No id found in entityName: "counter"/);
     expect(env.state().unreachedCommits).toHaveLength(1);
-    await expect(env.repush()).rejects.toThrow(/No id found/);
+    await env.store.dispatch(env.actions.unfollow(ENTITY, env.id));
+    expect(env.state().unreachedCommits).toEqual([]);
+    const r = await env.repush();
+    expect(r.type).toBe("phenyl/assign");
+    expect(env.controllable.pending).toHaveLength(0);
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.state().network.requests).toEqual([]);
+    await expect(env.repush()).resolves.toBeDefined();
   });
 
   // NOTE: push with `until` that does not cover all commits never clears the
@@ -510,9 +517,11 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     await flush();
     const followUp = env.take("pull");
     expect(followUp.payload.versionId).toBe(res.versionId);
-    // While the follow-up pull is in flight, A is no longer a local commit.
-    expect(env.info().commits).toEqual([]);
+    // While the follow-up pull is in flight, nothing is assigned yet: A is
+    // still a local commit and visible in head (no visible rollback).
+    expect(env.info().commits).toEqual([A]);
     expect(env.info().origin.n).toBe(100);
+    expect(env.head().n).toBe(101);
     await followUp.deliver();
     const result = await p;
     expect(result.type).toBe("phenyl/assign");

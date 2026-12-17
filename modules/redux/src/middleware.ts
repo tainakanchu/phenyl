@@ -27,6 +27,7 @@ import {
   PullActionOf,
   ResponseEntityOf,
   UnreachedCommit,
+  PushCommandOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation, update } from "sp2";
 import {
@@ -48,15 +49,35 @@ import {
 
 type Next = Dispatch<AnyAction>;
 
-/**
- * Result of applying a push response to the current LocalState of one entity.
- * `operation` is null when the entity is no longer in the LocalState
- * (unfollowed, or reset by logout) and the response must be ignored.
- */
-type PushResponseApplication = {
-  operation: GeneralUpdateOperation | null;
-  needsPull: boolean;
+/** A push request and how to record its outcome (see `runPush`). */
+type PushTask<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>> = {
+  entityName: EN;
+  id: string;
+  tag: string;
+  /** Generation captured when the sent commits were read. */
+  generation: string;
+  command: PushCommandOf<TM, EN>;
+  sent: SentPush;
+  /** Builds the state the push result is applied to (pushAndCommit). */
+  toBase?: (
+    current: EntitySyncState<ResponseEntityOf<TM, EN>>
+  ) => EntitySyncState<ResponseEntityOf<TM, EN>>;
+  /** Extra operations on success, computed right before the assign. */
+  onSuccess: () => GeneralUpdateOperation[];
+  /** Extra operations on failure (after the error), computed right before the assign. */
+  onFailure: (e: any) => GeneralUpdateOperation[];
 };
+
+type Settled<T> = { ok: true; result: T } | { ok: false; error: any };
+
+/** Awaits `fn()`, catching both rejections and synchronous throws. */
+async function settle<T>(fn: () => Promise<T>): Promise<Settled<T>> {
+  try {
+    return { ok: true, result: await fn() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
 
 export type MiddlewareOptions<TM extends GeneralTypeMap> = {
   client: RestApiClient<TM>;
@@ -129,6 +150,9 @@ export function createMiddleware<TM extends GeneralTypeMap>(
         case "phenyl/unfollow":
           return handler.unfollow(action);
 
+        case "phenyl/reset":
+          return handler.reset(action);
+
         case "phenyl/unsetSession":
           return handler.unsetSession();
 
@@ -152,6 +176,18 @@ export function createMiddleware<TM extends GeneralTypeMap>(
  * follow-up pull of a stale push response). With nothing in progress for the
  * entity, it starts synchronously in `dispatch`, as before. Local operations
  * (commit, follow, patch, ...) are never queued.
+ *
+ * Lineage (generation) rule: the handler keeps a private generation per
+ * entity, changed whenever the application replaces or removes the entity
+ * info (follow, followAll, setSession / login with a user, unfollow, delete
+ * success, logout, phenyl/reset). A network task captures the generation when
+ * it reads the commits it sends. If the generation has changed when the
+ * response (or failure) arrives, the response belongs to an older lineage and
+ * is discarded: no commit is confirmed or removed, origin is not touched, no
+ * error / offline / unreachedCommits entry is recorded and no pull is made;
+ * only the network request tag is removed. `@phenyl/sync-core` relies on this:
+ * its stale path matches the sent operations against the current commits by
+ * deep equality, which is only sound within one lineage.
  */
 export class MiddlewareHandler<TM extends GeneralTypeMap> {
   getState: () => LocalStateOf<TM>;
@@ -159,6 +195,12 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   next: Next;
   actions: ActionCreator<TM>;
   private entityQueue = new KeyedQueue();
+  /** Generation per entity key (see the class comment). */
+  private generations = new Map<string, number>();
+  /** Source of generation values; never reused. */
+  private generationCounter = 0;
+  /** Changed by logout / phenyl/reset, which drop every entity at once. */
+  private epoch = 0;
 
   constructor(
     getState: () => LocalStateOf<TM>,
@@ -189,6 +231,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * Invoke reducer 2: Reset state.
    */
   async resetState() {
+    this.resetGenerations();
     return this.next(this.actions.reset());
   }
 
@@ -247,12 +290,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     action: CommitAndPushActionOf<TM, EN>
   ) {
     const { id, entityName } = action.payload;
-    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
+    if (!this.isFollowed(entityName, id)) {
       // Unfollowed or reset (logout) while waiting.
       return this.assignToState(
         LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
       );
     }
+    const generation = this.generationOf(entityName, id);
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
       id,
@@ -263,63 +307,24 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
       );
     }
-    const pushCommand = {
-      id,
-      operations: commits,
+    return this.runPush({
       entityName,
-      versionId,
-    };
-    // What was sent, captured before awaiting the response.
-    const sent: SentPush = { baseVersionId: versionId, operations: commits };
-    const ops = [];
-    let needsPull = false;
-
-    try {
-      const result = await this.client.push(pushCommand, this.sessionId);
-
-      // Check if entityId exists in unreached commits, and filter those commits as they are pushed successfully
-      ops.push(
+      id,
+      tag: action.tag,
+      generation,
+      command: { id, operations: commits, entityName, versionId },
+      sent: { baseVersionId: versionId, operations: commits },
+      onSuccess: () => [
+        // The unreached commits of the entity were pushed with all commits.
         LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
           this.state,
           entityName,
           id
-        )
-      );
-
-      const applied = this.applyPushResponse(entityName, id, sent, result);
-      if (applied.operation) ops.push(applied.operation);
-      needsPull = applied.needsPull;
-    } catch (e) {
-      ops.push(LocalStateUpdater.error(e, action.tag));
-
-      switch (e.type) {
-        case "NetworkFailed": {
-          ops.push(
-            LocalStateUpdater.addUnreachedCommits(this.state, {
-              id,
-              entityName,
-              commitCount: commits.length,
-            })
-          );
-          ops.push(LocalStateUpdater.offline());
-          break;
-        }
-
-        default: {
-          break;
-        }
-      }
-    } finally {
-      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
-    }
-
-    return this.assignAndPullIfNeeded(
-      ops,
-      needsPull,
-      entityName,
-      id,
-      action.tag
-    );
+        ),
+      ],
+      onFailure: (e) =>
+        this.networkFailureOps(e, entityName, id, commits.length),
+    });
   }
 
   /**
@@ -356,6 +361,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     action: PushActionOf<TM, EN>
   ) {
     const { id, entityName, until } = action.payload;
+    const generation = this.generationOf(entityName, id);
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
       id,
@@ -370,74 +376,38 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     this.assignToState(
       LocalStateUpdater.networkRequest(this.state, action.tag)
     );
-    const pushCommand = {
-      id,
-      operations: commitsToPush,
-      entityName,
-      versionId,
-    };
-    // What was sent, captured before awaiting the response.
-    const sent: SentPush = {
-      baseVersionId: versionId,
-      operations: commitsToPush,
-    };
-    const ops = [];
-    let needsPull = false;
-
-    try {
-      const result = await this.client.push(pushCommand, this.sessionId);
-
-      // When pushing all local commits, check if entityId exists in unreached commits, and filter those commits as they are pushed successfully
-      if (commitsToPush.length === commits.length) {
-        ops.push(
-          LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
-            this.state,
-            entityName,
-            id
-          )
-        );
-      }
-
-      const applied = this.applyPushResponse(entityName, id, sent, result);
-      if (applied.operation) ops.push(applied.operation);
-      needsPull = applied.needsPull;
-    } catch (e) {
-      ops.push(LocalStateUpdater.error(e, action.tag));
-
-      switch (e.type) {
-        case "NetworkFailed": {
-          ops.push(
-            LocalStateUpdater.addUnreachedCommits(this.state, {
-              id,
-              entityName,
-              commitCount: commitsToPush.length,
-            })
-          );
-          ops.push(LocalStateUpdater.offline());
-          break;
-        }
-
-        default: {
-          break;
-        }
-      }
-    } finally {
-      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
-    }
-
-    return this.assignAndPullIfNeeded(
-      ops,
-      needsPull,
+    const pushesAll = commitsToPush.length === commits.length;
+    return this.runPush({
       entityName,
       id,
-      action.tag
-    );
+      tag: action.tag,
+      generation,
+      command: { id, operations: commitsToPush, entityName, versionId },
+      sent: { baseVersionId: versionId, operations: commitsToPush },
+      onSuccess: () =>
+        // When pushing all local commits, the unreached commits of the entity
+        // were pushed as well.
+        pushesAll
+          ? [
+              LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
+                this.state,
+                entityName,
+                id
+              ),
+            ]
+          : [],
+      onFailure: (e) =>
+        this.networkFailureOps(e, entityName, id, commitsToPush.length),
+    });
   }
 
   /**
    * Push unreached commits to the CentralState.
    * If failed, the commit is still applied.
    * Only when Authorization Error occurred, it will be rollbacked.
+   *
+   * Entries whose entity is no longer in the LocalState, or whose commits
+   * were already pushed meanwhile, are removed without a request.
    */
   async repush(action: RePushAction) {
     for (let unreachedCommit of this.state.unreachedCommits) {
@@ -458,40 +428,39 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     unreachedCommit: UnreachedCommit<EntityNameOf<TM>>,
     tag: string
   ) {
-    const ops = [];
     const { entityName, id, commitCount } = unreachedCommit;
+    if (!this.isFollowed(entityName, id)) {
+      // The commits of an entity that is not in the LocalState cannot be
+      // pushed (e.g. an entry restored without its entity): drop the entry.
+      return this.assignToState(
+        LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
+      );
+    }
+    const generation = this.generationOf(entityName, id);
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
       id,
     });
     const operations = commits.slice(0, commitCount);
-    this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
-
-    const pushCommand = {
-      id,
-      operations,
-      entityName,
-      versionId,
-    };
-    // What was sent, captured before awaiting the response.
-    const sent: SentPush = { baseVersionId: versionId, operations };
-    let needsPull = false;
-
-    try {
-      const result = await this.client.push(pushCommand, this.sessionId);
-      ops.push(
+    if (operations.length === 0) {
+      // Already pushed meanwhile (e.g. by a commitAndPush queued before).
+      return this.assignToState(
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
-
-      const applied = this.applyPushResponse(entityName, id, sent, result);
-      if (applied.operation) ops.push(applied.operation);
-      needsPull = applied.needsPull;
-    } catch (e) {
-      ops.push(LocalStateUpdater.error(e, tag));
-    } finally {
-      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
     }
-    return this.assignAndPullIfNeeded(ops, needsPull, entityName, id, tag);
+    this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
+    return this.runPush({
+      entityName,
+      id,
+      tag,
+      generation,
+      command: { id, operations, entityName, versionId },
+      sent: { baseVersionId: versionId, operations },
+      onSuccess: () => [
+        LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit),
+      ],
+      onFailure: () => [],
+    });
   }
 
   /**
@@ -511,13 +480,19 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     this.assignToState(
       LocalStateUpdater.networkRequest(this.state, action.tag)
     );
+    const generation = this.generationOf(entityName, id);
     const ops = [];
 
     try {
       await this.client.delete(action.payload, this.sessionId);
+      this.bumpGeneration(entityName, id);
       ops.push(LocalStateUpdater.unfollow(this.state, entityName, id));
+      ops.push(...this.clearUnreachedOpsIfAny(entityName, id));
     } catch (e) {
-      ops.push(LocalStateUpdater.error(e, action.tag));
+      // Not recorded when the entity was replaced or reset meanwhile.
+      if (this.generationOf(entityName, id) === generation) {
+        ops.push(LocalStateUpdater.error(e, action.tag));
+      }
     } finally {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
     }
@@ -530,6 +505,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    */
   async follow<EN extends EntityNameOf<TM>>(action: FollowActionOf<TM, EN>) {
     const { entityName, entity, versionId } = action.payload;
+    this.bumpGeneration(entityName, entity.id);
     return this.assignToState(
       LocalStateUpdater.follow(this.state, entityName, entity, versionId)
     );
@@ -542,6 +518,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     action: FollowAllActionOf<TM, EN>
   ): Promise<GeneralAction> {
     const { entityName, entities, versionsById } = action.payload;
+    for (const entity of entities) {
+      this.bumpGeneration(entityName, entity.id);
+    }
     return this.assignToState(
       LocalStateUpdater.followAll(
         this.state,
@@ -564,6 +543,11 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
     try {
       const result = await this.client.login(command, this.sessionId);
+      this.bumpUserGeneration(
+        result.session.entityName,
+        result.user,
+        result.versionId
+      );
       ops.push(
         LocalStateUpdater.setSession(
           this.state,
@@ -590,6 +574,15 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     const command = action.payload;
     await this.client.logout(command, this.sessionId);
     return this.resetState();
+  }
+
+  /**
+   * "phenyl/reset" dispatched by the application: every entity is dropped,
+   * so responses of requests sent before belong to an older lineage.
+   */
+  reset(action: AnyAction) {
+    this.resetGenerations();
+    return this.next(action);
   }
 
   /**
@@ -626,69 +619,51 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
-   * The local commits pushed together with the operation are read when the
-   * queued task starts.
+   * The local commits pushed together with the operation are read right
+   * before sending. The operation is validated (as a commit on the current
+   * head, result discarded) before the network request tag is registered, so
+   * an entity that was never followed rejects without leaking the tag.
    */
   private async pushAndCommitNow<EN extends EntityNameOf<TM>>(
     action: PushAndCommitActionOf<TM, EN>
   ) {
+    const { operation, id, entityName } = action.payload;
+    // Throws for an entity that is not followed or an inapplicable operation.
+    LocalStateUpdater.commit(this.state, action.payload);
     await this.assignToState(
       LocalStateUpdater.networkRequest(this.state, action.tag)
     );
-    LocalStateUpdater.commit(this.state, action.payload);
-
-    const { operation, id, entityName } = action.payload;
+    if (!this.isFollowed(entityName, id)) {
+      // Unfollowed or reset while the tag was being registered.
+      return this.assignToState(
+        LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
+      );
+    }
+    // Read in the same synchronous stretch as the request is sent.
+    const generation = this.generationOf(entityName, id);
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
       id,
     });
-    const operations = commits.slice();
-    operations.push(operation);
-    const pushCommand = {
-      id,
-      operations,
+    const operations = [...commits, operation];
+    return this.runPush({
       entityName,
-      versionId,
-    };
-    // What was sent, captured before awaiting the response.
-    const sent: SentPush = { baseVersionId: versionId, operations };
-    const ops = [];
-    let needsPull = false;
-
-    try {
-      const result = await this.client.push(pushCommand, this.sessionId);
-      // Check if entityId exists in unreached commits, and filter those commits as they are pushed successfully
-      ops.push(
+      id,
+      tag: action.tag,
+      generation,
+      command: { id, operations, entityName, versionId },
+      sent: { baseVersionId: versionId, operations },
+      toBase: (current) =>
+        this.withPushedOperation(current, commits, operation),
+      onSuccess: () => [
         LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
           this.state,
           entityName,
           id
-        )
-      );
-
-      const applied = this.applyPushAndCommitResponse(
-        entityName,
-        id,
-        commits,
-        operation,
-        sent,
-        result
-      );
-      if (applied.operation) ops.push(applied.operation);
-      needsPull = applied.needsPull;
-    } catch (e) {
-      ops.push(LocalStateUpdater.error(e, action.tag));
-    } finally {
-      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
-    }
-
-    return this.assignAndPullIfNeeded(
-      ops,
-      needsPull,
-      entityName,
-      id,
-      action.tag
-    );
+        ),
+      ],
+      onFailure: () => [],
+    });
   }
 
   /**
@@ -702,16 +677,211 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     return LocalStateFinder.hasEntity(this.state, { entityName, id });
   }
 
+  private generationOf(entityName: string, id: string): string {
+    const generation = this.generations.get(entityKey(entityName, id)) ?? 0;
+    return `${this.epoch}:${generation}`;
+  }
+
+  /** Called whenever the entity info is replaced or removed by the application. */
+  private bumpGeneration(entityName: string, id: string): void {
+    this.generations.set(entityKey(entityName, id), ++this.generationCounter);
+  }
+
+  /** setSession / login follow the user only when both are given. */
+  private bumpUserGeneration(
+    entityName: string,
+    user: { id: string } | undefined | null,
+    versionId: string | undefined | null
+  ): void {
+    if (user != null && versionId != null) {
+      this.bumpGeneration(entityName, user.id);
+    }
+  }
+
+  private resetGenerations(): void {
+    this.generations.clear();
+    this.epoch++;
+  }
+
+  /**
+   * Whether a response to a request sent at `generation` may be applied:
+   * the entity is still followed and was not replaced meanwhile.
+   */
+  private isSameLineage(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    generation: string
+  ): boolean {
+    return (
+      this.isFollowed(entityName, id) &&
+      this.generationOf(entityName, id) === generation
+    );
+  }
+
+  /**
+   * Removes the unreachedCommits entries of an entity that is unfollowed.
+   * Empty when there is none, so that the assign payload is unchanged.
+   */
+  private clearUnreachedOpsIfAny(
+    entityName: string,
+    id: string
+  ): GeneralUpdateOperation[] {
+    const has = this.state.unreachedCommits.some(
+      (c) => c.entityName === entityName && c.id === id
+    );
+    return has
+      ? [
+          LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
+            this.state,
+            entityName,
+            id
+          ),
+        ]
+      : [];
+  }
+
+  /** unreachedCommits / offline bookkeeping for a failed push. */
+  private networkFailureOps(
+    e: any,
+    entityName: EntityNameOf<TM>,
+    id: string,
+    commitCount: number
+  ): GeneralUpdateOperation[] {
+    if (e == null || e.type !== "NetworkFailed") return [];
+    return [
+      LocalStateUpdater.addUnreachedCommits(this.state, {
+        id,
+        entityName,
+        commitCount,
+      }),
+      LocalStateUpdater.offline(),
+    ];
+  }
+
+  /**
+   * Send a push and apply its response (shared by push, commitAndPush,
+   * pushAndCommit and repush).
+   *
+   * - Response of an older lineage (see the class comment): only the network
+   *   request tag is removed.
+   * - Failure: `error` + `task.onFailure(e)`.
+   * - Normal response: the result of `applyPushResult` is assigned.
+   * - Stale response (`@phenyl/sync-core` reports `needsPull`): the entity is
+   *   pulled first, and only then the confirmed commits are removed and the
+   *   pull result is applied, in a single assign, so that no subscriber ever
+   *   sees the state without the pushed operations. If the pull fails, the
+   *   confirmed commits are still removed (the server has applied them) and
+   *   the error is recorded with the push tag; origin then lacks those
+   *   operations until the next successful pull.
+   *
+   * Everything derived from the state is computed right before the assign.
+   */
+  private async runPush<EN extends EntityNameOf<TM>>(task: PushTask<TM, EN>) {
+    const { entityName, id, tag, generation } = task;
+    const removeTag = () =>
+      LocalStateUpdater.removeNetworkRequest(this.state, tag);
+
+    const response = await settle(() =>
+      this.client.push(task.command, this.sessionId)
+    );
+    if (!this.isSameLineage(entityName, id, generation)) {
+      // Re-followed, unfollowed or reset while the request was in flight.
+      return this.assignToState(removeTag());
+    }
+    if (!response.ok) {
+      return this.assignToState(
+        LocalStateUpdater.error(response.error, tag),
+        ...task.onFailure(response.error),
+        removeTag()
+      );
+    }
+    try {
+      return await this.applyPushResponse(
+        task,
+        response.result as PushResult<ResponseEntityOf<TM, EN>>,
+        removeTag
+      );
+    } catch (e) {
+      // e.g. a malformed response: recorded like a failed request.
+      return this.assignToState(LocalStateUpdater.error(e, tag), removeTag());
+    }
+  }
+
+  /** The part of `runPush` after a successful push request. */
+  private async applyPushResponse<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>,
+    result: PushResult<ResponseEntityOf<TM, EN>>,
+    removeTag: () => GeneralUpdateOperation
+  ) {
+    const { entityName, id, tag, generation } = task;
+    const applyToCurrent = () => {
+      const current = toSyncState(
+        LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      ) as EntitySyncState<ResponseEntityOf<TM, EN>>;
+      const base = task.toBase ? task.toBase(current) : current;
+      return applyPushResult(base, task.sent, result);
+    };
+
+    const pushed = applyToCurrent();
+    if (pushed.outcome.type !== "stale") {
+      return this.assignToState(
+        ...task.onSuccess(),
+        entityInfoToOperation(entityName, id, pushed.state),
+        removeTag()
+      );
+    }
+
+    // Stale: pull before assigning anything.
+    const { versionId: pullBaseVersionId } = LocalStateFinder.getEntityInfo(
+      this.state,
+      { entityName, id }
+    );
+    const pulled = await settle(() =>
+      this.client.pull(
+        { id, entityName, versionId: pullBaseVersionId },
+        this.sessionId
+      )
+    );
+    if (!this.isSameLineage(entityName, id, generation)) {
+      return this.assignToState(removeTag());
+    }
+    // Recomputed: commits may have been added while the pull was in flight.
+    let { state } = applyToCurrent();
+    const extraOps: GeneralUpdateOperation[] = [];
+    try {
+      if (!pulled.ok) throw pulled.error;
+      const afterPull = applyPullResult(
+        state,
+        { baseVersionId: pullBaseVersionId },
+        pulled.result as PullResult<ResponseEntityOf<TM, EN>>
+      );
+      // A stale pull response (versionId moved by a patch meanwhile) is not
+      // applied; only the confirmed commits are removed.
+      if (afterPull.outcome.type === "applied") state = afterPull.state;
+    } catch (e) {
+      // Failed (or malformed) pull: the confirmed commits are still removed.
+      extraOps.push(LocalStateUpdater.error(e, tag));
+    }
+    return this.assignToState(
+      ...task.onSuccess(),
+      entityInfoToOperation(entityName, id, state),
+      ...extraOps,
+      removeTag()
+    );
+  }
+
   /**
    * Request a pull for the entity and apply the response. Not queued: callers
-   * are either queued themselves or run inside a queued task.
+   * are queued themselves.
    * Rejects when the request fails or when the entity is not followed at the
-   * time of the request.
+   * time of the request. A response for an entity that was re-followed,
+   * unfollowed or reset meanwhile is ignored.
    */
   private async pullEntity<EN extends EntityNameOf<TM>>(
     entityName: EN,
     id: string
   ) {
+    const generation = this.generationOf(entityName, id);
     const { versionId } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
       id,
@@ -723,8 +893,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     };
     const result = await this.client.pull(pullQuery, this.sessionId);
 
-    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
-      // Unfollowed or reset (logout) while the request was in flight.
+    if (!this.isSameLineage(entityName, id, generation)) {
       return this.assignToState();
     }
     const current = toSyncState(
@@ -744,101 +913,31 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
-   * Compute the new entity info from a push response.
-   * Must be called synchronously right before assigning the result.
-   */
-  private applyPushResponse<EN extends EntityNameOf<TM>>(
-    entityName: EN,
-    id: string,
-    sent: SentPush,
-    result: PushResult<ResponseEntityOf<TM, EN>>
-  ): PushResponseApplication {
-    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
-      // Unfollowed or reset (logout) while the request was in flight.
-      return { operation: null, needsPull: false };
-    }
-    const current = toSyncState(
-      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
-    );
-    const { state, outcome } = applyPushResult(current, sent, result);
-    return {
-      operation: entityInfoToOperation(entityName, id, state),
-      needsPull: outcome.type === "stale",
-    };
-  }
-
-  /**
-   * Like `applyPushResponse`, for pushAndCommit: the pushed `operation` was
-   * sent after `commitsAtSend` but was never added to the local commits.
+   * For pushAndCommit: the pushed `operation` was sent after `commitsAtSend`
+   * but was never added to the local commits.
    *
-   * If `commitsAtSend` is still a prefix of the current commits, the result is
-   * applied to a virtual state in which `operation` is placed right after
-   * them, so that commits made while the request was in flight are kept.
-   * Otherwise the result is applied to the current state (stale path): the
-   * operation is never added locally, and the follow-up pull brings it from
-   * the server.
+   * If `commitsAtSend` is still a prefix of the current commits, returns a
+   * virtual state in which `operation` is placed right after them, so that
+   * commits made while the request was in flight are kept. Otherwise returns
+   * the current state (stale path): the operation is never added locally, and
+   * the follow-up pull brings it from the server.
    */
-  private applyPushAndCommitResponse<EN extends EntityNameOf<TM>>(
-    entityName: EN,
-    id: string,
+  private withPushedOperation<E>(
+    current: EntitySyncState<E>,
     commitsAtSend: GeneralUpdateOperation[],
-    operation: GeneralUpdateOperation,
-    sent: SentPush,
-    result: PushResult<ResponseEntityOf<TM, EN>>
-  ): PushResponseApplication {
-    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
-      return { operation: null, needsPull: false };
-    }
-    const current = toSyncState(
-      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
-    );
+    operation: GeneralUpdateOperation
+  ): EntitySyncState<E> {
     const n = findConfirmedPrefixLength(current.commits, commitsAtSend);
-    let base: EntitySyncState<ResponseEntityOf<TM, EN>> = current;
-    if (n >= 0) {
-      const commits = [
-        ...commitsAtSend,
-        operation,
-        ...current.commits.slice(n),
-      ];
-      base = {
-        origin: current.origin,
-        versionId: current.versionId,
-        commits,
-        head: update(current.origin, ...commits) as ResponseEntityOf<TM, EN>,
-      };
-    }
-    const { state, outcome } = applyPushResult(base, sent, result);
+    if (n < 0) return current;
+    const commits = [...commitsAtSend, operation, ...current.commits.slice(n)];
+    // `head` keeps invariant I1 of the virtual state; applyPushResult always
+    // removes at least `operation` from it and recomputes head.
     return {
-      operation: entityInfoToOperation(entityName, id, state),
-      needsPull: outcome.type === "stale",
+      origin: current.origin,
+      versionId: current.versionId,
+      commits,
+      head: update(current.origin as any, ...commits) as E,
     };
-  }
-
-  /**
-   * Assign `ops`, then, when a push response was stale, pull the entity so
-   * that the returned promise resolves with a consistent state. Errors of the
-   * follow-up pull are stored in `state.error` with the given tag.
-   * Resolves with the assign action of `ops` (the push result).
-   */
-  private async assignAndPullIfNeeded<EN extends EntityNameOf<TM>>(
-    ops: GeneralUpdateOperation[],
-    needsPull: boolean,
-    entityName: EN,
-    id: string,
-    tag: string
-  ) {
-    const assigned = await this.assignToState(...ops);
-    if (
-      needsPull &&
-      LocalStateFinder.hasEntity(this.state, { entityName, id })
-    ) {
-      try {
-        await this.pullEntity(entityName, id);
-      } catch (e) {
-        await this.assignToState(LocalStateUpdater.error(e, tag));
-      }
-    }
-    return assigned;
   }
 
   /**
@@ -854,7 +953,8 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * kept for both diff and full-entity responses.
    *
    * A response is ignored (no state change) when the entity is no longer
-   * followed or when its versionId has moved since the request was sent.
+   * followed, was re-followed, or when its versionId has moved since the
+   * request was sent.
    *
    * Unlike the other network actions, a failing pull is not recorded in
    * `state.error`: the returned promise rejects (kept for compatibility).
@@ -877,18 +977,21 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     action: SetSessionActionOf<TM, UN>
   ) {
     const { user, versionId, session } = action.payload;
+    this.bumpUserGeneration(session.entityName, user, versionId);
     return this.assignToState(
       LocalStateUpdater.setSession(this.state, session, user, versionId)
     );
   }
 
   /**
-   * Unregister the entity.
+   * Unregister the entity and drop its unreachedCommits entries.
    */
   async unfollow<EN extends EntityNameOf<TM>>(action: UnfollowAction<EN>) {
     const { entityName, id } = action.payload;
+    this.bumpGeneration(entityName, id);
     return this.assignToState(
-      LocalStateUpdater.unfollow(this.state, entityName, id)
+      LocalStateUpdater.unfollow(this.state, entityName, id),
+      ...this.clearUnreachedOpsIfAny(entityName, id)
     );
   }
 
