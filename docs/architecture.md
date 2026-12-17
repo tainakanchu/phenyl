@@ -1,0 +1,159 @@
+# 目標アーキテクチャ
+
+このドキュメントは刷新後の Phenyl の構造を定義する。**実装済み** と **構想（未実装）** を明確に区別する。
+現行構造は `current-architecture.md`、同期規則の詳細は `synchronization.md` を参照。
+
+| 記号 | 意味 |
+|---|---|
+| ✅ | 実装済み（このリポジトリにコードとテストがある） |
+| 🚧 | 設計のみ（未実装） |
+
+## 1. レイヤー構成
+
+```mermaid
+graph TD
+  subgraph Shared
+    sp2[sp2<br/>update operators]
+    interfaces["@phenyl/interfaces<br/>TypeMap / wire types"]
+  end
+  subgraph Client side
+    core["✅ @phenyl/sync-core<br/>pure transitions"]
+    engine["🚧 sync engine<br/>per-entity queue / side effects"]
+    store["🚧 Store interface"]
+    client["🚧 createClient / entity()"]
+    react["🚧 @phenyl/react hooks"]
+    redux["@phenyl/redux<br/>(adapter)"]
+    transport["🚧 Transport<br/>HTTP / WS / in-memory"]
+  end
+  subgraph Server side
+    restapi["@phenyl/rest-api"]
+    central["@phenyl/central-state"]
+    db["memory-db / mongodb"]
+  end
+
+  core --> sp2
+  engine --> core
+  engine --> store
+  engine --> transport
+  client --> engine
+  react --> client
+  redux --> core
+  redux -. "Phase 3" .-> engine
+  transport --> interfaces
+  restapi --> central --> db
+  central --> sp2
+```
+
+依存方向の規則:
+
+1. `sync-core` は `sp2` 以外に依存しない（Redux / React / HTTP / `@phenyl/interfaces` 非依存）。
+2. 副作用（通信・時刻・ID 生成・永続化）は `sync engine` 以上の層にのみ存在する。
+3. Redux / React はアダプターであり、同期規則を持たない。
+
+## 2. Core（✅ Phase 1 で一部実装）
+
+1 Entity の同期状態に対する純粋関数群。
+
+```ts
+type EntitySyncState<E> = {
+  origin: E                     // サーバーで確定した状態（versionId 時点）
+  versionId: string | null | undefined
+  commits: GeneralUpdateOperation[] // 未確定のローカル操作（順序付き）
+  head: E | null                // update(origin, ...commits)。commits が空なら null（旧規約）
+}
+```
+
+既存の `LocalEntityInfo` と構造的に同一であり、Redux の LocalState をそのまま扱える。
+
+| 関数 | 役割 |
+|---|---|
+| `follow` | サーバーから取得した Entity で状態を初期化 |
+| `commit` | ローカル操作を積む |
+| `planPush` | push すべき operations と送信時の `baseVersionId` を決める |
+| `applyPushResult` | push 応答を反映（確定した commit だけを取り除く） |
+| `applyPullResult` | pull 応答を反映（未確定 commit を再適用） |
+| `applyVersionDiff` | WebSocket 等の VersionDiff を反映 |
+
+各関数は「送信時に何を送ったか」を引数に取り、応答到着時の状態と照合する（ADR-0002, ADR-0003）。
+
+### プロンプト案の `transition(state, event)` について
+
+単一の `transition(state, event)` に統合するのは Phase 2 の sync engine で行う。
+Phase 1 では関数を分けておく方がテストと読解が容易であり、event union は engine 側で
+これらの関数に振り分けるだけの薄い層になる想定。
+
+## 3. Sync Engine（🚧 Phase 2）
+
+Core を使って副作用を実行する層。責務:
+
+- **同一 Entity の通信の直列化**（push / pull / delete を entity ごとのキューで順に実行）。
+  ローカル commit はキューと無関係に即時反映される。
+- 送信スナップショット（`baseVersionId`, 送信 operations）の保持と応答時の照合。
+- `needsPull` を受けた自動 pull。
+- セッション世代（session epoch）の管理: logout / setSession 時に世代を進め、旧世代の応答を破棄する。
+- 結果不明（タイムアウト・切断）の push の扱い（ADR-0004）。
+
+## 4. Store（🚧 Phase 2）
+
+```ts
+interface Store<State> {
+  getState(): State
+  subscribe(listener: () => void): () => void
+}
+
+interface WritableStore<State> extends Store<State> {
+  /** Replace state atomically. Must be called with a structurally-shared next state. */
+  setState(updater: (prev: State) => State): void
+}
+```
+
+- `useSyncExternalStore` 互換にするため `getState` は同一状態に対して同一参照を返す。
+- Core の関数は変化がなければ同一参照を返し、変化した部分以外の参照を維持する（structural sharing）。
+- Entity 単位・selector 単位の購読は `subscribe` + selector + 参照比較で実装する（専用の購読木は必要になるまで作らない）。
+- Redux 互換期間は「Redux store を唯一の状態保持先とし、それを `WritableStore` として包む」アダプターを提供する。
+  これにより新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
+
+## 5. Client / Transport（🚧 Phase 2）
+
+```ts
+const client = createClient<TypeMap>({ transport: httpTransport(phenylHttpClient), store })
+const user = client.entity('user', userId)
+await user.pull()
+user.commit({ $set: { name: 'Alice' } })
+await user.push()
+```
+
+- Transport は既存 `RestApiClient<TM>`（`@phenyl/http-client` の `PhenylHttpClient`）を最初の実装とする。
+  既存 REST API サーバーとの互換性を最優先する。
+- WebSocket は VersionDiff の受信経路として扱う。現行の VersionDiff は push / id update の場合 `operation` を含まないため、
+  受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
+
+## 6. React Integration（🚧 Phase 4）
+
+- `useEntity(name, id)` はローカル状態の購読のみ。ネットワーク取得は `useQuery` / 明示的な `pull()` で行う。
+- 購読と取得を分けることで、オフライン時・Redux 併用時の挙動を単純に保つ。
+
+## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）
+
+- 公開 API 名は `createRedux`（内部実装 `createPhenylRedux` の別名 export。`modules/redux/src/index.ts:10`、`compatibility.md` 参照）。
+- Phase 1: middleware が計算に `sync-core` を使うよう置き換え（✅）。action の形式・dispatch の戻り値・LocalState 形式は維持。
+- Phase 3: middleware を sync engine の上の薄いアダプターにする。
+
+## 8. Server（Phase 5）
+
+既存概念（EntityDefinition, UserDefinition, CustomQuery, CustomCommand, FunctionalGroup, Authorization, VersionDiff）を維持する。
+認可・検証はサーバーの責務のまま。Phase 6 のプロトコル拡張（operation ID）はサーバー側の重複排除を伴う。
+
+## 9. プロンプト（初期設計案）へのレビュー
+
+| 論点 | 指摘 | 対応 |
+|---|---|---|
+| `createRedux` の戻り値 | 依頼書の例の `{ actions, reducer, middleware }` と一致する。ただし README の例は reducer を store のルートに置いており、middleware が `getState()[storeKey]` を読むため動かない | `combineReducers({ phenyl: reducer })` を前提に互換性を定義する |
+| WebSocket VersionDiff | push / id update の VersionDiff は `operation` を持たない | VersionDiff は pull のトリガーとして扱う |
+| Last Write Wins 回避 | 現行サーバーは versionId による競合検出をせず、受け取った操作を常に最新 Entity に適用する（サーバー側 rebase）。クライアントだけで「同一プロパティ競合」を強制的に扱うことはできない | クライアントでは rebase 時の衝突 **検出と通知** まで。拒否を伴う競合解決はプロトコル拡張（Phase 6）として扱う |
+| 二重適用防止 | 「応答消失後の再送」は現行プロトコルでは判定不能 | 制約を明示（ADR-0004）、結果不明状態を API に出す |
+| Operation ID を Phase 6 に置く順序 | Core の内部表現に影響するため、クライアント内部の ID（wire に出さない）は Phase 2 で導入すべき | ロードマップを修正 |
+| `transition(state, event)` 一本化 | Phase 1 から event union にすると Redux 互換の検証が難しくなる | 関数単位で抽出し、engine 側で統合 |
+| Store の Entity 単位購読 | 最初から専用の購読機構を作るのは過剰 | selector + 参照比較で開始し、計測してから最適化 |
+| ツールチェーン刷新 | 同時に行うと差分検証が困難 | 分離（ADR-0005） |
+| WebSocket と HTTP の競合 | 現行 VersionDiff の多くは `operation` を持たないため「適用」できない | VersionDiff は pull トリガーとして扱う |
