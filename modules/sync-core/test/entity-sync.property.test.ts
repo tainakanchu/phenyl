@@ -2,6 +2,17 @@
  * Property-based tests: a client state driven by random event sequences
  * against a simulated server, with arbitrary (out-of-order) delivery of
  * responses and version diffs.
+ *
+ * Server model (as modules/rest-api/src/create-version-diff.ts): the version
+ * diffs published for a push or an id update carry no operation; only an
+ * updateMulti-like event ("masterMulti") publishes diffs with the operation.
+ *
+ * Caller model (as the Redux middleware): at most one push in flight, and a
+ * lineage (generation) rule: after a re-follow, responses to requests sent
+ * before it are discarded. The property still runs `applyPushResult` on such
+ * a discarded push response to check its safety properties (stale, origin and
+ * versionId untouched), which is how the non-prefix stale branch is reached,
+ * and then throws the result away.
  */
 import fc from "fast-check";
 import deepEqual from "fast-deep-equal";
@@ -15,9 +26,24 @@ import {
   applyPushResult,
   applyVersionDiff,
   commit,
+  findConfirmedPrefixLength,
   follow,
   planPush,
 } from "../src";
+
+/** Branches of the transitions hit across all runs (see the coverage test). */
+type Branch =
+  | "push:normal-diff"
+  | "push:normal-full"
+  | "push:stale-prefix"
+  | "push:stale-non-prefix"
+  | "pull:applied"
+  | "pull:stale"
+  | "diff:applied"
+  | "diff:ignored";
+const branchCounts = new Map<Branch, number>();
+const hit = (branch: Branch) =>
+  branchCounts.set(branch, (branchCounts.get(branch) ?? 0) + 1);
 
 type Doc = { id: string; count: number; tokens: string[] };
 
@@ -55,14 +81,26 @@ function createServer(initial: Doc): Server {
 const currentVersion = (server: Server) =>
   server.versions[server.versions.length - 1].id;
 
-/** Applies one op as one new version and returns the version diff to broadcast. */
-function serverApply(server: Server, op: GeneralUpdateOperation): Message {
+/**
+ * Applies one op as one new version and returns the version diff to broadcast.
+ * `withOperation`: only updateMulti-like updates publish the operation.
+ */
+function serverApply(
+  server: Server,
+  op: GeneralUpdateOperation,
+  withOperation: boolean
+): Message {
   const prevVersionId = currentVersion(server);
   server.entity = update(server.entity, op) as Doc;
   const versionId = `v${server.versions.length}`;
   server.versions.push({ id: versionId, op, snapshot: server.entity });
   server.confirmedTokens.add(tokenOf(op));
-  return { kind: "diff", diff: { prevVersionId, versionId, operation: op } };
+  return {
+    kind: "diff",
+    diff: withOperation
+      ? { prevVersionId, versionId, operation: op }
+      : { prevVersionId, versionId },
+  };
 }
 
 /** Operations after `baseVersionId` up to the current version, or null if unknown. */
@@ -83,13 +121,15 @@ function serverPush(
   full: boolean
 ): { result: PushResult<Doc>; diffs: Message[] } {
   const between = opsSince(server, plan.baseVersionId);
-  const diffs = plan.operations.map((op) => serverApply(server, op));
+  // The real server publishes one op-less diff per push, whose prevVersionId
+  // is the version before the last operation.
+  const diffs = plan.operations.map((op) => serverApply(server, op, false));
   const versionId = currentVersion(server);
   const result: PushResult<Doc> =
     full || between == null
       ? { hasEntity: 1, entity: server.entity, versionId }
       : { hasEntity: 0, operations: between, versionId };
-  return { result, diffs };
+  return { result, diffs: diffs.slice(-1) };
 }
 
 function serverPull(
@@ -109,11 +149,18 @@ function serverPull(
 // ---------------------------------------------------------------------------
 
 type Message =
-  | { kind: "push"; sent: PushPlan; result: PushResult<Doc> }
+  | {
+      kind: "push";
+      sent: PushPlan;
+      result: PushResult<Doc>;
+      /** Caller's lineage when the request was sent. */
+      generation: number;
+    }
   | {
       kind: "pull";
       sent: { baseVersionId: string | null | undefined };
       result: PullResult<Doc>;
+      generation: number;
     }
   | {
       kind: "diff";
@@ -127,6 +174,8 @@ type Message =
 type Event =
   | { type: "commit" }
   | { type: "master" }
+  | { type: "masterMulti" }
+  | { type: "refollow" }
   | { type: "push"; until: number; full: boolean }
   | { type: "pull"; full: boolean }
   | { type: "deliver"; index: number }
@@ -135,6 +184,8 @@ type Event =
 const eventArb: fc.Arbitrary<Event> = fc.oneof(
   { arbitrary: fc.constant<Event>({ type: "commit" }), weight: 4 },
   { arbitrary: fc.constant<Event>({ type: "master" }), weight: 2 },
+  { arbitrary: fc.constant<Event>({ type: "masterMulti" }), weight: 1 },
+  { arbitrary: fc.constant<Event>({ type: "refollow" }), weight: 1 },
   {
     arbitrary: fc.record({
       type: fc.constant<"push">("push"),
@@ -176,6 +227,12 @@ type World = {
   inbox: Message[];
   pushInFlight: boolean;
   committedTokens: string[];
+  /** Tokens included in a push request (the server has applied them). */
+  sentTokens: Set<string>;
+  /** Never-sent commits discarded by a re-follow (legitimately gone). */
+  abandonedTokens: Set<string>;
+  /** Caller's lineage, bumped by re-follow. */
+  generation: number;
   nextToken: number;
 };
 
@@ -187,6 +244,9 @@ function createWorld(): World {
     inbox: [],
     pushInFlight: false,
     committedTokens: [],
+    sentTokens: new Set(),
+    abandonedTokens: new Set(),
+    generation: 0,
     nextToken: 0,
   };
 }
@@ -205,25 +265,45 @@ function checkInvariants(w: World) {
   expect(s.origin).toEqual(version!.snapshot);
   // No local commit is ever lost
   const local = new Set(s.commits.map(tokenOf));
-  for (const token of w.committedTokens) {
+  for (const token of expectedTokens(w)) {
     expect(local.has(token) || w.server.confirmedTokens.has(token)).toBe(true);
   }
 }
+
+/** Committed tokens that must end up exactly once locally and on the server. */
+const expectedTokens = (w: World) =>
+  w.committedTokens.filter((t) => !w.abandonedTokens.has(t));
 
 function deliver(w: World, message: Message) {
   const prev = w.state;
   if (message.kind === "push") {
     w.pushInFlight = false;
+    const isPrefix =
+      findConfirmedPrefixLength(prev.commits, message.sent.operations) >= 0;
     const { state, outcome } = applyPushResult(
       prev,
       message.sent,
       message.result
     );
     if (outcome.type === "stale") {
+      hit(isPrefix ? "push:stale-prefix" : "push:stale-non-prefix");
       expect(state.origin).toBe(prev.origin);
       expect(state.versionId).toBe(prev.versionId);
       if (state.commits.length === prev.commits.length)
         expect(state).toBe(prev);
+    } else {
+      hit(
+        message.result.hasEntity === 1 || message.result.hasEntity === true
+          ? "push:normal-full"
+          : "push:normal-diff"
+      );
+    }
+    if (message.generation !== w.generation) {
+      // Lineage rule of the caller: the response of a request sent before a
+      // re-follow is discarded. Sent ops are never prefix-confirmed against a
+      // new lineage: the server moved past baseVersionId when it applied them.
+      expect(outcome.type).toBe("stale");
+      return;
     }
     w.state = state;
   } else if (message.kind === "pull") {
@@ -233,10 +313,13 @@ function deliver(w: World, message: Message) {
       message.result
     );
     if (outcome.type === "stale") expect(state).toBe(prev);
+    if (message.generation !== w.generation) return;
+    hit(outcome.type === "stale" ? "pull:stale" : "pull:applied");
     w.state = state;
   } else {
     const { state, outcome } = applyVersionDiff(prev, message.diff);
     if (outcome.type === "ignored") expect(state).toBe(prev);
+    hit(outcome.type === "ignored" ? "diff:ignored" : "diff:applied");
     w.state = state;
   }
   // versionId never moves backwards
@@ -254,7 +337,24 @@ function step(w: World, event: Event) {
       break;
     }
     case "master": {
-      w.inbox.push(serverApply(w.server, tokenOp(`m${w.nextToken++}`)));
+      // updateById-like: the published diff has no operation.
+      w.inbox.push(serverApply(w.server, tokenOp(`m${w.nextToken++}`), false));
+      break;
+    }
+    case "masterMulti": {
+      // updateMulti-like: the published diff carries the operation.
+      w.inbox.push(serverApply(w.server, tokenOp(`m${w.nextToken++}`), true));
+      break;
+    }
+    case "refollow": {
+      // The application re-fetches the entity and follows it again: local
+      // commits are replaced. Those never sent are legitimately discarded.
+      for (const op of w.state.commits) {
+        const token = tokenOf(op);
+        if (!w.sentTokens.has(token)) w.abandonedTokens.add(token);
+      }
+      w.generation++;
+      w.state = follow(w.server.entity, currentVersion(w.server));
       break;
     }
     case "push": {
@@ -263,8 +363,14 @@ function step(w: World, event: Event) {
       const plan = planPush(w.state, event.until);
       if (plan == null) break;
       const { result, diffs } = serverPush(w.server, plan, event.full);
+      plan.operations.forEach((op) => w.sentTokens.add(tokenOf(op)));
       w.pushInFlight = true;
-      w.inbox.push(...diffs, { kind: "push", sent: plan, result });
+      w.inbox.push(...diffs, {
+        kind: "push",
+        sent: plan,
+        result,
+        generation: w.generation,
+      });
       break;
     }
     case "pull": {
@@ -273,6 +379,7 @@ function step(w: World, event: Event) {
         kind: "pull",
         sent,
         result: serverPull(w.server, sent.baseVersionId, event.full),
+        generation: w.generation,
       });
       break;
     }
@@ -318,8 +425,44 @@ function settle(w: World) {
   throw new Error("did not settle");
 }
 
+/** Hand-written sequences that hit every branch deterministically. */
+const branchExamples: [Event[]][] = [
+  // normal diff / normal full
+  [[{ type: "commit" }, { type: "push", until: -1, full: false }]],
+  [[{ type: "commit" }, { type: "push", until: -1, full: true }]],
+  // stale prefix: a pull response moves versionId before the push response
+  [
+    [
+      { type: "commit" },
+      { type: "push", until: -1, full: false },
+      { type: "pull", full: false },
+      { type: "deliver", index: 2 },
+    ],
+  ],
+  // stale non-prefix: re-follow while the push is in flight
+  [
+    [
+      { type: "commit" },
+      { type: "push", until: -1, full: false },
+      { type: "commit" },
+      { type: "refollow" },
+      { type: "commit" },
+    ],
+  ],
+  // pull stale: an updateMulti diff moves versionId before the pull response
+  [
+    [
+      { type: "masterMulti" },
+      { type: "pull", full: false },
+      { type: "deliver", index: 0 },
+      { type: "deliver", index: 0 },
+    ],
+  ],
+];
+
 describe("entity sync properties", () => {
   it("keeps invariants, never loses or double-applies commits", () => {
+    branchCounts.clear();
     fc.assert(
       fc.property(fc.array(eventArb, { maxLength: 60 }), (events) => {
         const w = createWorld();
@@ -332,20 +475,51 @@ describe("entity sync properties", () => {
         expect(s.versionId).toBe(currentVersion(w.server));
         expect(deepEqual(s.origin, w.server.entity)).toBe(true);
 
-        // each op applied exactly once (client tokens and master tokens)
-        const counts = new Map<string, number>();
-        for (const t of s.origin.tokens)
-          counts.set(t, (counts.get(t) ?? 0) + 1);
-        for (const token of w.committedTokens)
-          expect(counts.get(token)).toBe(1);
-        counts.forEach((n) => expect(n).toBe(1));
+        // Every committed token (except never-sent ones discarded by a
+        // re-follow) is present exactly once in the local head AND on the
+        // server; every other token at most once.
+        const countIn = (doc: Doc) => {
+          const counts = new Map<string, number>();
+          for (const t of doc.tokens) counts.set(t, (counts.get(t) ?? 0) + 1);
+          return counts;
+        };
+        const local = countIn(s.head ?? s.origin);
+        const remote = countIn(w.server.entity);
+        for (const token of expectedTokens(w)) {
+          expect(local.get(token)).toBe(1);
+          expect(remote.get(token)).toBe(1);
+        }
+        w.abandonedTokens.forEach((token) => {
+          expect(local.has(token)).toBe(false);
+          expect(remote.has(token)).toBe(false);
+        });
+        local.forEach((n) => expect(n).toBe(1));
+        remote.forEach((n) => expect(n).toBe(1));
         expect(s.origin.count).toBe(s.origin.tokens.length);
       }),
-      { numRuns: 500 }
+      { numRuns: 500, examples: branchExamples }
     );
+
+    // Each transition branch was exercised at least once.
+    const branches: Branch[] = [
+      "push:normal-diff",
+      "push:normal-full",
+      "push:stale-prefix",
+      "push:stale-non-prefix",
+      "pull:applied",
+      "pull:stale",
+      "diff:applied",
+      "diff:ignored",
+    ];
+    for (const branch of branches) {
+      expect({ branch, hit: (branchCounts.get(branch) ?? 0) > 0 }).toEqual({
+        branch,
+        hit: true,
+      });
+    }
   });
 
-  it("stale or out-of-order responses never change origin or move versionId", () => {
+  it("a pull response for an older base version never changes the state", () => {
     fc.assert(
       fc.property(
         fc.array(eventArb, { maxLength: 40 }),
@@ -353,9 +527,18 @@ describe("entity sync properties", () => {
         (events, pick) => {
           const w = createWorld();
           for (const event of events) step(w, event);
-          // Re-deliver a pull response for an older base version: must be a no-op.
-          if (versionIndex(w.state.versionId) === 0) return;
-          const olderBase = `v${pick % versionIndex(w.state.versionId)}`;
+          // Force the local version past v0 (keeps the local commits).
+          step(w, { type: "master" });
+          const sent = { baseVersionId: w.state.versionId };
+          deliver(w, {
+            kind: "pull",
+            sent,
+            result: serverPull(w.server, sent.baseVersionId, false),
+            generation: w.generation,
+          });
+          const current = versionIndex(w.state.versionId);
+          expect(current).toBeGreaterThan(0); // never vacuous
+          const olderBase = `v${pick % current}`;
           const prev = w.state;
           const { state, outcome } = applyPullResult(
             prev,
