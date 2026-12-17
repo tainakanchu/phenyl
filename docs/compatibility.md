@@ -1,5 +1,7 @@
 # Phenyl 公開 API インベントリ (互換性追跡用)
 
+> **このドキュメントは Phase 1 着手前（v4.2.0, commit 3cbcd16）のスナップショットである。Phase 1 での変更は synchronization.md §7 と migration.md を参照。**
+
 調査日: 2026-12-17 / 対象バージョン: `@phenyl/*` 4.2.0 (`interfaces`/`rest-api`/`utils` は 4.1.0)。
 ソースは変更していない。挙動の記述は「コード読解」に加え、`modules/redux/lib` をビルド済みのまま Node で実行して確認したものを **(実行確認)** と明記している。行番号は `modules/` 配下の相対パス。
 

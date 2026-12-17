@@ -1,12 +1,15 @@
 # Phenyl 現行アーキテクチャ (v4.2.0 時点)
 
+> **このドキュメントは Phase 1 着手前（v4.2.0, commit 3cbcd16）のスナップショットである。Phase 1 での変更は synchronization.md §7 と migration.md を参照。**
+
 調査日: 2026-12-17。対象: `/home/user/phenyl` (yarn v1 workspace + turbo + lerna-lite)。
 ソースコードは一切変更していない。行番号は調査時点のもの。
 「LOC」は `modules/<name>/src` 配下の `.ts/.tsx` の総行数 (空行・コメント含む)、「テスト LOC」は `test/` 配下。
 テスト状態は 2026-12-17 に各モジュールで `npx jest --runInBand --silent` を実行した結果 (mongodb 除く)。
 
-> 注: 調査中に `modules/sync-core/` (git 未追跡、`src/` と `test/` が空、`package.json` のみ) が出現した。
-> 本書の対象外 (git 追跡済みの 18 モジュールのみを扱う)。
+> 注: 本書は Phase 0 の調査時点で git 追跡済みだった 18 モジュールのみを扱う。
+> `modules/sync-core/`（`@phenyl/sync-core`）は Phase 1 で追加された純粋関数パッケージであり（commit 7792073）、
+> 本書の対象外。内容は `modules/sync-core/README.md` と `architecture.md` を参照。
 
 ---
 

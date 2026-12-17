@@ -46,7 +46,7 @@ graph TD
 
 依存方向の規則:
 
-1. `sync-core` は `sp2` 以外に依存しない（Redux / React / HTTP / `@phenyl/interfaces` 非依存）。
+1. `sync-core` は `sp2` と `fast-deep-equal` 以外に依存しない（Redux / React / HTTP / `@phenyl/interfaces` 非依存）。
 2. 副作用（通信・時刻・ID 生成・永続化）は `sync engine` 以上の層にのみ存在する。
 3. Redux / React はアダプターであり、同期規則を持たない。
 

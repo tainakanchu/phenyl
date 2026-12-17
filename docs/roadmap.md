@@ -13,12 +13,14 @@
 
 ## Phase 1 — Core 抽出 🟡
 
-- ✅ `@phenyl/sync-core` パッケージ（純粋関数、sp2 のみ依存）
+- ✅ `@phenyl/sync-core` パッケージ（純粋関数。依存は `sp2` と `fast-deep-equal` のみ）
 - ✅ ユニットテスト・Property-based テスト・型テスト
 - ✅ Redux middleware の計算を `sync-core` に置き換え（action / LocalState 形式は維持）
 - ✅ 旧実装との差分テスト（differential test）
 - ✅ 同一 Entity の通信直列化（middleware 内の KeyedQueue）
-- 🟡 logout 後の遅延応答の破棄（Entity 不在時のみ。session epoch は Phase 2）
+- ✅ 遅延応答の破棄: middleware 内の Entity ごとの generation（follow / followAll / setSession・login / unfollow / delete 成功 / logout / reset で更新）。世代が変わった後の push / pull の応答・失敗、delete の失敗は何も確定・記録しない（`phenyl/replace` は対象外）
+- ✅ stale push の後続 pull を先に行い、commit 除去と pull 結果を 1 回の assign で反映（中間状態の巻き戻り表示なし）
+- ✅ repush: Entity 不在のエントリは破棄、送るものが無いエントリは送信せず除去。unfollow / delete 成功で該当エントリを除去
 
 ## Phase 1.5 — ツールチェーン刷新（独立 PR 群）⬜
 
