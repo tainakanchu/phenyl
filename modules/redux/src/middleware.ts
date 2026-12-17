@@ -26,6 +26,7 @@ import {
   FollowAllActionOf,
   PullActionOf,
   ResponseEntityOf,
+  UnreachedCommit,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation, update } from "sp2";
 import {
@@ -38,6 +39,7 @@ import {
   SentPush,
 } from "@phenyl/sync-core";
 import { ActionCreator } from "./action-creator";
+import { entityKey, KeyedQueue } from "./keyed-queue";
 import {
   entityInfoToOperation,
   originChangeToOperation,
@@ -144,13 +146,19 @@ export function createMiddleware<TM extends GeneralTypeMap>(
 }
 
 /**
- *
+ * Network operations on the same entity (push, commitAndPush, pushAndCommit,
+ * repush, pull, delete) are serialized per entity: an operation starts only
+ * after the previous one on the same entity has finished (including the
+ * follow-up pull of a stale push response). With nothing in progress for the
+ * entity, it starts synchronously in `dispatch`, as before. Local operations
+ * (commit, follow, patch, ...) are never queued.
  */
 export class MiddlewareHandler<TM extends GeneralTypeMap> {
   getState: () => LocalStateOf<TM>;
   client: RestApiClient<TM>;
   next: Next;
   actions: ActionCreator<TM>;
+  private entityQueue = new KeyedQueue();
 
   constructor(
     getState: () => LocalStateOf<TM>,
@@ -219,14 +227,42 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   ) {
     const { id, entityName } = action.payload;
 
+    // The local commit is applied immediately, even when a network operation
+    // on the entity is in progress; only the push waits for it.
     this.assignToState(
       LocalStateUpdater.commit(this.state, action.payload),
       LocalStateUpdater.networkRequest(this.state, action.tag)
     );
+    return this.entityQueue.run(entityKey(entityName, id), () =>
+      this.pushCommitsNow(action)
+    );
+  }
+
+  /**
+   * The push part of commitAndPush. Pushes all commits as they are when the
+   * queued task starts (commits already pushed by a previous queued push are
+   * not sent again).
+   */
+  private async pushCommitsNow<EN extends EntityNameOf<TM>>(
+    action: CommitAndPushActionOf<TM, EN>
+  ) {
+    const { id, entityName } = action.payload;
+    if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
+      // Unfollowed or reset (logout) while waiting.
+      return this.assignToState(
+        LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
+      );
+    }
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
       id,
     });
+    if (commits.length === 0) {
+      // Already pushed by a previous queued push.
+      return this.assignToState(
+        LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
+      );
+    }
     const pushCommand = {
       id,
       operations: commits,
@@ -303,6 +339,22 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * Only when Authorization Error occurred, it will be rollbacked.
    */
   async push<EN extends EntityNameOf<TM>>(action: PushActionOf<TM, EN>) {
+    const { id, entityName } = action.payload;
+    const followed = this.isFollowed(entityName, id);
+    return this.entityQueue.run(entityKey(entityName, id), () =>
+      followed && !this.isFollowed(entityName, id)
+        ? // Unfollowed or reset (logout) while waiting: nothing to push.
+          Promise.resolve(this.next(action))
+        : this.pushNow(action)
+    );
+  }
+
+  /**
+   * The commits to push are read when the queued task starts.
+   */
+  private async pushNow<EN extends EntityNameOf<TM>>(
+    action: PushActionOf<TM, EN>
+  ) {
     const { id, entityName, until } = action.payload;
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
@@ -389,52 +441,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    */
   async repush(action: RePushAction) {
     for (let unreachedCommit of this.state.unreachedCommits) {
-      const ops = [];
-      const { entityName, id, commitCount } = unreachedCommit;
-      const { versionId, commits } = LocalStateFinder.getEntityInfo(
-        this.state,
-        {
-          entityName,
-          id,
-        }
-      );
-      const operations = commits.slice(0, commitCount);
-      this.assignToState(
-        LocalStateUpdater.networkRequest(this.state, action.tag)
-      );
-
-      const pushCommand = {
-        id,
-        operations,
-        entityName,
-        versionId,
-      };
-      // What was sent, captured before awaiting the response.
-      const sent: SentPush = { baseVersionId: versionId, operations };
-      let needsPull = false;
-
-      try {
-        const result = await this.client.push(pushCommand, this.sessionId);
-        ops.push(
-          LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
-        );
-
-        const applied = this.applyPushResponse(entityName, id, sent, result);
-        if (applied.operation) ops.push(applied.operation);
-        needsPull = applied.needsPull;
-      } catch (e) {
-        ops.push(LocalStateUpdater.error(e, action.tag));
-      } finally {
-        ops.push(
-          LocalStateUpdater.removeNetworkRequest(this.state, action.tag)
-        );
-      }
-      await this.assignAndPullIfNeeded(
-        ops,
-        needsPull,
-        entityName,
-        id,
-        action.tag
+      const { entityName, id } = unreachedCommit;
+      await this.entityQueue.run(entityKey(entityName, id), () =>
+        this.repushEntryNow(unreachedCommit, action.tag)
       );
     }
 
@@ -442,9 +451,62 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
+   * Push the commits of one unreachedCommits entry.
+   * The commits are read when the queued task starts.
+   */
+  private async repushEntryNow(
+    unreachedCommit: UnreachedCommit<EntityNameOf<TM>>,
+    tag: string
+  ) {
+    const ops = [];
+    const { entityName, id, commitCount } = unreachedCommit;
+    const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
+      entityName,
+      id,
+    });
+    const operations = commits.slice(0, commitCount);
+    this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
+
+    const pushCommand = {
+      id,
+      operations,
+      entityName,
+      versionId,
+    };
+    // What was sent, captured before awaiting the response.
+    const sent: SentPush = { baseVersionId: versionId, operations };
+    let needsPull = false;
+
+    try {
+      const result = await this.client.push(pushCommand, this.sessionId);
+      ops.push(
+        LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
+      );
+
+      const applied = this.applyPushResponse(entityName, id, sent, result);
+      if (applied.operation) ops.push(applied.operation);
+      needsPull = applied.needsPull;
+    } catch (e) {
+      ops.push(LocalStateUpdater.error(e, tag));
+    } finally {
+      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
+    }
+    return this.assignAndPullIfNeeded(ops, needsPull, entityName, id, tag);
+  }
+
+  /**
    * Delete the entity in the CentralState, then unfollow the entity in LocalState.
    */
   async delete<EN extends EntityNameOf<TM>>(action: DeleteActionOf<TM, EN>) {
+    const { entityName, id } = action.payload;
+    return this.entityQueue.run(entityKey(entityName, id), () =>
+      this.deleteNow(action)
+    );
+  }
+
+  private async deleteNow<EN extends EntityNameOf<TM>>(
+    action: DeleteActionOf<TM, EN>
+  ) {
     const { entityName, id } = action.payload;
     this.assignToState(
       LocalStateUpdater.networkRequest(this.state, action.tag)
@@ -553,6 +615,23 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   async pushAndCommit<EN extends EntityNameOf<TM>>(
     action: PushAndCommitActionOf<TM, EN>
   ) {
+    const { id, entityName } = action.payload;
+    const followed = this.isFollowed(entityName, id);
+    return this.entityQueue.run(entityKey(entityName, id), () =>
+      followed && !this.isFollowed(entityName, id)
+        ? // Unfollowed or reset (logout) while waiting: not pushed.
+          this.assignToState()
+        : this.pushAndCommitNow(action)
+    );
+  }
+
+  /**
+   * The local commits pushed together with the operation are read when the
+   * queued task starts.
+   */
+  private async pushAndCommitNow<EN extends EntityNameOf<TM>>(
+    action: PushAndCommitActionOf<TM, EN>
+  ) {
     await this.assignToState(
       LocalStateUpdater.networkRequest(this.state, action.tag)
     );
@@ -613,7 +692,19 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
-   * Request a pull for the entity and apply the response.
+   * Whether the entity is in the LocalState.
+   * Queued operations check it at dispatch and when they start: an entity that
+   * was followed at dispatch but is gone when the operation starts
+   * (unfollowed, or reset by logout) is skipped silently. An entity that was
+   * never followed still makes the operation reject, as before.
+   */
+  private isFollowed(entityName: EntityNameOf<TM>, id: string): boolean {
+    return LocalStateFinder.hasEntity(this.state, { entityName, id });
+  }
+
+  /**
+   * Request a pull for the entity and apply the response. Not queued: callers
+   * are either queued themselves or run inside a queued task.
    * Rejects when the request fails or when the entity is not followed at the
    * time of the request.
    */
@@ -770,7 +861,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    */
   async pull<EN extends EntityNameOf<TM>>(action: PullActionOf<TM, EN>) {
     const { id, entityName } = action.payload;
-    return this.pullEntity(entityName, id);
+    const followed = this.isFollowed(entityName, id);
+    return this.entityQueue.run(entityKey(entityName, id), () =>
+      followed && !this.isFollowed(entityName, id)
+        ? // Unfollowed or reset (logout) while waiting: nothing to pull.
+          this.assignToState()
+        : this.pullEntity(entityName, id)
+    );
   }
 
   /**

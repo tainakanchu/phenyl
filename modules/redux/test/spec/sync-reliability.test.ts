@@ -7,6 +7,9 @@
  *  - "current behavior (OK): ..."   -> hypothesis refuted / behavior correct.
  *  - "current behavior (PROTOCOL LIMITATION): ..." -> not fixable in the
  *    redux layer alone.
+ *  - "fixed (was BUG): ..." -> a confirmed bug fixed by the switch to
+ *    @phenyl/sync-core or by per-entity serialization of network operations
+ *    in the middleware; the test asserts the CORRECT values from its comment.
  *
  * Setup: real in-memory server (memory-db + PhenylRestApi, direct client),
  * wrapped in a controllable client whose push/pull calls are settled
@@ -243,7 +246,9 @@ describe("[H3] two concurrent pushes of the same entity", () => {
   // CORRECT: push#2 should only carry commits not already in flight ([B]) or be
   // serialized after push#1; final server.n === 11, local origin.n === 11,
   // commits === [].
-  it("current behavior (BUG): A is applied twice on the server; B stays in commits and would be pushed again", async () => {
+  // Fixed by per-entity serialization: push#2 starts after push#1 has
+  // finished and reads the commits at that time.
+  it("fixed (was BUG): push#2 waits for push#1 and sends only [B] from the new versionId", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     env.commit(A);
@@ -251,58 +256,83 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     const c1 = env.take("push");
     env.commit(B);
     const p2 = env.push();
-    const c2 = env.take("push");
     expect(c1.payload).toMatchObject({ versionId: v0, operations: [A] });
-    expect(c2.payload).toMatchObject({ versionId: v0, operations: [A, B] });
+    expect(() => env.take("push")).toThrow(/No pending call/); // queued
 
     await c1.deliver();
     await p1;
     expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([B]);
+    const v1 = await env.serverVersionId();
 
-    // push#2's response is stale (versionId moved): it is not applied to
-    // origin; only the leading pushed ops matching commits ([] here, since
-    // [A,B] does not start with B) are removed, and a follow-up pull runs.
-    await c2.deliver();
     await flush();
-    await env.take("pull").deliver();
+    const c2 = env.take("push");
+    expect(c2.payload).toMatchObject({ versionId: v1, operations: [B] });
+    await c2.deliver();
     await p2;
-    expect((await env.serverEntity()).n).toBe(12); // A twice: 1 + 1 + 10
-    expect(env.info().origin.n).toBe(12); // == server, but server is wrong
-    expect(env.info().commits).toEqual([B]); // B still pending -> pushed twice
-    expect(env.head().n).toBe(22);
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().origin.n).toBe(11);
+    expect(env.info().commits).toEqual([]);
     expect(env.info().versionId).toBe(await env.serverVersionId());
   });
 
-  // CORRECT: same as above (server 11, local 11).
-  it("current behavior (BUG): both executed on server before either response arrives -> same result", async () => {
+  it("fixed (was BUG): commit A, push#1, commit B, push#2 dispatched immediately, resolve both -> server 11, local 11", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
-    const c1 = env.take("push");
     env.commit(B);
     const p2 = env.push();
-    const c2 = env.take("push");
-    await c1.executeOnServer();
-    await c2.executeOnServer();
-    c1.release();
-    await p1;
-    c2.release();
+    await env.take("push").deliver();
     await flush();
-    await env.take("pull").deliver();
+    await env.take("push").deliver();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.type).toBe("phenyl/assign");
+    expect(r2.type).toBe("phenyl/assign");
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().origin.n).toBe(11);
+    expect(env.info().commits).toEqual([]);
+    expect(env.head().n).toBe(11);
+    expect(env.state().network.requests).toEqual([]);
+  });
+
+  it("a queued push with nothing left to push resolves like an empty push (next(action))", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p1 = env.push();
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p2 = env.store.dispatch(action);
+    await env.take("push").deliver();
+    await p1;
+    expect(await p2).toBe(action);
+    expect(env.controllable.pending).toHaveLength(0);
+  });
+
+  it("an error in a queued task does not break the queue", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p1 = env.push();
+    const p2 = env.push();
+    const e: any = new Error("bad request");
+    e.type = "BadRequest";
+    env.take("push").fail(e);
+    await p1;
+    expect(env.state().error.type).toBe("BadRequest");
+    await flush();
+    await env.take("push").deliver();
     await p2;
-    expect((await env.serverEntity()).n).toBe(12);
-    expect(env.info().origin.n).toBe(12);
-    expect(env.info().commits).toEqual([B]);
+    expect(env.info().commits).toEqual([]);
+    expect((await env.serverEntity()).n).toBe(1);
   });
 });
 
 describe("[H4] pull resolving while a push is in flight", () => {
   // CORRECT: after both responses, origin.n === 1 (== server), commits === [],
   // and while only the pull has arrived head.n should be 1 (not 2).
-  // The final state is fixed (stale push response is not applied; the
-  // follow-up pull converges). The interim state is still wrong (see below).
-  it("fixed (was BUG): pushed op is no longer applied twice to local origin", async () => {
+  // Fixed by per-entity serialization: the pull is sent only after the push
+  // has finished, so no pull response can contain the in-flight op.
+  // (The stale push response path itself is covered by "[core] stale
+  // responses" in sync-reliability-2.test.ts, using a VersionDiff.)
+  it("fixed (was BUG): pull waits for the in-flight push; the op is never applied or shown twice", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p = env.push();
@@ -311,48 +341,26 @@ describe("[H4] pull resolving while a push is in flight", () => {
     const v1 = await env.serverVersionId();
 
     const pp = env.pull();
-    const pull = env.take("pull");
-    await pull.deliver();
-    expect(pull.serverResult.pulled).toBe(1);
-    expect(pull.serverResult.operations).toHaveLength(1); // A (as recorded by the server)
-    await pp;
-    expect(env.info().origin.n).toBe(1);
-    expect(env.info().versionId).toBe(v1);
+    await flush();
+    expect(() => env.take("pull")).toThrow(/No pending call/); // queued
     expect(env.info().commits).toEqual([A]);
-    expect(env.head().n).toBe(2); // A shown twice
+    expect(env.head().n).toBe(1);
 
     push.release();
-    await flush();
-    // versionId moved (v0 -> v1) while the push was in flight: stale response,
-    // A is removed from commits and a pull from v1 is performed.
-    const followUp = env.take("pull");
-    expect(followUp.payload.versionId).toBe(v1);
-    await followUp.deliver();
     await p;
-    expect(push.serverResult.operations).toEqual([]);
     expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([]);
-    expect(env.head().n).toBe(1);
     expect(env.info().versionId).toBe(v1);
-    expect((await env.serverEntity()).n).toBe(1);
-  });
 
-  // CORRECT: while only the pull has arrived, head.n === 1. A pull response
-  // that already contains the in-flight op cannot be detected as such under
-  // the current protocol (no operation ids), so the op is shown twice until
-  // the push response arrives.
-  it("current behavior (BUG): while only the pull has arrived, the in-flight op is shown twice in head", async () => {
-    const env = await createSyncEnv();
-    env.commit(A);
-    env.push();
-    const push = env.take("push");
-    await push.executeOnServer();
-    const pp = env.pull();
-    await env.take("pull").deliver();
+    await flush();
+    const pull = env.take("pull");
+    expect(pull.payload.versionId).toBe(v1);
+    await pull.deliver();
+    expect(pull.serverResult).toMatchObject({ pulled: 1, operations: [] });
     await pp;
     expect(env.info().origin.n).toBe(1);
-    expect(env.info().commits).toEqual([A]);
-    expect(env.head().n).toBe(2);
+    expect(env.head().n).toBe(1);
+    expect((await env.serverEntity()).n).toBe(1);
   });
 });
 

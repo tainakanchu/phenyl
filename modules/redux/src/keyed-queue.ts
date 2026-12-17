@@ -1,0 +1,43 @@
+/**
+ * A minimal keyed promise queue: tasks with the same key run one after
+ * another, tasks with different keys run independently.
+ *
+ * - When nothing is queued for the key, the task starts synchronously (in the
+ *   caller's tick), so an idle key adds no delay.
+ * - A failing task does not break the queue: the next task still runs.
+ * - The returned promise settles with the task's own result / error.
+ * - The key is released before the returned promise settles, so a caller that
+ *   awaits the result and then enqueues again starts synchronously.
+ */
+export class KeyedQueue {
+  private tails = new Map<string, Promise<void>>();
+
+  run<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.tails.get(key);
+    let release!: () => void;
+    const tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.tails.set(key, tail);
+
+    const runTask = async (): Promise<T> => {
+      try {
+        return await task();
+      } finally {
+        if (this.tails.get(key) === tail) this.tails.delete(key);
+        release();
+      }
+    };
+    return prev ? prev.then(runTask) : runTask();
+  }
+
+  /** Whether a task is running or waiting for the key. */
+  isBusy(key: string): boolean {
+    return this.tails.has(key);
+  }
+}
+
+/** Queue key of an entity. */
+export function entityKey(entityName: string, id: string): string {
+  return entityName + "\u0000" + id;
+}
