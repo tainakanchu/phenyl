@@ -1,0 +1,347 @@
+/**
+ * Pure-function differential baseline for LocalStateUpdater.
+ * Pins the exact update operations returned today so that refactors of the
+ * sync layer can detect any behavioral change. Values here are CURRENT
+ * behavior (including the known patch() bug, see [H2] in sync-reliability.test.ts).
+ */
+import { update } from "sp2";
+import { LocalStateUpdater } from "../../src/local-state-updater";
+import { createInitialState } from "../../src/reducer";
+
+const A = { $inc: { n: 1 } };
+const B = { $inc: { n: 10 } };
+const C = { $inc: { n: 100 } };
+
+const makeState = (overrides: any = {}): any => ({
+  ...createInitialState(),
+  entities: {
+    counter: {
+      e1: {
+        origin: { id: "e1", n: 0 },
+        versionId: "v0",
+        commits: [A],
+        head: { id: "e1", n: 1 },
+      },
+      e2: {
+        origin: { id: "e2", n: 5 },
+        versionId: "w0",
+        commits: [],
+        head: null,
+      },
+    },
+  },
+  unreachedCommits: [{ entityName: "counter", id: "e1", commitCount: 1 }],
+  network: { requests: ["t1", "t2", "t1"], isOnline: true },
+  ...overrides,
+});
+
+describe("LocalStateUpdater characterization", () => {
+  describe("commit", () => {
+    it("pushes the op and sets the new head computed from current head", () => {
+      const state = makeState();
+      const op = LocalStateUpdater.commit(state, { entityName: "counter", id: "e1", operation: B });
+      expect(op).toEqual({
+        $push: { "entities.counter.e1.commits": B },
+        $set: { "entities.counter.e1.head": { id: "e1", n: 11 } },
+      });
+    });
+    it("uses origin as head when head is null", () => {
+      const op = LocalStateUpdater.commit(makeState(), { entityName: "counter", id: "e2", operation: C });
+      expect(op).toEqual({
+        $push: { "entities.counter.e2.commits": C },
+        $set: { "entities.counter.e2.head": { id: "e2", n: 105 } },
+      });
+    });
+    it("throws for an unknown entity", () => {
+      expect(() =>
+        LocalStateUpdater.commit(makeState(), { entityName: "counter", id: "zz", operation: A })
+      ).toThrow('LocalStateUpdater.commit(). No entity found. entityName: "counter", id: "zz".');
+    });
+  });
+
+  describe("revert", () => {
+    it("removes the last deep-equal commit and recomputes head from origin", () => {
+      const state = makeState();
+      state.entities.counter.e1.commits = [A, B, A];
+      const op = LocalStateUpdater.revert(state, { entityName: "counter", id: "e1", operations: [A] });
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1.commits": [A, B],
+          "entities.counter.e1.head": { id: "e1", n: 11 },
+        },
+      });
+    });
+  });
+
+  describe("follow", () => {
+    it("overwrites the whole entity info, dropping commits", () => {
+      const op = LocalStateUpdater.follow(makeState(), "counter", { id: "e1", n: 7 } as any, "v9");
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1": { origin: { id: "e1", n: 7 }, versionId: "v9", commits: [], head: null },
+        },
+      });
+    });
+    it("accepts null versionId", () => {
+      const op = LocalStateUpdater.follow(makeState(), "counter", { id: "e3", n: 0 } as any, null);
+      expect(op.$set!["entities.counter.e3"].versionId).toBeNull();
+    });
+  });
+
+  describe("followAll", () => {
+    it("merges follow() $set for every entity; missing version -> undefined", () => {
+      const op = LocalStateUpdater.followAll(
+        makeState(),
+        "counter",
+        [{ id: "e1", n: 1 }, { id: "e9", n: 9 }] as any,
+        { e1: "x1" }
+      );
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1": { origin: { id: "e1", n: 1 }, versionId: "x1", commits: [], head: null },
+          "entities.counter.e9": { origin: { id: "e9", n: 9 }, versionId: undefined, commits: [], head: null },
+        },
+      });
+    });
+    it("empty list -> empty $set", () => {
+      expect(LocalStateUpdater.followAll(makeState(), "counter", [], {})).toEqual({ $set: {} });
+    });
+  });
+
+  describe("rebase", () => {
+    it("applies master ops to origin and re-applies local commits on top", () => {
+      const op = LocalStateUpdater.rebase(makeState(), {
+        entityName: "counter",
+        id: "e1",
+        versionId: "v1",
+        operations: [C],
+      });
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1.origin": { id: "e1", n: 100 },
+          "entities.counter.e1.versionId": "v1",
+          "entities.counter.e1.head": { id: "e1", n: 101 },
+        },
+      });
+    });
+    it("head is null when there are no local commits", () => {
+      const op = LocalStateUpdater.rebase(makeState(), {
+        entityName: "counter",
+        id: "e2",
+        versionId: "w1",
+        operations: [B, B],
+      });
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e2.origin": { id: "e2", n: 25 },
+          "entities.counter.e2.versionId": "w1",
+          "entities.counter.e2.head": null,
+        },
+      });
+    });
+    it("does not compare versions: an older versionId is accepted (see [H11])", () => {
+      const op = LocalStateUpdater.rebase(makeState(), {
+        entityName: "counter",
+        id: "e2",
+        versionId: "older",
+        operations: [],
+      });
+      expect(op.$set!["entities.counter.e2.versionId"]).toBe("older");
+    });
+  });
+
+  describe("synchronize", () => {
+    it("origin = origin + master ops + pushed commits; remaining commits sliced by count", () => {
+      const state = makeState();
+      state.entities.counter.e1.commits = [A, B];
+      const op = LocalStateUpdater.synchronize(
+        state,
+        { entityName: "counter", id: "e1", versionId: "v2", operations: [C] },
+        [A]
+      );
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1": {
+            origin: { id: "e1", n: 101 },
+            versionId: "v2",
+            commits: [B],
+            head: { id: "e1", n: 111 },
+          },
+        },
+      });
+    });
+    it("all commits pushed -> commits [] and head null", () => {
+      const op = LocalStateUpdater.synchronize(
+        makeState(),
+        { entityName: "counter", id: "e1", versionId: "v1", operations: [] },
+        [A]
+      );
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1": { origin: { id: "e1", n: 1 }, versionId: "v1", commits: [], head: null },
+        },
+      });
+    });
+    it("slices by localCommits.length without checking identity (pushAndCommit case, see [H9])", () => {
+      // local commits [B], pushed [X] where X was never committed -> B is dropped.
+      const state = makeState();
+      state.entities.counter.e1.commits = [B];
+      const op = LocalStateUpdater.synchronize(
+        state,
+        { entityName: "counter", id: "e1", versionId: "v1", operations: [] },
+        [C]
+      );
+      expect(op.$set!["entities.counter.e1"]).toEqual({
+        origin: { id: "e1", n: 100 },
+        versionId: "v1",
+        commits: [],
+        head: null,
+      });
+    });
+    it("resulting state via sp2 update", () => {
+      const state = makeState();
+      const next: any = update(
+        state,
+        LocalStateUpdater.synchronize(
+          state,
+          { entityName: "counter", id: "e1", versionId: "v1", operations: [C] },
+          [A]
+        )
+      );
+      expect(next.entities.counter.e1).toEqual({
+        origin: { id: "e1", n: 101 },
+        versionId: "v1",
+        commits: [],
+        head: null,
+      });
+      expect(next.entities.counter.e2).toBe(state.entities.counter.e2);
+    });
+  });
+
+  describe("patch", () => {
+    it("matching prevVersionId: bumps versionId; origin unchanged; operation ignored (BUG, see [H2])", () => {
+      const state = makeState();
+      const op = LocalStateUpdater.patch(state, {
+        entityName: "counter",
+        id: "e1",
+        prevVersionId: "v0",
+        versionId: "v1",
+        operation: C,
+      } as any);
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1.origin": { id: "e1", n: 0 },
+          "entities.counter.e1.versionId": "v1",
+          "entities.counter.e1.head": { id: "e1", n: 1 },
+        },
+      });
+      // sp2 update with no operations returns the same reference.
+      expect(op.$set!["entities.counter.e1.origin"]).toBe(state.entities.counter.e1.origin);
+    });
+    it("non-matching prevVersionId -> {}", () => {
+      expect(
+        LocalStateUpdater.patch(makeState(), {
+          entityName: "counter",
+          id: "e1",
+          prevVersionId: "nope",
+          versionId: "v1",
+        })
+      ).toEqual({});
+    });
+  });
+
+  describe("addUnreachedCommits", () => {
+    it("returns {} when commitCount <= already enqueued count", () => {
+      expect(
+        LocalStateUpdater.addUnreachedCommits(makeState(), { entityName: "counter", id: "e1", commitCount: 1 })
+      ).toEqual({});
+    });
+    it("pushes only the difference to the enqueued count", () => {
+      expect(
+        LocalStateUpdater.addUnreachedCommits(makeState(), { entityName: "counter", id: "e1", commitCount: 3 })
+      ).toEqual({
+        $push: { unreachedCommits: { entityName: "counter", id: "e1", commitCount: 2 } },
+      });
+    });
+    it("counts per entity", () => {
+      expect(
+        LocalStateUpdater.addUnreachedCommits(makeState(), { entityName: "counter", id: "e2", commitCount: 2 })
+      ).toEqual({
+        $push: { unreachedCommits: { entityName: "counter", id: "e2", commitCount: 2 } },
+      });
+    });
+  });
+
+  describe("removeUnreachedCommits / clearUnreachedCommitsByEntityInfo", () => {
+    it("removeUnreachedCommits uses $pull $in (removes all deep-equal entries)", () => {
+      const c = { entityName: "counter", id: "e1", commitCount: 1 };
+      const op = LocalStateUpdater.removeUnreachedCommits(makeState(), c);
+      expect(op).toEqual({ $pull: { unreachedCommits: { $in: [c] } } });
+      const state = makeState({ unreachedCommits: [c, { ...c }, { ...c, commitCount: 2 }] });
+      const next: any = update(state, op);
+      expect(next.unreachedCommits).toEqual([{ ...c, commitCount: 2 }]);
+    });
+    it("clearUnreachedCommitsByEntityInfo pulls by entityName+id", () => {
+      const op = LocalStateUpdater.clearUnreachedCommitsByEntityInfo(makeState(), "counter", "e1");
+      expect(op).toEqual({ $pull: { unreachedCommits: { entityName: "counter", id: "e1" } } });
+      const state = makeState({
+        unreachedCommits: [
+          { entityName: "counter", id: "e1", commitCount: 1 },
+          { entityName: "counter", id: "e2", commitCount: 3 },
+          { entityName: "counter", id: "e1", commitCount: 2 },
+        ],
+      });
+      expect((update(state, op) as any).unreachedCommits).toEqual([
+        { entityName: "counter", id: "e2", commitCount: 3 },
+      ]);
+    });
+  });
+
+  describe("networkRequest / removeNetworkRequest", () => {
+    it("networkRequest pushes the tag", () => {
+      expect(LocalStateUpdater.networkRequest(makeState(), "t9")).toEqual({
+        $push: { "network.requests": "t9" },
+      });
+    });
+    it("removeNetworkRequest removes only the LAST occurrence and $sets the whole array", () => {
+      expect(LocalStateUpdater.removeNetworkRequest(makeState(), "t1")).toEqual({
+        $set: { "network.requests": ["t1", "t2"] },
+      });
+    });
+    it("unknown tag -> same array reference", () => {
+      const state = makeState();
+      const op = LocalStateUpdater.removeNetworkRequest(state, "zz");
+      expect(op.$set!["network.requests"]).toBe(state.network.requests);
+    });
+  });
+
+  describe("misc", () => {
+    it("initialize / unfollow / online / offline / resolveError / unsetSession", () => {
+      const s = makeState();
+      expect(LocalStateUpdater.initialize(s, "foo")).toEqual({ $set: { "entities.foo": {} } });
+      expect(LocalStateUpdater.unfollow(s, "counter", "e1")).toEqual({ $unset: { "entities.counter.e1": "" } });
+      expect(LocalStateUpdater.online()).toEqual({ $set: { "network.isOnline": true } });
+      expect(LocalStateUpdater.offline()).toEqual({ $set: { "network.isOnline": false } });
+      expect(LocalStateUpdater.resolveError()).toEqual({ $unset: { error: "" } });
+      expect(LocalStateUpdater.unsetSession()).toEqual({ $unset: { session: "" } });
+    });
+    it("error keeps type/at/message and adds actionTag", () => {
+      const e: any = new Error("m");
+      e.type = "NetworkFailed";
+      e.at = "local";
+      expect(LocalStateUpdater.error(e, "tag1")).toEqual({
+        $set: { error: { type: "NetworkFailed", at: "local", message: "m", actionTag: "tag1" } },
+      });
+    });
+    it("setSession follows the user only when user and versionId are given", () => {
+      const session: any = { id: "s1", entityName: "counter", userId: "e1" };
+      expect(LocalStateUpdater.setSession(makeState(), session, null)).toEqual({ $set: { session } });
+      expect(LocalStateUpdater.setSession(makeState(), session, { id: "e1", n: 3 } as any, "v5")).toEqual({
+        $set: {
+          session,
+          "entities.counter.e1": { origin: { id: "e1", n: 3 }, versionId: "v5", commits: [], head: null },
+        },
+      });
+    });
+  });
+});
