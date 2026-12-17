@@ -163,3 +163,14 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる
 - push / updateById の VersionDiff が operation を持たない
 - commit の同一性を deep equal で判定することによる誤認。系譜をまたぐ誤認は generation 規則で防止済み。同一系譜内の余地は Operation ID で解消
+
+## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
+
+| ID | 重要度 | 内容 | 対応案 |
+|---|---|---|---|
+| N1 | 中 | stale push 後の追従 pull 自体が stale（その間に別の VersionDiff が到着）だと、確定済み commit を除去したまま pull されず、アプリに通知もない | 新しい versionId から再 pull（回数上限付き）、または error を記録 |
+| N2 | 中〜低 | push 中に古いスナップショットで再 follow された場合、成功応答を（正しく）破棄するが pull もしないため、次の pull までサーバーより古い状態が残る | 破棄した成功応答について、Entity が follow 中なら新しい系譜で pull |
+| N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | 文書化、または同一 versionId かつ参照一致の prefix なら epoch 変更時も確定扱いにする |
+| N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | follow / followAll / setSession で該当 Entity の unreachedCommits を消す |
+| N5 | 低 | delete 成功応答には系譜チェックがない（送信中に再 follow しても unfollow される） | 仕様として明文化しテスト追加 |
+| — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | Phase 6 の Operation ID |
