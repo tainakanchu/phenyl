@@ -17,8 +17,8 @@
 - ✅ ユニットテスト・Property-based テスト・型テスト
 - ✅ Redux middleware の計算を `sync-core` に置き換え（action / LocalState 形式は維持）
 - ✅ 旧実装との差分テスト（differential test）
-- ⬜ 同一 Entity の通信直列化（middleware 内のキュー。dispatch 完了タイミングが変わるため Phase 3 の互換性検証と合わせて行う）
-- ⬜ logout 後の遅延応答の破棄（session epoch）
+- ✅ 同一 Entity の通信直列化（middleware 内の KeyedQueue）
+- 🟡 logout 後の遅延応答の破棄（Entity 不在時のみ。session epoch は Phase 2）
 
 ## Phase 1.5 — ツールチェーン刷新（独立 PR 群）⬜
 
