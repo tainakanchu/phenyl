@@ -19,7 +19,7 @@
 
 | export 名 | 実体 | 備考 | 要否 |
 |---|---|---|---|
-| `createRedux` | `createPhenylRedux` の別名 (`index.ts:10` `createPhenylRedux as createRedux`) | **`createPhenylRedux` という名前では export されない** (§1.2。`docs/architecture.md` の「`createRedux` は存在しない」は誤り) | must keep (`createRedux` 名) |
+| `createRedux` | `createPhenylRedux` の別名 (`index.ts:10` `createPhenylRedux as createRedux`) | **`createPhenylRedux` という名前では export されない** (§1.2) | must keep (`createRedux` 名) |
 | `createMiddleware(options)` | `middleware.ts:40` | `options = { client: RestApiClient<TM>, storeKey?: string }` (`:35-38`)。`storeKey` 既定 `"phenyl"` (`:43`) | must keep |
 | `createReducer<TM>()` | `reducer.ts:33` | 毎回新しい reducer 関数を返す | must keep |
 | `reducer` | `createReducer()` の結果 (`reducer.ts:66`) | 型パラメータ無し (General) | must keep |
@@ -35,7 +35,6 @@
 - 実在するのは **`createRedux`** (公開名) と、その本体である関数 `createPhenylRedux` (`redux/src/phenyl-redux.ts:6`、パッケージ外からは import 不可)。
 - `createRedux(options)` は `{ middleware: createMiddleware(options), reducer: createReducer<TM>(), actions: new ActionCreator<TM>() }` を返す (`phenyl-redux.ts:6-12`, 実行確認: キーは `middleware, reducer, actions`)。
 - `modules/redux/README.md` は `createRedux`/`createPhenylRedux` のどちらにも言及せず、`createMiddleware` + `reducer` の手動結線のみを示す。`examples/redux/src/index.ts` も `createMiddleware`/`reducer`/`actions` を個別に import している。
-- 調査開始時点では `docs/` ディレクトリは存在しなかったが、**調査中に `docs/architecture.md`, `docs/migration.md`, `docs/roadmap.md` が出現した** (git 未追跡 `?? docs/`、本調査では作成していない)。これらの記述は実コードと **逆** になっている: `docs/architecture.md:138` は「既存の公開 API 名は `createPhenylRedux`（`createRedux` は存在しない）」、同 `:151` は「`createRedux` | 実在しない。実際は `createPhenylRedux`」、`docs/migration.md:33` は「`createPhenylRedux` は維持したまま…」と書く。実際は `modules/redux/src/index.ts:10` が `createPhenylRedux as createRedux` で export しているため、**パッケージ外から import できる名前は `createRedux` のみ**で、`import { createPhenylRedux } from "@phenyl/redux"` は存在しない (実行確認: `Object.keys(require('@phenyl/redux'))` に `createPhenylRedux` は無く `createRedux` がある)。互換性対象に挙げる名前は `createRedux` とし、`createPhenylRedux` は内部関数名/テストヘルパ名として扱うべき。
 - deprecated クラス `PhenylRedux` (`phenyl-redux.ts:20`) は `index.ts` から export されない。
 
 ### 1.3 README の使用例は動作しない (実行確認)
