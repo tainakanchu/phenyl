@@ -248,6 +248,14 @@ export function planPush<E>(
  * versionId stay unchanged, and `needsPull` is reported. Keeping the commits
  * would apply them twice on the next push; applying the diff could apply ops
  * twice on origin. A pull from the unchanged versionId resolves the gap.
+ *
+ * Lineage requirement: `s` must descend from the state the push was planned
+ * from (only commits appended and push / pull / version-diff results applied
+ * since). The stale path matches `sent.operations` against the current
+ * commits by deep equality, so if the application replaced the state meanwhile
+ * (re-follow, reset) an equal but new commit would be taken as confirmed and
+ * dropped. The caller must discard responses of an older lineage instead of
+ * calling this function (`@phenyl/redux` keeps a generation per entity).
  */
 export function applyPushResult<E>(
   s: EntitySyncState<E>,

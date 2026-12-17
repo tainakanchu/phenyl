@@ -77,10 +77,19 @@ adapter should pull from the current `versionId`.
 ## Caveats
 
 - Keep at most one push per entity in flight.
+- **Lineage.** Apply a push response only to a state that descends from the
+  state the push was planned from. If the application replaced the state while
+  the request was in flight (re-follow, reset, logout), discard the response
+  instead of calling `applyPushResult`: its stale path would match the sent
+  operations against unrelated new commits (deep equality) and could drop a
+  new commit that equals a sent one. `@phenyl/redux` enforces this with a
+  per-entity generation counter; the stale path (matching leading commits) is
+  kept for the remaining in-lineage cases, e.g. when the versionId moved
+  because of a pull or a version diff.
 - Operations are matched by reference and then by deep equality (commits may
   be rehydrated or copied). Consequently a later local commit that deep-equals
   a pushed operation can be taken as confirmed and removed, e.g. when the same
   push response is applied twice, or when commits were reset at the same
   versionId while a push was in flight and an identical op was committed again
-  (e.g. two `{ $inc: { count: 1 } }`). Apply each push response once and do not
-  reset an entity with a push in flight.
+  (e.g. two `{ $inc: { count: 1 } }`). Apply each push response once, and discard
+  responses of an older lineage (see above).
