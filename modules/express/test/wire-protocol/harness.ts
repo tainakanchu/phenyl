@@ -303,6 +303,11 @@ export function send(
 /** The ids `timeStampWithRandomString` generates (9 + 15 characters). */
 const GENERATED_ID = /\b0[0-9a-z]{8}[A-Za-z0-9]{15}\b/g;
 
+/** `text` with every generated id replaced by "<id>" (raw bodies). */
+export function replaceGeneratedIds(text: string): string {
+  return text.replace(GENERATED_ID, "<id>");
+}
+
 /**
  * Replaces generated ids (in values and in keys) with `<id1>`, `<id2>`, ...
  * in order of first appearance across every response given to the same

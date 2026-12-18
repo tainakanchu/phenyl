@@ -9,6 +9,11 @@
  * wire-protocol/expected.ts. Only server-generated ids (`<idN>`) and stack
  * traces (`<stack>`) are normalized.
  *
+ * Separately: PhenylHttpClient sends every header it sends in the
+ * expectation (only node-fetch's defaults are left out), the response
+ * header names of each front-end (beyond those of the HTTP server and
+ * express), a few raw bodies, and a path outside /api.
+ *
  * These tests pin the current behaviour, oddities included (see
  * expected.ts); a change of an expectation is a change of the wire protocol
  * and needs a row in docs/migration.md.
@@ -28,6 +33,7 @@ import {
   toWireRequest,
   createNormalizer,
   toWireResponse,
+  replaceGeneratedIds,
 } from "./wire-protocol/harness";
 
 function wireRequestOf(
@@ -89,14 +95,23 @@ describe("PhenylHttpClient sends the encoded request as is", () => {
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
-        const headers: { [name: string]: string } = {};
-        for (const name of ["authorization", "content-type"]) {
-          const value = req.headers[name];
-          if (typeof value === "string") {
-            headers[name === "content-type" ? "Content-Type" : name] = value;
-          }
-        }
         const body = Buffer.concat(chunks).toString("utf8");
+        // Every header sent, except those of the fetch implementation
+        // (node-fetch) with their default values: an extra header set by
+        // PhenylHttpClient (or a default value it overrides) is recorded.
+        const headers: { [name: string]: string } = {};
+        for (const [name, value] of Object.entries(req.headers)) {
+          if (name === "host") continue;
+          if (name === "content-length") {
+            expect(value).toBe(String(Buffer.byteLength(body)));
+            continue;
+          }
+          const fetchDefault = FETCH_DEFAULT_HEADERS[name];
+          if (fetchDefault != null && fetchDefault.test(String(value))) {
+            continue;
+          }
+          headers[name] = String(value);
+        }
         recorded.push({
           method: req.method!,
           url: req.url!,
@@ -130,21 +145,80 @@ describe("PhenylHttpClient sends the encoded request as is", () => {
       for (const step of reqDataSteps) {
         await client.handleRequestData((step as { reqData: any }).reqData);
       }
-      expect(recorded).toEqual(reqDataSteps.map(wireRequestOf));
+      expect(recorded).toEqual(
+        reqDataSteps.map(wireRequestOf).map((r) => ({
+          ...r,
+          headers: lowerCaseKeys(r.headers),
+        }))
+      );
     });
   }
 });
 
+/** The headers node-fetch adds, with their default values. */
+const FETCH_DEFAULT_HEADERS: { [name: string]: RegExp } = {
+  accept: /^\*\/\*$/,
+  "accept-encoding": /^gzip,deflate$/,
+  connection: /^close$/,
+  "user-agent": /^node-fetch\/1\.0 /,
+};
+
+function lowerCaseKeys(headers: { [name: string]: string }) {
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value])
+  );
+}
+
+/** express's own 404 page (finalhandler) for GET /foo. */
+const EXPRESS_NOT_FOUND = {
+  status: 404,
+  headers: {
+    "content-length": "142",
+    "content-security-policy": "default-src 'none'",
+    "content-type": "text/html; charset=utf-8",
+    "x-content-type-options": "nosniff",
+  },
+  text:
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /foo</pre>\n</body>\n</html>\n',
+};
+
 describe("response headers by front-end", () => {
-  const request: WireRequest = {
-    method: "GET",
-    url: "/api/diary/d1",
-    headers: {},
+  // Headers of the HTTP server / express itself, not set by Phenyl.
+  const IGNORED = ["date", "connection", "keep-alive", "etag", "x-powered-by"];
+  const headerNames = (raw: { headers: object }) =>
+    Object.keys(raw.headers)
+      .filter((name) => !IGNORED.includes(name))
+      .sort();
+
+  const requests: { [name: string]: WireRequest } = {
+    get: { method: "GET", url: "/api/diary/d1", headers: {} },
+    "get (NotFound)": { method: "GET", url: "/api/diary/nope", headers: {} },
+    "post (insertOne)": {
+      method: "POST",
+      url: "/api/diary/insertOne",
+      headers: { "Content-Type": "application/json" },
+      body: '{"entityName":"diary","value":{"id":"d9","title":"new"}}',
+    },
+    "put (updateById)": {
+      method: "PUT",
+      url: "/api/diary/updateById",
+      headers: { "Content-Type": "application/json" },
+      body: '{"entityName":"diary","id":"d1","operation":{"$set":{"title":"x"}}}',
+    },
+    "post (malformed JSON: error)": {
+      method: "POST",
+      url: "/api/diary/insertOne",
+      headers: { "Content-Type": "application/json" },
+      body: '{"entityName":',
+    },
   };
-  const notFound: WireRequest = {
-    method: "GET",
-    url: "/api/diary/nope",
-    headers: {},
+  // The exact bytes of a few bodies (key order, no whitespace).
+  const rawBodies: { [name: string]: string } = {
+    get: '{"type":"get","payload":{"entity":{"id":"d1","title":"first"},"versionId":"v-d1-2"}}',
+    "post (insertOne)":
+      '{"type":"insertOne","payload":{"n":1,"versionId":"<id>"}}',
+    "put (updateById)":
+      '{"type":"updateById","payload":{"n":1,"prevVersionId":"v-d1-2","versionId":"<id>"}}',
   };
   // createPhenylApiMiddleware answers with express's res.json, and
   // createPhenylMiddleware with ServerLogic's encodeResponse sent by
@@ -155,17 +229,47 @@ describe("response headers by front-end", () => {
     createPhenylMiddleware: "application/json; charset=utf-8",
     PhenylHttpServer: "application/json",
   };
+  // A path outside /api: the express middlewares call next() (express's
+  // own 404 page), PhenylHttpServer answers with the default
+  // customRequestHandler of ServerLogic.
+  const nonApi: WireRequest = { method: "GET", url: "/foo", headers: {} };
+  const nonApiResponses = {
+    createPhenylApiMiddleware: EXPRESS_NOT_FOUND,
+    createPhenylMiddleware: EXPRESS_NOT_FOUND,
+    PhenylHttpServer: {
+      status: 404,
+      headers: { "content-length": "64", "content-type": "text/plain" },
+      text: 'Not Found.\nThe requested URL "/foo" is not found on this server.',
+    },
+  };
+
   for (const front of FRONTS) {
     it(front, async () => {
       const server = await startFront(front);
       try {
-        for (const r of [request, notFound]) {
+        for (const [name, r] of Object.entries(requests)) {
           const raw = await send(server.url, r);
+          expect({ name, headers: headerNames(raw) }).toEqual({
+            name,
+            headers: ["content-length", "content-type"],
+          });
           expect(raw.headers["content-type"]).toBe(contentTypes[front]);
           expect(raw.headers["content-length"]).toBe(
             String(Buffer.byteLength(raw.text))
           );
+          if (name in rawBodies) {
+            expect(replaceGeneratedIds(raw.text)).toBe(rawBodies[name]);
+          }
         }
+        const raw = await send(server.url, nonApi);
+        const expectedNonApi = nonApiResponses[front];
+        expect({
+          status: raw.status,
+          headers: Object.fromEntries(
+            headerNames(raw).map((name) => [name, raw.headers[name]])
+          ),
+          text: raw.text,
+        }).toEqual(expectedNonApi);
       } finally {
         await server.close();
       }

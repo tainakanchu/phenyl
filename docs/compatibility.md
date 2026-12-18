@@ -267,6 +267,10 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > - updateMulti / updateAndFetch では、更新された全 Entity が同じ新 versionId を持つ。
 > - 単一 DELETE（本文なし）にも `Content-Type: application/json` が付く。`?sessionId=` は `authorization` ヘッダより優先される。
 > - content-type: express の 2 つの middleware は `application/json; charset=utf-8`、`@phenyl/http-server` は `application/json`。
+>   Phenyl が付ける応答ヘッダは 3 フロントとも `content-type` と `content-length` だけ（`date`・`connection`・`keep-alive`・express の `etag`・`x-powered-by` を除く。POST・PUT・エラーで確認）。
+>   `PhenylHttpClient` が付ける request ヘッダは `encodeRequest` のもの（`Content-Type`・`authorization`）だけ（fetch 実装の既定ヘッダを除く）。
+> - 本文が JSON として不正な POST は `InternalServer`（500。`SyntaxError` は素の `Error` ではないため）で、デコード失敗なので `writeResult` を持たない。
+> - `/api/` 以外のパス: express の 2 つの middleware は `next()`（express 既定の 404 HTML）、`@phenyl/http-server` は `ServerLogic` 既定の 404 テキスト。
 
 エンコード: `http-rules/src/encode-request.ts`、デコード: `decode-request.ts`、ステータス: `get-status-code.ts`。全 API パスは `/api` 始まり (`isApiRequest` = `path.slice(0,5) === "/api/"`, `encode-request.ts:219-221`)。`ServerLogic`/`PhenylHttpClient` は `modifyPath` でプレフィックスを変換可能。パス深さは最大 `/api/<a>/<b>` (3 セグメント以上は throw, `decode-request.ts:370-374`)。
 

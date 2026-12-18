@@ -547,4 +547,17 @@ export const cases: Case[] = [
       { raw: { method: "GET", url: "/api/diary/d1/extra", headers: {} } },
     ],
   },
+  {
+    name: "malformed JSON body (decode error: InternalServer)",
+    steps: [
+      {
+        raw: {
+          method: "POST",
+          url: "/api/diary/insertOne",
+          headers: { "Content-Type": "application/json" },
+          body: '{"entityName":',
+        },
+      },
+    ],
+  },
 ];

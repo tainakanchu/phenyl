@@ -1161,4 +1161,32 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
+  // ODDITY: the SyntaxError of JSON.parse is not a plain Error, so it is
+  // guessed InternalServer (500), not BadRequest; like any decode error it
+  // has no writeResult.
+  "malformed JSON body (decode error: InternalServer)": [
+    {
+      request: {
+        method: "POST",
+        url: "/api/diary/insertOne",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":',
+      },
+      response: {
+        status: 500,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "InternalServer",
+            message: "Unexpected end of JSON input",
+            stack: "<stack>",
+          },
+        },
+      },
+    },
+  ],
 };
