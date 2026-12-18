@@ -70,24 +70,63 @@ function notApplied(e: unknown): ErrorResponseData {
 
 /**
  * The error of a request whose `validate` threw `e`: "Validation Failed. "
- * and the message of `e`, of the type of `e` if it has one (BadRequest
- * otherwise), with its detail and stack. A new error: `e` is left as it is,
- * so that an instance thrown again is not prefixed twice.
+ * and the message of `e` (`String(message)`; `String(e)` if `e` has none),
+ * of the type of `e` if it has one (BadRequest otherwise), with its detail
+ * and stack.
+ *
+ * An Error `e` is answered as an object whose prototype is `e`, with the
+ * prefixed message, the type and the stack as own properties: it keeps the
+ * class of `e` (instanceof through the direct client), its properties and
+ * its own `toJSON`, like an error thrown from authorize or execute, while `e`
+ * is left as it is, so that an instance thrown again is not prefixed twice.
+ * Anything else is answered as a new error.
  */
 function validationFailed(e: unknown): Error {
   const thrown =
     e != null && typeof e === "object"
       ? (e as { message?: unknown; type?: unknown; detail?: unknown; stack?: unknown })
       : {};
-  const message =
-    typeof thrown.message === "string" ? thrown.message : String(e);
-  const error = createServerError(
-    `Validation Failed. ${message}`,
-    typeof thrown.type === "string" ? (thrown.type as ServerErrorType) : "BadRequest"
-  ) as Error & { detail?: unknown };
-  if (thrown.detail) error.detail = thrown.detail;
-  if (typeof thrown.stack === "string") error.stack = thrown.stack;
+  const message = `Validation Failed. ${
+    readSafely(() => thrown.message) != null
+      ? String(readSafely(() => thrown.message))
+      : String(e)
+  }`;
+  const type = readSafely(() => thrown.type);
+  const errorType =
+    typeof type === "string" ? (type as ServerErrorType) : "BadRequest";
+  const stack = readSafely(() => thrown.stack);
+  if (e instanceof Error) {
+    const error = Object.create(e) as Error;
+    const define = (key: string, value: unknown) =>
+      Object.defineProperty(error, key, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    define("message", message);
+    // On V8, `stack` is an own accessor of `e` whose getter does not work on
+    // another object: copy its value.
+    define("stack", typeof stack === "string" ? stack : undefined);
+    define("type", errorType);
+    return createServerError(error);
+  }
+  const error = createServerError(message, errorType) as Error & {
+    detail?: unknown;
+  };
+  const detail = readSafely(() => thrown.detail);
+  if (detail) error.detail = detail;
+  if (typeof stack === "string") error.stack = stack;
   return error;
+}
+
+/** `read()`, or undefined if it throws (a getter of a host object). */
+function readSafely(read: () => unknown): unknown {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
 }
 
 /** An executor for each definition of `definitions` (none if undefined). */
