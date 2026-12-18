@@ -33,7 +33,7 @@
 4. ✅ Node 26（開発）/ 公開パッケージは `engines.node >=20`
 5. ✅ TypeScript 6.0（target ES2022、node16、CJS 出力維持、型のみの修正）→ ✅ TypeScript 7.0
 6. ✅ ESLint → oxlint（`lint` は検査のみ、`lint:fix` を追加）。🟡 Prettier 3 は未着手（2.3.1 のまま。ツリーが未整形のため一括整形は別 PR）
-7. 🟡 CI（GitHub Actions）: pnpm + `.node-version`、lint / type-check / test（Node 26 + 22）、mongodb は service container と `MONGODB_URL`。Actions 上では未検証
+7. 🟡 CI（GitHub Actions）: pnpm + `.node-version`、lint / type-check / test（Node 26 + 22）、mongodb は Nix flake の dev shell（mongodb-ce、Nix store キャッシュ）。Actions 上での結果は push 後に確認
 8. ⬜ Changesets
 9. ⬜ ESM + CJS デュアル出力
 10. ⬜ api-explorer-client の扱い（Vite 移行するか、凍結のままか）
@@ -107,7 +107,7 @@
   `hasEntity: 1` の `_PhenylMeta` 漏れ（D9）、insertOne / insertMulti を 201 に（D35。**ステータスが変わる破壊的変更: メジャーバージョンでリリース**）、
   単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
 - 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
-- ✅ MongoDB adapter のテストを CI で実行（service container `mongo:8`、`MONGODB_URL`。standalone で通ることを確認）。ローカルは Nix shell（`CONTRIBUTING.md`）
+- ✅ MongoDB adapter のテストを CI で実行（ローカルと同じ Nix flake の dev shell で mongod を起動。`CONTRIBUTING.md`）
 - ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で扱う）、
   未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
 

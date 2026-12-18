@@ -67,7 +67,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      # Single-user Nix, which nix-community/cache-nix-action requires to
+      # restore /nix/store.
+      - uses: nixbuild/nix-quick-install-action@v30
+        with:
+          nix_conf: |
+            experimental-features = nix-command flakes
       # Caches /nix/store: mongodb-ce is unfree, so it is not in
       # cache.nixos.org and would otherwise be fetched from fastdl.mongodb.org
       # on every run.

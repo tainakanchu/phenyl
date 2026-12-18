@@ -299,7 +299,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 - `turbo.json`: `globalDependencies` = `tsconfig.base.json`, `vitest.shared.mts`, `.oxlintrc.json`（以前はルート設定の変更でもキャッシュが再利用されていた）。`build` は `^build` 依存、`test` は `build` 依存、`type-check` は `^build` 依存（ワークスペースの型は `lib/*.d.ts` から解決）、`lint` は依存なし。
 - 各モジュールの script は素のバイナリ（`upbin` は削除。pnpm がパッケージとルートの `node_modules/.bin` を PATH に入れる）。
   - build: `tsc -p tsconfig.build.json`
-  - test: `vitest run`（mongodb は `pretest` / `posttest` で mongod 起動/停止。`MONGODB_URL` か `CI` があれば外部 MongoDB を使い mongod を起動しない）
+  - test: `vitest run`（mongodb は `test/scripts/run-tests.sh` で mongod を起動・停止。`MONGODB_URL` があれば既存の MongoDB を使い mongod を起動しない）
   - type-check: `tsc --noEmit`（`tsconfig.json` = `src` + `test`）
   - lint: `oxlint src [test|type-test]`（**`--fix` なし**。修正は `lint:fix`）。対象は ESLint 時代と同じ 10 モジュール・同じ範囲
   - interfaces の test: `tsc --noEmit --ignoreConfig --skipLibCheck type-test/**/*.ts`（TS 6+ は tsconfig.json がある場所でのファイル指定を拒否するため `--ignoreConfig`）
@@ -317,7 +317,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 - `websocket-client/package.json` の `types: "lib/esm/index.d.ts"` は引き続き存在しないパス（D15、未修正）。
 - `http-client`/`rest-api`/`http-server` 等は default export、`express`/`central-state` 等は named export と混在 (§1 参照)。
 
-CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix、`mongo:latest` service と `MONGODB_URL`。**GitHub Actions 上では未検証**。
+CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop`、flake の Node 26 / pnpm / mongodb-ce）で `@phenyl/mongodb` を実行し、Nix store をキャッシュする（mongodb は Node 22 では実行しない）。
 `renovate.json` は `config:base` のみ。
 
 ---
@@ -363,7 +363,7 @@ CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。
 | D25 | `http-client` の `// FIXME: headers from polyfilled fetch don't implement Headers API` と `@ts-ignore` で型を回避 | `http-client/src/index.ts:76-88` | 確認済み |
 | D26 | `turbo type-check` は `^build` に依存しない。他モジュールの型は `lib/index.d.ts` (`types` フィールド) 経由で解決されるため、クリーン clone で build 前に実行すると失敗する | `turbo.json` の `type-check: {}`、各 `package.json` の `types: lib/...` | 推測 (未実行。構造からの推定) |
 | D27 | `api-explorer-client` は Node 22 でビルド不可 (postcss `./lib/tokenize` が export されない = react-scripts 4.0.3 系 webpack 4 の制約)。Node 16.20.2 前提 | baseline 実行結果 / `.tool-versions` | 確認済み (baseline) |
-| D28 | `mongodb` のテストは外部バイナリ (`mongod`, `mongosh`) 必須でローカル実行不可 (CI は service container で回避) | `mongodb/package.json:22-24`, `test/scripts/init-mongodb.sh` | 確認済み |
+| D28 | `mongodb` のテストは外部バイナリ (`mongod`, `mongosh`) 必須でローカル実行不可 (Nix flake の dev shell で解消。CI も同じ flake で実行) | `mongodb/package.json:22-24`, `test/scripts/init-mongodb.sh` | 確認済み |
 | D29 | 全 lint が `--fix` 付き。`lint` を実行するだけでソースが変更され、CI でも検出手段にならない | 各 `package.json` の `lint` script | 確認済み |
 | D30 | テスト空白モジュール: http-server, lambda-adapter, websocket-client, websocket-server, api-explorer, api-explorer-client (合計 src 約 2200 行) | §1 の表 | 確認済み。Phase 5: http-server は express の wire ゴールデンテストで実行される |
 | D31 | `middleware.ts` のコメントは「Authorization Error のときだけロールバックされる」とするが、ロールバック実装は存在しない (`Unauthorized`/`rollback` は src 内でコメントにのみ出現) | `redux/src/middleware.ts:191,290,383` | 確認済み |
