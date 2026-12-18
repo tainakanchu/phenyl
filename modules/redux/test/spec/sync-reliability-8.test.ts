@@ -26,6 +26,7 @@ import {
   unreachedEntry,
 } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
+import { PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX } from "../../src/middleware";
 
 const pushes = (env: any) =>
   env.controllable.all.filter((c: any) => c.method === "push");
@@ -373,13 +374,17 @@ describe("[R7] push result write when the tag was removed meanwhile by phenyl/re
     await p.catch((e: unknown) => (rejection = e));
     expect(hostile.thrown).toBe(true);
     expect(rejection).toBeUndefined();
-    expect(env.state().error).toMatchObject({ message: "middleware failed", actionTag: tag });
+    // Distinguishable from a push failure (N3): the push itself succeeded.
+    expect(env.state().error).toMatchObject({
+      message: `${PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX}middleware failed`,
+      actionTag: tag,
+    });
     expect(env.info().commits).toEqual([A]);
     expect(env.state().network.requests).toEqual([]);
     expect((await env.serverEntity()).n).toBe(1);
   });
 
-  itReduxOnly("the write landed and a subscriber threw: recorded with the push tag as well (indistinguishable); the commit is confirmed", async () => {
+  itReduxOnly("the write landed and a subscriber threw: recorded with the push tag as well (whether it landed is unknown: a distinguishable message); the commit is confirmed", async () => {
     const failure = new Error("subscriber failed");
     const env = await createSyncEnv();
     env.commit(A);
@@ -400,7 +405,11 @@ describe("[R7] push result write when the tag was removed meanwhile by phenyl/re
     expect(thrown).toBe(true);
     expect(env.info().commits).toEqual([]);
     expect(env.info().origin).toEqual(await env.serverEntity());
-    expect(env.state().error).toMatchObject({ message: "subscriber failed", actionTag: tag });
+    // Distinguishable from a push failure (N3): the push itself succeeded.
+    expect(env.state().error).toMatchObject({
+      message: `${PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX}subscriber failed`,
+      actionTag: tag,
+    });
   });
 });
 

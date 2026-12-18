@@ -22,6 +22,20 @@ export const FOLLOW_UP_PULL_ERROR_PREFIX =
   "Push succeeded, but the follow-up pull failed: ";
 
 /**
+ * The error recorded (with the push tag) when the server applied a push but
+ * the write of its result threw and whether it landed cannot be observed:
+ * the network request tag was already gone (the application replaced the
+ * LocalState, e.g. `phenyl/replace`). `type` / `at` are those of the writer
+ * exception; the message continues with its message. Either the result was
+ * written (the commits are gone) or it was not (the commits are kept, and
+ * their operation ids are known to be confirmed: the next push drops them
+ * and pulls). In both cases the push itself succeeded: an application must
+ * not re-commit on this error (that would apply the operations twice).
+ */
+export const PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX =
+  "Push succeeded, but whether its result was written to the LocalState is unknown: ";
+
+/**
  * A request (or a callback) may reject / throw `null` or `undefined`, which
  * `createError` cannot handle. Replaced by an Error so that the failure is
  * recorded like any other.
@@ -36,6 +50,15 @@ export function followUpPullError(e: any): Error {
     type: err.type,
     at: err.at,
     message: `${FOLLOW_UP_PULL_ERROR_PREFIX}${err.message}. A pull is required to catch up.`,
+  } as any);
+}
+
+export function pushResultWriteUnknownError(e: any): Error {
+  const err = createError(toError(e));
+  return createError({
+    type: err.type,
+    at: err.at,
+    message: `${PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX}${err.message}`,
   } as any);
 }
 

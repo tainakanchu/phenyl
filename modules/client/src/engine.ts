@@ -58,6 +58,7 @@ import {
 } from "./push-task";
 import {
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  pushResultWriteUnknownError,
   followUpPullError,
   MAX_STALE_PUSH_PULL_ATTEMPTS,
   settle,
@@ -437,17 +438,30 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * nothing would be recorded for the push anyway: the write is taken as
    * applied, so the exception is rethrown rather than lost. Otherwise (the
    * application replaced the LocalState, e.g. `phenyl/replace`) it is taken
-   * as not applied and recorded with the tag.
+   * as not applied and thrown as an `UnobservableWriteError`: `runPush`
+   * records it with the tag as a `pushResultWriteUnknownError` (the commits,
+   * if kept, are confirmed by their ids on the next push; the application
+   * must not re-commit them).
    */
   private async assignPushResult(
     tag: string,
     session: SessionMark,
     ...ops: GeneralUpdateOperation[]
   ): Promise<W> {
-    return this.writeOrWrap(
-      ops,
-      tagRemoved(tag, () => !this.lineages.isSameSession(session))
-    );
+    let unobservable = false;
+    try {
+      return this.writeOrWrap(
+        ops,
+        tagRemoved(tag, () => {
+          if (!this.lineages.isSameSession(session)) return true;
+          unobservable = true;
+          return false;
+        })
+      );
+    } catch (e) {
+      if (unobservable) throw new UnobservableWriteError(e);
+      throw e;
+    }
   }
 
   get sessionId(): string | undefined | null {
@@ -1255,6 +1269,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // applied it and so did the LocalState, tag removal included). Thrown
       // as is, as Redux's `dispatch` would.
       if (e instanceof AppliedWriteError) throw e.error;
+      if (e instanceof UnobservableWriteError) {
+        // Same session by construction (`assignPushResult`).
+        return this.assignToState(
+          LocalStateUpdater.error(pushResultWriteUnknownError(e.error), tag),
+          removeTag()
+        );
+      }
       // e.g. a malformed follow-up pull response or an internal error:
       // recorded like a failed request, but not after a logout / reset (reachable: the
       // catch-up path and the follow-up pulls await, so a boundary may have
@@ -1642,6 +1663,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
  * `SyncEngine.writeOrWrap`). Internal: never leaves the engine.
  */
 class AppliedWriteError {
+  constructor(readonly error: unknown) {}
+}
+
+/**
+ * A push result write that threw when its effect could not be observed (the
+ * tag was already gone, same session; see `SyncEngine.assignPushResult`).
+ * Internal: never leaves the engine.
+ */
+class UnobservableWriteError {
   constructor(readonly error: unknown) {}
 }
 

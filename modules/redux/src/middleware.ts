@@ -33,6 +33,7 @@ import { ActionCreator } from "./action-creator";
 export {
   FOLLOW_UP_PULL_ERROR_PREFIX,
   MAX_STALE_PUSH_PULL_ATTEMPTS,
+  PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
 } from "@phenyl/client";
 
 type Next = Dispatch<AnyAction>;
