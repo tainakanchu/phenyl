@@ -15,6 +15,7 @@ import {
   networkFailed,
   it,
   itReduxOnly,
+  expectResolvedResult,
 } from "../sync-helper";
 import { createInitialState } from "../../src/reducer";
 
@@ -263,7 +264,7 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
 });
 
 describe("[B] push failures after the entity was removed", () => {
-  itReduxOnly("fixed (was BUG): logout, then the in-flight push fails: state stays the initial state; repush resolves", async () => {
+  it("fixed (was BUG): logout, then the in-flight push fails: state stays the initial state; repush resolves", async () => {
     const env = await createSyncEnv();
     const p1 = env.commitAndPush(A);
     const call = env.take("push");
@@ -273,7 +274,7 @@ describe("[B] push failures after the entity was removed", () => {
     call.fail(networkFailed());
     await p1;
     expect(env.state()).toEqual(createInitialState());
-    await expect(env.repush()).resolves.toBeDefined();
+    expectResolvedResult(env, await env.repush());
     expect(env.controllable.pending).toHaveLength(0);
   });
 

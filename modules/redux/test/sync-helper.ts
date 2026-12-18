@@ -18,7 +18,10 @@
  * that both left the same final LocalState, server state and request
  * sequence (modulo ids / versionIds / tags, see `normalizeForComparison`).
  * `itReduxOnly` runs it through Redux only (scenarios that depend on Redux
- * specifics: dispatch return values, actions the client does not have).
+ * specifics: actions the client does not have, the identity of the
+ * dispatched action). Assertions on what an operation resolves with go
+ * through `expectAssignResult` / `expectResolvedResult`, which check the
+ * Redux action on the Redux leg and `undefined` on the client leg.
  */
 import { it as vitestIt, expect } from "vitest";
 import { createStore, combineReducers, applyMiddleware } from "redux";
@@ -203,35 +206,32 @@ function createClientFrontEnd(transport: any) {
 
 const FRONT_ENDS: FrontEnd[] = ["redux", "client"];
 
-/** Number of scenarios registered with `it` (run on both front-ends). */
-export const bothFrontEndsCount = { value: 0 };
-
 /**
  * Runs the scenario through each front-end, then compares their outcomes.
- * A failure inside the client run is prefixed with "[client front-end]".
+ * Every leg runs even when an earlier one failed; the failures are reported
+ * together, each prefixed with "[<front-end> front-end]". The outcomes are
+ * compared only when both legs passed.
  */
 function itOnBothFrontEnds(name: string, fn: TestFn, timeout?: number) {
-  bothFrontEndsCount.value++;
   vitestIt(
     name,
     async () => {
       const outcomes: SyncOutcome[][] = [];
+      const failures: { frontEnd: FrontEnd; error: any }[] = [];
       for (const frontEnd of FRONT_ENDS) {
         currentFrontEnd = frontEnd;
         createdEnvs = [];
         try {
           await fn();
           outcomes.push(createdEnvs.map((env) => env.outcome()));
-        } catch (e: any) {
-          if (e && typeof e.message === "string") {
-            e.message = `[${frontEnd} front-end] ${e.message}`;
-          }
-          throw e;
+        } catch (error: any) {
+          failures.push({ frontEnd, error });
         } finally {
           currentFrontEnd = "redux";
           createdEnvs = [];
         }
       }
+      if (failures.length > 0) throw combineFailures(failures);
       expect(
         normalizeForComparison(outcomes[1]),
         "client front-end vs redux front-end: final LocalState / server state / requests"
@@ -239,6 +239,48 @@ function itOnBothFrontEnds(name: string, fn: TestFn, timeout?: number) {
     },
     timeout
   );
+}
+
+/**
+ * The first failure (keeping its stack and assertion diff) with the message
+ * of every failing leg.
+ */
+function combineFailures(failures: { frontEnd: FrontEnd; error: any }[]): any {
+  const describeFailure = ({ frontEnd, error }: { frontEnd: FrontEnd; error: any }) =>
+    `[${frontEnd} front-end] ${error && typeof error.message === "string" ? error.message : String(error)}`;
+  const [first] = failures;
+  const message = failures.map(describeFailure).join("\n\n");
+  if (first.error && typeof first.error.message === "string") {
+    first.error.message = message;
+    return first.error;
+  }
+  return new Error(message);
+}
+
+/**
+ * Asserts the value an operation resolved with, when it finished normally.
+ * Redux: the dispatch result is the `phenyl/assign` action (matched against
+ * `expected`); client: the methods resolve with `undefined`.
+ */
+export function expectAssignResult(
+  env: { frontEnd: FrontEnd },
+  value: unknown,
+  expected: object = { type: "phenyl/assign" }
+): void {
+  if (env.frontEnd === "redux") expect(value).toMatchObject(expected);
+  else expect(value).toBeUndefined();
+}
+
+/**
+ * Asserts the value an operation resolved with, whatever action Redux
+ * resolved it with. Redux: defined (an action); client: `undefined`.
+ */
+export function expectResolvedResult(
+  env: { frontEnd: FrontEnd },
+  value: unknown
+): void {
+  if (env.frontEnd === "redux") expect(value).toBeDefined();
+  else expect(value).toBeUndefined();
 }
 
 type TestFn = () => Promise<void> | void;
@@ -249,7 +291,12 @@ export const it: ItFunction & { skip: ItFunction } = Object.assign(
   { skip: (name: string, fn: TestFn, timeout?: number) => vitestIt.skip(name, fn, timeout) }
 );
 
-/** A scenario that depends on Redux specifics; runs through Redux only. */
+/**
+ * A scenario that depends on Redux specifics (actions the client does not
+ * have, or the identity of the dispatched action); runs through Redux only.
+ * Dispatch return values alone are not a reason: use `expectAssignResult` /
+ * `expectResolvedResult`.
+ */
 export const itReduxOnly: ItFunction = (name, fn, timeout) =>
   vitestIt(name, fn, timeout);
 

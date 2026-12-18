@@ -153,10 +153,14 @@ await user.push()
 
 - ✅ `createClient` は Redux アダプターと同じ `SyncEngine` を `createLocalStore` に書き込ませるだけで、同期ロジックを持たない。
   メソッドは engine の操作（Redux の action と同じ集合）を payload で受け取り、tag は内部で生成する。戻り値は操作完了で resolve する `Promise<void>`（`W` は外に出さない）。
-- ✅ 同期の信頼性シナリオ（`modules/redux/test/spec/sync-reliability*.test.ts` の H/N/R、117 件）のうち 95 件を Redux 経由と
+- ✅ 同期の信頼性シナリオ（`modules/redux/test/spec/sync-reliability*.test.ts`、118 件）のうち 116 件を Redux 経由と
   `createClient` + `createLocalStore` 経由の両方で流し、最終 LocalState・サーバー状態・送信リクエスト列が一致することを検証している
-  （`modules/redux/test/sync-helper.ts` の `it`。id / versionId / tag は出現順のプレースホルダーに正規化）。残り 22 件は dispatch の戻り値
-  （`phenyl/assign` action 等）や `phenyl/replace` を検証する Redux 固有のテストで、Redux 経由のみ（`itReduxOnly`）。
+  （`modules/redux/test/sync-helper.ts` の `it`。両経路を毎回最後まで流し、失敗した経路をすべて報告する。
+  id / versionId / tag は既知の位置から集めた値だけを出現順のプレースホルダーに正規化）。
+  操作の戻り値の検証は `expectAssignResult` / `expectResolvedResult` で経路ごとに分ける
+  （Redux は `phenyl/assign` 等の action、`createClient` は `undefined` で resolve）。
+  残り 2 件は Redux 経由のみ（`itReduxOnly`）: `phenyl/replace` を使うもの（client に相当する操作がない）と、
+  キュー待ちの空 push が dispatch した action そのもの（`next(action)`）で resolve することを確かめるもの。
   サーバーと制御可能な transport は `modules/client/test/sync-env.ts` にあり、両パッケージのテストが使う。
 - Transport は既存 `RestApiClient<TM>`（`@phenyl/http-client` の `PhenylHttpClient`）の部分集合 `SyncTransport<TM>` を最初の実装とする。
   既存 REST API サーバーとの互換性を最優先する。

@@ -17,7 +17,7 @@
  * application is visible: A = +1, B = +10, C = +100.
  */
 import { describe, expect } from "vitest";
-import { createSyncEnv, A, B, C, ENTITY, flush, it, itReduxOnly } from "../sync-helper";
+import { createSyncEnv, A, B, C, ENTITY, flush, it, itReduxOnly, expectAssignResult } from "../sync-helper";
 
 describe("[H1] commit during an in-flight push", () => {
   it("current behavior (OK): diff response (hasEntity: 0) keeps the commit made during the push", async () => {
@@ -207,7 +207,7 @@ describe("[H2] patch action (VersionDiff)", () => {
 
   // Behavior change: legacy patch threw (rejected dispatch) for an entity that
   // is not followed. It is now a no-op.
-  itReduxOnly("patch for an entity that is not followed is a no-op", async () => {
+  it("patch for an entity that is not followed is a no-op", async () => {
     const env = await createSyncEnv();
     const before = env.state();
     const result = await env.store.dispatch({
@@ -215,7 +215,7 @@ describe("[H2] patch action (VersionDiff)", () => {
       payload: { entityName: ENTITY, id: "unknown", prevVersionId: "a", versionId: "b", operation: C },
       tag: "patch-tag",
     });
-    expect(result).toMatchObject({ type: "phenyl/assign", payload: [] });
+    expectAssignResult(env, result, { type: "phenyl/assign", payload: [] });
     expect(env.state()).toBe(before);
   });
 
@@ -277,7 +277,7 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     expect(env.info().versionId).toBe(await env.serverVersionId());
   });
 
-  itReduxOnly("fixed (was BUG): commit A, push#1, commit B, push#2 dispatched immediately, resolve both -> server 11, local 11", async () => {
+  it("fixed (was BUG): commit A, push#1, commit B, push#2 dispatched immediately, resolve both -> server 11, local 11", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -287,8 +287,8 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     await flush();
     await env.take("push").deliver();
     const [r1, r2] = await Promise.all([p1, p2]);
-    expect(r1.type).toBe("phenyl/assign");
-    expect(r2.type).toBe("phenyl/assign");
+    expectAssignResult(env, r1);
+    expectAssignResult(env, r2);
     expect((await env.serverEntity()).n).toBe(11);
     expect(env.info().origin.n).toBe(11);
     expect(env.info().commits).toEqual([]);

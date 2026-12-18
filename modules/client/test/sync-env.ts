@@ -223,20 +223,76 @@ export function captureOutcome(env: {
   });
 }
 
+/** Keys whose string values are generated per run (entity ids, versionIds, tags). */
+const GENERATED_VALUE_KEYS = new Set([
+  "id",
+  "versionId",
+  "prevVersionId",
+  "tag",
+  "actionTag",
+]);
+
+/** Generated values are random strings of at least this length. */
+const MIN_GENERATED_LENGTH = 16;
+
+/**
+ * Collects the generated values of `value`: strings at a key of
+ * `GENERATED_VALUE_KEYS` (the memory-db version history stores versionIds
+ * under `id`) and the elements of `network.requests` (tags).
+ */
+function collectGeneratedValues(
+  value: unknown,
+  key: string | undefined,
+  out: Set<string>
+): void {
+  if (typeof value === "string") {
+    if (
+      key !== undefined &&
+      GENERATED_VALUE_KEYS.has(key) &&
+      value.length >= MIN_GENERATED_LENGTH
+    ) {
+      out.add(value);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (key === "requests" && typeof item === "string") {
+        if (item.length >= MIN_GENERATED_LENGTH) out.add(item);
+      } else {
+        collectGeneratedValues(item, undefined, out);
+      }
+    }
+    return;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      collectGeneratedValues(v, k, out);
+    }
+  }
+}
+
 /**
  * Serializes the outcomes with the values that differ between two runs by
  * construction replaced by placeholders numbered in order of first
- * appearance: entity ids, versionIds and network request tags (random
- * strings of 16+ alphanumerics) and ISO timestamps. Two runs of the same
+ * appearance: ISO timestamps, and the generated values found at the known
+ * positions (see `collectGeneratedValues`). Each occurrence of a generated
+ * value is replaced wherever it appears (object keys such as the entity maps
+ * keyed by id, other values, or inside a longer string such as an error
+ * message); other strings, whatever their shape (e.g. the key
+ * `unreachedCommits`), are compared as they are. Two runs of the same
  * scenario normalize to the same value iff they differ only by those values.
  */
 export function normalizeForComparison(outcomes: SyncOutcome[]): unknown {
+  const generated = new Set<string>();
+  collectGeneratedValues(outcomes, undefined, generated);
   const tokens = new Map<string, string>();
   const json = JSON.stringify(outcomes, (_key, value) =>
     value === undefined ? "<undefined>" : value
   )
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>")
-    .replace(/[A-Za-z0-9]{16,}/g, (token) => {
+    .replace(/[A-Za-z0-9]+/g, (token) => {
+      if (!generated.has(token)) return token;
       let placeholder = tokens.get(token);
       if (!placeholder) {
         placeholder = `<v${tokens.size}>`;

@@ -16,7 +16,7 @@ import {
   flush,
   networkFailed,
   it,
-  itReduxOnly,
+  expectAssignResult,
 } from "../sync-helper";
 import { createInitialState } from "../../src/reducer";
 import { MAX_STALE_PUSH_PULL_ATTEMPTS } from "../../src/middleware";
@@ -99,7 +99,7 @@ describe("[N1] stale push: the follow-up pull is itself made stale by a VersionD
   // Before: the commit A was removed, the stale pull result was dropped and
   // the dispatch resolved normally: commits [], head n=110 vs server n=111,
   // no error.
-  itReduxOnly("fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once", async () => {
+  it("fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once", async () => {
     const { env, p, action, pull1, r2 } = await setup();
     const seen: number[] = [];
     const unsubscribe = env.store.subscribe(() => {
@@ -116,7 +116,7 @@ describe("[N1] stale push: the follow-up pull is itself made stale by a VersionD
     await pull2.deliver(); // op A
     const result = await p;
     unsubscribe();
-    expect(result.type).toBe("phenyl/assign");
+    expectAssignResult(env, result);
     seen.forEach((n) => expect(n).toBe(111)); // the edit never disappears
     expect(env.info().commits).toEqual([]);
     expect(env.info().head).toBeNull();
@@ -190,7 +190,7 @@ describe("[N1] stale push: the follow-up pull is itself made stale by a VersionD
 describe("[N1] retries exhausted", () => {
   // The foreign updates happened on the server before the push, so every
   // patch below starts at the client's versionId (honest chain).
-  itReduxOnly(`${MAX_STALE_PUSH_PULL_ATTEMPTS} stale pulls (r2, r3, r4 arrive one per attempt): commits removed, error recorded with the push tag, no exception; a manual pull converges with A once`, async () => {
+  it(`${MAX_STALE_PUSH_PULL_ATTEMPTS} stale pulls (r2, r3, r4 arrive one per attempt): commits removed, error recorded with the push tag, no exception; a manual pull converges with A once`, async () => {
     expect(MAX_STALE_PUSH_PULL_ATTEMPTS).toBe(3);
     const env = await createSyncEnv();
     env.commit(A);
@@ -212,7 +212,7 @@ describe("[N1] retries exhausted", () => {
       await deliverPatch(env, next);
       pull.release();
     }
-    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    expectAssignResult(env, await p);
     await flush();
     expect(pullCalls(env)).toHaveLength(3); // no 4th pull
     expect(env.controllable.pending).toHaveLength(0);
@@ -232,7 +232,7 @@ describe("[N1] retries exhausted", () => {
 
 describe("[N2] a discarded successful push response: the new lineage is caught up by a pull", () => {
   // Before: nothing pulled; local n=0@v0 vs server n=1 until the next pull.
-  itReduxOnly("fixed (was BUG): push; re-follow with an older snapshot; commit B: pulled in the new lineage", async () => {
+  it("fixed (was BUG): push; re-follow with an older snapshot; commit B: pulled in the new lineage", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const action = env.actions.push({ entityName: ENTITY, id: env.id });
@@ -247,7 +247,7 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     expect(pull.payload.versionId).toBe(env.inserted.versionId);
     await pull.deliver();
     const result = await p;
-    expect(result.type).toBe("phenyl/assign");
+    expectAssignResult(env, result);
     expect(env.controllable.pending).toHaveLength(0);
     await expectOriginIsServer(env);
     expect(env.info().origin.n).toBe(1);
@@ -324,7 +324,7 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     expect(env.head().n).toBe(11);
   });
 
-  itReduxOnly("the catch-up pull fails: the error is recorded with the push tag; no exception; commits kept", async () => {
+  it("the catch-up pull fails: the error is recorded with the push tag; no exception; commits kept", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const action = env.actions.push({ entityName: ENTITY, id: env.id });
@@ -335,7 +335,7 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     await call.deliver();
     await flush();
     env.take("pull").fail(networkFailed());
-    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    expectAssignResult(env, await p);
     expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
     expect(env.state().network.requests).toEqual([]);
     expect(env.info().commits).toEqual([B]);

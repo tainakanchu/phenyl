@@ -13,7 +13,8 @@ import {
   flush,
   networkFailed,
   it,
-  itReduxOnly,
+  expectAssignResult,
+  expectResolvedResult,
 } from "../sync-helper";
 
 const badRequest = () => {
@@ -261,7 +262,7 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
   // no longer followed; unreachedCommits === [] and repush resolves.
   // Fixed: unfollow removes the entries of the entity, and repush drops (does
   // not throw on) entries whose entity is missing (see sync-reliability-3).
-  itReduxOnly("fixed (was BUG): unfollow removes the unreached entry of the entity; repush resolves without a request", async () => {
+  it("fixed (was BUG): unfollow removes the unreached entry of the entity; repush resolves without a request", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -271,11 +272,11 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     await env.store.dispatch(env.actions.unfollow(ENTITY, env.id));
     expect(env.state().unreachedCommits).toEqual([]);
     const r = await env.repush();
-    expect(r.type).toBe("phenyl/assign");
+    expectAssignResult(env, r);
     expect(env.controllable.pending).toHaveLength(0);
     expect(env.state().unreachedCommits).toEqual([]);
     expect(env.state().network.requests).toEqual([]);
-    await expect(env.repush()).resolves.toBeDefined();
+    expectResolvedResult(env, await env.repush());
   });
 
   // NOTE: push with `until` that does not cover all commits never clears the
@@ -504,7 +505,7 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     tag: "patch-tag",
   });
 
-  itReduxOnly("stale push response is not applied to origin; pushed commits are removed and a follow-up pull converges", async () => {
+  it("stale push response is not applied to origin; pushed commits are removed and a follow-up pull converges", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     env.commit(A);
@@ -527,7 +528,7 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     expect(env.head().n).toBe(101);
     await followUp.deliver();
     const result = await p;
-    expect(result.type).toBe("phenyl/assign");
+    expectAssignResult(env, result);
     expect(env.info().origin.n).toBe(101);
     expect(env.info().commits).toEqual([]);
     expect(env.info().versionId).toBe(await env.serverVersionId());
@@ -608,7 +609,7 @@ describe("[queue] per-entity serialization of network operations", () => {
     expect((await env.serverEntity()).n).toBe(11);
   });
 
-  itReduxOnly("a queued commitAndPush whose commit was already sent by an earlier queued push sends nothing", async () => {
+  it("a queued commitAndPush whose commit was already sent by an earlier queued push sends nothing", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -626,7 +627,7 @@ describe("[queue] per-entity serialization of network operations", () => {
     await c2.deliver();
     await p2;
     const r3 = await p3; // nothing left: only its network request is removed
-    expect(r3.type).toBe("phenyl/assign");
+    expectAssignResult(env, r3);
     expect(env.controllable.pending).toHaveLength(0);
     expect(env.state().network.requests).toEqual([]);
     expect(env.info().commits).toEqual([]);
@@ -677,7 +678,7 @@ describe("[queue] per-entity serialization of network operations", () => {
 });
 
 describe("[queue] entity removed while operations wait in the queue", () => {
-  itReduxOnly("logout: queued push / pushAndCommit / pull / commitAndPush are dropped silently", async () => {
+  it("logout: queued push / pushAndCommit / pull / commitAndPush are dropped silently", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -691,7 +692,7 @@ describe("[queue] entity removed while operations wait in the queue", () => {
     await p1;
     const results = await Promise.all(queued);
     await flush();
-    results.forEach((r: any) => expect(r).toBeDefined());
+    results.forEach((r) => expectResolvedResult(env, r));
     expect(env.controllable.pending).toHaveLength(0); // no further requests
     expect(env.state().entities).toEqual({});
     expect(env.state().network.requests).toEqual([]);
