@@ -29,13 +29,11 @@
     "@phenyl/central-state": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
-    "bson": "^4.4.0",
-    "mongodb": "^4.0.0",
+    "mongodb": "^5.9.2",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
     "@phenyl/rest-api": "workspace:^",
-    "@types/mongodb": "^4.0.0",
     "@types/node": "^20.19.0"
   },
   "publishConfig": {

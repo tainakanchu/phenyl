@@ -25,10 +25,18 @@ import {
   WhereQuery,
 } from "@phenyl/interfaces";
 
-import { MongoDbConnection } from "./connection";
-import { ObjectId } from "bson";
+import { MongoDbConnection, PhenylMongoDocument } from "./connection";
 import { createServerError } from "@phenyl/utils";
-import mongodb, { ChangeStreamOptions, ChangeStream } from "mongodb";
+// ObjectId comes from the driver itself (not a separate `bson` dependency),
+// so that `instanceof ObjectId` holds for the _id values it deserializes.
+import {
+  ChangeStream,
+  ChangeStreamOptions,
+  Collection,
+  Document,
+  ObjectId,
+  UpdateFilter,
+} from "mongodb";
 
 // TODO: Remove `id` prop
 type MongoEntity<E extends Entity> = E & { _id: string };
@@ -282,7 +290,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
    * BadRequest, so that a caller can tell the two apart.
    */
   private async throwUnmatched(
-    coll: mongodb.Collection,
+    coll: Collection<PhenylMongoDocument>,
     method: string,
     entityName: string,
     id: string,
@@ -371,7 +379,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
       filterFindOperation(where),
       // TODO: to resolve below 'as' casting, we need to extend return type of
       // toMongoUPdateOperation method belonging to sp2
-      updateOperation as mongodb.UpdateFilter<mongodb.Document>
+      updateOperation as UpdateFilter<Document>
     );
 
     const result = await this.getByIds({

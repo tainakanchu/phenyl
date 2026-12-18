@@ -5,7 +5,7 @@ import {
   PhenylMongoDbEntityClient,
 } from "../src/create-entity-client";
 import assert from "assert";
-import { ObjectId } from "bson";
+import { ObjectId } from "mongodb";
 // import { assertEntityClient } from '@phenyl/interfaces'
 import { MongoDbConnection, connect } from "../src/connection";
 

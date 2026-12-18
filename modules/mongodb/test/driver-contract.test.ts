@@ -5,7 +5,7 @@
  * it fails here instead of silently changing Phenyl's semantics.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ObjectId } from "bson";
+import { ObjectId } from "mongodb";
 import * as driver from "mongodb";
 import { MongoDbConnection, connect } from "../src/connection";
 import { PhenylMongoDbClient } from "../src/mongodb-client";
@@ -50,10 +50,14 @@ describe("test environment", () => {
     }
   });
 
-  it("uses the driver's own ObjectId class (a single bson copy)", () => {
+  it("ObjectId values read back are instances of the driver's exported ObjectId", async () => {
     // `instanceof ObjectId` in src/mongodb-client.ts converts _id back to a
-    // string only if the ObjectId the driver deserializes is this class.
-    expect(driver.ObjectId).toBe(ObjectId);
+    // string only if the deserialized value is of this very class (a second
+    // copy of bson would break it).
+    const { insertedId } = await raw().insertOne({ name: "oid" });
+    const doc = await raw().findOne({ _id: insertedId });
+    expect(doc?._id).toBeInstanceOf(ObjectId);
+    await raw().deleteOne({ _id: insertedId });
   });
 });
 
@@ -74,7 +78,7 @@ describe("ids", () => {
 
     const stored = await raw().findOne({ name: "a" });
     expect(stored?._id).toBeInstanceOf(ObjectId);
-    expect(stored?._id.toHexString()).toBe(HEX_A);
+    expect((stored?._id as ObjectId).toHexString()).toBe(HEX_A);
     expect((await raw().findOne({ name: "p" }))?._id).toBe("plain");
 
     expect(await client.get({ entityName, id: HEX_A })).toEqual({

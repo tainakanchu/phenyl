@@ -1,8 +1,20 @@
-import { Collection, MongoClient, MongoClientOptions } from "mongodb";
+import {
+  Collection,
+  Document,
+  MongoClient,
+  MongoClientOptions,
+  ObjectId,
+} from "mongodb";
+
+/**
+ * A stored entity: `id` is stored as `_id`, an ObjectId when it is a 24-digit
+ * lower-case hex string and the string itself otherwise.
+ */
+export type PhenylMongoDocument = Document & { _id?: string | ObjectId };
 
 export interface MongoDbConnection {
   close(): void;
-  collection(entityName: string): Collection;
+  collection(entityName: string): Collection<PhenylMongoDocument>;
 }
 
 export async function connect(
@@ -23,7 +35,7 @@ type PhenylMongoDbConnectionParams = {
   dbClient: MongoClient;
   dbName: string;
   collections?: {
-    [entityName: string]: Collection;
+    [entityName: string]: Collection<PhenylMongoDocument>;
   };
 };
 
@@ -31,7 +43,7 @@ export class PhenylMongoDbConnection implements MongoDbConnection {
   dbClient: MongoClient;
   dbName: string;
   collections: {
-    [entityName: string]: Collection;
+    [entityName: string]: Collection<PhenylMongoDocument>;
   };
 
   constructor(params: PhenylMongoDbConnectionParams) {
@@ -40,9 +52,11 @@ export class PhenylMongoDbConnection implements MongoDbConnection {
     this.collections = params.collections || {};
   }
 
-  collection(entityName: string): Collection {
+  collection(entityName: string): Collection<PhenylMongoDocument> {
     if (this.collections[entityName] == null) {
-      const coll = this.dbClient.db(this.dbName).collection(entityName);
+      const coll = this.dbClient
+        .db(this.dbName)
+        .collection<PhenylMongoDocument>(entityName);
       this.collections[entityName] = coll;
     }
     return this.collections[entityName];

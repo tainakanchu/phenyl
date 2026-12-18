@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { ObjectId } from "bson";
+import { ObjectId } from "mongodb";
 import assert from "assert";
 import { FindOperation } from "sp2";
 import { MongoClient } from "mongodb";
@@ -8,7 +8,11 @@ import {
   filterInputEntity,
   PhenylMongoDbClient,
 } from "../src/mongodb-client";
-import { connect, MongoDbConnection } from "../src/connection";
+import {
+  connect,
+  MongoDbConnection,
+  PhenylMongoDocument,
+} from "../src/connection";
 
 describe("filterFindOperation", () => {
   it("renames id to _id", () => {
@@ -163,7 +167,7 @@ describe("MongodbClient", () => {
       });
       const result = await mongoClient
         .db(dbName)
-        .collection(entityName)
+        .collection<PhenylMongoDocument>(entityName)
         .findOne({ _id: "foo" });
       expect(result).not.toBeNull();
       if (result) {
@@ -189,7 +193,7 @@ describe("MongodbClient", () => {
       });
       const result = await mongoClient
         .db(dbName)
-        .collection(entityName)
+        .collection<PhenylMongoDocument>(entityName)
         .findOne({ _id: "foo" });
       expect(result).not.toBeNull();
       if (result) {
