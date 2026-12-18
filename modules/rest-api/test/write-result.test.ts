@@ -312,6 +312,41 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("a success answered before a deferred execution: the execution still runs", async () => {
+    let executed: Promise<unknown> | undefined;
+    const pushFn = vi.fn(async () => ({ n: 1, hasEntity: 0, operations: [], versionId: "v2", prevVersionId: "v1" }));
+    const api = createApi({
+      entityClient: { push: pushFn },
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          executed = new Promise((r) => setTimeout(r, 5)).then(() => execute(reqData, session));
+          return { type: "push", payload: { n: 1, hasEntity: 0, operations: [], versionId: null } };
+        },
+      },
+    });
+    const res: any = await api.handleRequestData(push as any);
+    expect(res.type).toBe("push");
+    await executed;
+    expect(pushFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stale notApplied mark on an error of another write method: unknown", async () => {
+    const stale: any = new DriverError("stale");
+    stale.detail = { writeResult: "notApplied" };
+    const api = createApi({
+      entityClient: {
+        updateById: async () => {
+          throw stale;
+        },
+      },
+    });
+    const error = await errorOf(api, {
+      method: "updateById",
+      payload: { entityName: "counter", id: "x", operation: { $set: { n: 1 } } },
+    });
+    expect(writeResultOf(error)).toBe("unknown");
+  });
+
   it("a shared error instance: each request is marked by its own verdict", async () => {
     const shared = new DriverError("shared");
     let calls = 0;

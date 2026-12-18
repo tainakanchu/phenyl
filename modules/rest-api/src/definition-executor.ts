@@ -110,15 +110,15 @@ export abstract class DefinitionExecutor {
    *
    * - never invoked: `"notApplied"` (the request wrote nothing);
    * - invoked: every invocation is awaited first (one still running when
-   *   `wrapExecution` failed may still write), then `"notApplied"` only
-   *   when each of them failed marked `"notApplied"` (e.g. a push rolled
-   *   back, re-thrown by `wrapExecution` as another error); otherwise
-   *   `"unknown"`.
+   *   `wrapExecution` failed may still write), then, for a push / delete,
+   *   `"notApplied"` only when each of them failed marked `"notApplied"`
+   *   (e.g. a push rolled back, re-thrown by `wrapExecution` as another
+   *   error); otherwise (and for any other method) `"unknown"`.
    *
    * A failure marked `"unknown"` (by `wrapExecution`) is `"unknown"`. Once
-   * the verdict is made, a later invocation of the callback (e.g. deferred
-   * by `wrapExecution`) is refused with a `"notApplied"` error and runs
-   * nothing, so the verdict holds.
+   * a failure is answered, a later invocation of the callback (e.g.
+   * deferred by `wrapExecution`) is refused with a `"notApplied"` error and
+   * runs nothing, so the verdict holds. After a success, it is not.
    */
   async run(
     reqData: GeneralRequestData,
@@ -157,7 +157,8 @@ export abstract class DefinitionExecutor {
         ? await this.definition.wrapExecution(reqData, session, executeOwn)
         : await executeOwn(reqData, session);
       if (resData == null || resData.type !== "error") {
-        closed = true;
+        // A success claims nothing about a later invocation (e.g. a write
+        // deferred by wrapExecution): it is not refused.
         return { ok: true, resData };
       }
       error = resData.payload;
@@ -171,9 +172,16 @@ export abstract class DefinitionExecutor {
       settled.push(await runs[i]);
     }
     closed = true;
+    // Only the push / delete of PhenylEntityClient mark every failure of
+    // theirs (a stale "notApplied" left on a shared error instance is
+    // replaced); the mark of another method's failure is not trusted.
+    const marksEveryFailure =
+      reqData.method === "push" || reqData.method === "delete";
     const notApplied =
       writeResultOf(error) !== "unknown" &&
-      settled.every((run) => writeResultOfRun(run) === "notApplied");
+      (settled.length === 0 ||
+        (marksEveryFailure &&
+          settled.every((run) => writeResultOfRun(run) === "notApplied")));
     return {
       ok: false,
       error,
