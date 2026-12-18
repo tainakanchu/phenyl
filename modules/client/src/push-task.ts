@@ -6,6 +6,7 @@ import {
   ResponseEntityOf,
 } from "@phenyl/interfaces";
 import {
+  commitIdsOf,
   EntitySyncState,
   findConfirmedPrefixLength,
   SentPush,
@@ -37,29 +38,42 @@ export type FollowUpPullOutcome<E> =
   | { type: "failed"; state: EntitySyncState<E>; error: any };
 
 /**
- * For pushAndCommit: the pushed `operation` was sent after `commitsAtSend`
- * but was never added to the local commits.
+ * For pushAndCommit: the pushed `operation` (with its operation id) was sent
+ * after the commits `atSend` (with their ids) but was never added to the
+ * local commits.
  *
- * If `commitsAtSend` is still a prefix of the current commits, returns a
- * virtual state in which `operation` is placed right after them, so that
- * commits made while the request was in flight are kept. Otherwise returns
- * the current state (stale path): the operation is never added locally, and
- * the follow-up pull brings it from the server.
+ * If `atSend` is still a prefix of the current commits (compared by
+ * operation id when both sides have them, see `findConfirmedPrefixLength`),
+ * returns a virtual state in which `operation` is placed right after them,
+ * so that commits made while the request was in flight are kept. Otherwise
+ * returns the current state (stale path): the operation is never added
+ * locally, and the follow-up pull brings it from the server.
  */
 export function withPushedOperation<E>(
   current: EntitySyncState<E>,
-  commitsAtSend: GeneralUpdateOperation[],
-  operation: GeneralUpdateOperation
+  atSend: { commits: GeneralUpdateOperation[]; ids: string[] },
+  pushed: { operation: GeneralUpdateOperation; id: string }
 ): EntitySyncState<E> {
-  const n = findConfirmedPrefixLength(current.commits, commitsAtSend);
+  const currentIds = commitIdsOf(current);
+  const n = findConfirmedPrefixLength(
+    current.commits,
+    atSend.commits,
+    currentIds,
+    atSend.ids
+  );
   if (n < 0) return current;
-  const commits = [...commitsAtSend, operation, ...current.commits.slice(n)];
+  const commits = [
+    ...atSend.commits,
+    pushed.operation,
+    ...current.commits.slice(n),
+  ];
   // `head` keeps invariant I1 of the virtual state; applyPushResult always
   // removes at least `operation` from it and recomputes head.
-  return {
-    origin: current.origin,
-    versionId: current.versionId,
-    commits,
-    head: update(current.origin as any, ...commits) as E,
-  };
+  const head = update(current.origin as any, ...commits) as E;
+  const { origin, versionId } = current;
+  if (currentIds === undefined || atSend.ids.length !== atSend.commits.length) {
+    return { origin, versionId, commits, head };
+  }
+  const commitIds = [...atSend.ids, pushed.id, ...currentIds.slice(n)];
+  return { origin, versionId, commits, head, commitIds };
 }

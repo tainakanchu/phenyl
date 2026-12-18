@@ -235,10 +235,20 @@ const GENERATED_VALUE_KEYS = new Set([
 /** Generated values are random strings of at least this length. */
 const MIN_GENERATED_LENGTH = 16;
 
+/** Keys of arrays whose string elements are generated per run. */
+const GENERATED_ELEMENT_KEYS = new Set([
+  // network.requests: tags.
+  "requests",
+  // LocalEntityInfo.commitIds and UnreachedCommit.commitIds: operation ids
+  // (ADR-0007), e.g. UUIDs or "legacy-..." ids.
+  "commitIds",
+]);
+
 /**
  * Collects the generated values of `value`: strings at a key of
  * `GENERATED_VALUE_KEYS` (the memory-db version history stores versionIds
- * under `id`) and the elements of `network.requests` (tags).
+ * under `id`) and the elements of the arrays at a key of
+ * `GENERATED_ELEMENT_KEYS` (tags, operation ids).
  */
 function collectGeneratedValues(
   value: unknown,
@@ -257,7 +267,11 @@ function collectGeneratedValues(
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      if (key === "requests" && typeof item === "string") {
+      if (
+        key !== undefined &&
+        GENERATED_ELEMENT_KEYS.has(key) &&
+        typeof item === "string"
+      ) {
         if (item.length >= MIN_GENERATED_LENGTH) out.add(item);
       } else {
         collectGeneratedValues(item, undefined, out);
@@ -280,7 +294,9 @@ function collectGeneratedValues(
  * value is replaced wherever it appears (object keys such as the entity maps
  * keyed by id, other values, or inside a longer string such as an error
  * message); other strings, whatever their shape (e.g. the key
- * `unreachedCommits`), are compared as they are. Two runs of the same
+ * `unreachedCommits`), are compared as they are. Values may contain hyphens
+ * (UUID operation ids): a hyphenated token is replaced as a whole when it is
+ * a generated value, otherwise its alphanumeric parts are looked up. Two runs of the same
  * scenario normalize to the same value iff they differ only by those values.
  */
 export function normalizeForComparison(outcomes: SyncOutcome[]): unknown {
@@ -291,14 +307,20 @@ export function normalizeForComparison(outcomes: SyncOutcome[]): unknown {
     value === undefined ? "<undefined>" : value
   )
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>")
-    .replace(/[A-Za-z0-9]+/g, (token) => {
-      if (!generated.has(token)) return token;
-      let placeholder = tokens.get(token);
-      if (!placeholder) {
-        placeholder = `<v${tokens.size}>`;
-        tokens.set(token, placeholder);
-      }
-      return placeholder;
-    });
+    .replace(/[A-Za-z0-9-]+/g, (token) =>
+      generated.has(token)
+        ? placeholderOf(token)
+        : token.replace(/[A-Za-z0-9]+/g, (part) =>
+            generated.has(part) ? placeholderOf(part) : part
+          )
+    );
+  function placeholderOf(token: string): string {
+    let placeholder = tokens.get(token);
+    if (!placeholder) {
+      placeholder = `<v${tokens.size}>`;
+      tokens.set(token, placeholder);
+    }
+    return placeholder;
+  }
   return JSON.parse(json);
 }

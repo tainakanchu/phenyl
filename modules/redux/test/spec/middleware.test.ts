@@ -649,6 +649,7 @@ describe("middlewareHandler", () => {
               versionId: originPatient.versionId,
               commits: [],
               head: null,
+              commitIds: [],
             },
           },
         });
@@ -841,6 +842,7 @@ describe("middlewareHandler", () => {
               versionId: originPatient.versionId,
               commits: [],
               head: null,
+              commitIds: [],
             },
           },
         });

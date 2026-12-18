@@ -26,6 +26,7 @@ import {
   applyPullResult,
   applyPushResult,
   EntitySyncState,
+  planPush,
   PullResult,
   PushResult,
 } from "@phenyl/sync-core";
@@ -38,6 +39,11 @@ import {
   toSyncState,
 } from "./sync-core-adapter";
 import { Lineages, SessionMark } from "./lineage";
+import {
+  commitWithId,
+  defaultCreateOperationId,
+  readWithIds,
+} from "./operation-ids";
 import {
   FollowUpPullOutcome,
   PushTask,
@@ -115,6 +121,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   readonly getState: () => LocalStateOf<TM>;
   readonly transport: SyncTransport<TM>;
   readonly writer: SyncWriter<W>;
+  /** Generates the operation ids of commits (ADR-0007). */
+  readonly createOperationId: () => string;
   private entityQueue = new KeyedQueue();
   /** Generations and epoch (see the class comment). */
   private lineages = new Lineages();
@@ -123,6 +131,36 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     this.getState = options.getState;
     this.transport = options.transport;
     this.writer = options.writer;
+    this.createOperationId =
+      options.createOperationId ?? defaultCreateOperationId;
+  }
+
+  /**
+   * The entity info with known operation ids (legacy ids assigned when the
+   * LocalState has none, see `ensureCommitIds`), and the operations that
+   * persist them (to be written with the next write of the operation).
+   */
+  private readEntity<EN extends EntityNameOf<TM>>(entityName: EN, id: string) {
+    return readWithIds(
+      toSyncState(
+        LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      ) as EntitySyncState<ResponseEntityOf<TM, EN>>,
+      entityName,
+      id,
+      this.createOperationId
+    );
+  }
+
+  /** `LocalStateUpdater.commit` with a new operation id. */
+  private commitOperation<EN extends EntityNameOf<TM>>(
+    payload: CommitAction<EN>["payload"]
+  ): GeneralUpdateOperation {
+    return commitWithId(
+      this.state,
+      payload,
+      this.createOperationId(),
+      this.createOperationId
+    );
   }
 
   get state(): LocalStateOf<TM> {
@@ -263,7 +301,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // on the entity is in progress; only the push waits for it.
     const held = this.writeAhead(
       tag,
-      LocalStateUpdater.commit(this.state, payload),
+      this.commitOperation(payload),
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     return this.rethrowAfter(
@@ -291,23 +329,29 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       );
     }
     const generation = this.lineages.generationOf(entityName, id);
-    const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
-      entityName,
-      id,
-    });
-    if (commits.length === 0) {
+    // The ids are not persisted here (no write before the request): legacy
+    // ids only arise when the LocalState was replaced since the commit.
+    const { state } = this.readEntity(entityName, id);
+    const plan = planPush(state);
+    if (plan == null) {
       // Already pushed by a previous queued push.
       return this.assignToState(
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
+    const { operations: commits } = plan;
     return this.runPush({
       entityName,
       id,
       tag,
       generation,
-      command: { id, operations: commits, entityName, versionId },
-      sent: { baseVersionId: versionId, operations: commits },
+      command: {
+        id,
+        operations: commits,
+        entityName,
+        versionId: plan.baseVersionId as string | null,
+      },
+      sent: plan,
       onSuccess: () => [
         // The unreached commits of the entity were pushed with all commits.
         LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
@@ -327,7 +371,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   async commit<EN extends EntityNameOf<TM>>(
     payload: CommitAction<EN>["payload"]
   ) {
-    return this.assignToState(LocalStateUpdater.commit(this.state, payload));
+    return this.assignToState(this.commitOperation(payload));
   }
 
   /**
@@ -372,22 +416,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ) {
     const { id, entityName, until = -1 } = payload;
     const generation = this.lineages.generationOf(entityName, id);
-    const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
-      entityName,
-      id,
-    });
+    const { state, persistIds } = this.readEntity(entityName, id);
+    const plan = planPush(state, until);
 
-    const commitsToPush = until >= 0 ? commits.slice(0, until) : commits;
-
-    if (commitsToPush.length === 0) {
+    if (plan == null) {
       return notPushed();
     }
 
     const held = this.writeAhead(
       tag,
+      ...persistIds,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
-    const pushesAll = commitsToPush.length === commits.length;
+    const commitsToPush = plan.operations;
+    const pushesAll = commitsToPush.length === state.commits.length;
     return this.rethrowAfter(
       held,
       this.runPush({
@@ -395,8 +437,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         id,
         tag,
         generation,
-        command: { id, operations: commitsToPush, entityName, versionId },
-        sent: { baseVersionId: versionId, operations: commitsToPush },
+        command: {
+          id,
+          operations: commitsToPush,
+          entityName,
+          versionId: plan.baseVersionId as string | null,
+        },
+        sent: plan,
         onSuccess: () =>
           // When pushing all local commits, the unreached commits of the entity
           // were pushed as well.
@@ -460,19 +507,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       );
     }
     const generation = this.lineages.generationOf(entityName, id);
-    const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
-      entityName,
-      id,
-    });
-    const operations = commits.slice(0, commitCount);
-    if (operations.length === 0) {
+    const { state, persistIds } = this.readEntity(entityName, id);
+    const plan = planPush(state, commitCount);
+    if (plan == null) {
       // Already pushed meanwhile (e.g. by a commitAndPush queued before).
       return this.assignToState(
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
     }
+    const { operations } = plan;
     const held = this.writeAhead(
       tag,
+      ...persistIds,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     return this.rethrowAfter(
@@ -482,8 +528,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         id,
         tag,
         generation,
-        command: { id, operations, entityName, versionId },
-        sent: { baseVersionId: versionId, operations },
+        command: {
+          id,
+          operations,
+          entityName,
+          versionId: plan.baseVersionId as string | null,
+        },
+        sent: plan,
         onSuccess: () => [
           LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit),
         ],
@@ -690,10 +741,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     // Read in the same synchronous stretch as the request is sent.
     const generation = this.lineages.generationOf(entityName, id);
-    const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
-      entityName,
-      id,
-    });
+    // Legacy ids are not persisted here (the tag write is done): they only
+    // arise for a LocalState without ids, and fall back to deep equality.
+    const { state } = this.readEntity(entityName, id);
+    const { versionId, commits } = state;
+    const idsAtSend = state.commitIds ?? [];
+    const operationId = this.createOperationId();
     const operations = [...commits, operation];
     return this.rethrowAfter(
       held,
@@ -702,9 +755,23 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         id,
         tag,
         generation,
-        command: { id, operations, entityName, versionId },
-        sent: { baseVersionId: versionId, operations },
-        toBase: (current) => withPushedOperation(current, commits, operation),
+        command: {
+          id,
+          operations,
+          entityName,
+          versionId: versionId as string | null,
+        },
+        sent: {
+          baseVersionId: versionId,
+          operations,
+          ids: [...idsAtSend, operationId],
+        },
+        toBase: (current) =>
+          withPushedOperation(
+            current,
+            { commits, ids: idsAtSend },
+            { operation, id: operationId }
+          ),
         onSuccess: () => [
           LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
             this.state,

@@ -48,4 +48,11 @@ export type SyncEngineOptions<TM extends GeneralTypeMap, W> = {
   transport: SyncTransport<TM>;
   getState: () => LocalStateOf<TM>;
   writer: SyncWriter<W>;
+  /**
+   * Generates the client-internal operation id of each commit (ADR-0007;
+   * never sent to the server). Ids must be unique. Defaults to
+   * `crypto.randomUUID()` when available, else `randomStringWithTimeStamp()`
+   * of `@phenyl/utils`.
+   */
+  createOperationId?: () => string;
 };

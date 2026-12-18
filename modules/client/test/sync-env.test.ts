@@ -66,6 +66,33 @@ describe("normalizeForComparison", () => {
     );
   });
 
+  it("operation ids (commitIds of entities and unreachedCommits, hyphenated) are replaced", () => {
+    const OP = [
+      ["0b6c2a4e-8a51-4f0c-9e8e-1d2c3b4a5f60", "legacy-ibXYvC28X6Vf7UTzAbCd"],
+      ["7f1e9d2c-3b4a-4c5d-8e6f-a0b1c2d3e4f5", "legacy-QwErTyUiOpAsDfGhJkLm"],
+    ];
+    const withIds = (run: 0 | 1) => {
+      const o: any = outcome(run);
+      o.local.entities.counter[ID[run]].commitIds = OP[run];
+      o.local.unreachedCommits = [
+        { entityName: "counter", id: ID[run], commitCount: 1, commitIds: [OP[run][0]] },
+      ];
+      return o as SyncOutcome;
+    };
+    expect(normalizeForComparison([withIds(1)])).toEqual(
+      normalizeForComparison([withIds(0)])
+    );
+    const [{ local }]: any = normalizeForComparison([withIds(0)]);
+    expect(local.entities.counter["<v0>"].commitIds).toEqual(["<v2>", "<v3>"]);
+    expect(local.unreachedCommits[0].commitIds).toEqual(["<v2>"]);
+    // Ids in another order do not normalize equal.
+    const swapped: any = withIds(1);
+    swapped.local.entities.counter[ID[1]].commitIds = [...OP[1]].reverse();
+    expect(normalizeForComparison([swapped])).not.toEqual(
+      normalizeForComparison([withIds(0)])
+    );
+  });
+
   it("a generated value in a different position does not normalize equal", () => {
     const swapped = outcome(1);
     (swapped.local as any).network.requests = [VERSION[1]];

@@ -1,6 +1,11 @@
 import { describe, it, expect, expectTypeOf, vi } from "vitest";
 import { GeneralTypeMap } from "@phenyl/interfaces";
-import { createClient, createLocalStore, SyncTransport } from "../src";
+import {
+  createClient,
+  createInitialState,
+  createLocalStore,
+  SyncTransport,
+} from "../src";
 
 type User = { id: string; name: string };
 type Memo = { id: string; body: string };
@@ -65,6 +70,8 @@ describe("createClient", () => {
     // Local writes are synchronous.
     expect(user.get()).toEqual({ id: "u1", name: "Bob" });
     expect(await committed).toBeUndefined();
+    // The commit got an operation id (ADR-0007).
+    expect(user.info()!.commitIds).toEqual([expect.any(String)]);
 
     const pushed = user.push();
     expect(client.getState().network.requests).toHaveLength(1);
@@ -75,8 +82,67 @@ describe("createClient", () => {
       versionId: "v2",
       commits: [],
       head: null,
+      commitIds: [],
     });
     expect(client.getState().network.requests).toEqual([]);
+  });
+
+  it("createOperationId: each commit gets an id, kept in the LocalState only (not sent)", async () => {
+    const { transport, calls } = createTransport();
+    let n = 0;
+    const client = createClient<TestTypeMap>({
+      transport,
+      createOperationId: () => `op${++n}`,
+    });
+    await client.useEntities(["user"]);
+    const user = client.entity("user", "u1");
+    await user.follow(alice, "v1");
+    await user.commit({ $set: { name: "Bob" } });
+    await user.commit({ $set: { name: "Carol" } });
+    expect(user.info()!.commitIds).toEqual(["op1", "op2"]);
+    await user.push();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args[0]).toEqual({
+      id: "u1",
+      entityName: "user",
+      versionId: "v1",
+      operations: [{ $set: { name: "Bob" } }, { $set: { name: "Carol" } }],
+    });
+    expect(user.info()!.commitIds).toEqual([]);
+  });
+
+  it("a LocalState without commitIds (written by an older version): legacy ids are assigned and persisted with the push", async () => {
+    const { transport, calls } = createTransport();
+    let n = 0;
+    const store = createLocalStore<TestTypeMap>({
+      ...createInitialState<TestTypeMap>(),
+      entities: {
+        user: {
+          u1: {
+            origin: alice,
+            versionId: "v1",
+            commits: [{ $set: { name: "Bob" } }],
+            head: { id: "u1", name: "Bob" },
+          },
+        },
+      },
+    } as any);
+    const client = createClient<TestTypeMap>({
+      transport,
+      store,
+      createOperationId: () => `op${++n}`,
+    });
+    const user = client.entity("user", "u1");
+    // A commit on top: the existing commit gets a legacy id.
+    await user.commit({ $set: { name: "Carol" } });
+    expect(user.info()!.commitIds).toEqual(["legacy-op2", "op1"]);
+    await user.push();
+    expect(calls[0].args[0].operations).toEqual([
+      { $set: { name: "Bob" } },
+      { $set: { name: "Carol" } },
+    ]);
+    expect(user.info()!.commits).toEqual([]);
+    expect(user.info()!.commitIds).toEqual([]);
   });
 
   it("push with nothing to push sends nothing and resolves", async () => {
@@ -330,6 +396,7 @@ describe("createClient", () => {
       versionId: "v2",
       commits: [],
       head: null,
+      commitIds: [],
     });
     expect(client.getState().network.requests).toEqual([]);
     expect(client.getState().error).toBeUndefined();

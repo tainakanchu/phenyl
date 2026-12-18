@@ -42,6 +42,13 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
    * Mainly for tests that need predictable tags.
    */
   createTag?: () => string;
+  /**
+   * Generates the client-internal operation id of each commit (ADR-0007;
+   * kept in `LocalEntityInfo.commitIds`, never sent to the server). Ids must
+   * be unique. Defaults to `crypto.randomUUID()` when available, else
+   * `randomStringWithTimeStamp()`.
+   */
+  createOperationId?: () => string;
 };
 
 /**
@@ -124,6 +131,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     this.createTag = options.createTag ?? randomStringWithTimeStamp;
     this.engine = new SyncEngine<TM, void>({
       transport: options.transport,
+      createOperationId: options.createOperationId,
       getState: () => store.getState(),
       writer: {
         apply: (ops) => {
