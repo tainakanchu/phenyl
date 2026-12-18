@@ -16,8 +16,8 @@
  * manually (see ../sync-helper.ts). Operations are $inc so that double
  * application is visible: A = +1, B = +10, C = +100.
  */
-import { describe, it, expect } from "vitest";
-import { createSyncEnv, A, B, C, ENTITY, flush } from "../sync-helper";
+import { describe, expect } from "vitest";
+import { createSyncEnv, A, B, C, ENTITY, flush, it, itReduxOnly } from "../sync-helper";
 
 describe("[H1] commit during an in-flight push", () => {
   it("current behavior (OK): diff response (hasEntity: 0) keeps the commit made during the push", async () => {
@@ -207,7 +207,7 @@ describe("[H2] patch action (VersionDiff)", () => {
 
   // Behavior change: legacy patch threw (rejected dispatch) for an entity that
   // is not followed. It is now a no-op.
-  it("patch for an entity that is not followed is a no-op", async () => {
+  itReduxOnly("patch for an entity that is not followed is a no-op", async () => {
     const env = await createSyncEnv();
     const before = env.state();
     const result = await env.store.dispatch({
@@ -277,7 +277,7 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     expect(env.info().versionId).toBe(await env.serverVersionId());
   });
 
-  it("fixed (was BUG): commit A, push#1, commit B, push#2 dispatched immediately, resolve both -> server 11, local 11", async () => {
+  itReduxOnly("fixed (was BUG): commit A, push#1, commit B, push#2 dispatched immediately, resolve both -> server 11, local 11", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -296,7 +296,7 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     expect(env.state().network.requests).toEqual([]);
   });
 
-  it("a queued push with nothing left to push resolves like an empty push (next(action))", async () => {
+  itReduxOnly("a queued push with nothing left to push resolves like an empty push (next(action))", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();

@@ -1,182 +1,62 @@
 /**
  * Helpers for sync-reliability tests.
  *
- * - A real in-memory server (memory-db + PhenylRestApi), accessed through
- *   PhenylRestApiDirectClient (no HTTP).
- * - A ControllableClient wrapping the direct client: push / pull / login /
- *   logout calls are queued as PendingCall objects that the test settles
- *   manually ("deferred" pattern). The real server is hit only when the test
- *   calls executeOnServer()/deliver(), so the server semantics are real while
- *   the timing is fully controlled.
+ * The server and the controllable transport come from
+ * `@phenyl/client/test/sync-env` (see there). This module adds the two
+ * front-ends a scenario can run through:
+ *
+ * - "redux": `createRedux` (the middleware adapter over `SyncEngine`) in a
+ *   Redux store;
+ * - "client": `createClient` + `createLocalStore` of `@phenyl/client` (the
+ *   same `SyncEngine`, without Redux).
+ *
+ * `createSyncEnv()` builds the env of the current front-end; both expose the
+ * same shape (`store.dispatch` of the client front-end routes the phenyl
+ * actions to the client's methods, passing the action's tag).
+ *
+ * `it` (exported here) runs a scenario once per front-end and then asserts
+ * that both left the same final LocalState, server state and request
+ * sequence (modulo ids / versionIds / tags, see `normalizeForComparison`).
+ * `itReduxOnly` runs it through Redux only (scenarios that depend on Redux
+ * specifics: dispatch return values, actions the client does not have).
  */
+import { it as vitestIt, expect } from "vitest";
 import { createStore, combineReducers, applyMiddleware } from "redux";
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
-import { createRedux, LocalStateFinder } from "../src";
+import { createClient } from "@phenyl/client";
+import {
+  captureOutcome,
+  createSyncServer,
+  normalizeForComparison,
+  SyncEnvOptions,
+  SyncOutcome,
+  Counter,
+  ENTITY,
+} from "@phenyl/client/test/sync-env";
+import { createRedux, LocalStateFinder, ActionCreator } from "../src";
 
-export type Counter = { id: string; n: number; tags: string[] };
+export {
+  PendingCall,
+  createControllableClient,
+  networkFailed,
+  flush,
+  ENTITY,
+} from "@phenyl/client/test/sync-env";
+export type { Counter, SyncEnvOptions } from "@phenyl/client/test/sync-env";
 
-export const ENTITY = "counter";
+export type FrontEnd = "redux" | "client";
 
-export class PendingCall {
-  method: string;
-  args: any[];
-  promise: Promise<any>;
-  serverResult: any;
-  serverError: any;
-  executed = false;
-  settled = false;
-  private real: any;
-  private resolveFn!: (v: any) => void;
-  private rejectFn!: (e: any) => void;
-
-  constructor(real: any, method: string, args: any[]) {
-    this.real = real;
-    this.method = method;
-    this.args = args;
-    this.promise = new Promise((resolve, reject) => {
-      this.resolveFn = resolve;
-      this.rejectFn = reject;
-    });
-  }
-
-  /** The command / query object sent by the middleware. */
-  get payload(): any {
-    return this.args[0];
-  }
-
-  /** Run the request on the real server now, but keep the response "in the network". */
-  async executeOnServer(): Promise<any> {
-    this.executed = true;
-    try {
-      this.serverResult = await this.real[this.method](...this.args);
-    } catch (e) {
-      this.serverError = e;
-    }
-    return this.serverResult;
-  }
-
-  /** Deliver the response obtained by executeOnServer() to the middleware. */
-  release(): void {
-    this.settled = true;
-    if (this.serverError) this.rejectFn(this.serverError);
-    else this.resolveFn(this.serverResult);
-  }
-
-  /** executeOnServer() + release(). */
-  async deliver(): Promise<void> {
-    await this.executeOnServer();
-    this.release();
-  }
-
-  /** Resolve with an arbitrary (fabricated) response. */
-  respondWith(value: any): void {
-    this.settled = true;
-    this.resolveFn(value);
-  }
-
-  /** Reject (e.g. simulate a network failure). */
-  fail(error: any): void {
-    this.settled = true;
-    this.rejectFn(error);
-  }
-}
-
-const CONTROLLED = ["push", "pull", "login", "logout", "delete"];
-
-export function createControllableClient(real: any) {
-  const pending: PendingCall[] = [];
-  const all: PendingCall[] = [];
-  const client = new Proxy(
-    {},
-    {
-      get(_target, prop: string) {
-        if (CONTROLLED.includes(prop)) {
-          return (...args: any[]) => {
-            const call = new PendingCall(real, prop, args);
-            pending.push(call);
-            all.push(call);
-            return call.promise;
-          };
-        }
-        const v = real[prop];
-        return typeof v === "function" ? v.bind(real) : v;
-      },
-    }
-  );
-  /** Take the oldest unsettled call (optionally of a given method). */
-  const take = (method?: string): PendingCall => {
-    const idx = pending.findIndex((c) => !method || c.method === method);
-    if (idx < 0) throw new Error(`No pending call${method ? " " + method : ""}`);
-    const [call] = pending.splice(idx, 1);
-    return call;
-  };
-  return { client: client as any, pending, all, take };
-}
-
-export function networkFailed(message = "Network failed") {
-  const e: any = new Error(message);
-  e.type = "NetworkFailed";
-  e.at = "local";
-  return e;
-}
-
-/** Let pending microtasks / middleware continuations run. */
-export const flush = async (times = 5) => {
-  for (let i = 0; i < times; i++) {
-    await new Promise((r) => setImmediate(r));
-  }
-};
-
-export type SyncEnvOptions = {
-  /**
-   * When true, the server accepts pushes whose versionId is null / unknown
-   * (no "Too many diffs" error) and answers with the full entity
-   * (hasEntity: 1). The default PhenylEntityClient validator rejects them.
-   */
-  lenientPush?: boolean;
-  /** Collects the VersionDiffs the server publishes (as a websocket server would). */
-  publishedDiffs?: any[];
-};
+let currentFrontEnd: FrontEnd = "redux";
+let createdEnvs: { outcome(): SyncOutcome }[] = [];
 
 export async function createSyncEnv(options: SyncEnvOptions = {}) {
-  const dbClient = createMemoryClient<any>(
-    options.lenientPush ? { validatePushCommand: () => {} } : {}
-  );
-  const restApi = new PhenylRestApi<any>(
-    {
-      customQueries: {},
-      customCommands: {},
-      users: {},
-      nonUsers: { [ENTITY]: {} },
-    } as any,
-    {
-      entityClient: dbClient as any,
-      versionDiffPublisher: options.publishedDiffs
-        ? {
-            publishVersionDiff: (d: any) => {
-              options.publishedDiffs!.push(d);
-            },
-          }
-        : undefined,
-    }
-  );
-  const server: any = restApi.createDirectClient();
-  const controllable = createControllableClient(server);
-  const { reducer, middleware, actions } = createRedux<any>({
-    client: controllable.client,
-    storeKey: "phenyl",
-  });
-  const store: any = createStore(
-    combineReducers({ phenyl: reducer as any }),
-    applyMiddleware(middleware)
-  );
-
-  const inserted = await server.insertAndGet({
-    entityName: ENTITY,
-    value: { n: 0, tags: [] },
-  });
-  const id: string = inserted.entity.id;
+  const base = await createSyncServer(options);
+  const { id, inserted, controllable } = base;
+  const actions = new ActionCreator<any>();
+  const frontEnd =
+    currentFrontEnd === "redux"
+      ? createReduxFrontEnd(controllable.client)
+      : createClientFrontEnd(controllable.client);
+  const { store } = frontEnd;
 
   const state = () => store.getState().phenyl;
   const info = (): any =>
@@ -186,10 +66,6 @@ export async function createSyncEnv(options: SyncEnvOptions = {}) {
       entityName: ENTITY,
       id,
     } as any) as Counter;
-  const serverEntity = async (): Promise<Counter> =>
-    (await server.get({ entityName: ENTITY, id })).entity;
-  const serverVersionId = async (): Promise<string> =>
-    (await server.get({ entityName: ENTITY, id })).versionId;
 
   const follow = (versionId: string | null = inserted.versionId, entity = inserted.entity) =>
     store.dispatch(actions.follow(ENTITY, entity, versionId as any));
@@ -213,21 +89,14 @@ export async function createSyncEnv(options: SyncEnvOptions = {}) {
   store.dispatch(actions.useEntities([ENTITY]));
   follow();
 
-  return {
-    server,
-    dbClient,
-    restApi,
+  const env = {
+    ...base,
+    frontEnd: currentFrontEnd,
     store,
     actions,
-    controllable,
-    take: controllable.take,
-    inserted,
-    id,
     state,
     info,
     head,
-    serverEntity,
-    serverVersionId,
     follow,
     commit,
     push,
@@ -236,7 +105,153 @@ export async function createSyncEnv(options: SyncEnvOptions = {}) {
     pushAndCommit,
     repush,
   };
+  createdEnvs.push({ outcome: () => captureOutcome(env) });
+  return env;
 }
+
+function createReduxFrontEnd(client: any) {
+  const { reducer, middleware } = createRedux<any>({
+    client,
+    storeKey: "phenyl",
+  });
+  const store: any = createStore(
+    combineReducers({ phenyl: reducer as any }),
+    applyMiddleware(middleware)
+  );
+  return { store };
+}
+
+/**
+ * `createClient` + `createLocalStore`, with a Redux-store-like facade:
+ * `dispatch(action)` calls the client method of the action (its tag becomes
+ * the network request tag) and returns what the method returns.
+ */
+function createClientFrontEnd(transport: any) {
+  let nextTag: string | undefined;
+  const client = createClient<any>({
+    transport,
+    createTag: () => {
+      const tag = nextTag;
+      nextTag = undefined;
+      if (tag === undefined) throw new Error("No action tag to use");
+      return tag;
+    },
+  });
+  const withTag = <T>(tag: string, run: () => T): T => {
+    nextTag = tag;
+    try {
+      return run();
+    } finally {
+      nextTag = undefined;
+    }
+  };
+  const dispatch = (action: any): any => {
+    const { payload, tag } = action;
+    switch (action.type) {
+      case "phenyl/useEntities":
+        return client.useEntities(payload);
+      case "phenyl/commitAndPush":
+        return withTag(tag, () => client.commitAndPush(payload));
+      case "phenyl/commit":
+        return client.commit(payload);
+      case "phenyl/push":
+        return withTag(tag, () => client.push(payload));
+      case "phenyl/repush":
+        return withTag(tag, () => client.repush());
+      case "phenyl/delete":
+        return withTag(tag, () => client.delete(payload));
+      case "phenyl/follow":
+        return client.follow(payload);
+      case "phenyl/followAll":
+        return client.followAll(payload);
+      case "phenyl/login":
+        return withTag(tag, () => client.login(payload));
+      case "phenyl/logout":
+        return client.logout(payload);
+      case "phenyl/patch":
+        return client.patch(payload);
+      case "phenyl/pull":
+        return client.pull(payload);
+      case "phenyl/pushAndCommit":
+        return withTag(tag, () => client.pushAndCommit(payload));
+      case "phenyl/resolveError":
+        return client.resolveError();
+      case "phenyl/setSession":
+        return client.setSession(payload);
+      case "phenyl/unfollow":
+        return client.unfollow(payload);
+      case "phenyl/reset":
+        return client.reset();
+      case "phenyl/unsetSession":
+        return client.unsetSession();
+      case "phenyl/online":
+        return client.online();
+      case "phenyl/offline":
+        return client.offline();
+      default:
+        // phenyl/replace, phenyl/assign: Redux only.
+        throw new Error(`No client method for ${action.type}`);
+    }
+  };
+  const store = {
+    dispatch,
+    getState: () => ({ phenyl: client.getState() }),
+    subscribe: client.subscribe,
+  };
+  return { store };
+}
+
+const FRONT_ENDS: FrontEnd[] = ["redux", "client"];
+
+/** Number of scenarios registered with `it` (run on both front-ends). */
+export const bothFrontEndsCount = { value: 0 };
+
+/**
+ * Runs the scenario through each front-end, then compares their outcomes.
+ * A failure inside the client run is prefixed with "[client front-end]".
+ */
+function itOnBothFrontEnds(name: string, fn: TestFn, timeout?: number) {
+  bothFrontEndsCount.value++;
+  vitestIt(
+    name,
+    async () => {
+      const outcomes: SyncOutcome[][] = [];
+      for (const frontEnd of FRONT_ENDS) {
+        currentFrontEnd = frontEnd;
+        createdEnvs = [];
+        try {
+          await fn();
+          outcomes.push(createdEnvs.map((env) => env.outcome()));
+        } catch (e: any) {
+          if (e && typeof e.message === "string") {
+            e.message = `[${frontEnd} front-end] ${e.message}`;
+          }
+          throw e;
+        } finally {
+          currentFrontEnd = "redux";
+          createdEnvs = [];
+        }
+      }
+      expect(
+        normalizeForComparison(outcomes[1]),
+        "client front-end vs redux front-end: final LocalState / server state / requests"
+      ).toEqual(normalizeForComparison(outcomes[0]));
+    },
+    timeout
+  );
+}
+
+type TestFn = () => Promise<void> | void;
+type ItFunction = (name: string, fn: TestFn, timeout?: number) => void;
+
+export const it: ItFunction & { skip: ItFunction } = Object.assign(
+  itOnBothFrontEnds,
+  { skip: (name: string, fn: TestFn, timeout?: number) => vitestIt.skip(name, fn, timeout) }
+);
+
+/** A scenario that depends on Redux specifics; runs through Redux only. */
+export const itReduxOnly: ItFunction = (name, fn, timeout) =>
+  vitestIt(name, fn, timeout);
 
 /** Operations used throughout: $inc is non-idempotent, so double application is visible. */
 export const A = { $inc: { n: 1 } };

@@ -30,6 +30,11 @@
     "fast-deep-equal": "^3.1.1",
     "sp2": "^1.6.3"
   },
+  "devDependencies": {
+    "@phenyl/memory-db": "workspace:^",
+    "@phenyl/rest-api": "workspace:^",
+    "@types/node": "^20.19.0"
+  },
   "publishConfig": {
     "access": "public"
   }

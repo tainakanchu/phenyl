@@ -6,7 +6,7 @@
  * Version chains are honest: every patch dispatched below carries the
  * prevVersionId / versionId the server actually produced.
  */
-import { describe, it, expect } from "vitest";
+import { describe, expect } from "vitest";
 import {
   createSyncEnv,
   A,
@@ -15,6 +15,8 @@ import {
   ENTITY,
   flush,
   networkFailed,
+  it,
+  itReduxOnly,
 } from "../sync-helper";
 import { createInitialState } from "../../src/reducer";
 import { MAX_STALE_PUSH_PULL_ATTEMPTS } from "../../src/middleware";
@@ -97,7 +99,7 @@ describe("[N1] stale push: the follow-up pull is itself made stale by a VersionD
   // Before: the commit A was removed, the stale pull result was dropped and
   // the dispatch resolved normally: commits [], head n=110 vs server n=111,
   // no error.
-  it("fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once", async () => {
+  itReduxOnly("fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once", async () => {
     const { env, p, action, pull1, r2 } = await setup();
     const seen: number[] = [];
     const unsubscribe = env.store.subscribe(() => {
@@ -188,7 +190,7 @@ describe("[N1] stale push: the follow-up pull is itself made stale by a VersionD
 describe("[N1] retries exhausted", () => {
   // The foreign updates happened on the server before the push, so every
   // patch below starts at the client's versionId (honest chain).
-  it(`${MAX_STALE_PUSH_PULL_ATTEMPTS} stale pulls (r2, r3, r4 arrive one per attempt): commits removed, error recorded with the push tag, no exception; a manual pull converges with A once`, async () => {
+  itReduxOnly(`${MAX_STALE_PUSH_PULL_ATTEMPTS} stale pulls (r2, r3, r4 arrive one per attempt): commits removed, error recorded with the push tag, no exception; a manual pull converges with A once`, async () => {
     expect(MAX_STALE_PUSH_PULL_ATTEMPTS).toBe(3);
     const env = await createSyncEnv();
     env.commit(A);
@@ -230,7 +232,7 @@ describe("[N1] retries exhausted", () => {
 
 describe("[N2] a discarded successful push response: the new lineage is caught up by a pull", () => {
   // Before: nothing pulled; local n=0@v0 vs server n=1 until the next pull.
-  it("fixed (was BUG): push; re-follow with an older snapshot; commit B: pulled in the new lineage", async () => {
+  itReduxOnly("fixed (was BUG): push; re-follow with an older snapshot; commit B: pulled in the new lineage", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const action = env.actions.push({ entityName: ENTITY, id: env.id });
@@ -322,7 +324,7 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     expect(env.head().n).toBe(11);
   });
 
-  it("the catch-up pull fails: the error is recorded with the push tag; no exception; commits kept", async () => {
+  itReduxOnly("the catch-up pull fails: the error is recorded with the push tag; no exception; commits kept", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const action = env.actions.push({ entityName: ENTITY, id: env.id });

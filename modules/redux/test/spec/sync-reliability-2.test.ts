@@ -3,7 +3,7 @@
  * See sync-reliability.test.ts for conventions.
  * A = {$inc:{n:1}}, B = {$inc:{n:10}}, C = {$inc:{n:100}}.
  */
-import { describe, it, expect } from "vitest";
+import { describe, expect } from "vitest";
 import {
   createSyncEnv,
   A,
@@ -12,6 +12,8 @@ import {
   ENTITY,
   flush,
   networkFailed,
+  it,
+  itReduxOnly,
 } from "../sync-helper";
 
 const badRequest = () => {
@@ -259,7 +261,7 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
   // no longer followed; unreachedCommits === [] and repush resolves.
   // Fixed: unfollow removes the entries of the entity, and repush drops (does
   // not throw on) entries whose entity is missing (see sync-reliability-3).
-  it("fixed (was BUG): unfollow removes the unreached entry of the entity; repush resolves without a request", async () => {
+  itReduxOnly("fixed (was BUG): unfollow removes the unreached entry of the entity; repush resolves without a request", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -502,7 +504,7 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     tag: "patch-tag",
   });
 
-  it("stale push response is not applied to origin; pushed commits are removed and a follow-up pull converges", async () => {
+  itReduxOnly("stale push response is not applied to origin; pushed commits are removed and a follow-up pull converges", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     env.commit(A);
@@ -606,7 +608,7 @@ describe("[queue] per-entity serialization of network operations", () => {
     expect((await env.serverEntity()).n).toBe(11);
   });
 
-  it("a queued commitAndPush whose commit was already sent by an earlier queued push sends nothing", async () => {
+  itReduxOnly("a queued commitAndPush whose commit was already sent by an earlier queued push sends nothing", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -675,7 +677,7 @@ describe("[queue] per-entity serialization of network operations", () => {
 });
 
 describe("[queue] entity removed while operations wait in the queue", () => {
-  it("logout: queued push / pushAndCommit / pull / commitAndPush are dropped silently", async () => {
+  itReduxOnly("logout: queued push / pushAndCommit / pull / commitAndPush are dropped silently", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();

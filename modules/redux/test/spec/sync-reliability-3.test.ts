@@ -4,7 +4,7 @@
  * bookkeeping. See sync-reliability.test.ts for conventions.
  * A = {$inc:{n:1}}, B = {$inc:{n:10}}, C = {$inc:{n:100}}.
  */
-import { describe, it, expect } from "vitest";
+import { describe, expect } from "vitest";
 import {
   createSyncEnv,
   A,
@@ -13,6 +13,8 @@ import {
   ENTITY,
   flush,
   networkFailed,
+  it,
+  itReduxOnly,
 } from "../sync-helper";
 import { createInitialState } from "../../src/reducer";
 
@@ -261,7 +263,7 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
 });
 
 describe("[B] push failures after the entity was removed", () => {
-  it("fixed (was BUG): logout, then the in-flight push fails: state stays the initial state; repush resolves", async () => {
+  itReduxOnly("fixed (was BUG): logout, then the in-flight push fails: state stays the initial state; repush resolves", async () => {
     const env = await createSyncEnv();
     const p1 = env.commitAndPush(A);
     const call = env.take("push");
@@ -289,7 +291,7 @@ describe("[B] push failures after the entity was removed", () => {
     expect(env.state().network.requests).toEqual([]);
   });
 
-  it("repush drops an entry whose entity is missing and continues with the others", async () => {
+  itReduxOnly("repush drops an entry whose entity is missing and continues with the others", async () => {
     const env = await createSyncEnv();
     const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0, tags: [] } });
     const otherId = other.entity.id;

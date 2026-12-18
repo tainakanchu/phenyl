@@ -29,9 +29,7 @@
   "dependencies": {
     "@phenyl/client": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
-    "@phenyl/sync-core": "workspace:^",
     "@phenyl/utils": "workspace:^",
-    "fast-deep-equal": "^3.1.1",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
@@ -40,9 +38,11 @@
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
     "@phenyl/standards": "workspace:^",
+    "@phenyl/sync-core": "workspace:^",
     "@types/node": "^20.19.0",
     "@types/sinon": "^10.0.2",
     "fast-check": "^3.23.2",
+    "fast-deep-equal": "^3.1.1",
     "redux": "^4.1.0",
     "sinon": "^11.1.1"
   },

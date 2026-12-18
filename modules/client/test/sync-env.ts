@@ -1,0 +1,248 @@
+/// <reference types="node" />
+/**
+ * Front-end independent parts of the sync-reliability test environment,
+ * shared by `@phenyl/client` and `@phenyl/redux` (imported there as
+ * `@phenyl/client/test/sync-env`; a devDependency-free path, so no package
+ * cycle).
+ *
+ * - A real in-memory server (memory-db + PhenylRestApi), accessed through
+ *   PhenylRestApiDirectClient (no HTTP).
+ * - A ControllableClient wrapping the direct client: push / pull / login /
+ *   logout / delete calls are queued as PendingCall objects that the test
+ *   settles manually ("deferred" pattern). The real server is hit only when
+ *   the test calls executeOnServer()/deliver(), so the server semantics are
+ *   real while the timing is fully controlled.
+ * - `normalizeForComparison`, to compare the outcomes of one scenario run
+ *   through different front-ends.
+ */
+import PhenylRestApi from "@phenyl/rest-api";
+import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
+
+export type Counter = { id: string; n: number; tags: string[] };
+
+export const ENTITY = "counter";
+
+export class PendingCall {
+  method: string;
+  args: any[];
+  promise: Promise<any>;
+  serverResult: any;
+  serverError: any;
+  executed = false;
+  settled = false;
+  private real: any;
+  private resolveFn!: (v: any) => void;
+  private rejectFn!: (e: any) => void;
+
+  constructor(real: any, method: string, args: any[]) {
+    this.real = real;
+    this.method = method;
+    this.args = args;
+    this.promise = new Promise((resolve, reject) => {
+      this.resolveFn = resolve;
+      this.rejectFn = reject;
+    });
+  }
+
+  /** The command / query object sent by the engine. */
+  get payload(): any {
+    return this.args[0];
+  }
+
+  /** Run the request on the real server now, but keep the response "in the network". */
+  async executeOnServer(): Promise<any> {
+    this.executed = true;
+    try {
+      this.serverResult = await this.real[this.method](...this.args);
+    } catch (e) {
+      this.serverError = e;
+    }
+    return this.serverResult;
+  }
+
+  /** Deliver the response obtained by executeOnServer() to the engine. */
+  release(): void {
+    this.settled = true;
+    if (this.serverError) this.rejectFn(this.serverError);
+    else this.resolveFn(this.serverResult);
+  }
+
+  /** executeOnServer() + release(). */
+  async deliver(): Promise<void> {
+    await this.executeOnServer();
+    this.release();
+  }
+
+  /** Resolve with an arbitrary (fabricated) response. */
+  respondWith(value: any): void {
+    this.settled = true;
+    this.resolveFn(value);
+  }
+
+  /** Reject (e.g. simulate a network failure). */
+  fail(error: any): void {
+    this.settled = true;
+    this.rejectFn(error);
+  }
+}
+
+const CONTROLLED = ["push", "pull", "login", "logout", "delete"];
+
+export function createControllableClient(real: any) {
+  const pending: PendingCall[] = [];
+  const all: PendingCall[] = [];
+  const client = new Proxy(
+    {},
+    {
+      get(_target, prop: string) {
+        if (CONTROLLED.includes(prop)) {
+          return (...args: any[]) => {
+            const call = new PendingCall(real, prop, args);
+            pending.push(call);
+            all.push(call);
+            return call.promise;
+          };
+        }
+        const v = real[prop];
+        return typeof v === "function" ? v.bind(real) : v;
+      },
+    }
+  );
+  /** Take the oldest unsettled call (optionally of a given method). */
+  const take = (method?: string): PendingCall => {
+    const idx = pending.findIndex((c) => !method || c.method === method);
+    if (idx < 0) throw new Error(`No pending call${method ? " " + method : ""}`);
+    const [call] = pending.splice(idx, 1);
+    return call;
+  };
+  return { client: client as any, pending, all, take };
+}
+
+export function networkFailed(message = "Network failed") {
+  const e: any = new Error(message);
+  e.type = "NetworkFailed";
+  e.at = "local";
+  return e;
+}
+
+/** Let pending microtasks / engine continuations run. */
+export const flush = async (times = 5) => {
+  for (let i = 0; i < times; i++) {
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+export type SyncEnvOptions = {
+  /**
+   * When true, the server accepts pushes whose versionId is null / unknown
+   * (no "Too many diffs" error) and answers with the full entity
+   * (hasEntity: 1). The default PhenylEntityClient validator rejects them.
+   */
+  lenientPush?: boolean;
+  /** Collects the VersionDiffs the server publishes (as a websocket server would). */
+  publishedDiffs?: any[];
+};
+
+/**
+ * The in-memory server with one inserted counter entity, and the
+ * controllable transport in front of it.
+ */
+export async function createSyncServer(options: SyncEnvOptions = {}) {
+  const dbClient = createMemoryClient<any>(
+    options.lenientPush ? { validatePushCommand: () => {} } : {}
+  );
+  const restApi = new PhenylRestApi<any>(
+    {
+      customQueries: {},
+      customCommands: {},
+      users: {},
+      nonUsers: { [ENTITY]: {} },
+    } as any,
+    {
+      entityClient: dbClient as any,
+      versionDiffPublisher: options.publishedDiffs
+        ? {
+            publishVersionDiff: (d: any) => {
+              options.publishedDiffs!.push(d);
+            },
+          }
+        : undefined,
+    }
+  );
+  const server: any = restApi.createDirectClient();
+  const controllable = createControllableClient(server);
+
+  const inserted = await server.insertAndGet({
+    entityName: ENTITY,
+    value: { n: 0, tags: [] },
+  });
+  const id: string = inserted.entity.id;
+
+  const serverEntity = async (): Promise<Counter> =>
+    (await server.get({ entityName: ENTITY, id })).entity;
+  const serverVersionId = async (): Promise<string> =>
+    (await server.get({ entityName: ENTITY, id })).versionId;
+
+  return {
+    server,
+    dbClient,
+    restApi,
+    controllable,
+    take: controllable.take,
+    inserted,
+    id,
+    serverEntity,
+    serverVersionId,
+  };
+}
+
+/** What a scenario left behind, for comparison across front-ends. */
+export type SyncOutcome = {
+  /** The final LocalState. */
+  local: unknown;
+  /** The memory-db state (entities with their version history). */
+  server: unknown;
+  /** The requests sent through the transport, in order. */
+  requests: { method: string; args: unknown[] }[];
+};
+
+export function captureOutcome(env: {
+  state(): unknown;
+  dbClient: { entityState: unknown };
+  controllable: { all: PendingCall[] };
+}): SyncOutcome {
+  // Copied now: later writes (e.g. of requests still in flight) must not
+  // change the outcome.
+  return structuredClone({
+    local: env.state(),
+    server: env.dbClient.entityState,
+    requests: env.controllable.all.map((c) => ({
+      method: c.method,
+      args: c.args,
+    })),
+  });
+}
+
+/**
+ * Serializes the outcomes with the values that differ between two runs by
+ * construction replaced by placeholders numbered in order of first
+ * appearance: entity ids, versionIds and network request tags (random
+ * strings of 16+ alphanumerics) and ISO timestamps. Two runs of the same
+ * scenario normalize to the same value iff they differ only by those values.
+ */
+export function normalizeForComparison(outcomes: SyncOutcome[]): unknown {
+  const tokens = new Map<string, string>();
+  const json = JSON.stringify(outcomes, (_key, value) =>
+    value === undefined ? "<undefined>" : value
+  )
+    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>")
+    .replace(/[A-Za-z0-9]{16,}/g, (token) => {
+      let placeholder = tokens.get(token);
+      if (!placeholder) {
+        placeholder = `<v${tokens.size}>`;
+        tokens.set(token, placeholder);
+      }
+      return placeholder;
+    });
+  return JSON.parse(json);
+}

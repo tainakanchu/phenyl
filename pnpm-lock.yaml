@@ -295,6 +295,16 @@ importers:
       sp2:
         specifier: ^1.6.3
         version: 1.6.3
+    devDependencies:
+      '@phenyl/memory-db':
+        specifier: workspace:^
+        version: link:../memory-db
+      '@phenyl/rest-api':
+        specifier: workspace:^
+        version: link:../rest-api
+      '@types/node':
+        specifier: ^20.19.0
+        version: 20.19.43
 
   modules/express:
     dependencies:
@@ -469,15 +479,9 @@ importers:
       '@phenyl/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/sync-core':
-        specifier: workspace:^
-        version: link:../sync-core
       '@phenyl/utils':
         specifier: workspace:^
         version: link:../utils
-      fast-deep-equal:
-        specifier: ^3.1.1
-        version: 3.1.3
       sp2:
         specifier: ^1.6.3
         version: 1.6.3
@@ -497,6 +501,9 @@ importers:
       '@phenyl/standards':
         specifier: workspace:^
         version: link:../standards
+      '@phenyl/sync-core':
+        specifier: workspace:^
+        version: link:../sync-core
       '@types/node':
         specifier: ^20.19.0
         version: 20.19.43
@@ -506,6 +513,9 @@ importers:
       fast-check:
         specifier: ^3.23.2
         version: 3.23.2
+      fast-deep-equal:
+        specifier: ^3.1.1
+        version: 3.1.3
       redux:
         specifier: ^4.1.0
         version: 4.1.0
