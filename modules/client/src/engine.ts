@@ -1261,6 +1261,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       baseVersionId,
       answered: true,
     });
+    if (this.lineages.generationOf(entityName, id) !== generation) {
+      // Replaced, unfollowed or reset meanwhile: nothing is recorded, and
+      // it is not verified now (as a push of an older lineage).
+      this.report(tag, "unknown", {
+        error: deleteServerFailureUnknownError(response.error),
+      });
+      return [];
+    }
     const verdict = await this.verifyAnswered(entityName, id, unknown);
     if (verdict !== "unknown") {
       this.unknownPushes.remove(key, unknown);
@@ -1931,7 +1939,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const verdict = await this.verifyAnswered(entityName, id, unknown);
     if (verdict !== "notApplied") return undefined;
     this.unknownPushes.remove(entityKey(entityName, id), unknown);
-    const failure = response.ok ? pushMalformedResponseError() : response.error;
+    const failure = response.ok ? malformedNotAppliedError() : response.error;
     return this.clearResolvedAfter(
       entityName,
       id,
@@ -1958,10 +1966,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const { entityName, id, tag, generation } = task;
     const key = entityKey(entityName, id);
     const unknown = this.addUnknownPush(task, true);
+    const error = unknownAnswerError("push", response);
+    if (!this.isSameLineage(entityName, id, generation)) {
+      // A response of an older lineage records nothing and is not verified
+      // now (the entry blocks only commits that carry its ids; a later
+      // pull of the entity may verify it).
+      this.report(tag, "unknown", { error });
+      return this.assignToState(
+        LocalStateUpdater.removeNetworkRequest(this.state, tag)
+      );
+    }
     const verdict = await this.verifyAnswered(entityName, id, unknown);
     const discarded = !this.isSameLineage(entityName, id, generation);
     const removeTag = LocalStateUpdater.removeNetworkRequest(this.state, tag);
-    const failure = response.ok ? pushMalformedResponseError() : response.error;
+    const failure = response.ok ? malformedNotAppliedError() : response.error;
     if (verdict === "notApplied") {
       this.unknownPushes.remove(key, unknown);
       this.report(tag, "failed", { error: failure });
@@ -1973,7 +1991,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             removeTag
           );
     }
-    const error = unknownAnswerError("push", response);
     this.report(tag, "unknown", { error });
     return this.assignToState(
       ...(discarded ? [] : [this.unknownResultError(entityName, id, error, tag)]),
@@ -2677,4 +2694,16 @@ function verdictOf(
       ? (result as { versionId?: unknown }).versionId
       : undefined;
   return versionId === unknown.baseVersionId ? "notApplied" : "unknown";
+}
+
+/**
+ * The error recorded when a push response was malformed and a pull then
+ * showed that the push was not applied (`failed`: the commits may be pushed
+ * again).
+ */
+function malformedNotAppliedError(): Error {
+  return createError(
+    "The push response is malformed; a pull showed that the push was not applied.",
+    "InvalidData"
+  );
 }
