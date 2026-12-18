@@ -331,6 +331,7 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
 | `validate` が throw したリクエストのエラーメッセージ（D7） | 常に `"Validation Failed. undefined"`（`mesage` の typo）。throw した Error の `message` を書き換えていた。文字列など object 以外を throw すると `TypeError` になり、`InternalServer`（500）で応答 | `"Validation Failed. " + 投げた値の message`（object 以外は `String(値)`）。投げた Error は書き換えない（同じ instance を再度投げても接頭辞は重ならない）。object 以外を投げた場合も `BadRequest`（400） | メッセージ文字列 `"Validation Failed. undefined"` で分岐していた場合は見直す。`type`・ステータス・`detail`（`writeResult` を含む）は従来どおり |
+| push 応答 `hasEntity: 1` の `entity`（D9。既定の `validatePushCommand` では到達せず、独自の検証関数を渡した場合のみ） | サーバー内部の `_PhenylMeta`（versions・op の JSON 文字列）を含む | 他の応答と同じく `_PhenylMeta` を除く | クライアントはこの `entity` を origin にするため、以前は LocalState に `_PhenylMeta` が入っていた。それを読んでいたコードは無くなる前提で直す |
 
 ## 将来の移行（構想）
 
