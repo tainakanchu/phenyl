@@ -75,7 +75,7 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
   除去の書き込みが着地しなかった場合は送信しない。公開の pull も、応答を適用するときにレジストリにある commit を除く（head が二重に数えない）。
   除去後の push の `until` は、除去後に残っている commits の先頭から数える（送るのは高々 `until` 件）。
   除去の pull が失敗して記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）で同じ Entity の push が適用されたときに消す（その error で tag も一致する場合のみ。repush の別 Entity のエントリでは消さない）。
-  その対応（tag → Entity）は、その操作がその Entity について終わった時点と logout / reset で忘れる（検証レビュー N4）。
+  その対応（tag → Entity）は、その操作がその Entity について終わった時点（repush は全エントリの終了時）と logout / reset で忘れる（検証レビュー N4）。
   - push 応答の書き込みの効果が観測できない（`phenyl/replace` で tag が既に無い）まま writer が例外を投げた場合、error の message に
     `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` を付ける（検証レビュー N3）。push はサーバーで適用済みなので、アプリはこの error で再 commit してはならない。
   - push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない（検証レビュー N2。二重適用・消失があり得る。ID 導入前と同じ。

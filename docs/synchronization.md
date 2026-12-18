@@ -271,7 +271,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   - pull が失敗し、まだ送る commit が残っている場合も、その push は続けて送られ、その応答（差分応答・stale なら追従 pull）で origin は追いつく。
     pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）で同じ Entity の push が適用されると消す
     （`state.error.actionTag` がその tag で、その error である場合だけ。他の error は残す。repush は全エントリで 1 つの tag を使うため、別の Entity の push では消さない）。送る commit が残っていなければ push しないので error は残る。
-    engine はこの「tag と Entity」の対応をメモリに持つが、その操作がその Entity について終わった時点（push の成否・送信の有無によらない）と logout / reset で忘れる（ID レビュー N4）。
+    engine はこの「tag と Entity」の対応をメモリに持つが、その操作がその Entity について終わった時点（push の成否・送信の有無によらない。repush は同じ Entity の後のエントリが消し得るので、全エントリの終了時）と logout / reset で忘れる（ID レビュー N4）。
   - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
     サーバーが適用した当の commit であり、送ってはならない（N3）。
   - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約（Phase 6）。
@@ -327,4 +327,4 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | ID-N1 | 中 | （Operation ID の検証レビュー）ID の整列の崩れを検出する「同じ ID・別の操作」判定が deep equal だけだったため、LocalState の JSON コピー（`undefined` 値・Date を含む操作）が自分の ID と矛盾し、確定済みの commit を再送した（push 送信中の `phenyl/replace(JSON コピー)`、F1 の後の JSON コピー。二重適用） | ✅ 修正: (a) 公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` する（整列の崩れの根本原因）。(b) 判定は JSON コピー同士の deep equal でも等しければ一致とする（§3。JSON 化できなければ矛盾のまま）。テスト: `sync-reliability-9.test.ts` の `[N1]`、sync-core `entity-sync.ids.test.ts` |
 | ID-N2 | 中〜低 | （同）push 送信中の revert 等で送った commit が先頭でなくなると、再送され得る | サポート外として明文化（§7）。(a) により公開 `LocalStateUpdater` での書き換えは ID 導入前と同じ判定に戻る。テスト: `sync-reliability-9.test.ts` の `[N2]`（現状の挙動を固定） |
 | ID-N3 | 低 | （同）`phenyl/replace` で tag が消えた後の push 応答の書き込みで subscriber が投げると、その例外の message のまま push の tag で記録され、push の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: message に `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` を付ける（§7）。テスト: `sync-reliability-8.test.ts` の `[R7]` |
-| ID-N4 | 低 | （同）engine のメモリ上の記録が増え続ける（drop-pull 失敗の tag 対応、確定済み ID レジストリの Entity 数） | ✅ 修正: tag 対応は操作の終了時と logout / reset で忘れる。レジストリは Entity 数を 1000 に制限（commits のある Entity は忘れない。§7）。テスト: client `engine.test.ts`・`operation-ids.test.ts` |
+| ID-N4 | 低 | （同）engine のメモリ上の記録が増え続ける（drop-pull 失敗の tag 対応、確定済み ID レジストリの Entity 数） | ✅ 修正: tag 対応は操作の終了時（repush は全エントリの終了時）と logout / reset で忘れる。レジストリは Entity 数を 1000 に制限（commits のある Entity は忘れない。§7）。テスト: client `engine.test.ts`・`operation-ids.test.ts`、`sync-reliability-9.test.ts` の `[N4]` |

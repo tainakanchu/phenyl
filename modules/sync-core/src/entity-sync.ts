@@ -143,8 +143,8 @@ export function commitIdsOf<E>(
  * Returns `s` when its operation ids are known (`commitIdsOf`), otherwise a
  * copy with a fresh legacy id (`LEGACY_OPERATION_ID_PREFIX + makeId()`) per
  * commit. Used for states written by older versions (no `commitIds`) or
- * changed without keeping the ids aligned (e.g. the public
- * `LocalStateUpdater.revert`). A change that keeps the length but not the
+ * changed without keeping the ids (e.g. the public `LocalStateUpdater.commit`
+ * / `revert`, which unset them). A change that keeps the length but not the
  * alignment is not detected here; transitions detect it when an id
  * contradicts a known (id, operation) pair (see `EntitySyncState`).
  */
@@ -525,8 +525,8 @@ export function planPush<E>(
  * Commits are matched by operation id when both `s` and `sent` have them
  * (see `findConfirmedPrefixLength`), otherwise by reference / deep equality.
  * When an id of `s` equals a sent id but its operation differs from the sent
- * one, the ids of `s` are misaligned (e.g. the public `LocalStateUpdater`
- * reverted a commit and committed another): they are ignored (deep equality
+ * one (also as JSON copies), the ids of `s` are misaligned (e.g. the
+ * application rewrote the commits but kept `commitIds`): they are ignored (deep equality
  * decides, nothing is removed by id) and the result has no `commitIds`.
  *
  * Lineage requirement: `s` must descend from the state the push was planned

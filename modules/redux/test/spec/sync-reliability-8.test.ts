@@ -4,9 +4,10 @@
  * (ADR-0007). See sync-reliability.test.ts for conventions.
  * A = {$inc:{n:1}}, B = {$inc:{n:10}}, C = {$inc:{n:100}}.
  *
- * - R1: ids of the right length but misaligned (public
- *   `LocalStateUpdater.revert` + `commit` while a push is in flight) never
- *   confirm a commit that was not sent.
+ * - R1: public `LocalStateUpdater.revert` + `commit` while a push is in
+ *   flight never confirm a commit that was not sent (they made ids of the
+ *   right length but misaligned; they now unset `commitIds`, see
+ *   sync-reliability-9 for misaligned ids written by the application).
  * - R3 / R4: the registry of confirmed ids is per entity and never forgets
  *   the ids of the push it is adding (nor ids still present locally).
  * - R5: a public pull applies the registry too.
