@@ -153,4 +153,27 @@ describe("validation error", () => {
     expect(typeof error.stack).toBe("string");
     expect(error.stack).toContain("read only");
   });
+
+  it("copies the own properties of the thrown error onto the answered error", async () => {
+    class SpreadError extends Error {
+      code = "E_TITLE";
+      toJSON() {
+        return { ...this, message: this.message };
+      }
+    }
+    const api = createApi(async () => {
+      throw new SpreadError("title is required");
+    });
+    const error = await errorOf(api);
+    expect(error.code).toBe("E_TITLE");
+    expect(error.message).toBe("Validation Failed. title is required");
+    const direct: any = await api
+      .createDirectClient()
+      .insertOne({ entityName: "diary", value: { id: "d1" } } as any)
+      .then(
+        () => undefined,
+        (e: unknown) => e
+      );
+    expect(Object.keys(direct)).toContain("code");
+  });
 });

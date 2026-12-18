@@ -75,7 +75,8 @@ function notApplied(e: unknown): ErrorResponseData {
  * and stack.
  *
  * An Error `e` is answered as an object whose prototype is `e`, with the
- * prefixed message, the type and the stack as own properties: it keeps the
+ * own properties of `e`, and the prefixed message, the type and the stack as
+ * own properties: it keeps the
  * class of `e` (instanceof through the direct client), its properties and
  * its own `toJSON`, like an error thrown from authorize or execute, while `e`
  * is left as it is, so that an instance thrown again is not prefixed twice.
@@ -97,6 +98,14 @@ function validationFailed(e: unknown): Error {
   const stack = readSafely(() => thrown.stack);
   if (e instanceof Error) {
     const error = Object.create(e) as Error;
+    // Own properties of `e` (`code`, ...) stay own, for a toJSON or a caller
+    // that enumerates them.
+    for (const key of Reflect.ownKeys(e)) {
+      if (key === "message" || key === "stack") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(e, key);
+      if (descriptor == null) continue;
+      Object.defineProperty(error, key, { ...descriptor, configurable: true });
+    }
     const define = (key: string, value: unknown) =>
       Object.defineProperty(error, key, {
         value,
