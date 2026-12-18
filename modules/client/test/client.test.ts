@@ -87,6 +87,36 @@ describe("createClient", () => {
     expect(client.getState().network.requests).toEqual([]);
   });
 
+  it("ids and entity names that are Object.prototype keys are entities like any other (no prototype lookup)", async () => {
+    const { transport, calls } = createTransport();
+    const client = createClient<TestTypeMap>({ transport });
+    await client.useEntities(["user"]);
+    for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const handle = client.entity("user", id);
+      expect(handle.get()).toBeUndefined();
+      expect(handle.info()).toBeUndefined();
+      // Not followed: rejects as for any other id that is not followed, and
+      // nothing is sent.
+      await expect(handle.push()).rejects.toThrow(/No id found/);
+    }
+    expect(calls).toEqual([]);
+    // An entity name that is not used, named after a prototype key.
+    expect(client.entity("constructor" as any, "u1").get()).toBeUndefined();
+    expect(client.entity("toString" as any, "toString").info()).toBeUndefined();
+
+    const handle = client.entity("user", "constructor");
+    await handle.follow({ id: "constructor", name: "C" }, "v1");
+    expect(handle.get()).toEqual({ id: "constructor", name: "C" });
+    await handle.commit({ $set: { name: "D" } });
+    expect(handle.get()).toEqual({ id: "constructor", name: "D" });
+    await handle.push();
+    expect(calls.map((c) => c.method)).toEqual(["push"]);
+    expect(handle.info()!.commits).toEqual([]);
+    expect(handle.get()).toEqual({ id: "constructor", name: "D" });
+    // The other prototype-keyed ids are still not followed.
+    expect(client.entity("user", "toString").get()).toBeUndefined();
+  });
+
   it("createOperationId: each commit gets an id, kept in the LocalState only (not sent)", async () => {
     const { transport, calls } = createTransport();
     let n = 0;

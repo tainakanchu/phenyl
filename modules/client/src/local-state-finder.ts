@@ -6,7 +6,26 @@ import {
   ResponseEntityOf,
   IdQuery
 } from "@phenyl/interfaces";
-import { getNestedValue, createDocumentPath } from "sp2";
+
+const hasOwn = (object: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(object, key);
+
+/**
+ * The entity info of `entityName` / `id`, by own properties only: an id or
+ * entity name such as "constructor" or "__proto__" must not reach
+ * `Object.prototype`.
+ */
+function ownEntityInfo(
+  state: { entities: object },
+  entityName: string,
+  id: string
+): any {
+  const { entities } = state;
+  if (entities == null || !hasOwn(entities, entityName)) return undefined;
+  const byId = (entities as any)[entityName];
+  if (byId == null || !hasOwn(byId, id)) return undefined;
+  return byId[id];
+}
 
 /**
  * Get value(s) of LocalState.
@@ -20,7 +39,9 @@ export class LocalStateFinder {
     state: LocalStateOf<TM>,
     entityName: EN
   ): boolean {
-    return state.entities[entityName] != null;
+    return (
+      hasOwn(state.entities, entityName) && state.entities[entityName] != null
+    );
   }
 
   /**
@@ -31,12 +52,7 @@ export class LocalStateFinder {
     query: IdQuery<EN>
   ): boolean {
     const { entityName, id } = query;
-    if (!state.entities[entityName]) return false;
-    const entityInfo = getNestedValue(
-      state,
-      createDocumentPath("entities", entityName, id)
-    );
-    return entityInfo != null;
+    return ownEntityInfo(state, entityName, id) != null;
   }
 
   /**
@@ -48,14 +64,11 @@ export class LocalStateFinder {
     query: IdQuery<EN>
   ): ResponseEntityOf<TM, EN> {
     const { entityName, id } = query;
-    if (state.entities[entityName] == null)
+    if (!this.hasEntityField(state, entityName))
       throw new Error(
         `LocalStateFinder#getHeadEntity(). No entityName found: "${entityName}".`
       );
-    const entityInfo = getNestedValue(
-      state,
-      createDocumentPath("entities", entityName, id)
-    );
+    const entityInfo = ownEntityInfo(state, entityName, id);
     if (entityInfo == null)
       throw new Error(
         `LocalStateFinder#getHeadEntity(). No id found in entityName: "${entityName}". id: "${id}".`
@@ -74,19 +87,27 @@ export class LocalStateFinder {
     query: IdQuery<EN>
   ): LocalEntityInfo<ResponseEntityOf<TM, EN>> {
     const { entityName, id } = query;
-    if (state.entities[entityName] == null)
+    if (!this.hasEntityField(state, entityName))
       throw new Error(
         `LocalStateFinder#getEntityInfo(). No entityName found: "${entityName}".`
       );
-    const entityInfo = getNestedValue(
-      state,
-      createDocumentPath("entities", entityName, id)
-    );
+    const entityInfo = ownEntityInfo(state, entityName, id);
     if (entityInfo == null)
       throw new Error(
         `LocalStateFinder#getEntityInfo(). No id found in entityName: "${entityName}". id: "${id}".`
       );
     return entityInfo;
+  }
+
+  /**
+   * The LocalEntityInfo of the entity, or undefined when it is not followed
+   * (or its entity name is not in use). Unlike `getEntityInfo`, never throws.
+   */
+  static findEntityInfo<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
+    state: LocalStateOf<TM>,
+    query: IdQuery<EN>
+  ): LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined {
+    return ownEntityInfo(state, query.entityName, query.id) ?? undefined;
   }
 
   static hasDiffBetweenOriginAndHead<

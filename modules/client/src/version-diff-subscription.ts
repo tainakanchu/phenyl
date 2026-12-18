@@ -4,6 +4,7 @@ import {
   VersionDiff,
   VersionDiffSubscriber,
 } from "@phenyl/interfaces";
+import { LocalStateFinder } from "./local-state-finder";
 import { reportListenerError } from "./store";
 
 /**
@@ -69,9 +70,10 @@ export function subscribeVersionDiffs<TM extends GeneralTypeMap>(
   const pulling = new Map<string, { next: VersionDiff | undefined }>();
 
   const needsPull = (versionDiff: VersionDiff): boolean => {
-    const info = target.getState().entities[versionDiff.entityName]?.[
-      versionDiff.id
-    ] as { versionId?: string | null } | undefined;
+    const info = LocalStateFinder.findEntityInfo(target.getState() as any, {
+      entityName: versionDiff.entityName,
+      id: versionDiff.id,
+    }) as { versionId?: string | null } | undefined;
     return info !== undefined && info.versionId !== versionDiff.versionId;
   };
 

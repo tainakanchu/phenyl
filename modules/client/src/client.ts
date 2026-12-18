@@ -22,6 +22,7 @@ import {
 } from "@phenyl/interfaces";
 import { randomStringWithTimeStamp } from "@phenyl/utils";
 import { SyncEngine } from "./engine";
+import { LocalStateFinder } from "./local-state-finder";
 import { createLocalStore, LocalStore, Store } from "./store";
 import { SyncTransport } from "./types";
 
@@ -184,8 +185,9 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     entityName: EN,
     id: string
   ): EntityHandle<TM, EN> {
+    // Own properties only (an id such as "constructor" is an id like any other).
     const readInfo = () =>
-      this.getState().entities[entityName]?.[id] as
+      LocalStateFinder.findEntityInfo(this.getState(), { entityName, id }) as
         | LocalEntityInfo<ResponseEntityOf<TM, EN>>
         | undefined;
     return {
