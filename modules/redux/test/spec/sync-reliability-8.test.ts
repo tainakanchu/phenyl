@@ -426,3 +426,31 @@ describe("[R7] push result write after phenyl/reset (session boundary)", () => {
     expect(env.state().network.requests).toEqual([]);
   });
 });
+
+/**
+ * R8: `until` counts the commits left after the confirmed ones are dropped
+ * (the commits the push reads), and never more than `until` are sent.
+ */
+describe("[R8] push({ until }) after confirmed commits are dropped", () => {
+  itReduxOnly("documented: until = 1 sends the first commit left after the drop (B), and only it", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    await pushNotLanded(env, hostile);
+    env.commit(B);
+    env.commit(C);
+    expect(env.info().commits).toEqual([A, B, C]);
+    const p = env.push(1);
+    await flush();
+    await env.take("pull").deliver();
+    await flush();
+    const c = env.take("push");
+    expect(c.payload.operations).toEqual([B]);
+    await c.deliver();
+    await p;
+    expect(pushes(env)).toHaveLength(2);
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().commits).toEqual([C]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+  });
+});

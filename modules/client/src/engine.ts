@@ -573,7 +573,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * next middleware there).
    *
    * `until`: push only the first `until` commits; omitted or negative, all
-   * of them. (`@phenyl/redux`'s action creator still puts `until: -1` in the
+   * of them. Counted on the commits as the push reads them, after the
+   * commits the server is known to have applied were dropped
+   * (`dropConfirmedCommits`): those are not commits to push. At most
+   * `until` commits are sent. (`@phenyl/redux`'s action creator still puts `until: -1` in the
    * `phenyl/push` action payload, whose type requires it.)
    */
   async push<EN extends EntityNameOf<TM>>(
