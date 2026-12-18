@@ -81,10 +81,10 @@ export const MAX_STALE_PUSH_PULL_ATTEMPTS = 3;
 type Settled<T> = { ok: true; result: T } | { ok: false; error: any };
 
 /**
- * The session a push was sent in, identified by the epoch (changed by
- * logout / reset). See `MiddlewareHandler.isSameSession`.
+ * The session a push was sent in: the epoch (changed only by logout / reset)
+ * at the time it was sent. See `MiddlewareHandler.isSameSession`.
  */
-type SessionMark = { epoch: number };
+type SessionMark = number;
 
 /** Result of `MiddlewareHandler.pullUntilApplied`. */
 type FollowUpPullOutcome<E> =
@@ -102,8 +102,17 @@ type FollowUpPullOutcome<E> =
 export const FOLLOW_UP_PULL_ERROR_PREFIX =
   "Push succeeded, but the follow-up pull failed: ";
 
+/**
+ * A request (or a callback) may reject / throw `null` or `undefined`, which
+ * `createError` cannot handle. Replaced by an Error so that the failure is
+ * recorded like any other.
+ */
+function toError(e: any): any {
+  return e ?? new Error("Request failed without an error");
+}
+
 function followUpPullError(e: any): Error {
-  const err = createError(e);
+  const err = createError(toError(e));
   return createError({
     type: err.type,
     at: err.at,
@@ -111,12 +120,24 @@ function followUpPullError(e: any): Error {
   } as any);
 }
 
-/** Awaits `fn()`, catching both rejections and synchronous throws. */
+/**
+ * Awaits `fn()`, catching both rejections and synchronous throws. A missing
+ * rejection reason is replaced by an Error (see `toError`).
+ */
 async function settle<T>(fn: () => Promise<T>): Promise<Settled<T>> {
   try {
     return { ok: true, result: await fn() };
   } catch (error) {
-    return { ok: false, error };
+    return { ok: false, error: toError(error) };
+  }
+}
+
+/** Synchronous counterpart of `settle`. */
+function settleSync<T>(fn: () => T): Settled<T> {
+  try {
+    return { ok: true, result: fn() };
+  } catch (error) {
+    return { ok: false, error: toError(error) };
   }
 }
 
@@ -227,8 +248,8 @@ export function createMiddleware<TM extends GeneralTypeMap>(
  * is discarded: no commit is confirmed or removed, origin is not touched and
  * no error / offline / unreachedCommits entry is recorded; the network request
  * tag is removed. When a *successful* push response is discarded and the
- * entity is still followed in the same session (re-followed with a possibly
- * older snapshot), the entity is caught up by pulls in the new lineage within
+ * entity is still followed and no logout / reset happened since the push was
+ * sent (re-followed with a possibly older snapshot), the entity is caught up by pulls in the new lineage within
  * the same queued task (see `catchUpAfterDiscardedPush`). `@phenyl/sync-core` relies on this:
  * its stale path matches the sent operations against the current commits by
  * deep equality, which is only sound within one lineage.
@@ -748,7 +769,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   private sessionMark(): SessionMark {
-    return { epoch: this.epoch };
+    return this.epoch;
   }
 
   /**
@@ -762,7 +783,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * recorded in it).
    */
   private isSameSession(mark: SessionMark): boolean {
-    return this.epoch === mark.epoch;
+    return this.epoch === mark;
   }
 
   /**
@@ -826,7 +847,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    *
    * - Response of an older lineage (see the class comment): nothing is
    *   confirmed. After a successful response, an entity that is still
-   *   followed in the same session is caught up by pulls in its new lineage
+   *   followed, with no logout / reset since the push was sent, is caught up by pulls in its new lineage
    *   (`catchUpAfterDiscardedPush`); then the tag is removed.
    * - Failure: `error` + `task.onFailure(e)`.
    * - Normal response: the result of `applyPushResult` is assigned.
@@ -849,37 +870,47 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     const removeTag = () =>
       LocalStateUpdater.removeNetworkRequest(this.state, tag);
 
+    // Captured in the same synchronous stretch as `generation`, so a
+    // matching lineage implies that no logout / reset happened since.
     const session = this.sessionMark();
     const response = await settle(() =>
       this.client.push(task.command, this.sessionId)
     );
-    if (!this.isSameLineage(entityName, id, generation)) {
-      // Re-followed, unfollowed or reset while the request was in flight.
-      // A failed request confirms nothing and needs no catch-up.
-      return response.ok
-        ? this.catchUpAfterDiscardedPush(entityName, id, tag, session, removeTag)
-        : this.assignToState(removeTag());
-    }
+    // Re-followed, unfollowed or reset while the request was in flight.
+    const discarded = !this.isSameLineage(entityName, id, generation);
     if (!response.ok) {
-      return this.assignToState(
-        LocalStateUpdater.error(response.error, tag),
-        ...task.onFailure(response.error),
-        removeTag()
-      );
+      // A failed request confirms nothing and needs no catch-up.
+      return discarded
+        ? this.assignToState(removeTag())
+        : this.assignToState(
+            LocalStateUpdater.error(response.error, tag),
+            ...task.onFailure(response.error),
+            removeTag()
+          );
     }
     try {
-      return await this.applyPushResponse(
-        task,
-        session,
-        response.result as PushResult<ResponseEntityOf<TM, EN>>,
-        removeTag
-      );
+      return await (discarded
+        ? this.catchUpAfterDiscardedPush(
+            entityName,
+            id,
+            tag,
+            session,
+            removeTag
+          )
+        : this.applyPushResponse(
+            task,
+            session,
+            response.result as PushResult<ResponseEntityOf<TM, EN>>,
+            removeTag
+          ));
     } catch (e: any) {
-      // e.g. a malformed response: recorded like a failed request (not
-      // across a session boundary).
+      // e.g. a malformed response or an internal error: recorded like a
+      // failed request, but not after a logout / reset (reachable: the
+      // catch-up path and the follow-up pulls await, so a boundary may have
+      // passed when this throws). The tag is always removed.
       return this.assignToState(
         ...(this.isSameSession(session)
-          ? [LocalStateUpdater.error(e, tag)]
+          ? [LocalStateUpdater.error(toError(e), tag)]
           : []),
         removeTag()
       );
@@ -918,7 +949,6 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       entityName,
       id,
       generation,
-      session,
       () => applyToCurrent().state,
       (outcome) => {
         switch (outcome.type) {
@@ -952,10 +982,11 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
   /**
    * A successful push response was discarded because the lineage changed
-   * while it was in flight. If the entity is still followed in the same
-   * session (re-followed by follow / followAll / setSession, possibly with an
-   * older snapshot), its new lineage may be older than the server (which has
-   * the pushed operations), so it is caught up with `pullUntilApplied` (base
+   * while it was in flight. If the entity is still followed and no logout /
+   * reset happened since the push was sent (re-followed by follow /
+   * followAll / setSession, possibly with an older snapshot), its new
+   * lineage may be older than the server (which has the pushed operations),
+   * so it is caught up with `pullUntilApplied` (base
    * version checked, local commits kept, stale responses retried). Nothing is
    * pulled or recorded after logout / reset, or when the
    * entity is unfollowed. If the lineage changes again during the catch-up,
@@ -977,7 +1008,6 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       entityName,
       id,
       this.generationOf(entityName, id),
-      session,
       () =>
         toSyncState(
           LocalStateFinder.getEntityInfo(this.state, { entityName, id })
@@ -1009,8 +1039,11 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * between attempts. `finish` is called exactly once, in the same
    * synchronous stretch as the last response is read (so nothing dispatched
    * meanwhile is overwritten), with:
-   * - `discarded`: the lineage `generation` was replaced, or a logout / reset
-   *   happened (see `isSameSession`), before or while a pull was in flight;
+   * - `discarded`: the lineage `generation` was replaced while a pull was in
+   *   flight. A logout / reset replaces every lineage (the generation
+   *   contains the epoch), so it is covered too. Callers start this
+   *   synchronously after checking the lineage / session, and a retry follows
+   *   a passed lineage check, so no boundary can pass before a pull is sent;
    * - `applied`: the pull result applied to `base()`;
    * - `failed`: `base()` and the pull error (or an exhaustion error).
    */
@@ -1018,16 +1051,10 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     entityName: EN,
     id: string,
     generation: string,
-    session: SessionMark,
     base: () => EntitySyncState<ResponseEntityOf<TM, EN>>,
     finish: (outcome: FollowUpPullOutcome<ResponseEntityOf<TM, EN>>) => R
   ): Promise<R> {
     for (let attempt = 1; ; attempt++) {
-      if (!this.isSameSession(session)) {
-        // Logout / reset before this pull: the state was wiped, so nothing
-        // is pulled or recorded (handled like a replaced lineage).
-        return finish({ type: "discarded" });
-      }
       const { versionId: pullBaseVersionId } = LocalStateFinder.getEntityInfo(
         this.state,
         { entityName, id }
@@ -1042,28 +1069,36 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         return finish({ type: "discarded" });
       }
       const state = base();
-      let error: any;
-      try {
-        if (!pulled.ok) throw pulled.error;
-        const afterPull = applyPullResult(
+      // A malformed response is handled like a failed pull.
+      const afterPull = pulled.ok
+        ? settleSync(() =>
+            applyPullResult(
+              state,
+              { baseVersionId: pullBaseVersionId },
+              pulled.result as PullResult<ResponseEntityOf<TM, EN>>
+            )
+          )
+        : pulled;
+      let outcome: FollowUpPullOutcome<ResponseEntityOf<TM, EN>>;
+      if (!afterPull.ok) {
+        outcome = { type: "failed", state, error: afterPull.error };
+      } else if (afterPull.result.outcome.type === "applied") {
+        outcome = { type: "applied", state: afterPull.result.state };
+      } else if (attempt < MAX_STALE_PUSH_PULL_ATTEMPTS) {
+        // Stale pull response: retry from the current versionId.
+        continue;
+      } else {
+        outcome = {
+          type: "failed",
           state,
-          { baseVersionId: pullBaseVersionId },
-          pulled.result as PullResult<ResponseEntityOf<TM, EN>>
-        );
-        if (afterPull.outcome.type === "applied") {
-          return finish({ type: "applied", state: afterPull.state });
-        }
-        // Stale pull response: retry unless the attempts are exhausted.
-        if (attempt < MAX_STALE_PUSH_PULL_ATTEMPTS) continue;
-        error = createError(
-          `the local state could not catch up (${attempt} pull responses were stale)`,
-          "InvalidData"
-        );
-      } catch (e: any) {
-        // Failed (or malformed) pull.
-        error = e;
+          error: createError(
+            `the local state could not catch up (${attempt} pull responses were stale)`,
+            "InvalidData"
+          ),
+        };
       }
-      return finish({ type: "failed", state, error });
+      // Outside any try: an error thrown by `finish` is not a pull failure.
+      return finish(outcome);
     }
   }
 

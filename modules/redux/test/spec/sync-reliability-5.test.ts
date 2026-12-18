@@ -6,9 +6,12 @@
  * - R1: the N2 catch-up pull is retried like the N1 follow-up pull when a
  *   VersionDiff makes it stale.
  * - R2: neither the catch-up nor the N1 retries cross a logout / reset
- *   (session epoch) or a switch to a different session.
+ *   (session epoch). A session switch without logout (setSession / login)
+ *   is not a boundary.
  * - R3: a failed follow-up / catch-up pull is recorded with an explicit
  *   "Push succeeded" message (the push must not be re-committed).
+ * - R4: a push / pull that rejects without an error (null / undefined) is
+ *   recorded like any other failure.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -223,7 +226,7 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     env.commit(B);
     await call.deliver(); // server n=1
     await flush();
-    if (env.controllable.pending.length > 0) env.take("pull").fail(networkFailed());
+    expect(pullCalls(env)).toHaveLength(0);
     await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
     await flush();
     expect(pullCalls(env)).toHaveLength(0);
@@ -253,7 +256,7 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     env.follow(); // v0
     await pull1.deliver();
     await flush();
-    if (env.controllable.pending.length > 0) env.take("pull").fail(networkFailed());
+    expect(pullCalls(env)).toHaveLength(1);
     await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
     await flush();
     expect(pullCalls(env)).toHaveLength(1);
@@ -312,7 +315,8 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     const env = await createSyncEnv();
     setSession(env, "s1");
     env.commit(A);
-    const p = env.push();
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
     const push = env.take("push");
     const r1 = await foreignUpdate(env, C);
     await deliverPatch(env, r1);
@@ -325,6 +329,7 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     await p;
     await flush();
     expect(pullCalls(env)).toHaveLength(1); // a failure is not retried
+    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
     expect(env.state().error.message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)).toBe(true);
     expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
     expect(env.state().network.requests).toEqual([]);
@@ -443,5 +448,80 @@ describe("[R3] a failed follow-up pull after a successful push is distinguishabl
     env.take("push").fail(networkFailed());
     await p;
     expect(env.state().error).toMatchObject({ type: "NetworkFailed", message: "Network failed" });
+  });
+});
+
+describe("[R4] a request that rejects with null / undefined", () => {
+  const NO_ERROR = /without an error/;
+
+  // Before: LocalStateUpdater.error(undefined) threw, so dispatch rejected
+  // and the tag stayed in network.requests.
+  it("fixed (was BUG): a push rejecting with undefined: error recorded, tag removed, commits kept", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    env.take("push").fail(undefined);
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(NO_ERROR);
+    expect(env.state().error.message).not.toMatch(PUSH_SUCCEEDED);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().commits).toEqual([A]); // the push failed: kept
+    expect((await env.serverEntity()).n).toBe(0);
+    await pushAndExpectConverged(env, 1);
+  });
+
+  // Before: followUpPullError(undefined) threw inside runPush; its catch
+  // recorded a CodeProblem and kept [A] although the server had applied A,
+  // so the next push applied A twice.
+  it("fixed (was BUG): N1: the follow-up pull rejects with undefined: commits removed, follow-up error recorded, tag removed", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    await deliverPatch(env, r1);
+    await push.deliver(); // stale
+    await flush();
+    env.take("pull").fail(undefined);
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
+    expect(env.state().error.message).toMatch(NO_ERROR);
+    expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
+    expect(env.state().network.requests).toEqual([]);
+    expect(pullCalls(env)).toHaveLength(1);
+    expect(env.controllable.pending).toHaveLength(0);
+    env.commit(B);
+    await pushAndExpectConverged(env, 111);
+  });
+
+  // Before: the throw escaped runPush (the catch-up was outside its try):
+  // dispatch rejected and the tag stayed in network.requests.
+  it("fixed (was BUG): N2: the catch-up pull rejects with null: follow-up error recorded, tag removed", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const call = env.take("push");
+    env.follow(); // v0 snapshot, commits []
+    await call.deliver(); // server n=1
+    await flush();
+    env.take("pull").fail(null);
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
+    expect(env.state().error.message).toMatch(NO_ERROR);
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().network.requests).toEqual([]);
+    expect(pullCalls(env)).toHaveLength(1);
+    expect(env.controllable.pending).toHaveLength(0);
+    const pp = env.pull();
+    await env.take("pull").deliver();
+    await pp;
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(1);
   });
 });
