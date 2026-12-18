@@ -34,7 +34,7 @@
     "@phenyl/http-server": "workspace:^",
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
-    "@types/node": "12.12.47",
+    "@types/node": "^20.19.0",
     "power-assert": "^1.6.1"
   },
   "publishConfig": {

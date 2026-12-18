@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@phenyl/interfaces": "workspace:^",
-    "@types/node": "12.12.47",
+    "@types/node": "^20.19.0",
     "@types/ws": "^7.4.5",
     "babel-register": "^6.26.0"
   },

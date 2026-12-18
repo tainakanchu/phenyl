@@ -87,7 +87,7 @@ describe("PhenylHttpClient as http client", () => {
         entityName: "nonUser",
         where: { id: "nonUser1" },
       });
-    } catch (e) {
+    } catch (e: any) {
       error = e;
     }
     assert.strictEqual(error.ok, 0);

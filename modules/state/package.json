@@ -27,7 +27,7 @@
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@types/node": "12.12.47"
+    "@types/node": "^20.19.0"
   },
   "publishConfig": {
     "access": "public"

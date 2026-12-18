@@ -62,7 +62,7 @@ export class PhenylExpressMiddlewareCreator {
       try {
         const requestData = decodeRequest(encodedHttpRequest);
         responseData = await restApiHandler.handleRequestData(requestData);
-      } catch (err) {
+      } catch (err: any) {
         responseData = { type: "error", payload: createServerError(err) };
       }
       res.status(getStatusCode(responseData)).json(responseData);

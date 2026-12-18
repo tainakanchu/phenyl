@@ -88,7 +88,7 @@ export class StandardUserDefinition implements UserDefinition {
       const expiredAt = new Date(Date.now() + ttl * 1000).toISOString();
       const preSession = { expiredAt, entityName, userId: user.id };
       return { preSession, user, versionId: result.versionId };
-    } catch (e) {
+    } catch (e: any) {
       throw createServerError(e.message, "Unauthorized");
     }
   }

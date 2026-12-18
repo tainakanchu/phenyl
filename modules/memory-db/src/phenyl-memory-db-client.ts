@@ -65,7 +65,7 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
   async get<N extends Key<M>>(query: IdQuery<N>): Promise<M[N]> {
     try {
       return PhenylStateFinder.get(this.entityState, query);
-    } catch (e) {
+    } catch (e: any) {
       if (e.constructor.name === "Error") {
         // Error from entityState
         throw createServerError(
@@ -86,7 +86,7 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
   async getByIds<N extends Key<M>>(query: IdsQuery<N>): Promise<Array<M[N]>> {
     try {
       return PhenylStateFinder.getByIds(this.entityState, query);
-    } catch (e) {
+    } catch (e: any) {
       if (e.constructor.name === "Error") {
         // Error from entityState
         throw createServerError(

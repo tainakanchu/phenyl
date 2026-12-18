@@ -36,7 +36,7 @@ describe("LocalStateUpdater", () => {
           id: "",
           operation: {},
         });
-      } catch (e) {
+      } catch (e: any) {
         error = e;
       }
       assert.strictEqual(
@@ -78,7 +78,7 @@ describe("LocalStateUpdater", () => {
           id: "",
           operations: [],
         });
-      } catch (e) {
+      } catch (e: any) {
         error = e;
       }
       assert.strictEqual(

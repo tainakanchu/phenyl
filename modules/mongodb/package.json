@@ -38,7 +38,7 @@
   "devDependencies": {
     "@phenyl/rest-api": "workspace:^",
     "@types/mongodb": "^4.0.0",
-    "@types/node": "12.12.47"
+    "@types/node": "^20.19.0"
   },
   "publishConfig": {
     "access": "public"

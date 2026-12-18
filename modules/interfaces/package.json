@@ -19,7 +19,7 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rimraf $(cat ../../.temporary-files)",
     "lint": "eslint 'src/**/*.ts' 'type-test/**/*.ts' --fix",
-    "test": "tsc --noEmit type-test/**/*.ts",
+    "test": "tsc --noEmit --ignoreConfig --skipLibCheck type-test/**/*.ts",
     "type-check": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json --watch"
   },

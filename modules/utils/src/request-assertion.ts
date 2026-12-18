@@ -78,7 +78,7 @@ export function assertValidRequestData(rd: any): void {
       default:
         throw new Error("Invalid method name.");
     }
-  } catch (e) {
+  } catch (e: any) {
     const err = new Error(
       `Error in "RequestData(method=${method})": ${e.message}`
     );

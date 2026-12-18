@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@phenyl/rest-api": "workspace:^",
-    "@types/node": "12.12.47"
+    "@types/node": "^20.19.0"
   },
   "publishConfig": {
     "access": "public"

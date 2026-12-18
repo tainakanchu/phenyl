@@ -38,7 +38,7 @@
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
     "@types/express": "^4.17.12",
-    "@types/node": "12.12.47"
+    "@types/node": "^20.19.0"
   },
   "publishConfig": {
     "access": "public"

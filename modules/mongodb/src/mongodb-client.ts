@@ -126,10 +126,9 @@ function isObjectId(id: any): id is ObjectId {
 function convertObjectIdToStringInMongoEntity<E extends Entity>(
   mongoEntity: MongoEntityWithObjectId<E>
 ): MongoEntity<E> {
-  // @ts-ignore
-  return isObjectId(mongoEntity._id)
+  return (isObjectId(mongoEntity._id)
     ? update(mongoEntity, { _id: mongoEntity._id.toString() })
-    : mongoEntity;
+    : mongoEntity) as unknown as MongoEntity<E>;
 }
 
 function replace_idIntoIdInEntity<E extends Entity>(entity: MongoEntity<E>): E {

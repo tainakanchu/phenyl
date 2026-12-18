@@ -31,7 +31,7 @@
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@types/node": "12.12.47",
+    "@types/node": "^20.19.0",
     "@types/sinon": "^10.0.2",
     "sinon": "^11.1.1"
   },

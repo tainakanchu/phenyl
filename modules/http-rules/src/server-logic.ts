@@ -90,7 +90,7 @@ export default class ServerLogic {
 
       // 2. Invoking PhenylRestApi
       responseData = await this.restApiHandler.handleRequestData(requestData);
-    } catch (err) {
+    } catch (err: any) {
       responseData = {
         type: "error",
         payload: createServerError(err)

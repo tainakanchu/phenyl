@@ -410,10 +410,12 @@ export abstract class PhenylRestApiClient<
   > {
     const resData = await this.handleRequestData({
       method: "runCustomQuery",
-      payload: query,
+      // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
+      payload: query as any,
       sessionId
     });
-    if (resData.type === "runCustomQuery") return resData.payload;
+    // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
+    if (resData.type === "runCustomQuery") return resData.payload as any;
     throw createServerError(resData.payload);
   }
 
@@ -435,10 +437,12 @@ export abstract class PhenylRestApiClient<
   > {
     const resData = await this.handleRequestData({
       method: "runCustomCommand",
-      payload: command,
+      // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
+      payload: command as any,
       sessionId
     });
-    if (resData.type === "runCustomCommand") return resData.payload;
+    // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
+    if (resData.type === "runCustomCommand") return resData.payload as any;
     throw createServerError(resData.payload);
   }
 
@@ -465,7 +469,8 @@ export abstract class PhenylRestApiClient<
       payload: command,
       sessionId
     });
-    if (resData.type === "login") return resData.payload;
+    // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
+    if (resData.type === "login") return resData.payload as any;
     throw createServerError(resData.payload);
   }
 

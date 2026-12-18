@@ -114,7 +114,7 @@ export class PhenylWebSocketServer {
           subscriptionResult
         });
       }
-    } catch (e) {
+    } catch (e: any) {
       return clientInfo.send({
         tag,
         error: createServerError(e)

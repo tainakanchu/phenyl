@@ -1,4 +1,3 @@
-/* global NodeJS */
 import WebSocket from "./websocket";
 import { randomStringWithTimeStamp } from "@phenyl/utils";
 import {
@@ -28,7 +27,7 @@ export default class PhenylWebSocketClient implements VersionDiffSubscriber {
   constructor(url: string) {
     this.client = new WebSocket(url);
     this.opened = new Promise((resolve, reject) => {
-      let timer: NodeJS.Timer;
+      let timer: ReturnType<typeof setTimeout>;
 
       const handler = () => {
         this.client.removeEventListener("open", handler);
@@ -76,7 +75,7 @@ export default class PhenylWebSocketClient implements VersionDiffSubscriber {
         sessionId,
       };
       const tag = randomStringWithTimeStamp();
-      let timer: NodeJS.Timer;
+      let timer: ReturnType<typeof setTimeout>;
       this.client.send(
         JSON.stringify({
           subscription,
@@ -124,7 +123,7 @@ export default class PhenylWebSocketClient implements VersionDiffSubscriber {
     await this.opened;
     return new Promise((resolve, reject) => {
       const tag = randomStringWithTimeStamp();
-      let timer: NodeJS.Timer;
+      let timer: ReturnType<typeof setTimeout>;
       this.client.send(
         JSON.stringify({
           reqData,

@@ -106,7 +106,7 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
 
       try {
         await executor.validate(normalizedReqData, session);
-      } catch (validationError) {
+      } catch (validationError: any) {
         validationError.message = `Validation Failed. ${
           validationError.mesage
         }`;
@@ -120,7 +120,7 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
 
       this.publishVersionDiff(normalizedReqData, resData);
       return resData as ResponseDataWithTypeMap<TM, MN, N>;
-    } catch (e) {
+    } catch (e: any) {
       return { type: "error", payload: createServerError(e) };
     }
   }

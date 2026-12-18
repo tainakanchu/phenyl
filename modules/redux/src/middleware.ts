@@ -488,7 +488,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       this.bumpGeneration(entityName, id);
       ops.push(LocalStateUpdater.unfollow(this.state, entityName, id));
       ops.push(...this.clearUnreachedOpsIfAny(entityName, id));
-    } catch (e) {
+    } catch (e: any) {
       // Not recorded when the entity was replaced or reset meanwhile.
       if (this.generationOf(entityName, id) === generation) {
         ops.push(LocalStateUpdater.error(e, action.tag));
@@ -556,7 +556,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
           result.versionId
         )
       );
-    } catch (e) {
+    } catch (e: any) {
       ops.push(LocalStateUpdater.error(e, action.tag));
     } finally {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
@@ -801,7 +801,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         response.result as PushResult<ResponseEntityOf<TM, EN>>,
         removeTag
       );
-    } catch (e) {
+    } catch (e: any) {
       // e.g. a malformed response: recorded like a failed request.
       return this.assignToState(LocalStateUpdater.error(e, tag), removeTag());
     }
@@ -858,7 +858,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       // A stale pull response (versionId moved by a patch meanwhile) is not
       // applied; only the confirmed commits are removed.
       if (afterPull.outcome.type === "applied") state = afterPull.state;
-    } catch (e) {
+    } catch (e: any) {
       // Failed (or malformed) pull: the confirmed commits are still removed.
       extraOps.push(LocalStateUpdater.error(e, tag));
     }

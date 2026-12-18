@@ -140,7 +140,7 @@ describe("Merge Operations", () => {
 
       try {
         await Promise.all([pushA, pushB]);
-      } catch (e) {
+      } catch (e: any) {
         assert.strictEqual(
           e.message,
           `Operation timed out. Cannot acquire lock.\nentityName: user\nid: ${generatedId}`

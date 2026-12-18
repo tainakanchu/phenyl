@@ -160,7 +160,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
         entitiesById[entity.id] = entity;
       }
       return entitiesById;
-    } catch (e) {
+    } catch (e: any) {
       e.message = `Error while getting entities "${entityName}" by foreign keys "${documentPath}".\n${
         e.message
       }`;
@@ -181,7 +181,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
       const foreignId = getNestedValue(entity, documentPath);
       const result = await this.entityClient.get({ id: foreignId, entityName });
       return result.entity;
-    } catch (e) {
+    } catch (e: any) {
       e.message = `Error while getting entities "${entityName}" by foreign keys "${documentPath}".\n${
         e.message
       }`;
