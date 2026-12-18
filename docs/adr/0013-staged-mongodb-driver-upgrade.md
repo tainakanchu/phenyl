@@ -91,10 +91,10 @@ URL="$MONGODB_URL"
 OPTS=$(printf '%s' "${URL#*\?}" | tr '&' '\n')
 # 1) 削除されたオプション（大文字小文字を問わない）
 printf '%s\n' "$OPTS" | grep -inE '^(keepAlive|keepAliveInitialDelay|sslValidate|useNewUrlParser|useUnifiedTopology)='
-# 2) 真偽値が小文字の true / false 以外（True, TRUE, 1, yes など。6.22 以降で例外）
-printf '%s\n' "$OPTS" | grep -E '=([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|1|0|[yntf]|yes|no)$' | grep -vE '=(true|false)$'
-# 3) 同じオプションの重複（6.22 以降で例外）
-printf '%s\n' "$OPTS" | cut -d= -f1 | tr 'A-Z' 'a-z' | sort | uniq -d
+# 2) 真偽値が小文字の true / false 以外（True, TRUE, 1, -1, yes, Y など。6.22 以降で例外）
+printf '%s\n' "$OPTS" | grep -iE '=(true|false|-?1|0|[yntf]|yes|no)$' | grep -vE '=(true|false)$'
+# 3) 同じオプションの重複（6.22 以降で例外。キーは大文字小文字を区別しない。readPreferenceTags の繰り返しは正当なので除外）
+printf '%s\n' "$OPTS" | cut -d= -f1 | tr 'A-Z' 'a-z' | grep -v '^readpreferencetags$' | sort | uniq -d
 ```
 
 （2) の `=1` / `=0` は `w=1` などの数値オプションにも当たるので、当たった行は目で確認する。Atlas 既定の `?retryWrites=true&w=majority&appName=...` はどれにも当たらない。）
@@ -103,8 +103,8 @@ printf '%s\n' "$OPTS" | cut -d= -f1 | tr 'A-Z' 'a-z' | sort | uniq -d
 
 ### Atlas の更新手順（推奨）
 
-1. **ドライバを先に上げてデプロイする**（少なくとも段階 2 = 6.9 以上。推奨は段階 3 = 7.10）。7.10 は 6.0 / 7.0 / 8.0 のすべてに対応するため、Atlas のアップグレード前後で同じデプロイのまま動く。
 0. 現在の Atlas のバージョンを確認する（Atlas UI のクラスタカードの「Version」、または `mongosh` で `db.version()`）。期限の対象バージョン（EOL を迎える側）は Atlas からの通知メールまたは lifecycles ページで確認する（6.0 は 2025-07-31、7.0 は 2027-08-31 に EOL）。
+1. **ドライバを先に上げてデプロイする**（少なくとも段階 2 = 6.9 以上。推奨は段階 3 = 7.10）。7.10 は 6.0 / 7.0 / 8.0 のすべてに対応するため、Atlas のアップグレード前後で同じデプロイのまま動く。
 2. その後で Atlas を 1 メジャーずつ上げる（6.0 なら 7.0 → 8.0、7.0 なら 8.0）。各段階の前に Atlas の staging クラスタで確認する。
 3. **ドライバ 6.9 未満のまま Atlas を 8.0 に上げない**（8.0 は未検証または部分対応）。
 
