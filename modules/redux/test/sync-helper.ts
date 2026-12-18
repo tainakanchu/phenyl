@@ -8,20 +8,24 @@
  * - "redux": `createRedux` (the middleware adapter over `SyncEngine`) in a
  *   Redux store;
  * - "client": `createClient` + `createLocalStore` of `@phenyl/client` (the
- *   same `SyncEngine`, without Redux).
+ *   same `SyncEngine`, without Redux);
+ * - "reduxClient": `createReduxPhenylClient` over a Redux store with the
+ *   phenyl middleware (ADR-0011): operations go through the client facade,
+ *   which dispatches its own actions to the Redux store.
  *
- * `createSyncEnv()` builds the env of the current front-end; both expose the
- * same shape (`store.dispatch` of the client front-end routes the phenyl
+ * `createSyncEnv()` builds the env of the current front-end; all expose the
+ * same shape (`store.dispatch` of the client front-ends routes the phenyl
  * actions to the client's methods, passing the action's tag).
  *
  * `it` (exported here) runs a scenario once per front-end and then asserts
- * that both left the same final LocalState, server state and request
- * sequence (modulo ids / versionIds / tags, see `normalizeForComparison`).
+ * that each left the same final LocalState, server state and request
+ * sequence as the Redux front-end (modulo ids / versionIds / tags, see
+ * `normalizeForComparison`).
  * `itReduxOnly` runs it through Redux only (scenarios that depend on Redux
  * specifics: actions the client does not have, the identity of the
  * dispatched action). Assertions on what an operation resolves with go
  * through `expectAssignResult` / `expectResolvedResult`, which check the
- * Redux action on the Redux leg and `undefined` on the client leg.
+ * Redux action on the Redux leg and `undefined` on the client legs.
  */
 import { it as vitestIt, expect } from "vitest";
 import {
@@ -40,7 +44,12 @@ import {
   Counter,
   ENTITY,
 } from "../../client/test/sync-env";
-import { createRedux, LocalStateFinder, ActionCreator } from "../src";
+import {
+  createRedux,
+  createReduxPhenylClient,
+  LocalStateFinder,
+  ActionCreator,
+} from "../src";
 
 export {
   PendingCall,
@@ -51,7 +60,7 @@ export {
 } from "../../client/test/sync-env";
 export type { Counter, SyncEnvOptions } from "../../client/test/sync-env";
 
-export type FrontEnd = "redux" | "client";
+export type FrontEnd = "redux" | "client" | "reduxClient";
 
 let currentFrontEnd: FrontEnd = "redux";
 let createdEnvs: { outcome(): SyncOutcome }[] = [];
@@ -74,7 +83,9 @@ export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
   const frontEnd =
     currentFrontEnd === "redux"
       ? createReduxFrontEnd(controllable.client, options.downstreamMiddleware)
-      : createClientFrontEnd(controllable.client);
+      : currentFrontEnd === "client"
+        ? createClientFrontEnd(controllable.client)
+        : createReduxClientFrontEnd(controllable.client);
   const { store } = frontEnd;
 
   const state = () => store.getState().phenyl;
@@ -143,38 +154,30 @@ function createReduxFrontEnd(client: any, downstream?: Middleware) {
 }
 
 /**
- * `createClient` + `createLocalStore`, with a Redux-store-like facade:
- * `dispatch(action)` calls the client method of the action (its tag becomes
- * the network request tag) and returns what the method returns.
+ * The PhenylClient-like methods the client front-ends call (`PhenylClient`
+ * of `@phenyl/client`, `ReduxPhenylClient` of `@phenyl/redux`).
  */
-function createClientFrontEnd(transport: any) {
-  let nextTag: string | undefined;
-  const client = createClient<any>({
-    transport,
-    createTag: () => {
-      const tag = nextTag;
-      nextTag = undefined;
-      if (tag === undefined) throw new Error("No action tag to use");
-      return tag;
-    },
-  });
-  const withTag = <T>(tag: string, run: () => T): T => {
-    nextTag = tag;
-    try {
-      return run();
-    } finally {
-      nextTag = undefined;
-    }
-  };
-  const dispatch = (action: any): any => {
+type ClientLike = ReturnType<typeof createClient<any>>;
+
+/**
+ * A Redux-store-like `dispatch` over `client`: calls the client method of
+ * the action, with the action's tag made current by `withTag` (the front-end
+ * makes it the tag of the request / dispatched action), and returns what the
+ * method returns.
+ */
+function dispatchToClient(
+  client: Pick<ClientLike, Exclude<keyof ClientLike, "store">>,
+  withTag: <T>(tag: string, run: () => T) => T
+) {
+  return (action: any): any => {
     const { payload, tag } = action;
     switch (action.type) {
       case "phenyl/useEntities":
-        return client.useEntities(payload);
+        return withTag(tag, () => client.useEntities(payload));
       case "phenyl/commitAndPush":
         return withTag(tag, () => client.commitAndPush(payload));
       case "phenyl/commit":
-        return client.commit(payload);
+        return withTag(tag, () => client.commit(payload));
       case "phenyl/push":
         return withTag(tag, () => client.push(payload));
       case "phenyl/repush":
@@ -182,58 +185,134 @@ function createClientFrontEnd(transport: any) {
       case "phenyl/delete":
         return withTag(tag, () => client.delete(payload));
       case "phenyl/follow":
-        return client.follow(payload);
+        return withTag(tag, () => client.follow(payload));
       case "phenyl/followAll":
-        return client.followAll(payload);
+        return withTag(tag, () => client.followAll(payload));
       case "phenyl/login":
         return withTag(tag, () => client.login(payload));
       case "phenyl/logout":
-        return client.logout(payload);
+        return withTag(tag, () => client.logout(payload));
       case "phenyl/patch":
-        return client.patch(payload);
+        return withTag(tag, () => client.patch(payload));
       case "phenyl/pull":
-        return client.pull(payload);
+        return withTag(tag, () => client.pull(payload));
       case "phenyl/pushAndCommit":
         return withTag(tag, () => client.pushAndCommit(payload));
       case "phenyl/resolveError":
-        return client.resolveError();
+        return withTag(tag, () => client.resolveError());
       case "phenyl/resolveUnknown":
-        return client.resolveUnknown(
-          { entityName: payload.entityName, id: payload.id },
-          payload.mode
+        return withTag(tag, () =>
+          client.resolveUnknown(
+            { entityName: payload.entityName, id: payload.id },
+            payload.mode
+          )
         );
       case "phenyl/setSession":
-        return client.setSession(payload);
+        return withTag(tag, () => client.setSession(payload));
       case "phenyl/unfollow":
-        return client.unfollow(payload);
+        return withTag(tag, () => client.unfollow(payload));
       case "phenyl/reset":
-        return client.reset();
+        return withTag(tag, () => client.reset());
       case "phenyl/unsetSession":
-        return client.unsetSession();
+        return withTag(tag, () => client.unsetSession());
       case "phenyl/online":
-        return client.online();
+        return withTag(tag, () => client.online());
       case "phenyl/offline":
-        return client.offline();
+        return withTag(tag, () => client.offline());
       default:
         // phenyl/replace, phenyl/assign: Redux only.
         throw new Error(`No client method for ${action.type}`);
     }
   };
+}
+
+/** A slot for the tag of the action being routed to a client method. */
+function tagSlot() {
+  let current: string | undefined;
+  return {
+    withTag<T>(tag: string, run: () => T): T {
+      current = tag;
+      try {
+        return run();
+      } finally {
+        current = undefined;
+      }
+    },
+    /** The current tag (once: it is cleared). */
+    take(): string | undefined {
+      const tag = current;
+      current = undefined;
+      return tag;
+    },
+  };
+}
+
+/**
+ * `createClient` + `createLocalStore`, with a Redux-store-like facade:
+ * `dispatch(action)` calls the client method of the action (its tag becomes
+ * the network request tag) and returns what the method returns.
+ */
+function createClientFrontEnd(transport: any) {
+  const slot = tagSlot();
+  const client = createClient<any>({
+    transport,
+    createTag: () => {
+      const tag = slot.take();
+      if (tag === undefined) throw new Error("No action tag to use");
+      return tag;
+    },
+  });
   const store = {
-    dispatch,
+    dispatch: dispatchToClient(client, slot.withTag),
     getState: () => ({ phenyl: client.getState() }),
     subscribe: client.subscribe,
   };
   return { store };
 }
 
-const FRONT_ENDS: FrontEnd[] = ["redux", "client"];
+/**
+ * `createReduxPhenylClient` over a Redux store with the phenyl middleware,
+ * with the same facade as `createClientFrontEnd`. The client builds its own
+ * actions (`ActionCreator`); the store it is given replaces the tag of each
+ * action it dispatches with the tag of the scenario's action, so that tags
+ * (request tags, `state.error.actionTag`) are those the scenario dispatched,
+ * as on the other legs.
+ */
+function createReduxClientFrontEnd(transport: any) {
+  const { reducer, middleware } = createRedux<any>({
+    client: transport,
+    storeKey: "phenyl",
+  });
+  const reduxStore: any = createStore(
+    combineReducers({ phenyl: reducer as any }),
+    applyMiddleware(middleware)
+  );
+  const slot = tagSlot();
+  const client = createReduxPhenylClient<any>({
+    getState: reduxStore.getState,
+    subscribe: reduxStore.subscribe,
+    dispatch: (action: any) => {
+      const tag = slot.take();
+      return reduxStore.dispatch(
+        tag === undefined ? action : { ...action, tag }
+      );
+    },
+  });
+  const store = {
+    dispatch: dispatchToClient(client, slot.withTag),
+    getState: reduxStore.getState,
+    subscribe: reduxStore.subscribe,
+  };
+  return { store };
+}
+
+const FRONT_ENDS: FrontEnd[] = ["redux", "client", "reduxClient"];
 
 /**
  * Runs the scenario through each front-end, then compares their outcomes.
  * Every leg runs even when an earlier one failed; the failures are reported
  * together, each prefixed with "[<front-end> front-end]". The outcomes are
- * compared only when both legs passed.
+ * compared (each with the Redux leg's) only when every leg passed.
  */
 function itOnBothFrontEnds(name: string, fn: TestFn, timeout?: number) {
   vitestIt(
@@ -255,10 +334,14 @@ function itOnBothFrontEnds(name: string, fn: TestFn, timeout?: number) {
         }
       }
       if (failures.length > 0) throw combineFailures(failures);
-      expect(
-        normalizeForComparison(outcomes[1]),
-        "client front-end vs redux front-end: final LocalState / server state / requests"
-      ).toEqual(normalizeForComparison(outcomes[0]));
+      const reference = normalizeForComparison(outcomes[0]);
+      FRONT_ENDS.forEach((frontEnd, i) => {
+        if (i === 0) return;
+        expect(
+          normalizeForComparison(outcomes[i]),
+          `${frontEnd} front-end vs ${FRONT_ENDS[0]} front-end: final LocalState / server state / requests`
+        ).toEqual(reference);
+      });
     },
     timeout
   );
@@ -283,7 +366,7 @@ function combineFailures(failures: { frontEnd: FrontEnd; error: any }[]): any {
 /**
  * Asserts the value an operation resolved with, when it finished normally.
  * Redux: the dispatch result is the `phenyl/assign` action (matched against
- * `expected`); client: the methods resolve with `undefined`.
+ * `expected`); client legs: the methods resolve with `undefined`.
  */
 export function expectAssignResult(
   env: { frontEnd: FrontEnd },
