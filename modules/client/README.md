@@ -195,7 +195,9 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
 - `requestTimeoutMs` はサーバーの push ロック待ち（最悪およそ 3.0〜3.8 秒、ADR-0009）より長くすること。短いと、ロック待ちの push が結果不明になる。
 
 error の判定には prefix の代わりに `isPushResultUnknownError` / `isDeleteResultUnknownError` / `isFollowUpPullError` /
-`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` / `isNotAppliedError` を使える（`state.error` のような plain object も受け付ける）。
+`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` を使える（`state.error` のような plain object も受け付ける）。
+`isNotAppliedError` / `writeResultOf` は outcome の error（や reject の値）に使う。`state.error` には `detail` が入らないので印は読めない
+（`state.error` に記録されたサーバーの error は、push / delete については常に「適用していない」。結果不明なら結果不明の error が記録される）。
 
 ### VersionDiff の購読
 

@@ -150,6 +150,11 @@ pull による確認（`NotFound` → 削除された → unfollow。送信時�
   execute の中で投げた印の無い error は `"unknown"` になる。
 - 逆に、execute の中の適用していない失敗（`wrapExecution` が execution を呼ぶ前に投げた `Forbidden` など）も `"unknown"` になる。pull による確認で、
   他の書き込みが無ければ解除される。
+- 形の不正な（`PushResult` でない）成功応答を「サーバーが応答し終えた」とみなして pull で確認するのは、その本文をサーバー（の request 処理）が返した場合にだけ正しい。
+  途中の proxy 等が、サーバーの処理中に成功ステータスで別の本文を返した場合は、確認の pull の後に適用され得る（まれ。HTML などの読めない本文はクライアント側の失敗として扱い、確認しない）。
+- `isNotAppliedError` / `writeResultOf` は outcome の error に使う。`state.error` は `{ type, at, message, actionTag }` だけを持つため印は残らない
+  （`state.error` に記録されたサーバーの error は、push / delete については常に「適用していない」）。
+- login は、サーバーがログインした後に結果の書き込みを組み立てられなかった場合も `confirmed`（`followUpError` 付き。`state.error` にも記録）とする（push と同じ）。
 
 ### pull のタイムアウト
 

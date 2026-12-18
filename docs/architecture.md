@@ -208,7 +208,7 @@ if (!user.data) return <Loading />
   selector 系は snapshot を状態の参照ごとにキャッシュし、結果が `isEqual` なら前回の参照を返す（`useEntities` は構造共有した配列）。
 - ✅ 通信（明示的）: `useQuery(fn, deps)`（effect 内で実行、古い実行の結果は捨てる。結果は現在の `deps` を key に導出し、前の `deps` の結果は見せない）/
   `useCommand(fn)`（`[run, state]`、`run` は reject しない）。client の push / delete / login は失敗で reject せず `state.error` に記録するので、
-  `useCommand` で包んでも失敗は `success` になる。呼び出しごとの成否は `usePush` / `useDelete`（client の `pushWithOutcome` / `deleteWithOutcome` の結果: ADR-0010）。
+  `useCommand` で包んでも失敗は `success` になる。呼び出しごとの成否は `usePush` / `useDelete`（client の `pushWithOutcome` / `deleteWithOutcome` の結果: ADR-0010）。結果不明の Entity は `useResolveUnknown` で明示的に解く（ADR-0009）。
   `SyncTransport` に find / customQuery が無く client も transport を公開しないので、`fn` は client を受け取る利用者の関数とする。
 - ✅ Hooks が依存するのは `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）だけ（ADR-0010）。`PhenylClient` はこれを満たし、
   Redux store を包むアダプター（§4、Phase 3）も同じインターフェースを実装すれば Hooks を使える。
