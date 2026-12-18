@@ -253,21 +253,13 @@ export class Versioning {
     if (versionId == null) return null;
     if (!entity.hasOwnProperty("_PhenylMeta")) return null;
     try {
-      const metaInfo: EntityMetaInfo = entity._PhenylMeta;
-      let found = false;
-      let idx = 0;
-      for (const version of metaInfo.versions) {
-        if (version.id === versionId) {
-          found = true;
-          break;
-        }
-        idx++;
-      }
-      if (!found) return null;
+      const { versions }: EntityMetaInfo = entity._PhenylMeta;
+      const idx = versions.findIndex((version) => version.id === versionId);
+      if (idx === -1) return null;
 
-      return metaInfo.versions
+      return versions
         .slice(idx + 1)
-        .map((version: any) => withoutLockRelease(JSON.parse(version.op)));
+        .map((version) => withoutLockRelease(JSON.parse(version.op)));
     } catch (e) {
       // Error while parsing metaInfo? It's OK
       return null;

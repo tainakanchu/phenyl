@@ -360,14 +360,7 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
       }
     } catch (e) {
       try {
-        // Rolling back Entity
-        await this.dbClient.replaceOne({ entityName, id, entity });
-        // Remove _PhenylMeta.locked with this command.
-        await this.dbClient.updateById({
-          entityName,
-          id,
-          operation: Versioning.createEndTransactionOperation(),
-        });
+        await this.rollBack(entityName, id, entity);
       } catch (rollbackError) {
         // Some operations may be written: whether the push was applied is
         // unknown (see `appliedOrUnknownError`).
@@ -441,6 +434,23 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
         "Cannot apply push operations: Too many diffs from master (over 100)."
       );
     }
+  }
+
+  /**
+   * Restores `entity` (the entity as it was locked by the push), then
+   * releases the lock.
+   */
+  private async rollBack<EN extends Key<M>>(
+    entityName: EN,
+    id: string,
+    entity: EntityWithMetaInfo<M[EN]>
+  ): Promise<void> {
+    await this.dbClient.replaceOne({ entityName, id, entity });
+    await this.dbClient.updateById({
+      entityName,
+      id,
+      operation: Versioning.createEndTransactionOperation(),
+    });
   }
 
   /**
