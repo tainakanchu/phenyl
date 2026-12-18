@@ -389,17 +389,26 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * Only when Authorization Error occurred, it will be rollbacked.
    *
    * Entries whose entity is no longer in the LocalState, or whose commits
-   * were already pushed meanwhile, are removed without a request.
+   * were already pushed meanwhile, are removed without a request. An entry
+   * that rejects does not stop the others: repush rejects with the first
+   * such exception after the last entry.
    */
   async repush(tag: string) {
+    // An entry that rejects (a writer exception, see the class comment) does
+    // not stop the other entries; the first exception is rethrown at the end.
+    let held: HeldWriteError;
     for (let unreachedCommit of this.state.unreachedCommits) {
       const { entityName, id } = unreachedCommit;
-      await this.entityQueue.run(entityKey(entityName, id), () =>
-        this.repushEntryNow(unreachedCommit, tag)
-      );
+      try {
+        await this.entityQueue.run(entityKey(entityName, id), () =>
+          this.repushEntryNow(unreachedCommit, tag)
+        );
+      } catch (error) {
+        held ??= { error };
+      }
     }
 
-    return this.assignToState();
+    return this.rethrowAfter(held, this.assignToState());
   }
 
   /**

@@ -188,6 +188,10 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。
   - 判定は「書き込みで状態の参照が変わる」ことに依存する（空でない operation の `phenyl/assign` は reducer が必ず新しい参照を返す）。
     subscriber 自身が別の書き込みを dispatch してから例外を投げた場合も「適用後」になる。
+    既知の制限: `next` より下流（後続の middleware や store enhancer）が、reducer に assign が届く前に状態を変えてから例外を投げた場合も
+    「適用後」と判定される（engine からは区別できない）。
+  - `repush` では、あるエントリが reject（上記の例外）しても残りのエントリを続行し、最後の書き込みの後で最初の例外で reject する
+    （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
   - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
 - push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
   （以前は error の作成で例外になり、push 成功後でも commit が残って二重送信される、または dispatch が reject して tag が残ることがあった）。

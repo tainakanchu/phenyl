@@ -140,7 +140,7 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   毎回変化を書き込む listener は通知を終わらせない（無限ループ。Redux で毎回 dispatch する subscriber と同じ）。
 - ✅ listener の例外は書き込み側に伝えない: 例外を投げた listener があっても残りの listener と後続の巡回は続き（全 listener が最終状態を見る）、
   `apply` / `reset` は正常に戻る。例外は通知が終わってから投げられた順に `onListenerError`（`createLocalStore(initial, { onListenerError })`）へ渡す。
-  既定（`reportListenerError`）は致命的でない報告: `globalThis.reportError` があればそれ、なければ `console.error`。
+  既定（`reportListenerError`）は致命的でない報告: `globalThis.reportError` があればそれ（ブラウザなど）、なければ `console.error`（Node など）。
   以前の既定（`queueMicrotask` で非同期に再 throw）は Node では `uncaughtException` でプロセスが終了し、React Native の release build でも致命的なので、
   opt-in の `rethrowListenerError`（`queueMicrotask` が無い環境では `setTimeout`）として export する。
   `onListenerError` 自体が投げた例外も書き込み側に伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。

@@ -299,6 +299,61 @@ describe("SyncEngine: writer exceptions", () => {
     expect(env.getState().unreachedCommits).toEqual([]);
   });
 
+  it("repush with two entries: writer exceptions after applying on the first entry (tag and result writes) do not stop the second; repush rejects with the first exception at the end", async () => {
+    const env = createThrowingEnv();
+    const other = { id: "e2", n: 0 };
+    await followAndCommit(env.engine);
+    await env.engine.follow({ entityName: "item", entity: other, versionId: "v1" });
+    await env.engine.commit({ entityName: "item", id: "e2", operation: op });
+    await env.engine.assignToState(
+      { $push: { unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 } } },
+      { $push: { unreachedCommits: { entityName: "item", id: "e2", commitCount: 1 } } }
+    );
+    const tagFailure = new Error("subscriber failed (tag)");
+    const resultFailure = new Error("subscriber failed (result)");
+    env.arm({ mode: "after", when: addsTag, error: tagFailure });
+    env.arm({ mode: "after", when: removesTag, error: resultFailure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine.repush("t1").catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(tagFailure);
+    expect(env.sent.map((s) => s.payload.id)).toEqual(["e1", "e2"]);
+    expectPushedAndConfirmed(env);
+    expect(env.getState().entities.item.e2.commits).toEqual([]);
+    expect(env.getState().entities.item.e2.origin).toEqual({ id: "e2", n: 1 });
+    expect(env.getState().unreachedCommits).toEqual([]);
+  });
+
+  it("repush with two entries: the first entry's tag write fails before applying: the second entry is still pushed; repush rejects with that error at the end", async () => {
+    const env = createThrowingEnv();
+    const other = { id: "e2", n: 0 };
+    await followAndCommit(env.engine);
+    await env.engine.follow({ entityName: "item", entity: other, versionId: "v1" });
+    await env.engine.commit({ entityName: "item", id: "e2", operation: op });
+    await env.engine.assignToState(
+      { $push: { unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 } } },
+      { $push: { unreachedCommits: { entityName: "item", id: "e2", commitCount: 1 } } }
+    );
+    const failure = new Error("reducer failed");
+    env.arm({ mode: "before", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine.repush("t1").catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.payload.id)).toEqual(["e2"]);
+    // The first entry is kept for a later repush.
+    expect(env.getState().unreachedCommits).toEqual([
+      { entityName: "item", id: "e1", commitCount: 1 },
+    ]);
+    expect(env.getState().entities.item.e1.commits).toHaveLength(1);
+    expect(env.getState().entities.item.e2.commits).toEqual([]);
+    expect(env.getState().network.requests).toEqual([]);
+  });
+
   it("delete: the tag write throws after applying: deleted and unfollowed, then rejects with that error", async () => {
     const env = createThrowingEnv();
     await env.engine.follow({ entityName: "item", entity, versionId: "v1" });

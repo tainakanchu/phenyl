@@ -54,9 +54,9 @@ export type LocalStoreOptions = {
 
 /**
  * The default `onListenerError`: reports the error without throwing, with
- * `globalThis.reportError` (browsers, Deno, Bun; dispatches an `error`
- * event, the page keeps running) or, when the runtime has none (Node, React
- * Native), `console.error`. Never throws.
+ * `globalThis.reportError` when the runtime provides it (e.g. browsers: an
+ * `error` event, the page keeps running) or otherwise (e.g. Node)
+ * `console.error`. Never throws.
  */
 export function reportListenerError(error: unknown): void {
   try {
