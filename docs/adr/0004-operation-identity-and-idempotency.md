@@ -1,6 +1,6 @@
 # ADR-0004: 操作の同一性と冪等性は現行プロトコルでは保証できないことを明示する
 
-- Status: Proposed
+- Status: Superseded by ADR-0012（Phase 6 で実装）
 - Date: 2026-12-17
 
 ## Context
@@ -23,6 +23,12 @@
   - サーバーは `_PhenylMeta.versions[].opId` に記録し、既知の opId を含む push を「適用済み」として扱う。
   - `PushCommandResult` に `appliedOperationIds` を追加する。
 - sp2 の `UpdateOperation` 自体の形式は変えない（ID は operation の外側に持つ）。
+
+## 実装（Phase 6）
+
+案は ADR-0012 で実装した。案との違い: `opId` は `_PhenylMeta.versions[]` に記録し、既知の ID が**コマンドの先頭部分**の場合だけ飛ばして残りを適用する
+（それ以外のパターン・窓の外の base は何も適用せず `"unknown"` で拒否）。応答には `appliedOperationIds` に加えて `duplicateOperationIds` を付け、
+何かを飛ばした場合は Entity 全体を返す。クライアントは信頼できる ID（ADR-0007）だけを送り、サーバーが重複排除することを応答で確かめてから結果不明の push を再送する。
 
 ## Consequences
 

@@ -350,9 +350,32 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 | 複数 operation の push の `prevVersionId`（応答と VersionDiff。D12） | push 前の version ではなく、最後の operation の直前（中間）の version | 直すと v4.2.0 の `@phenyl/redux` の `patch` の不具合（D4: `prevVersionId` が一致すると operation を適用せず versionId だけ進める）が複数 op の push でも発動し、旧クライアントの origin がずれる。push の VersionDiff は operation を持たないので、正しい値にしても購読側は差分を適用できない。1 push を 1 version にする変更（保存データの意味が変わる）と合わせて Phase 6 で扱う |
 | 未知・削除済みの sessionId での logout | 200 `{ok: 1}`（以前の文書は 400 としていたが、実装は従来から 200） | 冪等な logout を意図した挙動とする（期限切れ session の logout で失敗させない）。文書を実装に合わせた。`sessionId` が無い（null）場合は従来どおり 400 |
 
+## Phase 6: Operation ID の wire 対応とサーバー側重複排除（ADR-0012。追加のみ）
+
+wire・保存形式とも**追加のみ**。`operationIds` を送らない push（旧クライアント・v4.2.0 の `@phenyl/redux`・`operationIdDedup: "off"`）の
+request・応答・保存形式は変わらない（golden テストの既存ケースは無変更）。
+
+| 項目 | 変化 |
+|---|---|
+| `PushCommand.operationIds?: string[]`（wire、追加） | `operations` と同じ長さの ID（1〜128 文字・コマンド内で一意）。不正なら `BadRequest`（`"notApplied"`）。旧サーバーは無視する |
+| `PushCommandResult.appliedOperationIds?` / `duplicateOperationIds?`（wire、追加） | `operationIds` を受け取ったサーバーだけが付ける。何かを飛ばした（重複排除した）push の応答は `hasEntity: 1`（Entity 全体） |
+| 重複排除の拒否（wire、新しいエラー） | 既知の ID が先頭部分でない・順序が違う・同じ ID で別の操作・（version の切り捨て後に）窓の外の base: `BadRequest` 400、`detail.writeResult: "unknown"`。何も適用しない |
+| 全部が重複だった push の VersionDiff | 配信しない（その version は適用した request が配信済み） |
+| `_PhenylMeta.versions[].opId?: string`（保存形式、追加） | `operationIds` 付きで push された操作の ID。旧サーバーはこのフィールドを読まない（`id` / `op` だけを読む）ので、新サーバーで書いたデータを旧サーバーに戻しても動く（その場合 ID は使われない） |
+| クライアントの既定（`@phenyl/client` / `@phenyl/redux`） | `operationIdDedup: "auto"`: 送るすべての commit が信頼できる ID を持ち、Web Crypto の既定の生成器なら `operationIds` を送る。`createOperationId` を指定している場合は送らない（`"on"` で送る）。`"off"` で従来どおり |
+| 結果不明の push（ADR-0009） | サーバーが重複排除することを応答で確かめた後は、次の push が同じ ID で再送して解消する（以前は `resolveUnknown` か follow し直すまで push を拒否）。旧サーバーでは従来どおり |
+| H7（応答消失後の repush）・再起動後の再送 | 新サーバーなら 1 回だけ適用（以前は二重適用） |
+| `resolveUnknown(..., "retry")` の後の push | 新サーバーなら重複排除される（以前は二重適用を受け入れる操作） |
+
+アプリケーション側で確認すべきこと:
+
+- 独自の `createOperationId` を使っていて重複排除を使いたい場合は、ID がクライアント間でも衝突しないこと（UUID など）を確かめてから `operationIdDedup: "on"` にする。
+- 寛容な独自 `validatePushCommand` で `versionId: null` の push をしている場合、version が 100 件を超えた Entity では ID 付きの push が `"unknown"` で拒否される。`"off"` にするか base を送る（ADR-0012「限界」）。
+- サーバーを先に更新し、その後クライアントを更新する順序を推奨（逆でも安全: 旧サーバーは ID を無視し、クライアントは証明が無いので再送しない）。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
 - Phase 3–4: Redux store を状態保持先にしたまま、新しい React Hooks を併用できるようにする（✅ Hooks は Phase 4、Redux-backed client は Phase 3。上記「Redux からの段階的移行」）。
   画面単位で `connect` / `useSelector` から `useEntity` へ移行し、最後に Redux を外す。
-- Phase 6: Operation ID を含む新プロトコルはサーバー・クライアントの双方が対応した時点で有効化する（optional フィールドとして追加）。
+- Phase 6: ✅ Operation ID を含む新プロトコル（上記「Phase 6」、ADR-0012）。サーバー・クライアントの双方が対応した時点で有効になる（optional フィールド）。

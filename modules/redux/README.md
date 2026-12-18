@@ -66,11 +66,14 @@ push / delete の結果が不明な Entity（`state.error` が `isPushResultUnkn
 結果が分かるまで push が拒否される。明示的に解くには次を dispatch する（`@phenyl/client` の `resolveUnknown` と同じ）。
 
 ```js
-store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "retry"));   // commit は残り、push し直せる（二重適用の危険を受け入れる）
+store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "retry"));   // commit は残り、push し直せる（重複排除しないサーバーでは二重適用の危険を受け入れる）
 store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "discard")); // 送った commit を除いてから pull する
 ```
 
 ブロックはプロセス内のメモリだけにあり、アプリを再起動すると外れる。
+
+重複排除するサーバー（Phase 6、ADR-0012）では、push は commit の Operation ID を `operationIds` として送り、サーバーが重複排除することを確かめた後は
+結果不明の push を次の push が同じ ID で再送して確定する（`createRedux({ client, operationIdDedup })`。既定 `"auto"`、`"off"` で従来どおり。詳細は `@phenyl/client` の README）。
 
 ## Installation
 

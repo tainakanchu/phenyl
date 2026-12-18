@@ -98,7 +98,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | H4 | push 中に pull 応答が先着 | **バグ** | origin に A が二重適用 | ✅ 修正（直列化） |
 | H5 | 全体応答の pull、ローカル commit あり | **バグ** | 未確定 commit が消える | ✅ 修正 |
 | H6 | logout 後に push 応答 | **バグ** | エラーが記録される／全体応答ではログアウト済みユーザーの Entity が復活 | ✅ 修正（push / pull の応答・失敗、delete の失敗が対象。Entity 不在、または generation が変わった場合は何も確定・記録せず破棄。再 follow 済みの場合も含む（成功応答なら新しい系譜で pull する。N2）。`phenyl/replace` による置き換えは generation を変えないため対象外） |
-| H7 | サーバー保存後に応答消失 → repush | **プロトコル制約** | サーバーで二重適用 | 未解決（ADR-0004） |
+| H7 | サーバー保存後に応答消失 → repush | **プロトコル制約** | サーバーで二重適用 | ✅ 解消（Phase 6、ADR-0012）: 重複排除するサーバーと `operationIdDedup: "auto"`（既定）のクライアントの組み合わせでは、再送は同じ Operation ID で送られ、サーバーが飛ばす（アプリの再起動後も、永続化された ID で同じ）。旧サーバー・`"off"`・legacy ID の commit・ID の窓（直近 100 version）を外れた場合は従来どおり |
 | H8 | unreachedCommits の件数管理 | **バグ（一部）** | 古い push の成功で新しい失敗分が消える／unfollow 済み Entity で repush が詰まる 等 | ✅ 修正: 直列化により順序起因の消失は解消。unfollow / delete 成功で該当エントリを除去、repush は Entity 不在のエントリを破棄し残りを続行、送るものが無いエントリは送信せず除去、logout / unfollow 後の失敗はエントリを追加しない。Phase 2 でエントリを Operation ID ベースにした（`commitIds`。repush は ID で残っている commit だけを送り、全て無いエントリは送信せず除去。再 follow でエントリを除去: N4）。`commitIds` の無い旧エントリは件数ベースのまま |
 | H9 | pushAndCommit 中の commit B | **バグ** | B が消える（送信数で slice するため） | ✅ 修正 |
 | H10 | network.requests の順序逆転 | 正常 | — | — |
@@ -120,7 +120,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | 送信前の失敗 | 可能（NetworkFailed かつ未送信） | commits に残し再送してよい |
 | サーバー処理中の失敗（`detail.writeResult: "notApplied"` の印、または印の無い `InternalServer` 以外） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
 | `"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な push 応答 | **不可能** | サーバーが書き込みの後に失敗した（トランザクション終了・ロールバックの失敗、実行後の throw）か、旧サーバーで区別できない。タイムアウトと同じく「結果不明」: `PUSH_RESULT_UNKNOWN_ERROR_PREFIX`（delete は `DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）の error を記録し、commits を残し、その Entity を push しない。すぐに pull で確認し、送信時の versionId が返れば適用されていないので解除する（失敗として扱う。delete は Entity があれば versionId によらず解除）。確認はクライアントが送信時にサーバーの最新にいたことを前提にし、遅れていた場合は `resolveUnknown`・follow し直しでしか解けない。他は後の pull・`resolveUnknown`・follow し直しで解ける（`requestTimeoutMs` の有無によらない。ADR-0009「サーバーの印と InternalServer」「pull による確認」） |
-| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）を処理するまで（または `resolveUnknown`・follow し直すまで）その Entity を push しない。タイムアウトした delete も同様に push を止める（ADR-0009）。確定は Phase 6 の Operation ID で解決 |
+| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）を処理するまで（または `resolveUnknown`・follow し直すまで）その Entity を push しない。タイムアウトした delete も同様に push を止める（ADR-0009）。Phase 6（ADR-0012）: サーバーが重複排除することを応答で確かめた後は、次の push が同じ Operation ID で再送して確定する（ブロックしない） |
 | オフライン復帰 | — | pull してから push（versionId を最新化） |
 | 再起動 | — | LocalState の永続化に依存。commits は保持されるが送信中だったかは不明（結果不明扱い） |
 | セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push |
@@ -134,10 +134,10 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | I2 commit 消失なし | sync-core property（再 follow を含むイベント列。全応答配送と最終 pull の後、未送信のまま再 follow で破棄されたもの以外の全 commit がローカル head とサーバーの両方にちょうど 1 回ずつ存在することを検査） / redux H1', H5, H9, [A] | ✅（注: property はトークンが一意なため同一内容 commit の誤認は扱わない。これは redux [A] で検証） |
 | I3 二重適用なし（クライアント） | sync-core property（一意トークンの `$push`） / redux ランダム操作列（サーバー・head のトークン） / redux H4, H11 | ✅ |
 | I3 二重適用なし（サーバー、並行 push） | redux H3 | ✅ |
-| I3 二重適用なし（応答消失） | redux H7 | ❌ プロトコル制約 |
+| I3 二重適用なし（応答消失） | redux H7（`sync-reliability-2.test.ts`。ID 無しは従来どおり二重適用、ID ありは 1 回）/ redux ランダム操作列の重複排除モード（H7 の例外なし。1000 回 × 3 seed）/ `operation-id-dedup.test.ts`（再起動を含む） | ✅（重複排除するサーバー。ADR-0012） |
 | I4 origin = サーバースナップショット | sync-core property / redux ランダム操作列（実サーバーの versionId ごとのスナップショットと照合） | ✅ |
 | I5 巻き戻りなし | sync-core property / redux H11 | ✅ |
-| I2 commit 消失なし・収束（middleware レベル） | redux ランダム操作列（`random-operation-sequences.test.ts`。実 in-memory サーバー・2 Entity・応答の任意順配送・保留・NetworkFailed・他者更新・patch・再 follow / unfollow・resolveUnknown。トークンごとにサーバー上の出現回数の範囲 [min, max] を持ち、各ステップで max 以下・min ≥ 1 なら「サーバーかローカルのどちらかにある」、出し切った後で範囲内（通常は「ちょうど 1 回」）。再 follow / unfollow で破棄された commit は、その時点のサーバー上の回数に固定（送信中だった場合のみ +1。送信中でなかったものは以後サーバーに届かない）。pushAndCommit の operation が消えてよいのは、それを運ぶ push をハーネスが失敗させた・再 follow で破棄された・結果不明の push で拒否された場合だけ（それ以外は失敗）。適用後に応答が消えた push（H7。NetworkFailed、または印の無い InternalServer＝結果不明で、pull による確認と resolveUnknown を通る）も生成し、それが運んだトークンだけ max を +1 する。空振り防止に、保留 push・patch 適用・古いスナップショットへの再 follow・リクエストの重なり・適用後の応答消失・結果不明・旧系譜の失敗の到達回数の下限を検査） | ✅ |
+| I2 commit 消失なし・収束（middleware レベル） | redux ランダム操作列（`random-operation-sequences.test.ts`。実 in-memory サーバー・2 Entity・応答の任意順配送・保留・NetworkFailed・他者更新・patch・再 follow / unfollow・resolveUnknown。トークンごとにサーバー上の出現回数の範囲 [min, max] を持ち、各ステップで max 以下・min ≥ 1 なら「サーバーかローカルのどちらかにある」、出し切った後で範囲内（通常は「ちょうど 1 回」）。再 follow / unfollow で破棄された commit は、その時点のサーバー上の回数に固定（送信中だった場合のみ +1。送信中でなかったものは以後サーバーに届かない）。pushAndCommit の operation が消えてよいのは、それを運ぶ push をハーネスが失敗させた・再 follow で破棄された・結果不明の push で拒否された場合だけ（それ以外は失敗）。適用後に応答が消えた push（H7。NetworkFailed、または印の無い InternalServer＝結果不明で、pull による確認と resolveUnknown を通る）も生成し、それが運んだトークンだけ max を +1 する（Phase 6 の重複排除モード（ID を送る engine と重複排除するサーバー）では +1 しない: 2 回あれば失敗。1000 回 × 3 seed で確認）。空振り防止に、保留 push・patch 適用・古いスナップショットへの再 follow・リクエストの重なり・適用後の応答消失・結果不明・旧系譜の失敗の到達回数の下限を検査） | ✅ |
 | 系譜（generation）規則（middleware レベル） | redux ランダム操作列（再 follow / unfollow の前に送られた push / pull が失敗しても、その失敗が `state.error` に記録されず unreachedCommits も増えないこと、再 follow / unfollow の直後にその Entity の unreachedCommits が無いこと（N4）を各ステップで検査。`isSameLineage` が generation を無視する変異で失敗することを確認） / redux H6, [A] | ✅ |
 | 3 経路の一致（ランダム操作列） | redux ランダム操作列（Redux / `createClient` / Redux-backed client の各ステップの LocalState・settle・サーバー・リクエスト列） | ✅ |
 | v4.2.0 との食い違いが既知のバグ分類に限られること | redux ランダム操作列（凍結した v4.2.0 middleware と並走。Entity ごとに、射影（origin / versionId / commits、unreachedCommits のエントリ、その Entity の操作の最後の error の type、各操作の settle、サーバーの Entity、通信中のリクエスト）が最初に食い違ったステップまでに、その Entity について H2（未 follow の Entity への patch を含む）・H3/H4/H11・H6・H8（再 follow / unfollow によるエントリ除去 N4 を含む）・H9 の前提が成立していなければ失敗。適用後に応答が消えた push（H7）は v4.2.0 と同じ結果になる（前提に含めなくても食い違わないことを 1000 回 × 3 seed で確認）。通信の選択も Entity ごと。結果不明の push と resolveUnknown は v4.2.0 に無いため生成しない。H1'・H5 はこの生成器が全体応答を引き起こさないため未到達で、pure レベルの `legacy-vs-core.test.ts` が扱う） | 🟡 H1'・H5 は未到達 |
@@ -288,7 +288,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     engine はこの「tag と Entity」の対応をメモリに持つが、その操作がその Entity について終わった時点（push の成否・送信の有無によらない。repush は同じ Entity の後のエントリが消し得るので、全エントリの終了時）と logout / reset で忘れる（ID レビュー N4）。
   - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
     サーバーが適用した当の commit であり、送ってはならない（N3）。
-  - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約（Phase 6）。
+  - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約だったが、Phase 6 で重複排除するサーバーなら同じ ID の再送が飛ばされる（ADR-0012）。
   - 形の正しくない push 応答は記録しない（サーバーが適用したとは言えないため）。
 - **unreachedCommits（Operation ID ベース、Phase 2）**: NetworkFailed で失敗した push は、送信した commit の ID を `UnreachedCommit.commitIds` に記録する
   （同じ Entity の既存エントリに無い ID だけ。`commitCount` はその数で、互換性のため残す）。repush は、エントリの ID を持つ commit のうち LocalState に
@@ -313,9 +313,9 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 
 ## 8. 未解決の問題（Phase 2 以降）
 
-- H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）
+- H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）。✅ Phase 6 で、重複排除するサーバーとの組み合わせでは解消（ADR-0012）。旧サーバー・ID を送らない設定では残る
 - push の送信中にその Entity の commits を書き換える・取り消すと、二重適用・消失があり得る（§7。ID 導入前と同じ。サポート外として明文化）
-- H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る
+- H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る。✅ 重複排除するサーバーでは、再送は同じ ID で送られ飛ばされる（ADR-0012）
 - Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める。✅ opt-in の `requestTimeoutMs` で解消（ADR-0009。既定はタイムアウト無しで従来どおり）。
   残るもの: タイムアウトした push / delete の結果は不明のままで、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）が来なければ
   `resolveUnknown` か follow し直すまでその Entity を push できない（クライアント側で作られた遅れた失敗では解除しない。応答が来ていない間は pull でも解除しない）。
@@ -328,6 +328,16 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - push / updateById の VersionDiff が operation を持たない
 - commit の同一性を deep equal で判定することによる誤認。Operation ID のある commit では解消（§3）。ID の無い状態（旧バージョンが書いた状態の legacy ID）では残り、系譜をまたぐ誤認は generation 規則で防止
 - （H8 は Phase 2 で Operation ID ベースにして解消。§4）
+
+### 8.1 Phase 6: Operation ID によるサーバー側重複排除（ADR-0012）
+
+- push は、送るすべての commit が信頼できる ID を持つとき `operationIds` を送る（`operationIdDedup`。既定 `"auto"`）。サーバーは version に `opId` を記録し、
+  既に記録された ID がコマンドの先頭部分なら飛ばして残りを適用する（応答は Entity 全体。sync-core は従来どおり `origin = entity` とし、送った commit を ID で除く）。
+- H7（NetworkFailed → repush）、再起動後の再送、`resolveUnknown("retry")` の後の push は、新サーバーなら 1 回だけ適用される。
+- サーバーが重複排除することを応答（`appliedOperationIds`）で確かめた engine は、結果不明の push（ADR-0009）で Entity を止めず、次の push が同じ ID で再送して解消する。
+  再送の error は結果不明を解消しない。pushAndCommit・delete・ID 無しで送った push の結果不明は従来どおりブロックする。
+- 残る制約: ID の窓（直近 100 version。base より前に適用され切り捨てられた操作は見つからない）、旧サーバー・旧ノード（証明を取り消し、再送しない）、
+  legacy ID の commit を含む push（ID を送らない）、独自の `createOperationId`（`"on"` を指定しない限り送らない）。詳細は ADR-0012。
 
 ## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
 
@@ -342,7 +352,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | ✅ 修正（Phase 2、ADR-0007）: 破棄した成功応答の ID を確定済み ID レジストリに記録し、次の push は復元された commit を送らずに除去して pull する（§7）。テスト: `sync-reliability-7.test.ts` の `[N3]`（Redux のみ。`phenyl/replace`）。アプリ再起動をまたぐ場合は残る（H7 と同類） |
 | N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | ✅ 修正（Phase 2）: follow / followAll / setSession・login（user あり）で該当 Entity のエントリを除去。エントリは ID ベースになり、repush は ID の無くなったエントリを送信せずに除去する（§7）。`isOnline` は Entity ごとではないため変えない。テスト: `sync-reliability-2.test.ts` の `fixed (was BUG, N4): re-follow ...`、`sync-reliability-7.test.ts` の `[N4]`・`[H8]` |
 | N5 | 低 | delete 成功応答には系譜チェックがない（送信中に再 follow しても unfollow される） | 仕様として明文化しテスト追加 |
-| — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | 未解決: 不正な応答はサーバーが適用した証拠にならないためレジストリに記録しない（§7）。Phase 6 の Operation ID（サーバー側重複排除） |
+| — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | ✅ Phase 6（ADR-0012）: 重複排除するサーバーでは再送が同じ ID で送られ飛ばされる。不正な応答はレジストリに記録しない（§7）のは従来どおり |
 | F1 | 中 | push 応答の書き込みが着地しない（下流の middleware が例外を投げる等）と、サーバー適用済みの commit が LocalState に残り、次の push で二重適用される（§7） | ✅ 修正（Phase 2）: 応答を適用可能と判定した時点（書き込みの前）で ID を確定済み ID レジストリに記録し、次の push は送らずに除去して pull する。テスト: `sync-reliability-6.test.ts` の `fixed (was BUG, F1 residual)`。アプリ再起動をまたぐ場合は残る |
 | ID-N1 | 中 | （Operation ID の検証レビュー）ID の整列の崩れを検出する「同じ ID・別の操作」判定が deep equal だけだったため、LocalState の JSON コピー（`undefined` 値・Date を含む操作）が自分の ID と矛盾し、確定済みの commit を再送した（push 送信中の `phenyl/replace(JSON コピー)`、F1 の後の JSON コピー。二重適用） | ✅ 修正: (a) 公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` する（整列の崩れの根本原因。ID-F1 以降は揃った ID の整列を保ち、揃っていない ID だけを `$unset`）。(b) 判定は JSON コピー同士の deep equal でも等しければ一致とする（§3。JSON 化できなければ矛盾のまま）。テスト: `sync-reliability-9.test.ts` の `[N1]`、sync-core `entity-sync.ids.test.ts` |
 | ID-N2 | 中〜低 | （同）push 送信中の revert 等で送った commit が先頭でなくなると、再送され得る | サポート外として明文化（§7）。(a) により公開 `LocalStateUpdater` での書き換えは ID 導入前と同じ判定に戻る（ID-F1 以降、揃った ID のある state の公開 `revert` は ID を保つため、`[A, B]` の送信中の A の revert では B が ID で除かれる）。テスト: `sync-reliability-9.test.ts` の `[N2]`（現状の挙動を固定） |

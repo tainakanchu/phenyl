@@ -265,6 +265,8 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > - logout: 未知の sessionId でも `{ok:1}`（200。memory-db で実行確認、mongodb も削除件数を見ないため同じ）。`PhenylSessionClient#delete` は存在を確認しない。
 >   **これを意図した挙動とする（冪等。Phase 5 で決定）**: 期限切れ・削除済みの session での logout も成功する。400（`"sessionId not found"`、`writeResult: "unknown"`）は `sessionId` が無い（null）場合だけ（実行確認。ゴールデンテストで固定）。
 > - 複数 op の push の `prevVersionId` は push 前ではなく最後の op の直前の version（D12。**変更しないと決定**。理由は下記 §5-10）。
+> - Phase 6（ADR-0012、追加のみ）: `operationIds` 付きの push は応答に `appliedOperationIds` / `duplicateOperationIds` を持ち、重複を飛ばした場合は `hasEntity: 1`。
+>   重複排除できない ID の並びは 400 `BadRequest`（`writeResult: "unknown"`）、不正な `operationIds` は 400（`"notApplied"`）。`operationIds` の無い push は従来と同じ（既存ケースは無変更）。
 > - updateMulti / updateAndFetch では、更新された全 Entity が同じ新 versionId を持つ。
 > - 単一 DELETE（本文なし）にも `Content-Type: application/json` が付く。`?sessionId=` は `authorization` ヘッダより優先される。
 > - content-type: express の 2 つの middleware は `application/json; charset=utf-8`、`@phenyl/http-server` は `application/json`。
@@ -293,7 +295,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 | `insertAndGet` / `insertAndGetMulti` | POST `/api/<entity>/insertAndGet` / `insertAndGetMulti` | ボディ | must keep |
 | `updateById` | PUT `/api/<entity>/updateById` (パス省略 `/api/<entity>` や `/api/<entity>/<id>` も可: 認識できない第 2 セグメントは id 扱いで `operation` 必須, `:228-257`) | ボディ `IdUpdateCommand` | must keep |
 | `updateMulti` / `updateAndGet` / `updateAndFetch` | PUT `/api/<entity>/<method>` | ボディ | must keep |
-| **`push`** | PUT `/api/<entity>/push` | ボディ `PushCommand` JSON `{entityName,id,operations,versionId,extra?}`。応答 `{type:"push", payload: PushCommandResult}` | must keep |
+| **`push`** | PUT `/api/<entity>/push` | ボディ `PushCommand` JSON `{entityName,id,operations,versionId,operationIds?,extra?}`。応答 `{type:"push", payload: PushCommandResult}`（`operationIds` を送った場合だけ `appliedOperationIds` / `duplicateOperationIds` が付く。Phase 6、ADR-0012） | must keep（`operationIds` は追加のみ） |
 | `delete` (単一) | DELETE `/api/<entity>/<id>` | ボディ無し。`payload.id` を持つ command のみ | must keep |
 | `delete` (複数) | DELETE `/api/<entity>/delete` | `d` = MultiDeleteCommand。ペイロード空だと delete 扱いにならず throw (`:282-309`) | must keep |
 | `runCustomQuery` | GET `/api/<queryName>` | `d` = `{name?, params, extra?}` (`name` は URL と不一致なら throw) | must keep |

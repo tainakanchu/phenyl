@@ -82,7 +82,7 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 
 ### Operation ID（ADR-0007）
 
-commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持つ。サーバーには送らない。
+commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持つ。Phase 6 からは push の `operationIds` としてサーバーにも送る（下記「サーバー側重複排除」）。
 
 - push 応答で確定した commit は ID で照合する（同一内容の別の commit を確定済みと誤認しない）。ID の無い状態（旧バージョンが永続化した状態）には
   `"legacy-"` で始まる ID を補完し、その場合は従来どおり deep equal で照合する。
@@ -102,6 +102,17 @@ commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.c
   （省略時 `crypto.randomUUID()`、無ければ `crypto.getRandomValues()`、それも無ければ時刻 + カウンタ + `Math.random()`。一意であること）。
 
 詳細は `docs/synchronization.md` §3・§7、移行時の注意は `docs/migration.md`。
+
+### サーバー側重複排除（`operationIdDedup`、ADR-0012）
+
+push は、送るすべての commit が信頼できる ID（legacy ID でない）を持つとき、その ID を `PushCommand.operationIds` として送る（全部か無し）。
+重複排除するサーバー（Phase 6 の `@phenyl/central-state`）は、既に適用した ID の操作を飛ばす。
+
+- 応答が失われた push の repush（H7）、アプリ再起動後の再送（ID は LocalState に永続化される）、`resolveUnknown(..., "retry")` の後の push は、1 回だけ適用される。
+- 応答の `appliedOperationIds` でサーバーが重複排除することを確かめた後は、結果不明の push で Entity を止めず、次の push が同じ ID で再送して確定する
+  （再送の error では確定しない。pushAndCommit・delete の結果不明は従来どおりブロック）。旧サーバー（`operationIds` を無視する）では従来どおり。
+- `operationIdDedup`（`createClient` / `new SyncEngine` / `createRedux`）: `"auto"`（既定。既定の ID 生成器が Web Crypto を使えるときだけ送る。
+  `createOperationId` を指定した場合は送らない）、`"on"`（独自の生成器でも送る。ID がクライアント間で衝突しないことはアプリが保証する）、`"off"`（送らない）。
 
 ### Store
 
@@ -225,6 +236,7 @@ const engine = new SyncEngine<TypeMap, W>({
   writer, // { apply(ops): W; reset(): W } — 同期的に状態を更新する
   // createOperationId, // 省略可: commit の Operation ID の生成（ADR-0007）
   // requestTimeoutMs, // 省略可: リクエストのタイムアウト（ADR-0009）
+  // operationIdDedup, // 省略可: "auto"（既定）/ "on" / "off"（ADR-0012）
 });
 
 await engine.follow({ entityName: "user", entity, versionId });

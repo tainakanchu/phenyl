@@ -92,7 +92,7 @@ Core を使って副作用を実行する層。責務:
 - `needsPull` を受けた自動 pull。
 - セッション世代（session epoch）の管理: logout / reset 時に世代を進め、旧世代の応答を破棄する。
 - ✅ タイムアウトした push は「結果不明」として扱う（opt-in の `requestTimeoutMs`、ADR-0009）。commits は残すが、遅れた応答が来るか follow し直すまで再送しない。
-  🚧 結果不明の確定・冪等な再送は Phase 6（ADR-0004）。
+  ✅ 結果不明の確定・冪等な再送は Phase 6（ADR-0012）: 重複排除するサーバーでは、同じ Operation ID で再送して確定する。
 
 実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
 `@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
@@ -244,7 +244,7 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
 ## 8. Server（🟡 Phase 5）
 
 既存概念（EntityDefinition, UserDefinition, CustomQuery, CustomCommand, FunctionalGroup, Authorization, VersionDiff）を維持する。
-認可・検証はサーバーの責務のまま。Phase 6 のプロトコル拡張（operation ID）はサーバー側の重複排除を伴う。
+認可・検証はサーバーの責務のまま。Phase 6 のプロトコル拡張（operation ID）はサーバー側の重複排除を伴う（✅ ADR-0012: `PushCommand.operationIds`、`_PhenylMeta.versions[].opId`）。
 
 - **wire プロトコルはゴールデンテストで固定する**（`modules/express/test/wire-protocol.golden.test.ts`、期待値は `wire-protocol/expected.ts`）。
   3 つのフロント（express の 2 つの middleware、`@phenyl/http-server`）は同じ `PhenylRestApi` の応答を同じステータス・本文で返す
