@@ -38,20 +38,23 @@
 9. ⬜ ESM + CJS デュアル出力
 10. ⬜ api-explorer-client の扱い（Vite 移行するか、凍結のままか）
 
-## Phase 2 — Client 刷新 ⬜
+## Phase 2 — Client 刷新 🟡
 
-- Store インターフェース（`getState` / `subscribe` / `setState`）
-- Sync engine（entity 単位キュー、送信スナップショット、`needsPull` 処理、session epoch）
-- **クライアント内部の Operation ID**（wire には出さない）
-  変更理由: commit の同一性判定（現在は prefix 比較）を ID ベースにし、Phase 6 のプロトコル拡張に備える。
-- Transport 抽象と既存 `PhenylHttpClient` アダプター、in-memory transport（テスト用）
-- `createClient` / `client.entity()`
+変更理由: Phase 1 の結果、sync engine に当たる機能（通信直列化、系譜、stale 応答、N1/N2 の追従 pull）は Redux middleware 内に完成していた。
+新しいエンジンを別に書くと「Redux と新 API で同期ロジックを重複させない」要件に反するため、middleware から**抽出**する。
+これにより当初 Phase 3 の中心だった「middleware を engine 上の薄い層へ」が前倒しで完了する。
+
+- ✅ `@phenyl/client` に `SyncEngine` を抽出（既存テスト無変更で全件 pass、テスト名・結果集合も一致）。Redux middleware は薄いアダプター
+- ⬜ Store インターフェース（`getState` / `subscribe`）と単体 Store（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）
+- ⬜ `createClient` / `client.entity()`
+- ⬜ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）
+- ⬜ クライアント内部の Operation ID（`commitIds`、ADR-0007）。N3・H8/N4 を ID 判定で解消
+- ⬜ Transport: 現状は既存 `RestApiClient` の部分集合（`SyncTransport`）。in-memory transport（テスト用）
 
 ## Phase 3 — Redux 互換 ⬜
 
-- Redux store を `WritableStore` として包むアダプター
-- middleware を sync engine 上の薄い層へ
-- 互換性テスト（action 形式・dispatch 戻り値・LocalState 構造・エラー格納）
+- Redux store を Store インターフェースとして包むアダプター（新 Hooks からも Redux の状態を購読できるように）
+- 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納）
 - 新旧 differential test の拡充（シナリオ・ランダム操作列）
 
 ## Phase 4 — React Integration ⬜
