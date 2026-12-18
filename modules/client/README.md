@@ -116,14 +116,19 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
 
 `transport` は `SyncTransport<TM>`（既存 `RestApiClient<TM>` の `push` / `pull` / `login` / `logout` / `delete`）。
 `push` の resolve は「サーバーが適用した」、reject は「適用していない」を意味する。
+ただし、クライアント側で作られた reject（`NetworkFailed` など）は、応答だけが失われた場合もある（H7）。タイムアウト後の遅れた応答では、
+サーバーが返した error（`isServerError`）だけを「適用していない」とみなす（下記）。
 
 - `new PhenylHttpClient<TM>({ url })`（`@phenyl/http-client`）はそのまま `SyncTransport` を満たす。
-- `createInMemoryTransport<TM>(restApi, { latencyMs })` は同じプロセスの `PhenylRestApi`（`handleRequestData` を持つもの）に届く
+- `createInMemoryTransport<TM>(restApi, { latencyMs })`（**`@phenyl/client/in-memory`** から import する）は同じプロセスの `PhenylRestApi`（`handleRequestData` を持つもの）に届く
   `RestApiClient` で、テストとオフラインデモ用。request / response は HTTP と同じ符号化（`@phenyl/http-rules`）で JSON を往復するので、
   Date や `undefined` を含む操作、サーバーエラー（同じ error オブジェクトで reject）は `PhenylHttpClient` と同じ形になる。
   クライアントとサーバーがオブジェクトを参照で共有することもない。`NetworkFailed` にはならない。`latencyMs` は request と response をそれぞれ遅らせる。
+  別エントリにしているのは、`@phenyl/client` 本体が `@phenyl/http-rules` を読み込まないようにするため（本体だけを使うアプリのバンドルに入らない）。
 
 ```ts
+import { createInMemoryTransport } from "@phenyl/client/in-memory";
+
 const client = createClient<TypeMap>({
   transport: createInMemoryTransport<TypeMap>(new PhenylRestApi(functionalGroup, { entityClient })),
 });
@@ -136,15 +141,25 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
 付けない場合、応答の返らない request はその Entity の後続の通信をすべて止める。login / logout は対象外。
 
 - **push のタイムアウトは「結果不明」**。サーバーは適用したかもしれない。操作は終わる（tag は消え、promise は resolve する）。
-  `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`）を記録し、commits は残す。`unreachedCommits` には入れない。
+  `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`、`isPushResultUnknownError(error)` で判定）を記録し、commits は残す。`unreachedCommits` には入れない。
   **この error で再 commit しないこと**（二重適用になる）。
-- 遅れた応答を処理するまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
-  遅れた応答は時間内の応答と同じに処理する（成功なら commits が確定して除かれ、結果不明の error が残っていれば消える。失敗なら commits を再び push できる）。
+- 結果が分かるまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
+  結果が分かるのは、遅れた応答が **正しい形の成功応答**（適用された）か **サーバーが返した error**（`at: "server"`。適用されていない）の場合だけ。
+  これらは時間内の応答と同じに処理する（成功なら commits が確定して除かれる。サーバーの error なら commits を再び push できる）。
+  結果が分かると、その push について記録した結果不明の error（タイムアウト・拒否した push のもの）が `state.error` に残っていれば消える。
+- 遅れた応答が **クライアント側で作られた失敗**（`NetworkFailed`、502 / 504 の HTML を JSON として読めなかった `SyntaxError` など）や
+  形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
 - Transport 自身のタイムアウト（`NetworkFailed` で reject）は通常の送信失敗として repush の対象になるため、タイムアウトは `requestTimeoutMs` で設定する。
-- 応答が来ない場合は、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる）。
+- 結果が分からないままの場合は、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる）。
 - pull はできるが、結果不明は解消しない。サーバーが適用済みだった場合、応答の処理までその操作は head に二重に見える。
-- pull のタイムアウトは reject（`type: "NetworkFailed"`、`REQUEST_TIMEOUT_ERROR_PREFIX`）。遅れた応答は無視する。
-  delete のタイムアウトは `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、遅れた成功で unfollow する。
+- pull のタイムアウトは reject（`type: "NetworkFailed"`、`REQUEST_TIMEOUT_ERROR_PREFIX`、`isRequestTimeoutError`）。遅れた応答は無視する。
+- delete のタイムアウトは `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error（`isDeleteResultUnknownError`）を記録する。結果が分かるまで（push と同じ条件）、
+  その系譜の push は送信せず同じ prefix の error を記録する。delete の成功（時間内でも遅れても）は、送信時と同じ系譜の場合だけ unfollow する
+  （途中で follow し直した Entity は、その後の commits を失わないよう残す）。
+- `requestTimeoutMs` はサーバーの push ロック待ち（最悪およそ 3.0〜3.8 秒、ADR-0009）より長くすること。短いと、ロック待ちの push が結果不明になる。
+
+error の判定には prefix の代わりに `isPushResultUnknownError` / `isDeleteResultUnknownError` / `isFollowUpPullError` /
+`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` を使える（`state.error` のような plain object も受け付ける）。
 
 ### VersionDiff の購読
 

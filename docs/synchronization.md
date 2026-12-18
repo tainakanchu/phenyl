@@ -119,7 +119,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 |---|---|---|
 | 送信前の失敗 | 可能（NetworkFailed かつ未送信） | commits に残し再送してよい |
 | サーバー処理中の失敗（4xx/5xx 応答あり） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
-| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、遅れた応答を処理するまで（または follow し直すまで）その Entity を push しない（ADR-0009）。確定は Phase 6 の Operation ID で解決 |
+| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、結果を示す遅れた応答（正しい形の成功応答、またはサーバーが返した error）を処理するまで（または follow し直すまで）その Entity を push しない。タイムアウトした delete も同様に push を止める（ADR-0009）。確定は Phase 6 の Operation ID で解決 |
 | オフライン復帰 | — | pull してから push（versionId を最新化） |
 | 再起動 | — | LocalState の永続化に依存。commits は保持されるが送信中だったかは不明（結果不明扱い） |
 | セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push |
@@ -312,7 +312,9 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - push の送信中にその Entity の commits を書き換える・取り消すと、二重適用・消失があり得る（§7。ID 導入前と同じ。サポート外として明文化）
 - H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る
 - Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める。✅ opt-in の `requestTimeoutMs` で解消（ADR-0009。既定はタイムアウト無しで従来どおり）。
-  残るもの: タイムアウトした push の結果は不明のままで、遅れた応答が来なければ follow し直すまでその Entity を push できない。間に pull すると、サーバーが適用済みだった操作が応答の処理まで head に二重に見える
+  残るもの: タイムアウトした push / delete の結果は不明のままで、結果を示す遅れた応答（正しい形の成功応答、またはサーバーが返した error）が来なければ
+  follow し直すまでその Entity を push できない（クライアント側で作られた遅れた失敗・形の不正な応答では解除しない）。間に pull すると、サーバーが適用済みだった操作が応答の処理まで head に二重に見える。
+  ブロックの記録はメモリのみ（再起動で失われる）。ID の無い状態から送った push は、reset 後の復元を保護しない（ADR-0009）
 - stale push の後続 pull、または N2 の追いつき pull が失敗した場合・再 pull の上限（3 回）まで stale だった場合、次の pull 成功まで確定済み操作（N2 ではサーバーの最新状態）が head に現れない（`state.error` に「push 成功・後続 pull 失敗」として記録される）
 - push 送信中に logout / reset があった場合、追いつき pull は行わない（状態は初期化済み。同じ Entity を再 follow した場合は、その時点のデータのまま）
 - サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる

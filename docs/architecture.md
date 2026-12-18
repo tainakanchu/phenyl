@@ -182,7 +182,7 @@ await user.push()
   サーバーと制御可能な transport は `modules/client/test/sync-env.ts` にあり、両パッケージのテストが使う。
 - ✅ Transport は既存 `RestApiClient<TM>` の部分集合 `SyncTransport<TM>`（push / pull / login / logout / delete）。既存 REST API サーバーとの互換性を最優先する。
   - `PhenylHttpClient`（`@phenyl/http-client`）はそのまま `SyncTransport` を満たす（`modules/redux/test/integration/transport-equivalence.test.ts` の型テスト）。
-  - ✅ `createInMemoryTransport(restApi, { latencyMs })`（`@phenyl/client`。テスト・オフラインデモ用）: 同じプロセスの `PhenylRestApi` に、HTTP と同じ符号化
+  - ✅ `createInMemoryTransport(restApi, { latencyMs })`（`@phenyl/client/in-memory`。テスト・オフラインデモ用）: 同じプロセスの `PhenylRestApi` に、HTTP と同じ符号化
     （`@phenyl/http-rules` の `encodeRequest` → JSON 往復 → `ServerLogic` → `decodeResponse`）で届ける。JSON にならない値・サーバーエラーは HTTP と同じ形になる。
     同じシナリオを `PhenylHttpClient` + 実 HTTP サーバーと流し、結果・エラー・サーバー状態が一致することを検証している（同テスト）。
   - ✅ opt-in のリクエストタイムアウト `requestTimeoutMs`（engine / `createClient` / `createRedux`）。応答の返らない request による head-of-line blocking を解消する。
