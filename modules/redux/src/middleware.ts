@@ -25,7 +25,7 @@ import {
   PullActionOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
-import { SyncEngine } from "@phenyl/client";
+import { SyncEngine, SyncTransport } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
 
 // Moved to @phenyl/client with the sync engine; re-exported from this module
@@ -155,9 +155,17 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     this.client = client;
     this.next = next;
     this.actions = new ActionCreator<TM>();
+    // `getState`, `client` and `next` are read through the handler on every
+    // use, as before the extraction.
     this.engine = new SyncEngine<TM, AnyAction>({
-      getState,
-      transport: client,
+      getState: () => this.getState(),
+      transport: {
+        push: (command, sessionId) => this.client.push(command, sessionId),
+        pull: (query, sessionId) => this.client.pull(query, sessionId),
+        login: (command, sessionId) => this.client.login(command, sessionId),
+        logout: (command, sessionId) => this.client.logout(command, sessionId),
+        delete: (command, sessionId) => this.client.delete(command, sessionId),
+      } as SyncTransport<TM>,
       writer: {
         apply: (ops) => this.next(this.actions.assign(ops)),
         reset: () => this.next(this.actions.reset()),

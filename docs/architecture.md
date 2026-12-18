@@ -81,7 +81,7 @@ type EntitySyncState<E> = {
 Phase 1 では関数を分けておく方がテストと読解が容易であり、event union は engine 側で
 これらの関数に振り分けるだけの薄い層になる想定。
 
-## 3. Sync Engine（✅ Phase 2 で抽出）
+## 3. Sync Engine（✅ Phase 2 で抽出。一部 🚧）
 
 Core を使って副作用を実行する層。責務:
 
@@ -90,7 +90,7 @@ Core を使って副作用を実行する層。責務:
 - 送信スナップショット（`baseVersionId`, 送信 operations）の保持と応答時の照合。
 - `needsPull` を受けた自動 pull。
 - セッション世代（session epoch）の管理: logout / reset 時に世代を進め、旧世代の応答を破棄する。
-- 結果不明（タイムアウト・切断）の push の扱い（ADR-0004）。
+- 🚧 結果不明（タイムアウト・切断）の push の扱い（ADR-0004）。未実装（タイムアウトは Transport の責務）。
 
 実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
 `@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、

@@ -85,6 +85,15 @@
 - 送信中に同じ Entity を `follow` し直すと、その送信の結果は LocalState に反映されない（サーバーには反映済み）。再取得したデータを正とする。
 - LocalState の形状は変わらないため、redux-persist 等で永続化された状態はそのまま読み込める。
 
+## Phase 2: sync engine の抽出（挙動変更なし）
+
+- `@phenyl/redux` の middleware が持っていた同期ロジックを新パッケージ `@phenyl/client` の `SyncEngine` に移動した
+  （`architecture.md` §3）。dispatch の戻り値・action の形式・LocalState の形式・タイミングは変わらない。
+- `@phenyl/redux` の公開 API（`index.ts` の export）は変わらない。`LocalStateUpdater` / `LocalStateFinder` は
+  `@phenyl/client` からの再 export になり、`@phenyl/redux` は `@phenyl/client` に依存する。
+- deep import の注意: `@phenyl/redux/lib/keyed-queue`、`lib/sync-core-adapter`、`lib/utils` は無くなった
+  （内部モジュール。`lib/local-state-updater`、`lib/local-state-finder`、`lib/middleware` は残る）。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
