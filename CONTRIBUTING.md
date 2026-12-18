@@ -71,6 +71,12 @@ pnpm test
 ```
 `@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead (as CI does), set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`.
 
+The script starts no `mongod` when `MONGODB_URL` **or `CI`** is set (CI uses the `mongo:8` service container, a standalone server: the tests need no replica set). In an environment that sets `CI` but has no MongoDB service (e.g. a sandbox), unset both to let the script start its own `mongod` from the Nix shell:
+
+```bash
+nix develop --command bash -c 'unset CI MONGODB_URL; pnpm turbo run test --filter=@phenyl/mongodb --force'
+```
+
 When your test failed, in most cases it's because you don't have `mongod` command.
 Use the Nix development shell above, or install it like the following way and retry the test.
 

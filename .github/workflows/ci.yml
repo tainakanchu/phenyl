@@ -44,7 +44,9 @@ jobs:
     name: test (Node ${{ matrix.label }})
     services:
       mongodb:
-        image: mongo:latest
+        # Standalone (no replica set): the tests use no transactions.
+        # Same major version as the Nix shell's mongodb-ce.
+        image: mongo:8
         ports:
           - 27017:27017
     env:
