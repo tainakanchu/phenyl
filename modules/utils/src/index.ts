@@ -13,3 +13,5 @@ export {
   timeStampWithRandomString
 } from "./random-string";
 export { visitEntitiesInResponseData } from "./visit-entities-in-response-data";
+export { markWriteResult, writeResultOf } from "./write-result";
+export type { WriteResult } from "./write-result";
