@@ -28,9 +28,12 @@ export type SyncTransport<TM extends GeneralTypeMap> = Pick<
  */
 export interface SyncWriter<W> {
   /**
-   * Applies the operations (sp2 `update`) to the LocalState. Called with an
-   * empty array too: such a write must still be performed (a Redux store
-   * notifies its subscribers, and the result is the operation's result).
+   * Applies the operations (sp2 `update`) to the LocalState. Also called
+   * with an empty array (e.g. the final write of `repush`); whether such a
+   * write notifies anyone is the writer's choice: the Redux adapter dispatches
+   * a `phenyl/assign` action (subscribers are notified and the action is the
+   * operation's result), the standalone `LocalStore` keeps the state and
+   * notifies nobody.
    */
   apply(ops: GeneralUpdateOperation[]): W;
   /** Replaces the LocalState with the initial state. */

@@ -45,8 +45,8 @@
 これにより当初 Phase 3 の中心だった「middleware を engine 上の薄い層へ」が前倒しで完了する。
 
 - ✅ `@phenyl/client` に `SyncEngine` を抽出（既存テスト無変更で全件 pass、テスト名・結果集合も一致）。Redux middleware は薄いアダプター
-- ⬜ Store インターフェース（`getState` / `subscribe`）と単体 Store（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）
-- ⬜ `createClient` / `client.entity()`
+- ✅ Store インターフェース（`getState` / `subscribe`）と単体 Store `createLocalStore`（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）。書き込み口は `apply(ops)`（ADR-0008）
+- ✅ `createClient` / `client.entity()`
 - ⬜ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）
 - ⬜ クライアント内部の Operation ID（`commitIds`、ADR-0007）。N3・H8/N4 を ID 判定で解消
 - ⬜ Transport: 現状は既存 `RestApiClient` の部分集合（`SyncTransport`）。in-memory transport（テスト用）

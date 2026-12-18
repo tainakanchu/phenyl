@@ -1,0 +1,264 @@
+import { GeneralUpdateOperation } from "sp2";
+import {
+  CommitActionPayload,
+  CommitAndPushActionPayloadOf,
+  DeleteActionOf,
+  EntityNameOf,
+  FollowActionOf,
+  FollowAllActionOf,
+  GeneralTypeMap,
+  LocalEntityInfo,
+  LocalStateOf,
+  LoginActionOf,
+  LogoutActionOf,
+  PatchAction,
+  PullActionPayloadOf,
+  PushActionPayloadOf,
+  PushAndCommitActionPayloadOf,
+  ResponseEntityOf,
+  SetSessionActionOf,
+  UnfollowAction,
+  UserEntityNameOf,
+} from "@phenyl/interfaces";
+import { randomStringWithTimeStamp } from "@phenyl/utils";
+import { SyncEngine } from "./engine";
+import { createLocalStore, LocalStore } from "./store";
+import { SyncTransport } from "./types";
+
+export type ClientOptions<TM extends GeneralTypeMap> = {
+  /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */
+  transport: SyncTransport<TM>;
+  /** Where the LocalState is kept. Defaults to a new `createLocalStore<TM>()`. */
+  store?: LocalStore<TM>;
+  /**
+   * Generates the network request tags (`network.requests`, `error.actionTag`).
+   * Defaults to `randomStringWithTimeStamp` (as `@phenyl/redux`'s action tags).
+   * Mainly for tests that need predictable tags.
+   */
+  createTag?: () => string;
+};
+
+/**
+ * A handle on one entity of the LocalState. It holds no state: every method
+ * reads the store or calls the client.
+ */
+export interface EntityHandle<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+> {
+  readonly entityName: EN;
+  readonly id: string;
+  /** The local entity (`head ?? origin`), or undefined when not followed. */
+  get(): ResponseEntityOf<TM, EN> | undefined;
+  /** The entity's sync info, or undefined when not followed. */
+  info(): LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined;
+  follow(entity: ResponseEntityOf<TM, EN>, versionId: string): Promise<void>;
+  commit(operation: GeneralUpdateOperation): Promise<void>;
+  push(): Promise<void>;
+  pull(): Promise<void>;
+  /**
+   * Called after a write that replaced this entity's info (followed, changed,
+   * or unfollowed); writes to other parts of the state do not call it.
+   */
+  subscribe(listener: () => void): () => void;
+}
+
+/**
+ * The framework-independent front-end of the sync engine: the same
+ * `SyncEngine` the Redux middleware uses, writing to a `LocalStore`.
+ *
+ * Every operation returns a promise settled when the operation has finished
+ * (including its network request and follow-up pulls). Local writes are
+ * applied synchronously, before the method returns. The promises resolve
+ * with `undefined`; failures are handled as with `@phenyl/redux`:
+ * - push / commitAndPush / pushAndCommit / repush / delete / login record
+ *   failures in `state.error` and resolve;
+ * - pull and logout reject with the transport's error;
+ * - operations on an entity that was never followed reject.
+ */
+export class PhenylClient<TM extends GeneralTypeMap> {
+  readonly store: LocalStore<TM>;
+  private readonly engine: SyncEngine<TM, void>;
+  private readonly createTag: () => string;
+
+  constructor(options: ClientOptions<TM>) {
+    const store = options.store ?? createLocalStore<TM>();
+    this.store = store;
+    this.createTag = options.createTag ?? randomStringWithTimeStamp;
+    this.engine = new SyncEngine<TM, void>({
+      transport: options.transport,
+      getState: () => store.getState(),
+      writer: {
+        apply: (ops) => {
+          store.apply(ops);
+        },
+        reset: () => {
+          store.reset();
+        },
+      },
+    });
+  }
+
+  getState = (): LocalStateOf<TM> => this.store.getState();
+
+  subscribe = (listener: () => void): (() => void) =>
+    this.store.subscribe(listener);
+
+  entity<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ): EntityHandle<TM, EN> {
+    const readInfo = () =>
+      this.getState().entities[entityName]?.[id] as
+        | LocalEntityInfo<ResponseEntityOf<TM, EN>>
+        | undefined;
+    return {
+      entityName,
+      id,
+      info: readInfo,
+      get: () => {
+        const info = readInfo();
+        return info ? (info.head ?? info.origin) : undefined;
+      },
+      follow: (entity, versionId) =>
+        this.follow({ entityName, entity, versionId }),
+      commit: (operation) => this.commit({ entityName, id, operation }),
+      push: () => this.push({ entityName, id } as PushActionPayloadOf<TM, EN>),
+      pull: () => this.pull({ entityName, id } as PullActionPayloadOf<TM, EN>),
+      subscribe: (listener) => {
+        let last = readInfo();
+        return this.subscribe(() => {
+          const current = readInfo();
+          if (current === last) return;
+          last = current;
+          listener();
+        });
+      },
+    };
+  }
+
+  /** Adds empty maps for the entity names not yet in the state. */
+  useEntities(entityNames: EntityNameOf<TM>[]): Promise<void> {
+    return this.engine.useEntities(entityNames);
+  }
+
+  follow<EN extends EntityNameOf<TM>>(
+    payload: FollowActionOf<TM, EN>["payload"]
+  ): Promise<void> {
+    return this.engine.follow(payload);
+  }
+
+  followAll<EN extends EntityNameOf<TM>>(
+    payload: FollowAllActionOf<TM, EN>["payload"]
+  ): Promise<void> {
+    return this.engine.followAll(payload);
+  }
+
+  unfollow<EN extends EntityNameOf<TM>>(
+    payload: UnfollowAction<EN>["payload"]
+  ): Promise<void> {
+    return this.engine.unfollow(payload);
+  }
+
+  commit<EN extends EntityNameOf<TM>>(
+    payload: CommitActionPayload<EN>
+  ): Promise<void> {
+    return this.engine.commit(payload);
+  }
+
+  /** Pushes the commits (`until`: only the first `until` commits). */
+  push<EN extends EntityNameOf<TM>>(
+    payload: PushActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.engine.push(
+      { until: -1, ...payload },
+      this.createTag(),
+      () => {}
+    );
+  }
+
+  pull<EN extends EntityNameOf<TM>>(
+    payload: PullActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.engine.pull(payload);
+  }
+
+  commitAndPush<EN extends EntityNameOf<TM>>(
+    payload: CommitAndPushActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.engine.commitAndPush(payload, this.createTag());
+  }
+
+  pushAndCommit<EN extends EntityNameOf<TM>>(
+    payload: PushAndCommitActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.engine.pushAndCommit(payload, this.createTag());
+  }
+
+  /** Pushes the commits recorded in `unreachedCommits`. */
+  repush(): Promise<void> {
+    return this.engine.repush(this.createTag());
+  }
+
+  delete<EN extends EntityNameOf<TM>>(
+    payload: DeleteActionOf<TM, EN>["payload"]
+  ): Promise<void> {
+    return this.engine.delete(payload, this.createTag());
+  }
+
+  login<UN extends UserEntityNameOf<TM>>(
+    payload: LoginActionOf<TM, UN>["payload"]
+  ): Promise<void> {
+    return this.engine.login(payload, this.createTag());
+  }
+
+  /** Logs out on the server, then resets the LocalState. */
+  logout<UN extends UserEntityNameOf<TM>>(
+    payload: LogoutActionOf<TM, UN>["payload"]
+  ): Promise<void> {
+    return this.engine.logout(payload);
+  }
+
+  setSession<UN extends UserEntityNameOf<TM>>(
+    payload: SetSessionActionOf<TM, UN>["payload"]
+  ): Promise<void> {
+    return this.engine.setSession(payload);
+  }
+
+  unsetSession(): Promise<void> {
+    return this.engine.unsetSession();
+  }
+
+  /** Applies a VersionDiff (e.g. received through WebSocket). */
+  patch<EN extends EntityNameOf<TM>>(
+    versionDiff: PatchAction<EN>["payload"]
+  ): Promise<void> {
+    return this.engine.patch(versionDiff);
+  }
+
+  resolveError(): Promise<void> {
+    return this.engine.resolveError();
+  }
+
+  online(): Promise<void> {
+    return this.engine.online();
+  }
+
+  offline(): Promise<void> {
+    return this.engine.offline();
+  }
+
+  /**
+   * Resets the LocalState to the initial state (synchronously). Responses of
+   * requests sent before are discarded (see `SyncEngine.reset`).
+   */
+  reset(): void {
+    this.engine.reset();
+  }
+}
+
+export function createClient<TM extends GeneralTypeMap>(
+  options: ClientOptions<TM>
+): PhenylClient<TM> {
+  return new PhenylClient<TM>(options);
+}

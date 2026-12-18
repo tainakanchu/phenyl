@@ -1,8 +1,7 @@
 import { update } from "sp2";
+import { createInitialState } from "@phenyl/client";
 import {
   GeneralTypeMap,
-  EntityRestInfoMapOf,
-  LocalEntityState,
   LocalStateOf,
   ActionWithTypeMap,
   EntityNameOf,
@@ -17,18 +16,9 @@ export type PhenylReducerFunction<TM extends GeneralTypeMap> = <
   action: ActionWithTypeMap<TM, EN, UN>
 ) => LocalStateOf<TM>;
 
-export function createInitialState<TM extends GeneralTypeMap>(): LocalStateOf<
-  TM
-> {
-  return {
-    entities: {} as LocalEntityState<EntityRestInfoMapOf<TM>>,
-    unreachedCommits: [],
-    network: {
-      requests: [],
-      isOnline: true
-    }
-  };
-}
+// Moved to @phenyl/client (shared with its standalone store); re-exported
+// from this module path, where it was defined before.
+export { createInitialState };
 
 export function createReducer<
   TM extends GeneralTypeMap

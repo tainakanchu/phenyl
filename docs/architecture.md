@@ -19,8 +19,8 @@ graph TD
   subgraph Client side
     core["✅ @phenyl/sync-core<br/>pure transitions"]
     engine["✅ @phenyl/client SyncEngine<br/>per-entity queue / side effects"]
-    store["🚧 Store interface"]
-    client["🚧 createClient / entity()"]
+    store["✅ Store interface<br/>createLocalStore"]
+    client["✅ createClient / entity()"]
     react["🚧 @phenyl/react hooks"]
     redux["@phenyl/redux<br/>(adapter)"]
     transport["🚧 Transport<br/>HTTP / WS / in-memory"]
@@ -115,37 +115,45 @@ new SyncEngine<TM, W>({ transport, getState, writer })
 - セッション境界は logout / reset のみ（setSession / login は境界ではない。`synchronization.md` 参照）。
 - `LocalStateUpdater` / `LocalStateFinder` も `@phenyl/client` に移り、`@phenyl/redux` は同じ API で再 export する。
 
-## 4. Store（🚧 Phase 2）
+## 4. Store（✅ Phase 2。Redux store を包むアダプターは 🚧 Phase 3）
 
 ```ts
-interface Store<State> {
-  getState(): State
+interface Store<S> {
+  getState(): S
   subscribe(listener: () => void): () => void
 }
 
-interface WritableStore<State> extends Store<State> {
-  /** Replace state atomically. Must be called with a structurally-shared next state. */
-  setState(updater: (prev: State) => State): void
+// ✅ engine が書き込む単体 Store（@phenyl/client の createLocalStore）
+interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
+  apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM> // sp2 update、同期
+  reset(): LocalStateOf<TM>
 }
 ```
 
-- `useSyncExternalStore` 互換にするため `getState` は同一状態に対して同一参照を返す。
-- Core の関数は変化がなければ同一参照を返し、変化した部分以外の参照を維持する（structural sharing）。
-- Entity 単位・selector 単位の購読は `subscribe` + selector + 参照比較で実装する（専用の購読木は必要になるまで作らない）。
-- Redux 互換期間は「Redux store を唯一の状態保持先とし、それを `WritableStore` として包む」アダプターを提供する。
+- 書き込み口は `setState(updater)` ではなく sp2 operation の `apply(ops)` とした（ADR-0008）。engine の書き込みは
+  Redux（`phenyl/assign` → reducer の `update`）と単体 Store で同じ operation・同じ `update` を通る。
+  `createInitialState` も `@phenyl/client` に置き、`@phenyl/redux` は再 export する。
+- ✅ `useSyncExternalStore` 互換: `getState` は同一状態に対して同一参照を返す。
+- ✅ 書き込みは同期的で、listener は状態設定後に呼ばれる。変化のない書き込み（operation なし・結果が deep equal）は
+  同一参照のまま通知しない。書き込まれなかった部分は参照を保つ（structural sharing。sp2 の結果に対し deep equal な部分は前の参照を再利用する）。
+- ✅ listener からの再入書き込みを許す。通知は再帰せず、通知中に変化があれば全 listener をもう一巡する（通知の取りこぼしなし、ループが終わる限りスタックを消費しない）。
+- ✅ Entity 単位の購読は `subscribe` + 参照比較（`client.entity(name, id).subscribe` は info の参照が変わったときだけ呼ぶ）。専用の購読木は必要になるまで作らない。
+- 🚧 Redux 互換期間は「Redux store を唯一の状態保持先とし、それを Store として包む」アダプターを提供する（Phase 3）。
   これにより新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
 
-## 5. Client / Transport（🚧 Phase 2）
+## 5. Client / Transport（✅ client API。Transport の抽象化は 🚧）
 
 ```ts
-const client = createClient<TypeMap>({ transport: httpTransport(phenylHttpClient), store })
+const client = createClient<TypeMap>({ transport: phenylHttpClient, store: createLocalStore<TypeMap>() })
 const user = client.entity('user', userId)
 await user.pull()
 user.commit({ $set: { name: 'Alice' } })
 await user.push()
 ```
 
-- Transport は既存 `RestApiClient<TM>`（`@phenyl/http-client` の `PhenylHttpClient`）を最初の実装とする。
+- ✅ `createClient` は Redux アダプターと同じ `SyncEngine` を `createLocalStore` に書き込ませるだけで、同期ロジックを持たない。
+  メソッドは engine の操作（Redux の action と同じ集合）を payload で受け取り、tag は内部で生成する。戻り値は操作完了で resolve する `Promise<void>`（`W` は外に出さない）。
+- Transport は既存 `RestApiClient<TM>`（`@phenyl/http-client` の `PhenylHttpClient`）の部分集合 `SyncTransport<TM>` を最初の実装とする。
   既存 REST API サーバーとの互換性を最優先する。
 - WebSocket は VersionDiff の受信経路として扱う。現行の VersionDiff は push / id update の場合 `operation` を含まないため、
   受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
