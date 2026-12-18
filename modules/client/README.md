@@ -57,6 +57,29 @@ const unsubscribe = user.subscribe(() => {
   渡した `LocalStore` そのものではない。書き込みはすべて client 経由で、LocalState のリセットは `client.reset()`。
   `store` オプションで渡した `LocalStore` にも client 以外から書き込まないこと（engine の lineage 管理を迂回するため）。
 
+### 操作の結果（`pushWithOutcome` など）
+
+`pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome` は、
+同名の操作と同じことをし（LocalState への書き込み・`state.error` への記録も同じ）、`Promise<void>` の代わりに結果 `OperationOutcome` で resolve する
+（追加の API。`push()` などの戻り値と、`@phenyl/redux` の dispatch の戻り値は変わらない）。reject する条件は同名の操作と同じ。
+
+```ts
+const { status, error, followUpError, tag } = await client.pushWithOutcome({ entityName: "memo", id })
+```
+
+| `status` | 意味 | アプリの扱い |
+|---|---|---|
+| `"confirmed"` | サーバーが適用した（delete: 削除した、login: ログインした）。送信後に follow し直す・reset して応答を破棄した場合も含む | 済み。`followUpError` があれば、適用後の処理が失敗した（stale な応答の後の追従 pull・破棄した応答の追いつき pull の失敗、結果の書き込みが観測できない）。`state.error` にも記録される。再 commit しない（pull すればよい） |
+| `"failed"` | サーバーは適用していない（`InternalServer` 以外のサーバーの error、または `NetworkFailed` などクライアント側の失敗。`SyncTransport` の契約で「適用していない」）。`error` は request の error | commits は残る。`push` し直してよい（再 commit しない） |
+| `"unknown"` | 適用されたか分からない（タイムアウト、`InternalServer`、形の不正な応答）。または、先行する push / delete の結果が不明なため送らずに拒否した。`error` は結果不明の error（`isPushResultUnknownError` / `isDeleteResultUnknownError`。形の不正な応答は `InvalidData` の error） | **再 commit しない**（ADR-0009）。ブロックが解けるまで push は拒否される |
+| `"nothing"` | 何も送らず、何も記録しなかった（push する commit が無い、先に並んだ push が送信済み、待っている間に unfollow / reset された） | 何もしない |
+
+- 結果を決めるのはその操作自身の request だけ。タイムアウトの後に届いた遅れた応答は、返した結果（`unknown`）を変えない（LocalState には従来どおり反映される）。
+- engine は、操作が分岐した場所で結果を記録する（`SyncEngine.trackOutcome(tag)` / `takeOutcome(tag)`）。`state.error` を後から読む方式ではないので、
+  並行する操作の error を取り違えない。tag を追跡しない操作（`@phenyl/redux` の action など）は何も記録しない。
+- `repush` には無い（一つの tag で複数のエントリを送るため）。
+- 独自の `SyncWriter` の例外で操作が reject した場合は結果を返さない（`reject` の扱いは上記のとおり）。
+
 ### Operation ID（ADR-0007）
 
 commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持つ。サーバーには送らない。
@@ -144,11 +167,14 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
   `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`、`isPushResultUnknownError(error)` で判定）を記録し、commits は残す。`unreachedCommits` には入れない。
   **この error で再 commit しないこと**（二重適用になる）。
 - 結果が分かるまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
-  結果が分かるのは、遅れた応答が **正しい形の成功応答**（適用された）か **サーバーが返した error**（`at: "server"`。適用されていない）の場合だけ。
+  結果が分かるのは、遅れた応答が **正しい形の成功応答**（適用された）か **サーバーが返した error**（`at: "server"`、`InternalServer` 以外。適用されていない）の場合だけ。
   これらは時間内の応答と同じに処理する（成功なら commits が確定して除かれる。サーバーの error なら commits を再び push できる）。
-  結果が分かると、その push について記録した結果不明の error（タイムアウト・拒否した push のもの）が `state.error` に残っていれば消える。
-- 遅れた応答が **クライアント側で作られた失敗**（`NetworkFailed`、502 / 504 の HTML を JSON として読めなかった `SyntaxError` など）や
-  形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
+  結果が分かり、その Entity をブロックしているものが無くなると、その Entity について記録した結果不明の error（タイムアウト・拒否した push のもの）が
+  `state.error` に残っていれば消える（時間内に処理した push の応答の後も同じ）。
+- 遅れた応答が **クライアント側で作られた失敗**（`NetworkFailed`、502 / 504 の HTML を JSON として読めなかった `SyntaxError` など）、
+  `InternalServer`、形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
+- **`InternalServer` は `requestTimeoutMs` が無くても結果不明**。書き込みの後にも返り得るため、時間内の push / delete が `InternalServer` で失敗すると、
+  タイムアウトと同じく結果不明の error を記録し、follow し直すまでその Entity の push を拒否する（応答はもう来ない）。
 - Transport 自身のタイムアウト（`NetworkFailed` で reject）は通常の送信失敗として repush の対象になるため、タイムアウトは `requestTimeoutMs` で設定する。
 - 結果が分からないままの場合は、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる）。
 - pull はできるが、結果不明は解消しない。サーバーが適用済みだった場合、応答の処理までその操作は head に二重に見える。

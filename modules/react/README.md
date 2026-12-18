@@ -72,9 +72,10 @@ function UserEditor({ userId }: { userId: string }) {
 | `useSession()` | `state.session`（無ければ `null`） |
 | `useSyncStatus()` / `useSyncStatus(name)` / `useSyncStatus(name, id)` | `{ pendingCommits, unreachedCommits, requests, isSyncing, isOnline, error, errorKind, pushSucceeded, mustNotRecommit }`。`pendingCommits` / `unreachedCommits` は指定の範囲（全体 / Entity 名 / Entity）。`id` には Entity 名が必須（`id` は Entity 名ごとにしか一意でないため。`useSyncStatus(undefined, id)` は型エラー・実行時も throw）。`id: null` は `useEntity` と同じく「Entity なし」（件数は 0）。**`requests` と `error` は範囲を指定しても client 全体の値**（LocalState が Entity ごとに持たないため。別の Entity の失敗も見える） |
 | `useQuery(fn, deps, { enabled? })` | `fn(client)` をマウント後と `deps` の変化時に実行。`{ status, data, error, isLoading, refetch }`。結果は現在の `deps` / `enabled` のもの: `deps` が変わった最初の render から `loading`（無効なら `idle`）で、前の `deps` の `data` / `error` は見せない。`data` を残すのは同じ `deps` の `refetch` 中だけ |
-| `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }`。`fn` が reject したときだけ `error`（**push の失敗は `success` になる。次節**） |
+| `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }`。`fn` が reject したときだけ `error`（**push の失敗は `success` になる。push / delete には `usePush` / `useDelete` を使う。次節**） |
+| `usePush(name, id)` / `useDelete(name, id)` | `[run, state]`。client の `pushWithOutcome` / `deleteWithOutcome` を呼ぶ `useCommand`。`state.status` は `idle` / `running` と、終わった呼び出しの結果 `confirmed` / `failed` / `unknown` / `nothing`（`OperationOutcome`。`@phenyl/client` README）、reject した場合（未 follow の Entity、これらのメソッドの無い client）は `error`。`state.outcome` は結果、`state.error` は `failed` / `unknown` の error か reject の値。`run` は `{ ok: true, data: outcome }` か `{ ok: false, error }` で resolve |
 
-### 注意: push / delete / login の失敗は `useCommand` では `success` になる
+### 注意: push / delete / login の失敗は `useCommand` では `success` になる（`usePush` / `useDelete` を使う）
 
 `@phenyl/client` の `push` / `commitAndPush` / `repush` / `delete` / `login` は、通信の失敗で **reject しない**。失敗は
 LocalState の `state.error`（`actionTag` はその操作の request tag）に記録され、promise は resolve する（push なら commit は残る）。
@@ -83,7 +84,14 @@ LocalState の `state.error`（`actionTag` はその操作の request tag）に�
 - 失敗は `useSyncStatus("user", id)` の `error` / `errorKind` と `pendingCommits`（push 後も残っていれば未確定）で判断する。
   ただし `error` は client 全体の一つの値（次節）なので、別の操作の失敗のこともある。
 - `useCommand` の `ok` / `error` が意味を持つのは、`fn` が reject する処理（利用者の API 呼び出し、`pull`、timeout した pull など）だけ。
-- 呼び出しごとに成否を返すには client 側の API（操作が自身の request tag か結果を返す）が必要で、現状は無い（ADR-0010）。
+- 呼び出しごとの成否は `usePush(name, id)` / `useDelete(name, id)`（または `useCommand((c) => c.pushWithOutcome({ entityName, id }))` で `data.status` を見る）で得る:
+
+```tsx
+const [push, pushState] = usePush("memo", id)
+// pushState.status: "confirmed" | "failed"（push し直してよい）| "unknown"（再 commit しない）| "nothing"
+```
+
+  `login` は `useCommand((c) => c.loginWithOutcome(payload))` で `data.status` を見る。
 
 ### `errorKind` / `pushSucceeded` / `mustNotRecommit`
 
@@ -91,7 +99,7 @@ LocalState の `state.error`（`actionTag` はその操作の request tag）に�
 
 - `"followUpPull"`: push は成功し、その後の pull が失敗した（`FOLLOW_UP_PULL_ERROR_PREFIX`）。pull すればよく、再 commit してはならない。
 - `"pushResultWriteUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。
-- `"pushResultUnknown"`: push が timeout し（`requestTimeoutMs`）、サーバーが適用したか不明（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`、ADR-0009）。
+- `"pushResultUnknown"`: push が timeout した（`requestTimeoutMs`）か `InternalServer` で失敗し、サーバーが適用したか不明（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`、ADR-0009）。
   commit は残り、遅れた応答が届くまで push されない。再 commit してはならない。
 - `"deleteResultUnknown"`: delete の同様の状態（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）。
 - `"timeout"`: pull などの request が timeout した（`REQUEST_TIMEOUT_ERROR_PREFIX`）。再試行してよい。

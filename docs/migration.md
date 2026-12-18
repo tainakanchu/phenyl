@@ -177,6 +177,34 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 - 公開前に `pnpm clean` を実行してから build する。`tsc` は削除済みのソースに対応する出力を消さないため、
   そのままでは `modules/redux/lib` に古い `keyed-queue.js`、`utils.js`、`sync-core-adapter.js` が残って公開されてしまう。
 
+## Phase 2: リクエストのタイムアウトと結果不明（ADR-0009）
+
+opt-in の `requestTimeoutMs`（`createClient` / `SyncEngine` / `createRedux`）を追加した。指定しなければタイマーは使わない。
+ただし次の変更は **既定の経路（`requestTimeoutMs` 無し）でも** 挙動が変わる。
+
+| ケース | 旧挙動 | 新挙動 |
+|---|---|---|
+| delete の送信中に同じ Entity を follow し直し、その後に delete が時間内に成功した | 成功応答で unfollow する（follow し直した後の commits を失う） | **unfollow しない**（送信時と同じ系譜の場合だけ unfollow。push の応答と同じ系譜規則）。その結果、サーバーでは削除済みの Entity が follow されたまま残る（ゴースト）。アプリが unfollow するまで残り、次の push / pull は `NotFound` で失敗する。delete の後に follow し直す場合は、サーバーに存在するか確かめるか、`NotFound` で unfollow すること |
+| 時間内の push（push / commitAndPush / pushAndCommit / repush）が `InternalServer` で失敗した | error を記録し、commits は再び push できる（サーバーが適用済みなら二重適用） | **結果不明**: `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error（`InvalidData`。`isPushResultUnknownError`）を記録し、commits は残すが、**follow し直すまでその Entity の push を拒否する**（拒否した push も同じ prefix の error を記録）。`unreachedCommits` には入れない。pushAndCommit の操作は commit しない。アプリは再 commit せず、Entity を取り直して follow し直す |
+| 時間内の delete が `InternalServer` で失敗した | error を記録 | delete の結果不明（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）として記録し、follow し直すまでその Entity の push を拒否する |
+| （`requestTimeoutMs` あり）タイムアウトした push / delete の遅れた応答が `InternalServer` | 結果が分かったとしてブロックを解除 | 結果不明のまま（ブロックを残す） |
+| 結果不明の error の消去 | 最初にブロックしていた記録の、最後の tag だけで判定（複数の記録があると、拒否の error が残り得た） | Entity ごとの tag の集合で判定し、その Entity をブロックするものが無くなったら消す。時間内に処理した push の応答の後も判定する（例: follow していない id の delete がタイムアウトした後、follow して push が成功すると delete の結果不明の error が消える） |
+| follow していない id の delete がタイムアウトし、遅れた応答がクライアント側の失敗 | 記録しない | 結果不明の error を記録する（時間内の失敗と同じ） |
+| サーバー（`@phenyl/central-state`）: 操作を書き始めた後の push の失敗（トランザクション終了・ロールバックの失敗） | DbClient が投げた error の型のまま（素の `Error` は `BadRequest`） | `InternalServer`（「適用されたか不明」としてクライアントに伝える） |
+| サーバー: filter の不一致を `NotFound` で返す DbClient（以前の memory-db / mongodb、独自の DbClient）でのロック競合 | 競合した push が即座に `NotFound` で失敗 | `dbClient.get` で存在を確かめ、存在すればロック競合として再試行する |
+
+`InternalServer` は、適用していない一時的な障害でもブロックする（安全側）。`isServerError` の意味は変わらない。
+
+追加の API（既存の戻り値は変わらない）:
+
+- `@phenyl/client`: `pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome`
+  （`OperationOutcome`: `confirmed` / `failed` / `unknown` / `nothing`。`modules/client/README.md`）。`SyncEngine.trackOutcome` / `takeOutcome`。
+  `@phenyl/redux` の dispatch の戻り値は従来どおり action。
+- `@phenyl/react`: `usePush(name, id)` / `useDelete(name, id)`（`createPhenylHooks` の戻り値にも含む）。`@phenyl/client` の同じリリースが必要
+  （lerna で同じバージョンを公開する）。
+- 配布物: `@phenyl/client/in-memory` を package exports を読まない解決（TypeScript `moduleResolution: node`、package exports 無しの Metro）でも解決できるよう、
+  パッケージ直下に `in-memory.js` / `in-memory.d.ts` を加えた。公開されないファイルを指していた `./test/*` の export を削除した。
+
 ## Phase 4: React Hooks（`@phenyl/react`）
 
 新パッケージ。既存パッケージの挙動は変わらない。使い方は `modules/react/README.md`、設計は `architecture.md` §6 と ADR-0010。
@@ -212,7 +240,8 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
   （`errorKind` が `"followUpPull"` / `"pushResultWriteUnknown"` / `"pushResultUnknown"`）のときは push がサーバーで適用済み（または適用されたか不明）なので、再 commit しない。
   `state.error` は一つで後のエラーに上書きされるため、`mustNotRecommit` が `false` でも再 commit してよいとは限らない（失敗した commit は残るので push し直す）。
 - push / delete / login は失敗しても reject しない（`state.error` に記録）。
-  `useCommand((c) => c.entity(...).push())` の `success` は push の成功を意味しない。`useSyncStatus` で判断する。
+  `useCommand((c) => c.entity(...).push())` の `success` は push の成功を意味しない。`usePush(name, id)` / `useDelete(name, id)` を使う
+  （`state.status` が `confirmed` / `failed` / `unknown` / `nothing`）。
 
 ## 将来の移行（構想）
 

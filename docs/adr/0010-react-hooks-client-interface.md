@@ -74,7 +74,9 @@ C は、操作の集合（commit / push / pull / follow ...）を Hooks 側で�
   `push` 後に `state.error` を読む方式は、以前のエラー・並行する操作のエラーを誤って帰属させ、`followUpPull` /
   `pushResultWriteUnknown`（push 自体は成功）も失敗と見なすので採らない。呼び出しごとの成否（`usePush` など）は、
   client が操作の結果（例: `{ tag }` や `"confirmed" | "failed" | "unknown" | "nothing"`）を返す API を持ってから追加する。
-  それまでは README に明記し、`useSyncStatus` の `error` / `pendingCommits` で判断する。
+  → 追加済み: `@phenyl/client` の `pushWithOutcome` / `deleteWithOutcome` など（engine が分岐した場所で記録した `OperationOutcome` を返す）と、
+  その上の `usePush(name, id)` / `useDelete(name, id)`。`useCommand` の docs はこれらを勧める。`PhenylReactClient` には加えない
+  （最小インターフェースを広げないため。メソッドの無い client では呼び出しが `error` になる）。
 - `useQuery` の結果は現在の `deps` / `enabled` を key として render 中に導出する。保存した状態は key 付きで、別の key の状態
   （前の `deps` の `data` / `error` / `success`）は表示しない。`data` を残すのは同じ key の `refetch` だけ。
 - `useCommand` は「マウント済み」フラグで状態更新を止めない。子の mount effect（親の effect より先に走る）から `run` されても
