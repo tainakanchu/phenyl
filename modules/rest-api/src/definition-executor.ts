@@ -54,6 +54,10 @@ function writeResultOfRun(run: SettledRun): WriteResult {
   return writeResultOf(run.error) ?? "unknown";
 }
 
+function isPushOrDelete(method: unknown): boolean {
+  return method === "push" || method === "delete";
+}
+
 export abstract class DefinitionExecutor {
   definition: GeneralDefinition;
 
@@ -109,11 +113,17 @@ export abstract class DefinitionExecutor {
    * callback it is given are tracked:
    *
    * - never invoked: `"notApplied"` (the request wrote nothing);
-   * - invoked: every invocation is awaited first (one still running when
-   *   `wrapExecution` failed may still write), then, for a push / delete,
-   *   `"notApplied"` only when each of them failed marked `"notApplied"`
+   * - invoked, for a push / delete: every invocation is awaited first (one
+   *   still running when `wrapExecution` failed may still write, and the
+   *   client verifies an unknown push / delete by a pull, which must not
+   *   reach the server before that write), then `"notApplied"` only when
+   *   each of them was a push / delete that failed marked `"notApplied"`
    *   (e.g. a push rolled back, re-thrown by `wrapExecution` as another
-   *   error); otherwise (and for any other method) `"unknown"`.
+   *   error); otherwise `"unknown"`;
+   * - invoked, for any other method: `"unknown"` (a read is answered
+   *   `"notApplied"` by `PhenylRestApi`), answered at once, without
+   *   awaiting the invocations (a `wrapExecution` timing out is answered
+   *   when it times out).
    *
    * A failure marked `"unknown"` (by `wrapExecution`) is `"unknown"`. Once
    * a failure is answered, a later invocation of the callback (e.g.
@@ -124,14 +134,14 @@ export abstract class DefinitionExecutor {
     reqData: GeneralRequestData,
     session?: Session
   ): Promise<ExecutionResult> {
-    const runs: Promise<SettledRun>[] = [];
+    const runs: { method: unknown; settled: Promise<SettledRun> }[] = [];
     let closed = false;
     const executeOwn = (
       r: GeneralRequestData,
       s?: Session
     ): Promise<GeneralResponseData> => {
       if (closed) {
-        return Promise.reject(
+        const refused = Promise.reject(
           markWriteResult(
             createServerError(
               "The request was already answered: the execution is refused.",
@@ -140,14 +150,19 @@ export abstract class DefinitionExecutor {
             "notApplied"
           )
         );
+        // A wrapExecution that does not await the late call must not get
+        // an unhandled rejection.
+        refused.catch(() => {});
+        return refused;
       }
       const execution = (async () => this.executeOwn(r, s))();
-      runs.push(
-        execution.then(
+      runs.push({
+        method: r == null ? undefined : r.method,
+        settled: execution.then(
           (value): SettledRun => ({ ok: true, value }),
           (error): SettledRun => ({ ok: false, error })
         )
-      );
+      });
       return execution;
     };
 
@@ -166,22 +181,27 @@ export abstract class DefinitionExecutor {
       error = e;
     }
 
-    // Awaits the invocations, also those made while awaiting.
-    const settled: SettledRun[] = [];
-    for (let i = 0; i < runs.length; i++) {
-      settled.push(await runs[i]);
-    }
-    closed = true;
     // Only the push / delete of PhenylEntityClient mark every failure of
     // theirs (a stale "notApplied" left on a shared error instance is
-    // replaced); the mark of another method's failure is not trusted.
-    const marksEveryFailure =
-      reqData.method === "push" || reqData.method === "delete";
+    // replaced): for a push / delete only, the invocations are awaited and
+    // the mark of each push / delete invocation is trusted.
+    const pushOrDelete = isPushOrDelete(reqData.method);
+    const settled: { method: unknown; run: SettledRun }[] = [];
+    if (pushOrDelete) {
+      // Awaits the invocations, also those made while awaiting.
+      for (let i = 0; i < runs.length; i++) {
+        settled.push({ method: runs[i].method, run: await runs[i].settled });
+      }
+    }
+    closed = true;
     const notApplied =
       writeResultOf(error) !== "unknown" &&
-      (settled.length === 0 ||
-        (marksEveryFailure &&
-          settled.every((run) => writeResultOfRun(run) === "notApplied")));
+      (runs.length === 0 ||
+        (pushOrDelete &&
+          settled.every(
+            ({ method, run }) =>
+              isPushOrDelete(method) && writeResultOfRun(run) === "notApplied"
+          )));
     return {
       ok: false,
       error,
