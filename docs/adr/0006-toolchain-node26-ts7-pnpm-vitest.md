@@ -48,7 +48,7 @@ Decision どおり実施した。計画からのずれ:
 - **Vitest への移行時（ステップ 3、TS 4.3）**: TS 4.3 は Vitest 5 の `.d.ts` を構文解析できない。そのため型検査を落とさずに、テストは一時的にグローバル API（`globals: true`）と `@types/jest` で型付けした。`"vitest"` からの明示 import と `@types/jest` の削除は TS 6 の直後に別コミットで行った。
 - **`@types/node` 20**: TS 4.3 では解析できないので、ステップ 4（Node 26）から 5（TS 6）に移した。
 - **Node 20**: Vitest 5 は Node `>=22.12` を要求するため、テストを Node 20 で実行できない。CI の下限 matrix は Node 22。公開パッケージの `engines.node >=20` は宣言のみで、Node 20 での動作は未検証。
-- **`skipLibCheck: true`** を追加した。sp2 1.6.3 の `.d.ts` が TS 6+ の検査に通らないため。
+- **`skipLibCheck: true`** を追加した。sp2 1.6.3 の `.d.ts`、tinybench（TS2304）、vitest の `index.d.cts`（TS1479: CJS のテストから ESM の vitest を import）が TS 6+ の検査に通らないため。自前の `lib/*.d.ts` の検査が省略される副作用があり、lambda-adapter で `Headers` 未定義が隠れていた（DOM lib を追加して解消）。
 - **TS 7 のコミットと oxlint のコミットの間**では typescript-eslint が読み込めず、`lint` が壊れている。
 - **lerna-lite 1.17** は `pnpm-workspace.yaml` も否定 glob も読めない。`lerna.json` の `packages` を明示的に列挙した。
 - **redux のテスト**: テストを持たずアサーションだけを含む `describe` が 3 つあった。Vitest はこれをエラーにするので `it` に変更した。そのぶんテスト数が 3 増えている（アサーションは同一）。
@@ -56,3 +56,5 @@ Decision どおり実施した。計画からのずれ:
 - **Prettier 3 は見送り**: ツリーが Prettier 2.3.1 でも未整形なので、一括整形と合わせて別 PR で行う。
 - **@phenyl/mongodb のテスト**: この環境では mongod を用意できず未実行。
 - **CI**: GitHub Actions 上では未検証。
+- turbo のキャッシュキーには実行中の Node バージョンが含まれない。ローカルで Node 26 と 22 を切り替えて検証する場合は `--force` を付けること（CI はリモートキャッシュを使わないため影響なし）。
+- turbo は 2.2.3 では pnpm 12 の lockfile を解析できなかったため 2.11.14 に更新した（pnpm 12 の `minimumReleaseAge` に抵触しない版）。

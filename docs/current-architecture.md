@@ -309,7 +309,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 
 ### 5.3 tsconfig / 出力形式
 
-`tsconfig.base.json`: `target: ES2022`, `lib: [ES2022]`（グローバル DOM なし）, `module` / `moduleResolution: node16`, `strict`, `noUnusedLocals`, `declaration`, `isolatedModules`, `skipLibCheck`（sp2 1.6.3 の .d.ts が TS 6+ の検査に通らないため）, `types: ["node"]`, `useDefineForClassFields: false`（ES5 出力時と同じクラスフィールド挙動を維持）, `rootDir: "."`。
+`tsconfig.base.json`: `target: ES2022`, `lib: [ES2022]`（グローバル DOM なし）, `module` / `moduleResolution: node16`, `strict`, `noUnusedLocals`, `declaration`, `isolatedModules`, `skipLibCheck`（sp2 1.6.3 / tinybench / vitest の .d.ts が TS 6+ の検査に通らないため。ADR-0006 参照）, `types: ["node"]`, `useDefineForClassFields: false`（ES5 出力時と同じクラスフィールド挙動を維持）, `rootDir: "."`。
 例外: `interfaces`（Fetch の `Headers` 型のため `lib` に `DOM`、`types: []`）、`sync-core` / `lambda-adapter`（Node API を使わないため `types: []`）。
 
 - **出力は CommonJS（ES2022）のみ**。どのパッケージにも `"type": "module"` は無い。ESM 対応は別 PR（ADR-0006）。
