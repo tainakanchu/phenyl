@@ -1,8 +1,8 @@
 /**
- * A push or delete that timed out and whose result is still unknown
- * (ADR-0009): its response has not arrived, or arrived without telling
- * whether the server applied it (a failure made on the client, a malformed
- * result).
+ * A push or delete whose result is still unknown (ADR-0009): it timed out
+ * and its response has not arrived, or the response did not tell whether
+ * the server applied it (a failure made on the client, a malformed result,
+ * a server error marked "unknown" or an unmarked `InternalServer`).
  */
 export type UnknownPush = {
   /** What timed out. A delete blocks the pushes of its lineage only. */
@@ -11,6 +11,33 @@ export type UnknownPush = {
   generation: string;
   /** The trusted operation ids it sent (none when unusable, and for a delete). */
   ids: ReadonlySet<string>;
+  /**
+   * The versionId the request was based on (a push: its `versionId`; a
+   * delete: the entity's versionId when it was sent); undefined when
+   * unknown. Each operation the server applies adds a version, so a pull
+   * that finds this versionId once the request has been answered proves
+   * that it was not applied (`answered`, see `SyncEngine.verifyAnswered`).
+   */
+  baseVersionId?: string;
+  /**
+   * Whether the server has answered the request (an error that leaves the
+   * result unknown, or a malformed response): it has finished with it, so
+   * a pull may verify it. A timed-out request whose response is still
+   * outstanding is not answered (it may still be applied later).
+   */
+  answered: boolean;
+  /**
+   * How many commits of the LocalState it sent (from the first one), used
+   * by `resolveUnknown(..., "discard")` when `ids` is empty.
+   */
+  sentCommitCount: number;
+};
+
+/** The optional fields of a new entry (`UnknownPushes.add`). */
+export type UnknownPushFields = {
+  baseVersionId?: string | null;
+  answered?: boolean;
+  sentCommitCount?: number;
 };
 
 /**
@@ -71,12 +98,19 @@ export class UnknownPushes {
     key: string,
     generation: string,
     ids: string[],
-    kind: UnknownPush["kind"] = "push"
+    kind: UnknownPush["kind"] = "push",
+    fields: UnknownPushFields = {}
   ): UnknownPush {
     const unknown: UnknownPush = {
       kind,
       generation,
       ids: new Set(ids),
+      baseVersionId:
+        typeof fields.baseVersionId === "string"
+          ? fields.baseVersionId
+          : undefined,
+      answered: fields.answered ?? false,
+      sentCommitCount: fields.sentCommitCount ?? 0,
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
     this.order.set(unknown, key);
@@ -99,6 +133,16 @@ export class UnknownPushes {
   /** Forgets every tag (the LocalState, and so its error, was reset). */
   clearTags(): void {
     this.tags.clear();
+  }
+
+  /** The entries of the entity, oldest first. */
+  entriesOf(key: string): readonly UnknownPush[] {
+    return this.byEntity.get(key) ?? [];
+  }
+
+  /** Whether `unknown` is still registered. */
+  has(unknown: UnknownPush): boolean {
+    return this.order.has(unknown);
   }
 
   remove(key: string, unknown: UnknownPush): void {

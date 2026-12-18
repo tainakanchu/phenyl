@@ -384,6 +384,21 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     return this.engine.resolveError();
   }
 
+  /**
+   * The explicit exit from an unknown push / delete of the entity
+   * (ADR-0009; see `SyncEngine.resolveUnknown`): `"retry"` unblocks it
+   * (its commits may be pushed again, and may then be applied twice);
+   * `"discard"` also removes the commits that were sent, then pulls. The
+   * block is per process: it does not survive a restart of the
+   * application.
+   */
+  async resolveUnknown<EN extends EntityNameOf<TM>>(
+    payload: { entityName: EN; id: string },
+    mode: "retry" | "discard"
+  ): Promise<void> {
+    await this.engine.resolveUnknown(payload, mode);
+  }
+
   online(): Promise<void> {
     return this.engine.online();
   }

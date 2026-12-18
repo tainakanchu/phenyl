@@ -144,6 +144,8 @@ export type SyncEnvOptions = {
   publishedDiffs?: any[];
   /** Receives the VersionDiffs the server publishes (with `publishedDiffs`, both). */
   versionDiffPublisher?: { publishVersionDiff(versionDiff: any): void };
+  /** The EntityDefinition of the counter (authorize, validate, wrapExecution, ...). */
+  definition?: Record<string, unknown>;
 };
 
 /**
@@ -159,7 +161,7 @@ export async function createSyncServer(options: SyncEnvOptions = {}) {
       customQueries: {},
       customCommands: {},
       users: {},
-      nonUsers: { [ENTITY]: {} },
+      nonUsers: { [ENTITY]: options.definition ?? {} },
     } as any,
     {
       entityClient: dbClient as any,

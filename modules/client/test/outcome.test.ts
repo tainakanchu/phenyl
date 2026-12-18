@@ -90,11 +90,15 @@ describe("pushWithOutcome", () => {
     expect(outcome.status).toBe("unknown");
   });
 
-  it("unknown: an InternalServer error", async () => {
+  it("unknown: an InternalServer error, and the verifying pull finds another versionId", async () => {
     const env = await createEnv(undefined);
     env.counter.commit(A);
     const p = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
-    env.take("push").fail(createServerError("boom", "InternalServer"));
+    const call = env.take("push");
+    await call.executeOnServer();
+    call.fail(createServerError("boom", "InternalServer"));
+    await flush();
+    await env.take("pull").deliver();
     const outcome = await p;
     expect(outcome.status).toBe("unknown");
     expect(isPushResultUnknownError(outcome.error)).toBe(true);

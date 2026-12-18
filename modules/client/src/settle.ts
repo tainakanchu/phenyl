@@ -1,4 +1,4 @@
-import { createError } from "@phenyl/utils";
+import { createError, writeResultOf } from "@phenyl/utils";
 
 /**
  * Maximum number of pulls after a successful push (the follow-up pull of a
@@ -121,7 +121,7 @@ export function pushTimedOutError(ms: number): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}no response within ${ms} ms; the server may have applied it. The commits are kept and are not pushed again until its response arrives (or the entity is followed again). Do not commit them again.`,
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}no response within ${ms} ms; the server may have applied it. The commits are kept and are not pushed again until its response arrives (or resolveUnknown, or the entity is followed again). Do not commit them again.`,
   } as any);
 }
 
@@ -136,8 +136,8 @@ export function pushRefusedError(kind: "push" | "delete" = "push"): Error {
     at: "local",
     message:
       kind === "push"
-        ? `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out (or failed with an internal server error) and its result is unknown; nothing was sent. Push again once its response has arrived (or follow the entity again).`
-        : `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}an earlier delete of this entity timed out (or failed with an internal server error) and its result is unknown; the push was not sent. Push again once its response has arrived (or follow the entity again).`,
+        ? `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out (or failed with an internal server error) and its result is unknown; nothing was sent. Push again once its response has arrived (or resolveUnknown, or follow the entity again).`
+        : `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}an earlier delete of this entity timed out (or failed with an internal server error) and its result is unknown; the push was not sent. Push again once its response has arrived (or resolveUnknown, or follow the entity again).`,
   } as any);
 }
 
@@ -150,7 +150,7 @@ export function deleteLateFailureError(e: any): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the late response of a timed-out delete failed on the client (${err.message}); the server may have deleted the entity. Pushes of the entity are refused until it is followed again.`,
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the late response of a timed-out delete failed on the client (${err.message}); the server may have deleted the entity. Pushes of the entity are refused until a pull tells (or resolveUnknown, or the entity is followed again).`,
   } as any);
 }
 
@@ -215,22 +215,35 @@ export function isServerError(error: unknown): boolean {
 
 /**
  * Whether `error` is a server error that proves the request was not
- * applied: `isServerError` except `InternalServer`. An `InternalServer`
- * error may follow an applied write (e.g. `PhenylEntityClient#push` ending
- * its transaction, a DbClient that writes then reads), so a push or delete
- * that fails with it has an unknown result (ADR-0009), like one that timed
- * out. Internal: `isServerError` keeps its meaning.
+ * applied (ADR-0009): an error the server sent (`isServerError`) marked
+ * `detail.writeResult: "notApplied"`, or an unmarked one of any type but
+ * `InternalServer`. An error marked `"unknown"` and an unmarked
+ * `InternalServer` error (an older server, which sends it for any
+ * unexpected failure, also after an applied write) do not: the push /
+ * delete has an unknown result, as after a timeout.
  */
 export function isServerRejection(error: unknown): boolean {
-  return (
-    isServerError(error) &&
-    (error as { type: unknown }).type !== "InternalServer"
-  );
+  if (!isServerError(error)) return false;
+  const mark = writeResultOf(error);
+  if (mark !== undefined) return mark === "notApplied";
+  return (error as { type: unknown }).type !== "InternalServer";
+}
+
+/**
+ * Public name of `isServerRejection`: whether `error` (e.g. a `failed`
+ * outcome's error, or `state.error`) is an error the server sent that
+ * proves the request was not applied, by its `detail.writeResult` mark
+ * ("notApplied") or, unmarked, by its type (anything but `InternalServer`).
+ * Its operations may be pushed again.
+ */
+export function isNotAppliedError(error: unknown): boolean {
+  return isServerRejection(error);
 }
 
 /**
  * Whether a failed push / delete has an unknown result although the server
- * answered: an `InternalServer` error (see `isServerRejection`).
+ * answered: an error marked `"unknown"`, or an unmarked `InternalServer`
+ * error (see `isServerRejection`).
  */
 export function isUnknownServerFailure(error: unknown): boolean {
   return isServerError(error) && !isServerRejection(error);
@@ -241,15 +254,15 @@ function messageOf(e: any): string {
 }
 
 /**
- * The error recorded when a push fails with an `InternalServer` error
- * (timely or late): the server may have applied it. No response will tell,
- * so the block stays until the entity is followed again.
+ * The error recorded when a push fails with a server error that leaves its
+ * result unknown (`isUnknownServerFailure`; timely or late) and the pull
+ * that verifies it could not tell (see `SyncEngine.verifyAnswered`).
  */
 export function pushServerFailureUnknownError(e: any): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have applied the push. The commits are kept and are not pushed again (follow the entity again to push). Do not commit them again.`,
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have applied the push. The commits are kept and are not pushed again until a pull shows that it was not applied (or resolveUnknown, or the entity is followed again). Do not commit them again.`,
   } as any);
 }
 
@@ -258,7 +271,7 @@ export function deleteServerFailureUnknownError(e: any): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have deleted the entity. Pushes of the entity are refused until it is followed again.`,
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have deleted the entity. Pushes of the entity are refused until a pull tells (or resolveUnknown, or the entity is followed again).`,
   } as any);
 }
 
@@ -319,6 +332,19 @@ export function isRequestTimeoutError(error: unknown): boolean {
 }
 
 /**
+ * The error recorded when a push response is malformed (not a push result):
+ * the server answered, but whether it applied the push is unknown. Blocks
+ * the entity like an unknown server failure (verified by a pull).
+ */
+export function pushMalformedResponseError(): Error {
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the push response is malformed; whether the server applied the push is unknown. The commits are kept and are not pushed again until a pull shows that it was not applied (or resolveUnknown, or the entity is followed again). Do not commit them again.`,
+  } as any);
+}
+
+/**
  * The error recorded when the late response of a timed-out push failed
  * without a server answer (e.g. `NetworkFailed`, or a body that could not
  * be decoded): the result is still unknown.
@@ -328,6 +354,6 @@ export function pushLateFailureError(e: any): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the late response of a timed-out push failed on the client (${err.message}); the server may have applied it. The commits are kept and are not pushed again (follow the entity again to push). Do not commit them again.`,
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the late response of a timed-out push failed on the client (${err.message}); the server may have applied it. The commits are kept and are not pushed again (resolveUnknown, or follow the entity again, to push). Do not commit them again.`,
   } as any);
 }

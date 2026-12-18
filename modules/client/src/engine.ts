@@ -62,11 +62,13 @@ import {
   isDeleteResultUnknownError,
   isPushResultUnknownError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  isServerError,
   isServerRejection,
   isUnknownServerFailure,
   deleteServerFailureUnknownError,
   pushServerFailureUnknownError,
   pushLateFailureError,
+  pushMalformedResponseError,
   pushRefusedError,
   pushResultWriteUnknownError,
   pushTimedOutError,
@@ -1104,14 +1106,26 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
     const generation = this.lineages.generationOf(entityName, id);
     const key = entityKey(entityName, id);
+    // The base of the verification by a pull (`verifyAnswered`).
+    const baseVersionId = this.isFollowed(entityName, id)
+      ? LocalStateFinder.getEntityInfo(this.state, { entityName, id }).versionId
+      : undefined;
     const ms = this.requestTimeoutMs;
     const send = () => this.transport.delete(payload, this.sessionId);
     if (ms === undefined) {
       const response = await settle(send);
+      const ops = await this.timelyDeleteOps(
+        response,
+        entityName,
+        id,
+        generation,
+        baseVersionId,
+        tag
+      );
       return this.rethrowAfter(
         held,
         this.assignToState(
-          ...this.timelyDeleteOps(response, entityName, id, generation, tag),
+          ...ops,
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
@@ -1119,10 +1133,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const late = settle(send);
     const raced = await raceTimeout(late, ms);
     if (raced !== TIMED_OUT) {
+      const ops = await this.timelyDeleteOps(
+        raced,
+        entityName,
+        id,
+        generation,
+        baseVersionId,
+        tag
+      );
       return this.rethrowAfter(
         held,
         this.assignToState(
-          ...this.timelyDeleteOps(raced, entityName, id, generation, tag),
+          ...ops,
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
@@ -1131,27 +1153,50 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // Until a response tells (a success, or an error the server sent), the
     // pushes of the entity in this lineage are refused (`pushBlocker`). The
     // late response is processed in the entity's queue like a timely one.
-    const unknown = this.unknownPushes.add(key, generation, [], "delete");
+    const unknown = this.unknownPushes.add(key, generation, [], "delete", {
+      baseVersionId,
+    });
     void late
       .then((response) =>
         this.entityQueue.run(key, async () => {
           if (!(response.ok || isServerRejection(response.error))) {
-            // A failure made on the client, or an InternalServer error:
+            // A failure made on the client, or an unknown server failure:
             // still unknown, the block stays. Recorded unless the entity
             // was replaced, unfollowed or reset meanwhile (also for an
             // entity that was never followed, as a timely failure).
-            if (this.lineages.generationOf(entityName, id) !== generation) {
-              return undefined;
+            const answered = isUnknownServerFailure(response.error);
+            if (this.lineages.generationOf(entityName, id) === generation) {
+              await this.assignToState(
+                this.unknownResultError(
+                  entityName,
+                  id,
+                  answered
+                    ? deleteServerFailureUnknownError(response.error)
+                    : deleteLateFailureError(response.error),
+                  tag
+                )
+              );
             }
-            return this.assignToState(
-              this.unknownResultError(
-                entityName,
-                id,
-                isUnknownServerFailure(response.error)
-                  ? deleteServerFailureUnknownError(response.error)
-                  : deleteLateFailureError(response.error),
-                tag
-              )
+            if (!answered) return undefined;
+            // The server answered: verified by a pull (`verifyAnswered`).
+            unknown.answered = true;
+            const verdict = await this.verifyAnswered(entityName, id, unknown);
+            if (verdict === "unknown") return undefined;
+            this.unknownPushes.remove(key, unknown);
+            const ops =
+              verdict === "deleted"
+                ? this.deleteResponseOps(
+                    { ok: true, result: undefined },
+                    entityName,
+                    id,
+                    generation,
+                    tag
+                  )
+                : this.deleteResponseOps(response, entityName, id, generation, tag);
+            return this.clearResolvedAfter(
+              entityName,
+              id,
+              await this.assignToState(...ops)
             );
           }
           this.unknownPushes.remove(key, unknown);
@@ -1188,25 +1233,53 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * The writes for a delete response that arrived in time. An
-   * `InternalServer` error leaves the result unknown (ADR-0009): the
-   * pushes of the entity in this lineage are refused, as after a timeout,
-   * but no response will tell, so the block stays until the entity is
-   * followed again. Otherwise `deleteResponseOps`.
+   * The writes for a delete response that arrived in time. An unknown
+   * server failure (`isUnknownServerFailure`) leaves the result unknown
+   * (ADR-0009): the delete is registered as unknown (the pushes of the
+   * entity in this lineage are refused) and verified by a pull
+   * (`verifyAnswered`): NotFound means deleted (`confirmed`, handled as a
+   * success), the base versionId means not deleted (`failed`, the server
+   * error is recorded); otherwise the block stays (`unknown`) until a later
+   * pull of the entity tells, `resolveUnknown`, or the entity is followed
+   * again. Otherwise `deleteResponseOps`.
    */
-  private timelyDeleteOps(
+  private async timelyDeleteOps(
     response: Settled<unknown>,
     entityName: EntityNameOf<TM>,
     id: string,
     generation: string,
+    baseVersionId: string | null | undefined,
     tag: string
-  ): GeneralUpdateOperation[] {
+  ): Promise<GeneralUpdateOperation[]> {
     if (response.ok || !isUnknownServerFailure(response.error)) {
       if (response.ok) this.report(tag, "confirmed");
       else this.report(tag, "failed", { error: response.error });
       return this.deleteResponseOps(response, entityName, id, generation, tag);
     }
-    this.unknownPushes.add(entityKey(entityName, id), generation, [], "delete");
+    const key = entityKey(entityName, id);
+    const unknown = this.unknownPushes.add(key, generation, [], "delete", {
+      baseVersionId,
+      answered: true,
+    });
+    const verdict = await this.verifyAnswered(entityName, id, unknown);
+    if (verdict !== "unknown") {
+      this.unknownPushes.remove(key, unknown);
+      if (verdict === "deleted") {
+        this.report(tag, "confirmed");
+        return [
+          ...this.deleteResponseOps(
+            { ok: true, result: undefined },
+            entityName,
+            id,
+            generation,
+            tag
+          ),
+          ...this.clearResolvedUnknownErrors(entityName, id),
+        ];
+      }
+      this.report(tag, "failed", { error: response.error });
+      return this.deleteResponseOps(response, entityName, id, generation, tag);
+    }
     const error = deleteServerFailureUnknownError(response.error);
     this.report(tag, "unknown", { error });
     if (this.lineages.generationOf(entityName, id) !== generation) return [];
@@ -1245,18 +1318,21 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * Register the given entity.
+   * Register the given entity. A result-unknown error about it that no
+   * longer holds (the new lineage is not blocked) is cleared once the
+   * follow is written (`clearResolvedAfter`).
    */
   async follow<EN extends EntityNameOf<TM>>(
     payload: FollowActionOf<TM, EN>["payload"]
   ) {
     const { entityName, entity, versionId } = payload;
     this.lineages.bump(entityName, entity.id);
-    return this.assignToState(
+    const written = await this.assignToState(
       LocalStateUpdater.follow(this.state, entityName, entity, versionId),
       // N4: the commits of the entries were replaced.
       ...this.clearUnreachedOpsIfAny(entityName, entity.id)
     );
+    return this.clearResolvedAfter(entityName, entity.id, written);
   }
 
   /**
@@ -1269,7 +1345,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     for (const entity of entities) {
       this.lineages.bump(entityName, entity.id);
     }
-    return this.assignToState(
+    const written = await this.assignToState(
       LocalStateUpdater.followAll(
         this.state,
         entityName,
@@ -1280,6 +1356,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         this.clearUnreachedOpsIfAny(entityName, entity.id)
       )
     );
+    // As `follow`: result-unknown errors that no longer hold are cleared.
+    const clear = entities.flatMap((entity) =>
+      this.clearResolvedUnknownErrors(entityName, entity.id)
+    );
+    if (clear.length > 0) await this.assignToState(clear[0]);
+    return written;
   }
 
   /**
@@ -1302,7 +1384,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         result.user,
         result.versionId
       );
-      this.report(tag, "confirmed");
       ops.push(
         LocalStateUpdater.setSession(
           this.state,
@@ -1316,6 +1397,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           result.versionId
         )
       );
+      // Reported once its writes are computed: a throw above is `failed`
+      // (recorded below), never `confirmed` then `failed`.
+      this.report(tag, "confirmed");
     } catch (e: any) {
       this.report(tag, "failed", { error: toError(e) });
       ops.push(LocalStateUpdater.error(toError(e), tag));
@@ -1718,7 +1802,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             // malformed result): the server may have applied it. The block
             // stays (escape: follow the entity again), and nothing is added
             // to unreachedCommits (repush must not re-send the commits).
-            return this.lateUnresolvedPush(task, response);
+            return this.lateUnresolvedPush(task, unknown, response);
           }
           this.unknownPushes.remove(key, unknown);
           const written = await this.handlePushResponse(
@@ -1746,9 +1830,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
   }
 
-  /** Registers the push of `task` as of unknown result (`pushBlocker`). */
+  /**
+   * Registers the push of `task` as of unknown result (`pushBlocker`);
+   * `answered`: the server answered it (see `UnknownPush.answered`).
+   */
   private addUnknownPush<EN extends EntityNameOf<TM>>(
-    task: PushTask<TM, EN>
+    task: PushTask<TM, EN>,
+    answered = false
   ): UnknownPush {
     const { ids, operations } = task.sent;
     return this.unknownPushes.add(
@@ -1756,34 +1844,140 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       task.generation,
       ids !== undefined && ids.length === operations.length
         ? ids.filter((opId) => isTrustedOperationId(opId))
-        : []
+        : [],
+      "push",
+      {
+        baseVersionId: task.command.versionId,
+        answered,
+        // A pushAndCommit (`toBase`) also sent its operation, which is not
+        // in the commits.
+        sentCommitCount: operations.length - (task.toBase ? 1 : 0),
+      }
     );
+  }
+
+  /**
+   * Verifies an unknown push / delete that the server has answered
+   * (`unknown.answered`) by a pull of the entity (ADR-0009). Each operation
+   * the server applies adds a version, so:
+   * - `notApplied`: the pull found the request's base versionId (nothing
+   *   was applied since it was sent; a delete: the entity is still there);
+   * - `deleted`: a delete, and the pull answered NotFound;
+   * - `unknown`: anything else (another versionId, which may also come from
+   *   another client's write: conservative; a failed pull; no base).
+   * Sends the pull only; nothing is written. Not queued: called from inside
+   * the entity's queued task.
+   */
+  private async verifyAnswered(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    unknown: UnknownPush
+  ): Promise<"notApplied" | "deleted" | "unknown"> {
+    const { baseVersionId } = unknown;
+    if (baseVersionId === undefined) return "unknown";
+    const pulled = await settle(() =>
+      this.sendPull({ entityName, id, versionId: baseVersionId })
+    );
+    return verdictOf(unknown, pulled);
+  }
+
+  /**
+   * After a pull of the entity (sent when the entries `answered` were
+   * already answered) settled with `pulled`: the entries it proves not
+   * applied are removed, and so are the deletes it proves applied
+   * (returned: the entity must be unfollowed).
+   */
+  private settleAnsweredByPull(
+    key: string,
+    answered: readonly UnknownPush[],
+    pulled: Settled<unknown>
+  ): { deleted: boolean } {
+    let deleted = false;
+    for (const unknown of answered) {
+      const verdict = verdictOf(unknown, pulled);
+      if (verdict === "unknown") continue;
+      this.unknownPushes.remove(key, unknown);
+      if (verdict === "deleted") deleted = true;
+    }
+    return { deleted };
   }
 
   /**
    * A late push response that does not resolve the unknown result
    * (`resolvesUnknownPush`): the error is recorded with the tag unless the
-   * lineage changed; the commits and the block are kept.
+   * lineage changed; the commits and the block are kept. When the server
+   * answered (an unknown server failure, a malformed response), the push is
+   * then verified by a pull (`verifyAnswered`): if it was not applied, the
+   * block is removed and the server error (or the malformed-response
+   * error) is recorded in place of the result-unknown one.
    */
-  private lateUnresolvedPush<EN extends EntityNameOf<TM>>(
+  private async lateUnresolvedPush<EN extends EntityNameOf<TM>>(
     task: PushTask<TM, EN>,
+    unknown: UnknownPush,
     response: Settled<unknown>
   ): Promise<W | undefined> {
     const { entityName, id, tag, generation } = task;
-    if (!this.isSameLineage(entityName, id, generation)) {
-      return Promise.resolve(undefined);
+    const answered = response.ok || isUnknownServerFailure(response.error);
+    const error = answered
+      ? unknownAnswerError("push", response)
+      : pushLateFailureError(response.error);
+    if (this.isSameLineage(entityName, id, generation)) {
+      await this.assignToState(
+        this.unknownResultError(entityName, id, error, tag)
+      );
     }
+    if (!answered) return undefined;
+    unknown.answered = true;
+    const verdict = await this.verifyAnswered(entityName, id, unknown);
+    if (verdict !== "notApplied") return undefined;
+    this.unknownPushes.remove(entityKey(entityName, id), unknown);
+    const failure = response.ok ? pushMalformedResponseError() : response.error;
+    return this.clearResolvedAfter(
+      entityName,
+      id,
+      await (this.isSameLineage(entityName, id, generation)
+        ? this.assignToState(LocalStateUpdater.error(failure, tag))
+        : this.assignToState())
+    );
+  }
+
+  /**
+   * A push the server answered in time without telling whether it applied
+   * it (`unknownAnswerError`). It is registered as unknown (`pushBlocker`)
+   * and verified by a pull (`verifyAnswered`): when the pull proves that it
+   * was not applied, it is handled as a failed push (`failed`, the server
+   * error, or the malformed-response error, is recorded; the commits may be
+   * pushed again); otherwise its result stays unknown (`unknown`, the
+   * entity's pushes are refused until a later pull of the entity proves it,
+   * `resolveUnknown`, or the entity is followed again).
+   */
+  private async timelyAnsweredPush<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>,
+    response: Settled<unknown>
+  ): Promise<W> {
+    const { entityName, id, tag, generation } = task;
+    const key = entityKey(entityName, id);
+    const unknown = this.addUnknownPush(task, true);
+    const verdict = await this.verifyAnswered(entityName, id, unknown);
+    const discarded = !this.isSameLineage(entityName, id, generation);
+    const removeTag = LocalStateUpdater.removeNetworkRequest(this.state, tag);
+    const failure = response.ok ? pushMalformedResponseError() : response.error;
+    if (verdict === "notApplied") {
+      this.unknownPushes.remove(key, unknown);
+      this.report(tag, "failed", { error: failure });
+      return discarded
+        ? this.assignToState(removeTag)
+        : this.assignToState(
+            LocalStateUpdater.error(failure, tag),
+            ...task.onFailure(failure),
+            removeTag
+          );
+    }
+    const error = unknownAnswerError("push", response);
+    this.report(tag, "unknown", { error });
     return this.assignToState(
-      this.unknownResultError(
-        entityName,
-        id,
-        response.ok
-          ? pushLateFailureError(new Error("the response is malformed"))
-          : isUnknownServerFailure(response.error)
-          ? pushServerFailureUnknownError(response.error)
-          : pushLateFailureError(response.error),
-        tag
-      )
+      ...(discarded ? [] : [this.unknownResultError(entityName, id, error, tag)]),
+      removeTag
     );
   }
 
@@ -1802,20 +1996,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       LocalStateUpdater.removeNetworkRequest(this.state, tag);
     // Re-followed, unfollowed or reset while the request was in flight.
     const discarded = !this.isSameLineage(entityName, id, generation);
-    if (!response.ok && isUnknownServerFailure(response.error)) {
-      // The server may have applied it (ADR-0009): handled as a push whose
-      // late response failed without telling (`lateUnresolvedPush`), but no
-      // response will come: the block stays until the entity is followed
-      // again. Not reached for a late response (`resolvesUnknownPush`).
-      this.addUnknownPush(task);
-      const error = pushServerFailureUnknownError(response.error);
-      this.report(tag, "unknown", { error });
-      return this.assignToState(
-        ...(discarded
-          ? []
-          : [this.unknownResultError(entityName, id, error, tag)]),
-        removeTag()
-      );
+    if (
+      (!response.ok && isUnknownServerFailure(response.error)) ||
+      (response.ok && !isPushResult(response.result))
+    ) {
+      // The server answered without telling whether it applied the push
+      // (ADR-0009): an error marked "unknown", an unmarked InternalServer,
+      // or a malformed response. Verified by a pull. Not reached for a late
+      // response (`resolvesUnknownPush`).
+      return this.timelyAnsweredPush(task, response);
     }
     if (!response.ok) {
       // A failed request confirms nothing and needs no catch-up.
@@ -1827,20 +2016,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             ...task.onFailure(response.error),
             removeTag()
           );
-    }
-    if (!isPushResult(response.result)) {
-      // A response of the wrong shape tells nothing about the push: nothing
-      // is recorded as confirmed and the commits are kept. The error is
-      // recorded unless the response belongs to an older lineage.
-      const malformed = createError(
-        "The push response is malformed; whether the server applied the push is unknown.",
-        "InvalidData"
-      );
-      this.report(tag, "unknown", { error: malformed });
-      return this.assignToState(
-        ...(discarded ? [] : [LocalStateUpdater.error(malformed, tag)]),
-        removeTag()
-      );
     }
     // A successful response of the expected shape: the server applied the
     // sent operations (`SyncTransport`), whether or not it can be brought
@@ -2151,16 +2326,42 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       entityName,
       versionId,
     };
-    const result =
+    // The unknown pushes / deletes the server has already answered: this
+    // pull may verify them (`verifyAnswered`).
+    const key = entityKey(entityName, id);
+    const answered = this.unknownPushes
+      .entriesOf(key)
+      .filter((unknown) => unknown.answered);
+    const pulled = await settle(() =>
       this.requestTimeoutMs === undefined
-        ? await this.transport.pull(pullQuery, this.sessionId)
-        : await this.sendPull(pullQuery);
+        ? this.transport.pull(pullQuery, this.sessionId)
+        : this.sendPull(pullQuery)
+    );
+    const { deleted } = this.settleAnsweredByPull(key, answered, pulled);
+    if (deleted && this.isSameLineage(entityName, id, generation)) {
+      // An unknown delete was applied (NotFound): the entity is unfollowed,
+      // as after a successful delete.
+      this.lineages.bump(entityName, id);
+      return this.clearResolvedAfter(
+        entityName,
+        id,
+        await this.assignToState(
+          LocalStateUpdater.unfollow(this.state, entityName, id),
+          ...this.clearUnreachedOpsIfAny(entityName, id)
+        )
+      );
+    }
+    if (!pulled.ok) throw pulled.error;
+    const result = pulled.result;
 
     // Computed and assigned in the same synchronous stretch, so that nothing
     // written meanwhile is overwritten.
     if (!this.isSameLineage(entityName, id, generation)) {
       return this.assignToState();
     }
+    // Result-unknown errors that the pull resolved (`settleAnsweredByPull`).
+    const clear =
+      answered.length > 0 ? this.clearResolvedUnknownErrors(entityName, id) : [];
     const current = toSyncState(
       LocalStateFinder.getEntityInfo(this.state, { entityName, id })
     );
@@ -2172,7 +2373,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (outcome.type !== "applied") {
       // The versionId moved while the request was in flight: the response
       // is stale and must not roll the state back.
-      return this.assignToState();
+      return this.assignToState(...clear);
     }
     // Commits the server is known to have applied (a push result write that
     // did not land, F1) are in the pulled origin: removed, so that head does
@@ -2184,7 +2385,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return this.assignToState(
       withoutConfirmed === state
         ? originChangeToOperation(entityName, id, state)
-        : entityInfoToOperation(entityName, id, withoutConfirmed)
+        : entityInfoToOperation(entityName, id, withoutConfirmed),
+      ...clear
     );
   }
 
@@ -2193,6 +2395,95 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   async resolveError() {
     return this.assignToState(LocalStateUpdater.resolveError());
+  }
+
+  /**
+   * The application's explicit exit from an unknown push / delete of the
+   * entity (ADR-0009), queued with the entity's other network operations:
+   *
+   * - `"retry"`: every unknown push / delete of the entity is forgotten
+   *   and its result-unknown error cleared; the commits stay and may be
+   *   pushed again. The application accepts that they may be applied twice.
+   * - `"discard"`: the same, and the commits those pushes sent are removed
+   *   (by operation id; without usable ids, the first commits of the
+   *   lineage they were sent in), then the entity is pulled (rejects like
+   *   `pull` when the pull fails; the commits are removed all the same).
+   *   The application accepts that they may never be applied.
+   *
+   * The entity's lineage is renewed, so a late response of a request still
+   * outstanding is handled as one of an older lineage: a success records
+   * its commits as confirmed (they are removed, not sent again, by the
+   * next push) and is caught up by a pull. With nothing unknown about the
+   * entity, only the error (if any) is cleared.
+   */
+  async resolveUnknown<EN extends EntityNameOf<TM>>(
+    payload: { entityName: EN; id: string },
+    mode: "retry" | "discard"
+  ) {
+    const { entityName, id } = payload;
+    if (mode !== "retry" && mode !== "discard") {
+      throw new TypeError(
+        `resolveUnknown: mode must be "retry" or "discard", got ${String(mode)}`
+      );
+    }
+    return this.entityQueue.run(entityKey(entityName, id), () =>
+      this.resolveUnknownNow(entityName, id, mode)
+    );
+  }
+
+  private async resolveUnknownNow<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string,
+    mode: "retry" | "discard"
+  ): Promise<W> {
+    const key = entityKey(entityName, id);
+    const entries = this.unknownPushes.entriesOf(key);
+    const generation = this.lineages.generationOf(entityName, id);
+    for (const unknown of entries) this.unknownPushes.remove(key, unknown);
+    const tag = this.unknownPushes.takeTag(key);
+    const error = this.state.error as { actionTag?: unknown } | undefined;
+    const ops: GeneralUpdateOperation[] = [];
+    if (
+      tag !== undefined &&
+      error != null &&
+      error.actionTag === tag &&
+      (isPushResultUnknownError(error) || isDeleteResultUnknownError(error))
+    ) {
+      ops.push(LocalStateUpdater.resolveError());
+    }
+    const followed = this.isFollowed(entityName, id);
+    if (!followed) return this.assignToState(...ops);
+    this.lineages.bump(entityName, id);
+    if (mode === "discard") {
+      const { state, persistIds } = this.readEntity(entityName, id);
+      let next = state;
+      for (const unknown of entries) {
+        if (unknown.kind !== "push") continue;
+        if (unknown.ids.size > 0) {
+          next = removeCommitsByIds(next, unknown.ids);
+        } else if (
+          unknown.generation === generation &&
+          unknown.sentCommitCount > 0
+        ) {
+          // A push sends the commits from the first one, and none is
+          // removed in its lineage while it blocks the entity.
+          next = removeCommitsByIds(
+            next,
+            new Set(
+              (commitIdsOf(next) ?? []).slice(0, unknown.sentCommitCount)
+            )
+          );
+        }
+      }
+      if (next !== state) {
+        ops.push(entityInfoToOperation(entityName, id, next));
+      } else {
+        ops.push(...persistIds);
+      }
+      await this.assignToState(...ops);
+      return this.pullEntity(entityName, id);
+    }
+    return this.assignToState(...ops);
   }
 
   /**
@@ -2345,4 +2636,45 @@ function resolvesUnknownPush(response: Settled<unknown>): boolean {
   return response.ok
     ? isPushResult(response.result)
     : isServerRejection(response.error);
+}
+
+/**
+ * The result-unknown error of a request the server answered without telling
+ * whether it applied it: a malformed push response (`response.ok`), or an
+ * unknown server failure (`isUnknownServerFailure`).
+ */
+function unknownAnswerError(
+  kind: "push" | "delete",
+  response: Settled<unknown>
+): Error {
+  if (response.ok) return pushMalformedResponseError();
+  return kind === "push"
+    ? pushServerFailureUnknownError(response.error)
+    : deleteServerFailureUnknownError(response.error);
+}
+
+/**
+ * What a pull of the entity (settled with `pulled`, sent after `unknown`
+ * was answered) proves about `unknown` (see `SyncEngine.verifyAnswered`).
+ */
+function verdictOf(
+  unknown: UnknownPush,
+  pulled: Settled<unknown>
+): "notApplied" | "deleted" | "unknown" {
+  if (!unknown.answered || unknown.baseVersionId === undefined) {
+    return "unknown";
+  }
+  if (!pulled.ok) {
+    return unknown.kind === "delete" &&
+      isServerError(pulled.error) &&
+      (pulled.error as { type: unknown }).type === "NotFound"
+      ? "deleted"
+      : "unknown";
+  }
+  const { result } = pulled;
+  const versionId =
+    result != null && typeof result === "object"
+      ? (result as { versionId?: unknown }).versionId
+      : undefined;
+  return versionId === unknown.baseVersionId ? "notApplied" : "unknown";
 }

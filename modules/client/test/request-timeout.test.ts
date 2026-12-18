@@ -318,6 +318,10 @@ describe("push timeout: the result is unknown", () => {
     await late.executeOnServer();
     late.respondWith({ unexpected: true });
     await flush();
+    // Verified by a pull: the push was applied (another versionId).
+    await env.take("pull").deliver();
+    await flush();
+    expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
     expect(env.client.getState().unreachedCommits).toEqual([]);
     expect(env.counter.info()!.commits).toEqual([A]);
     await env.counter.push();
@@ -783,6 +787,13 @@ describe("InternalServer: the server may have applied the request (result unknow
   const internal = () =>
     createServerError("The push may have been applied, but ...", "InternalServer");
 
+  /** The pull that verifies it (`verifyAnswered`) fails: the result stays unknown. */
+  async function failVerifyingPull(env: Awaited<ReturnType<typeof createEnv>>) {
+    await flush();
+    env.take("pull").fail(networkFailed());
+    await flush();
+  }
+
   async function refollow(env: Awaited<ReturnType<typeof createEnv>>) {
     const fresh = await env.server.get({ entityName: ENTITY, id: env.id });
     await env.counter.follow(fresh.entity, fresh.versionId);
@@ -795,6 +806,7 @@ describe("InternalServer: the server may have applied the request (result unknow
       const push = env.counter.push();
       const [tag] = env.client.getState().network.requests;
       env.take("push").fail(internal());
+      await failVerifyingPull(env);
       await push;
       const state = env.client.getState();
       expect(isPushResultUnknownError(state.error)).toBe(true);
@@ -823,6 +835,7 @@ describe("InternalServer: the server may have applied the request (result unknow
       const p = env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: A });
       await flush();
       env.take("push").fail(internal());
+      await failVerifyingPull(env);
       await p;
       expect(env.counter.info()!.commits).toEqual([]);
       expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
@@ -836,6 +849,7 @@ describe("InternalServer: the server may have applied the request (result unknow
       const del = env.client.delete({ entityName: ENTITY, id: env.id });
       const [tag] = env.client.getState().network.requests;
       env.take("delete").fail(internal());
+      await failVerifyingPull(env);
       await del;
       const { error } = env.client.getState();
       expect(isDeleteResultUnknownError(error)).toBe(true);
@@ -855,7 +869,7 @@ describe("InternalServer: the server may have applied the request (result unknow
     await timeOut();
     await push;
     late.fail(internal());
-    await flush();
+    await failVerifyingPull(env);
     expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
     expect(env.client.getState().error!.message).toMatch(/internal error/);
     await env.counter.push();
@@ -870,7 +884,7 @@ describe("InternalServer: the server may have applied the request (result unknow
     await timeOut();
     await del;
     late.fail(internal());
-    await flush();
+    await failVerifyingPull(env);
     expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
     env.counter.commit(A);
     await env.counter.push();
