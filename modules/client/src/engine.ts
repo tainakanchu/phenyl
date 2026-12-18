@@ -159,7 +159,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * tag (`dropConfirmedCommits`), so that only a push of that entity with
    * that tag clears it (repush uses one tag for every entry). An entry is
    * forgotten once the operation of that tag has finished with the entity
-   * (`forgetDropPullFailure`), and on logout / reset.
+   * (`forgetDropPullFailure`; for repush, once every entry has been pushed:
+   * a later entry of the same entity may still clear it), and on logout /
+   * reset.
    */
   private dropPullFailures = new Map<string, string>();
 
@@ -329,20 +331,28 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * `afterDrop`); a held writer exception is rethrown once it has finished.
    * Otherwise returns `undefined` and the planner goes on synchronously, as
    * before (so a push still starts synchronously in the call).
+   * `forgetAfter`: forget the drop-pull failure of the entity once `again`
+   * has settled (`forgetDropPullFailure`); false for repush, which forgets
+   * when all its entries have been pushed.
    */
   private dropConfirmedThen<EN extends EntityNameOf<TM>>(
     entityName: EN,
     id: string,
     tag: string,
     afterDrop: boolean,
-    again: () => Promise<W>
+    again: () => Promise<W>,
+    forgetAfter = true
   ): Promise<W> | undefined {
     if (afterDrop || !this.hasConfirmedCommits(entityName, id)) {
       return undefined;
     }
-    return this.dropConfirmedCommits(entityName, id, tag)
-      .then((held) => this.rethrowAfter(held, again()))
-      .finally(() => this.forgetDropPullFailure(tag, entityName, id));
+    const dropped = this.dropConfirmedCommits(entityName, id, tag).then(
+      (held) => this.rethrowAfter(held, again())
+    );
+    // Repush forgets once every entry has been pushed (`repush`).
+    return forgetAfter
+      ? dropped.finally(() => this.forgetDropPullFailure(tag, entityName, id))
+      : dropped;
   }
 
   /**
@@ -738,15 +748,21 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // An entry that rejects (a writer exception, see the class comment) does
     // not stop the other entries; the first exception is rethrown at the end.
     let held: HeldWriteError;
-    for (let unreachedCommit of this.state.unreachedCommits) {
-      const { entityName, id } = unreachedCommit;
-      try {
-        await this.entityQueue.run(entityKey(entityName, id), () =>
-          this.repushEntryNow(unreachedCommit, tag)
-        );
-      } catch (error) {
-        held ??= { error };
+    try {
+      for (let unreachedCommit of this.state.unreachedCommits) {
+        const { entityName, id } = unreachedCommit;
+        try {
+          await this.entityQueue.run(entityKey(entityName, id), () =>
+            this.repushEntryNow(unreachedCommit, tag)
+          );
+        } catch (error) {
+          held ??= { error };
+        }
       }
+    } finally {
+      // Every entry has been pushed: no push of this tag can clear a
+      // drop-pull failure any more (entries of the same entity share it).
+      this.dropPullFailures.delete(tag);
     }
 
     return this.rethrowAfter(held, this.assignToState());
@@ -769,8 +785,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
     }
-    const dropping = this.dropConfirmedThen(entityName, id, tag, afterDrop, () =>
-      this.repushEntryNow(unreachedCommit, tag, true)
+    const dropping = this.dropConfirmedThen(
+      entityName,
+      id,
+      tag,
+      afterDrop,
+      () => this.repushEntryNow(unreachedCommit, tag, true),
+      false
     );
     if (dropping) return dropping;
     if (afterDrop && this.hasConfirmedCommits(entityName, id)) {
@@ -1202,8 +1223,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * state are its own (not `relabelled` by `ensureCommitIds` in this read,
    * and no legacy id among them): otherwise the commits of the entry may
    * be there under legacy ids (e.g. a commit by the public
-   * `LocalStateUpdater` changed the length of the commits, or an older
-   * version wrote the state), so the first `commitCount` commits are sent,
+   * `LocalStateUpdater`, which unsets `commitIds`, or an older version wrote
+   * the state), so the first `commitCount` commits are sent,
    * as for an entry without `commitIds` (written by an older version).
    */
   private planRepush<E>(
