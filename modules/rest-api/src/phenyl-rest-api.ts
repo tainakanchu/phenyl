@@ -104,7 +104,15 @@ function validationFailed(e: unknown): Error {
       if (key === "message" || key === "stack") continue;
       const descriptor = Object.getOwnPropertyDescriptor(e, key);
       if (descriptor == null) continue;
-      Object.defineProperty(error, key, { ...descriptor, configurable: true });
+      // Writable, so that `createServerError` can set `ok` / `at` / `detail`
+      // even when `e` was frozen or defines them read-only.
+      Object.defineProperty(
+        error,
+        key,
+        "value" in descriptor
+          ? { ...descriptor, writable: true, configurable: true }
+          : { ...descriptor, configurable: true }
+      );
     }
     const define = (key: string, value: unknown) =>
       Object.defineProperty(error, key, {
@@ -118,7 +126,19 @@ function validationFailed(e: unknown): Error {
     // another object: copy its value.
     define("stack", typeof stack === "string" ? stack : undefined);
     define("type", errorType);
-    return createServerError(error);
+    // Own data properties shadow accessors of `e`'s class (e.g. a getter-only
+    // `detail`) that `createServerError` would otherwise fail to assign.
+    for (const key of ["ok", "at", "detail"]) {
+      const own = Object.getOwnPropertyDescriptor(error, key);
+      if (own == null || !("value" in own)) {
+        define(key, readSafely(() => (error as any)[key]));
+      }
+    }
+    try {
+      return createServerError(error);
+    } catch {
+      // Anything else unusual about `e`: answer with a fresh error as before.
+    }
   }
   const error = createServerError(message, errorType) as Error & {
     detail?: unknown;

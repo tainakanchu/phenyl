@@ -176,4 +176,31 @@ describe("validation error", () => {
       );
     expect(Object.keys(direct)).toContain("code");
   });
+  it("keeps the type of a frozen ServerError (writable copies of its own properties)", async () => {
+    const frozen = Object.freeze(
+      createServerError("not yours", "Forbidden")
+    ) as Error;
+    const api = createApi(async () => {
+      throw frozen;
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("Forbidden");
+    expect(error.message).toBe("Validation Failed. not yours");
+    expect(error.detail).toMatchObject({ writeResult: "notApplied" });
+  });
+
+  it("an Error class with a getter-only detail still gives the validation error", async () => {
+    class GetterError extends Error {
+      get detail() {
+        return { reason: "getter" };
+      }
+    }
+    const api = createApi(async () => {
+      throw new GetterError("bad field");
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("BadRequest");
+    expect(error.message).toBe("Validation Failed. bad field");
+    expect(error.detail).toMatchObject({ writeResult: "notApplied" });
+  });
 });
