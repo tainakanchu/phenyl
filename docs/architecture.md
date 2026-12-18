@@ -241,10 +241,21 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
   - `getState` / `subscribe` は §4。Entity の handle は `PhenylClient` と同じ `createEntityHandles`（`@phenyl/client`）。
   - 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加のみ）。
 
-## 8. Server（Phase 5）
+## 8. Server（🟡 Phase 5）
 
 既存概念（EntityDefinition, UserDefinition, CustomQuery, CustomCommand, FunctionalGroup, Authorization, VersionDiff）を維持する。
 認可・検証はサーバーの責務のまま。Phase 6 のプロトコル拡張（operation ID）はサーバー側の重複排除を伴う。
+
+- **wire プロトコルはゴールデンテストで固定する**（`modules/express/test/wire-protocol.golden.test.ts`、期待値は `wire-protocol/expected.ts`）。
+  3 つのフロント（express の 2 つの middleware、`@phenyl/http-server`）は同じ `PhenylRestApi` の応答を同じステータス・本文で返す
+  （ヘッダは異なる: express は content-type に `charset=utf-8` を付ける）。期待値の変更は wire の変更であり、`migration.md` に行を足す。
+- 層: フロント（HTTP ↔ `EncodedHttpRequest`）→ `http-rules`（decode / encode、`getStatusCode`）→ `PhenylRestApi`（session → executor の
+  authorize → normalize → validate → `DefinitionExecutor#run`。失敗には `detail.writeResult` を付ける、ADR-0009）→ `PhenylEntityClient`
+  （`_PhenylMeta` の付与・除去、push のロックと rollback）→ `DbClient`（memory-db / mongodb）。デコード失敗は `PhenylRestApi` に届かず、
+  `writeResult` の無いエラーになる。
+- `_PhenylMeta` はサーバー内部の情報で、応答には出さない（D9 で `hasEntity: 1` を修正）。version の `op` は push された operation そのもの
+  （ロック解除などのサーバー内部の操作は含めない。D36。修正前に保存された version は読み出し時に除く）。保存形式（直近 100 件・JSON 文字列）は変えない。
+- 複数 operation の push は operation ごとに version を作る（1 version にまとめると保存データの意味が変わるため、Phase 6 で operation ID と合わせて検討）。
 
 ## 9. プロンプト（初期設計案）へのレビュー
 

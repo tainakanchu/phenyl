@@ -91,11 +91,22 @@
 - 🟡 React Native: DOM 非依存を build・lint・テストで検査。実機 / RN renderer での動作確認は未実施
 - ✅ Redux からの段階的移行ガイド（`migration.md`。Redux-backed client で Hooks を併用し、最後に `createClient` へ差し替える）
 
-## Phase 5 — Server 刷新 ⬜
+## Phase 5 — Server 刷新 🟡
 
-- server 内部の整理（definition-executor / central-state）
-- MongoDB adapter（CI で実行可能にする）
-- 旧プロトコル互換性テスト（HTTP の request / response のゴールデンテスト）
+- ✅ 旧プロトコル互換性テスト（HTTP の request / response のゴールデンテスト。`modules/express/test/wire-protocol.golden.test.ts`）
+  - http-rules の全メソッド（find / findOne / get / getByIds / pull / insertOne / insertMulti / insertAndGet / insertAndGetMulti /
+    updateById / updateMulti / updateAndGet / updateAndFetch / push / delete（単一・複数）/ runCustomQuery / runCustomCommand / login / logout）と、
+    代表的なエラー（BadRequest / Unauthorized / Forbidden / NotFound / InternalServer、`detail.writeResult` の notApplied / unknown、デコード失敗）を 41 ケース
+  - 3 つのフロント（express の `createPhenylApiMiddleware` / `createPhenylMiddleware`、`@phenyl/http-server`）+ memory-db で実 HTTP サーバーを立て、
+    ステータスと JSON 本文が全フロントで一致し、固定した期待値（`wire-protocol/expected.ts`）と一致することを検査。サーバーが生成する id と stack のみ正規化
+  - `PhenylHttpClient` が送る request（method・URL・クエリ・`authorization` / `Content-Type`・本文）が期待値と一致することを記録サーバーで検査
+  - 既存の奇妙な挙動は現状のまま固定し `ODDITY` と注記（insertOne / insertMulti が 200、DELETE 単一に Content-Type、updateMulti の全 Entity が同じ versionId、
+    複数 op push の中間 prevVersionId（D12）、未知 session の logout が 200、フロントごとの content-type の charset 差）
+- ✅ wire 応答が変わるバグ修正（`migration.md`「Phase 5」）: 検証エラーのメッセージ（D7）、`hasEntity: 1` の `_PhenylMeta` 漏れ（D9）、
+  単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
+- 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
+- ✅ MongoDB adapter のテストを CI で実行（service container `mongo:8`、`MONGODB_URL`。standalone で通ることを確認）。ローカルは Nix shell（`CONTRIBUTING.md`）
+- ⬜ 未決定（ユーザー判断）: 複数 op push の `prevVersionId`（D12）、insertOne / insertMulti の 201（D35）、未知 session の logout（400 の文書と食い違い）
 
 ## Phase 6 — 次世代同期プロトコル ⬜
 
