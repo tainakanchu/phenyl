@@ -28,7 +28,12 @@ import {
 import { GeneralUpdateOperation } from "sp2";
 import { OperationOutcome, SyncEngine } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
-import { isConnectAction, PhenylReduxConnection } from "./connection";
+import {
+  isConnectAction,
+  PhenylReduxConnection,
+  registerConnection,
+  resolveStoreKey,
+} from "./connection";
 
 // Moved to @phenyl/client with the sync engine; re-exported from this module
 // path, where they were defined before.
@@ -71,7 +76,7 @@ export type MiddlewareOptions<TM extends GeneralTypeMap> = {
 export function createMiddleware<TM extends GeneralTypeMap>(
   options: MiddlewareOptions<TM>
 ): Middleware {
-  const storeKey = options.storeKey || "phenyl";
+  const storeKey = resolveStoreKey(options.storeKey);
   return (store: any) => (next: Dispatch<AnyAction>) => {
     const client = options.client;
 
@@ -89,10 +94,15 @@ export function createMiddleware<TM extends GeneralTypeMap>(
       action: ActionWithTypeMap<TM, EN, UN>
     ): Promise<AnyAction> | AnyAction | PhenylReduxConnection => {
       // The probe of `createReduxPhenylClient` (ADR-0011): answered by the
-      // middleware of its storeKey, never passed to `next`.
+      // middleware of its storeKey (through the registry entry of its token,
+      // and the return value), never passed to `next`. A probe that arrives
+      // after the client gave up (deferred by an async middleware) registers
+      // nothing.
       const probe: unknown = action;
       if (isConnectAction(probe)) {
-        return probe.payload.storeKey === storeKey ? connection : next(probe);
+        if (probe.payload.storeKey !== storeKey) return next(probe);
+        registerConnection(probe.payload.token, connection);
+        return connection;
       }
       switch (action.type) {
         case "phenyl/useEntities":

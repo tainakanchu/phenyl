@@ -39,6 +39,7 @@
     "@phenyl/rest-api": "workspace:^",
     "@phenyl/standards": "workspace:^",
     "@phenyl/sync-core": "workspace:^",
+    "@reduxjs/toolkit": "^1.9.7",
     "@types/node": "^20.19.0",
     "@types/sinon": "^10.0.2",
     "fast-check": "^3.23.2",

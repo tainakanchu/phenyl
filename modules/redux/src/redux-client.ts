@@ -25,8 +25,14 @@ import type {
   Store,
 } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
-import { CONNECT_ACTION_TYPE, PhenylReduxConnection } from "./connection";
-import type { ConnectAction } from "./connection";
+import {
+  closeConnectToken,
+  CONNECT_ACTION_TYPE,
+  isPhenylReduxConnection,
+  openConnectToken,
+  resolveStoreKey,
+} from "./connection";
+import type { ConnectAction, PhenylReduxConnectionLike } from "./connection";
 
 /**
  * The part of a Redux store the Redux-backed client uses (a `Store` of
@@ -41,8 +47,9 @@ export interface ReduxStoreLike {
 export type ReduxPhenylClientOptions = {
   /**
    * The key of the phenyl state in the Redux state, as given to
-   * `createRedux` / `createMiddleware` (default `"phenyl"`). The client
-   * connects to the phenyl middleware of this key.
+   * `createRedux` / `createMiddleware` (default `"phenyl"`; `""` means
+   * `"phenyl"`, as for the middleware). The client connects to the phenyl
+   * middleware of this key.
    */
   storeKey?: string;
 };
@@ -66,11 +73,14 @@ export type ReduxPhenylClientOptions = {
  *   with `undefined` (not the dispatched result) and fail as the dispatched
  *   actions do (see `PhenylClient`).
  * - The `*WithOutcome` methods dispatch the same action and read its
- *   outcome from the middleware's engine by the action's tag. They need the
- *   middleware placed before the phenyl middleware to pass the action on
- *   with its tag and to return what the rest of the chain returns (as
- *   redux-thunk, redux-saga and redux-logger do); otherwise the outcome is
- *   `nothing`.
+ *   outcome from the middleware's engine by the action's tag.
+ * - Operations need the middleware placed before the phenyl middleware to
+ *   pass the action on with its tag and to return what the rest of the
+ *   chain returns (as redux-thunk, redux-saga and redux-logger do), and an
+ *   enhancer wrapping `dispatch` outside `applyMiddleware` to return the
+ *   inner result; otherwise operations resolve before they have finished
+ *   and the outcome is `nothing`. Connecting needs less: the probe must be
+ *   passed on synchronously, and its return value may be dropped.
  *
  * The sync logic is that of the middleware's engine: this client holds none.
  */
@@ -84,7 +94,7 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
    * `PhenylClient.store`.
    */
   readonly store: Store<LocalStateOf<TM>>;
-  private readonly connection: PhenylReduxConnection;
+  private readonly connection: PhenylReduxConnectionLike;
   private readonly actions = new ActionCreator<TM>();
   private readonly handles: <EN extends EntityNameOf<TM>>(
     entityName: EN,
@@ -95,15 +105,17 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
     reduxStore: ReduxStoreLike,
     options: ReduxPhenylClientOptions = {}
   ) {
-    const storeKey = options.storeKey ?? "phenyl";
-    const probe: ConnectAction = {
-      type: CONNECT_ACTION_TYPE,
-      payload: { storeKey },
-    };
-    const connection = reduxStore.dispatch(probe);
-    if (!(connection instanceof PhenylReduxConnection)) {
+    const storeKey = resolveStoreKey(options.storeKey);
+    const connection = connect(reduxStore, storeKey);
+    const slice = reduxStore.getState()?.[storeKey];
+    if (
+      typeof slice !== "object" ||
+      slice === null ||
+      typeof slice.entities !== "object" ||
+      slice.entities === null
+    ) {
       throw new Error(
-        `createReduxPhenylClient: no phenyl middleware with the storeKey "${storeKey}" in this store (apply createRedux(...).middleware with applyMiddleware).`
+        `createReduxPhenylClient: the Redux state has no phenyl state at the key "${storeKey}" (mount the reducer of createRedux(...) at "${storeKey}", e.g. combineReducers({ ${JSON.stringify(storeKey)}: phenylRedux.reducer })).`
       );
     }
     this.reduxStore = reduxStore;
@@ -328,8 +340,55 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
 }
 
 /**
+ * Dispatches the probe (`phenyl/@@connect`) and returns the connection of
+ * the phenyl middleware of `storeKey`. The middleware hands it over through
+ * the registry entry of the probe's token while the probe is dispatched, so
+ * a middleware before phenyl may drop the value `next` returned; it must
+ * pass the probe on synchronously.
+ */
+function connect(
+  reduxStore: ReduxStoreLike,
+  storeKey: string
+): PhenylReduxConnectionLike {
+  const token = openConnectToken();
+  let returned: unknown;
+  let registered: PhenylReduxConnectionLike | undefined;
+  try {
+    const probe: ConnectAction = {
+      type: CONNECT_ACTION_TYPE,
+      payload: { storeKey, token },
+    };
+    returned = reduxStore.dispatch(probe);
+  } finally {
+    registered = closeConnectToken(token);
+  }
+  if (registered) return registered;
+  if (isPhenylReduxConnection(returned) && returned.storeKey === storeKey) {
+    return returned;
+  }
+  if (isThenable(returned)) {
+    throw new Error(
+      `createReduxPhenylClient: no phenyl middleware with the storeKey "${storeKey}" answered synchronously: a middleware before the phenyl middleware did not pass ${CONNECT_ACTION_TYPE} through synchronously (dispatch returned a promise). Middleware before phenyl must call next(action) synchronously for the actions it does not handle.`
+    );
+  }
+  throw new Error(
+    `createReduxPhenylClient: no phenyl middleware with the storeKey "${storeKey}" in this store (apply createRedux(...).middleware with applyMiddleware).`
+  );
+}
+
+function isThenable(value: unknown): boolean {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+/**
  * A `ReduxPhenylClient` over `reduxStore`, which must have the phenyl
- * middleware of `options.storeKey` applied (throws otherwise). Pass it to
+ * middleware of `options.storeKey` applied and its reducer mounted at
+ * `storeKey` (throws otherwise, also when a middleware before phenyl does
+ * not pass the probe on synchronously). Pass it to
  * `PhenylProvider` of `@phenyl/react` to use the hooks with the Redux store
  * as the state (see `ReduxPhenylClient` and ADR-0011).
  */

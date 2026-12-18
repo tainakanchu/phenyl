@@ -13,6 +13,7 @@ import {
   Middleware,
   Store,
 } from "redux";
+import { configureStore } from "@reduxjs/toolkit";
 import { createServerError } from "@phenyl/utils";
 import { isPushResultUnknownError } from "@phenyl/client";
 import {
@@ -22,6 +23,7 @@ import {
   createReduxPhenylClient,
   ReduxPhenylClient,
 } from "../../src";
+import { PhenylReduxConnection } from "../../src/connection";
 import {
   createSyncServer,
   ENTITY,
@@ -124,6 +126,165 @@ describe("createReduxPhenylClient: connecting", () => {
     expect(client.storeKey).toBe("sync");
     await client.useEntities([ENTITY]);
     expect(store.getState().sync.entities).toEqual({ [ENTITY]: {} });
+  });
+});
+
+describe("createReduxPhenylClient: connecting through other middleware", () => {
+  function storeWith(before: Middleware, transport: any) {
+    const phenylRedux = createRedux<any>({ client: transport });
+    const reducerSeen: AnyAction[] = [];
+    const store = createStore(
+      combineReducers({
+        phenyl: (state: any, action: AnyAction) => {
+          reducerSeen.push(action);
+          return phenylRedux.reducer(state, action as any);
+        },
+      }),
+      applyMiddleware(before, phenylRedux.middleware)
+    );
+    reducerSeen.length = 0;
+    return { store, reducerSeen };
+  }
+
+  it("connects when a middleware before phenyl drops the value next returned", async () => {
+    const base = await createSyncServer();
+    const dropper: Middleware = () => (next) => (action) => {
+      next(action);
+    };
+    const { store } = storeWith(dropper, base.server);
+    const client = createReduxPhenylClient<any>(store);
+    await client.useEntities([ENTITY]);
+    await client
+      .entity(ENTITY, base.id)
+      .follow(base.inserted.entity, base.inserted.versionId);
+    expect(client.entity(ENTITY, base.id).get()).toEqual(base.inserted.entity);
+  });
+
+  it("connects when an async middleware before phenyl calls next synchronously", async () => {
+    const base = await createSyncServer();
+    const asyncPassThrough: Middleware = () => (next) => async (action) =>
+      next(action);
+    const { store } = storeWith(asyncPassThrough, base.server);
+    const client = createReduxPhenylClient<any>(store);
+    await client.useEntities([ENTITY]);
+    expect(client.getState().entities).toEqual({ [ENTITY]: {} });
+  });
+
+  it("names the cause when a middleware before phenyl defers next; the late probe is swallowed", async () => {
+    const base = await createSyncServer();
+    const deferring: Middleware = () => (next) => async (action) => {
+      await Promise.resolve();
+      return next(action);
+    };
+    const { store, reducerSeen } = storeWith(deferring, base.server);
+    expect(() => createReduxPhenylClient<any>(store)).toThrow(
+      /did not pass phenyl\/@@connect through synchronously/
+    );
+    await flush();
+    // The probe reached the phenyl middleware late: not passed on.
+    expect(reducerSeen).toEqual([]);
+  });
+
+  it("recognizes the connection of another copy of @phenyl/redux (no instanceof)", async () => {
+    const base = await createSyncServer();
+    vi.resetModules();
+    const copy = (await import("../../src/index.js")) as {
+      createRedux: typeof createRedux;
+    };
+    expect(copy.createRedux).not.toBe(createRedux);
+    const phenylRedux = copy.createRedux<any>({ client: base.server });
+    const store = createStore(
+      combineReducers({ phenyl: phenylRedux.reducer as any }),
+      applyMiddleware(phenylRedux.middleware)
+    );
+    const client = createReduxPhenylClient<any>(store);
+    await client.useEntities([ENTITY]);
+    await client
+      .entity(ENTITY, base.id)
+      .follow(base.inserted.entity, base.inserted.versionId);
+    await client.entity(ENTITY, base.id).commit(A);
+    const p = client.pushWithOutcome({ entityName: ENTITY, id: base.id });
+    expect((await p).status).toBe("confirmed");
+  });
+
+  it("recognizes a branded connection returned by a middleware without the registry", async () => {
+    const outcome = { status: "nothing" as const, tag: "t" };
+    const answering: Middleware = () => (next) => (action) =>
+      action.type === CONNECT_ACTION_TYPE
+        ? {
+            [Symbol.for("phenyl.reduxConnection")]: true,
+            storeKey: "phenyl",
+            trackOutcome: () => {},
+            takeOutcome: () => outcome,
+          }
+        : next(action);
+    const phenylRedux = createRedux<any>({ client: {} as any });
+    const store = createStore(
+      combineReducers({ phenyl: phenylRedux.reducer as any }),
+      applyMiddleware(answering)
+    );
+    expect(() => createReduxPhenylClient<any>(store)).not.toThrow();
+  });
+
+  it("throws at connect when the phenyl reducer is not mounted at the storeKey", async () => {
+    const { server } = await createSyncServer();
+    const phenylRedux = createRedux<any>({ client: server });
+    const store = createStore(
+      combineReducers({ elsewhere: phenylRedux.reducer as any }),
+      applyMiddleware(phenylRedux.middleware)
+    );
+    expect(() => createReduxPhenylClient<any>(store)).toThrow(
+      /no phenyl state at the key "phenyl"/
+    );
+  });
+
+  it('storeKey "" means "phenyl", as for the middleware', async () => {
+    const { server } = await createSyncServer();
+    const phenylRedux = createRedux<any>({ client: server, storeKey: "" });
+    const store = createStore(
+      combineReducers({ phenyl: phenylRedux.reducer as any }),
+      applyMiddleware(phenylRedux.middleware)
+    );
+    const client = phenylRedux.connect(store);
+    expect(client.storeKey).toBe("phenyl");
+    expect(createReduxPhenylClient<any>(store, { storeKey: "" }).storeKey).toBe(
+      "phenyl"
+    );
+    await client.useEntities([ENTITY]);
+    expect((store.getState() as any).phenyl.entities).toEqual({ [ENTITY]: {} });
+  });
+});
+
+describe("createReduxPhenylClient: Redux Toolkit", () => {
+  it("connect and operations raise no serializable / immutable check warnings of configureStore", async () => {
+    const base = await createSyncServer();
+    const phenylRedux = createRedux<any>({ client: base.server });
+    const store = configureStore({
+      reducer: { phenyl: phenylRedux.reducer as any },
+      middleware: (getDefaultMiddleware) =>
+        getDefaultMiddleware().concat(phenylRedux.middleware),
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const client = createReduxPhenylClient<any>(store);
+      await client.useEntities([ENTITY]);
+      const counter = client.entity(ENTITY, base.id);
+      await counter.follow(base.inserted.entity, base.inserted.versionId);
+      await counter.commit(A);
+      expect((await client.pushWithOutcome({ entityName: ENTITY, id: base.id })).status).toBe("confirmed");
+      await counter.pull();
+      expect((counter.get() as any).n).toBe(1);
+      expect(errors).not.toHaveBeenCalled();
+      expect(warnings).not.toHaveBeenCalled();
+
+      // Positive control: the check is active in this store.
+      store.dispatch({ type: "test/fn", payload: () => {} });
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
   });
 });
 
@@ -404,13 +565,24 @@ describe("createReduxPhenylClient: outcomes", () => {
       applyMiddleware(thrower, phenylRedux.middleware)
     );
     const client = createReduxPhenylClient<any>(store);
-    throwOn = "phenyl/push";
-    await expect(
-      client.pushWithOutcome({ entityName: ENTITY, id: base.id })
-    ).rejects.toThrow("refused");
-    await expect(
-      client.push({ entityName: ENTITY, id: base.id })
-    ).rejects.toThrow("refused");
+    const tracked = vi.spyOn(PhenylReduxConnection.prototype, "trackOutcome");
+    const taken = vi.spyOn(PhenylReduxConnection.prototype, "takeOutcome");
+    try {
+      throwOn = "phenyl/push";
+      await expect(
+        client.pushWithOutcome({ entityName: ENTITY, id: base.id })
+      ).rejects.toThrow("refused");
+      await expect(
+        client.push({ entityName: ENTITY, id: base.id })
+      ).rejects.toThrow("refused");
+      // The tag tracked for the rejected operation was taken (not tracked
+      // any longer).
+      expect(tracked).toHaveBeenCalledTimes(1);
+      expect(taken.mock.calls).toEqual(tracked.mock.calls);
+    } finally {
+      tracked.mockRestore();
+      taken.mockRestore();
+    }
   });
 });
 
