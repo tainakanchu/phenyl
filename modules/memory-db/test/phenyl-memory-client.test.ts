@@ -1,3 +1,4 @@
+import { describe, it, beforeAll, beforeEach } from "vitest";
 import assert from "assert";
 import {
   createEntityClient,

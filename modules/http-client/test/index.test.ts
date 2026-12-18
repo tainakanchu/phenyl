@@ -1,3 +1,4 @@
+import { describe, it, beforeAll, afterAll } from "vitest";
 import { createServer } from "http";
 import { AddressInfo } from "net";
 import assert from "assert";

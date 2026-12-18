@@ -1,3 +1,4 @@
+import { describe, it } from "vitest";
 import assert from "assert";
 import { EntityResponseData } from "@phenyl/interfaces";
 import { removePasswordFromResponseData } from "../src/remove-password-from-response-data";

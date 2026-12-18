@@ -5,6 +5,7 @@
  * behavior. patch() was fixed to delegate to applyVersionDiff of
  * @phenyl/sync-core (see [H2] in sync-reliability.test.ts).
  */
+import { describe, it, expect } from "vitest";
 import { update } from "sp2";
 import { LocalStateUpdater } from "../../src/local-state-updater";
 import { createInitialState } from "../../src/reducer";

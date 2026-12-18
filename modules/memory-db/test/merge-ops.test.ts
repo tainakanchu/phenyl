@@ -1,3 +1,4 @@
+import { describe, it, beforeAll, afterAll } from "vitest";
 import assert from "assert";
 import {
   PhenylMemoryDbEntityClient,

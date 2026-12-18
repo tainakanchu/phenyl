@@ -1,3 +1,4 @@
+import { describe, it } from "vitest";
 import assert from "assert";
 import { removePasswordFromResponseEntity } from "../src/remove-password-from-response-data";
 

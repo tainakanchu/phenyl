@@ -2,9 +2,7 @@
   "compilerOptions": {
     "declaration": true,
     "isolatedModules": true,
-    "lib": [
-      "ES2022"
-    ],
+    "lib": ["ES2022"],
     "module": "node16",
     "moduleResolution": "node16",
     "noUnusedLocals": true,
@@ -12,10 +10,7 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2022",
-    "types": [
-      "node",
-      "jest"
-    ],
+    "types": ["node"],
     "useDefineForClassFields": false
   }
 }

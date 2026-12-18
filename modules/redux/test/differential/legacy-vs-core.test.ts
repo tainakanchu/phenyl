@@ -25,6 +25,7 @@
  * not an independent oracle: it checks consistency with the documented rule,
  * not the rule itself (see sync-core's unit tests and docs/synchronization.md).
  */
+import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import deepEqual from "fast-deep-equal";
 import { GeneralUpdateOperation, update } from "sp2";

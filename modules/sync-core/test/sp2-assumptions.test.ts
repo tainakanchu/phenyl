@@ -2,6 +2,7 @@
  * Documents the sp2 behaviors that @phenyl/sync-core relies on.
  * If one of these fails after an sp2 upgrade, the sync core must be revisited.
  */
+import { describe, it, expect } from "vitest";
 import { update } from "sp2";
 
 type Doc = { a: { x: number }; b: { y: number[] }; c: number };

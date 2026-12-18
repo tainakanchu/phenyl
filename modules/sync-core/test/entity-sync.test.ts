@@ -1,3 +1,4 @@
+import { describe, it, expect } from "vitest";
 import { GeneralUpdateOperation, update } from "sp2";
 import {
   EntitySyncState,

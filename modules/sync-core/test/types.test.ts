@@ -1,6 +1,7 @@
 /**
  * Compile-time checks (verified by `yarn type-check` and ts-jest).
  */
+import { describe, it, expect } from "vitest";
 import {
   EntitySyncState,
   applyPullResult,

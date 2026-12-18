@@ -14,6 +14,7 @@
  * versionId untouched), which is how the non-prefix stale branch is reached,
  * and then throws the result away.
  */
+import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import deepEqual from "fast-deep-equal";
 import { GeneralUpdateOperation, update } from "sp2";

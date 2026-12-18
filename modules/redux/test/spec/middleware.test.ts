@@ -1,3 +1,11 @@
+import {
+  describe,
+  it,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import assert from "assert";
 import * as sinon from "sinon";
 

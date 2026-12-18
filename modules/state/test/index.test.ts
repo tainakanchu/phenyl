@@ -1,3 +1,4 @@
+import { describe, it } from "vitest";
 import assert from "assert";
 import { PhenylState } from "../src";
 import { updateAndRestore } from "sp2";

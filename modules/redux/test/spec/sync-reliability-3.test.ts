@@ -4,6 +4,7 @@
  * bookkeeping. See sync-reliability.test.ts for conventions.
  * A = {$inc:{n:1}}, B = {$inc:{n:10}}, C = {$inc:{n:100}}.
  */
+import { describe, it, expect } from "vitest";
 import {
   createSyncEnv,
   A,

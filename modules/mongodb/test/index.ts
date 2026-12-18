@@ -1,4 +1,5 @@
 /* eslint-disable no-console */
+import { describe, it, beforeAll, afterAll } from "vitest";
 import {
   createEntityClient,
   PhenylMongoDbEntityClient,

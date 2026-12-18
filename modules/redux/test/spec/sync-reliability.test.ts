@@ -16,6 +16,7 @@
  * manually (see ../sync-helper.ts). Operations are $inc so that double
  * application is visible: A = +1, B = +10, C = +100.
  */
+import { describe, it, expect } from "vitest";
 import { createSyncEnv, A, B, C, ENTITY, flush } from "../sync-helper";
 
 describe("[H1] commit during an in-flight push", () => {
