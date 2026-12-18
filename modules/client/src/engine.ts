@@ -2736,14 +2736,17 @@ function verdictOf(
       ? "deleted"
       : "unknown";
   }
-  // The entity is still there: a delete was not applied, whatever its
-  // versionId (another client may have written since the delete was based).
-  if (unknown.kind === "delete") return "notApplied";
   const { result } = pulled;
   const versionId =
     result != null && typeof result === "object"
       ? (result as { versionId?: unknown }).versionId
       : undefined;
+  if (unknown.kind === "delete") {
+    // The entity is still there (a pull result with a versionId): a delete
+    // was not applied, whatever its versionId (another client may have
+    // written since the delete was based). A malformed result tells nothing.
+    return typeof versionId === "string" ? "notApplied" : "unknown";
+  }
   return versionId === unknown.baseVersionId ? "notApplied" : "unknown";
 }
 

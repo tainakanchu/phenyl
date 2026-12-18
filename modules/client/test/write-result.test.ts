@@ -505,6 +505,17 @@ describe("wrapExecution failing without a write, the client behind the server: f
     expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(false);
   });
 
+  it("an unknown delete: a malformed pull response proves nothing (stays unknown)", async () => {
+    const env = await createEnv();
+    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    await flush();
+    env.take("delete").fail(internal());
+    await flush();
+    env.take("pull").respondWith({ unexpected: true });
+    expect((await outcome).status).toBe("unknown");
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
+  });
+
   it("wrapExecution failing while the push is still being written: not verified before the write, applied once (n = 1)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
