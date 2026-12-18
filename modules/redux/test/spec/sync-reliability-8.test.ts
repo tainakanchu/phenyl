@@ -22,6 +22,8 @@ import {
   flush,
   it,
   itReduxOnly,
+  networkFailed,
+  unreachedEntry,
 } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
 
@@ -285,5 +287,62 @@ describe("[R6] malformed push responses", () => {
     expect(env.state().error).toBeUndefined();
     expect(env.state().network.requests).toEqual([]);
     expect(env.info().commits).toEqual([]);
+  });
+});
+
+/**
+ * R2: an unreachedCommits entry with operation ids, while the ids of the
+ * state were relabelled as legacy (lengths differ after a commit by the
+ * public LocalStateUpdater, or a state written by an older version). The
+ * entry falls back to its commit count instead of being dropped unsent.
+ */
+describe("[R2] repush of an entry with ids when the state's ids were relabelled", () => {
+  const failPush = async (env: any) => {
+    const p = env.push();
+    env.take("push").fail(networkFailed());
+    await p;
+  };
+
+  itReduxOnly("fixed (was BUG, stuck commits): a commit by the public LocalStateUpdater (no id): the entry's commit is still repushed", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, env.info().commitIds)]);
+    env.store.dispatch(
+      env.actions.assign([
+        LocalStateUpdater.commit(env.state(), { entityName: ENTITY, id: env.id, operation: B }),
+      ])
+    );
+    const r = env.repush();
+    await flush();
+    const re = env.take("push");
+    expect(re.payload.operations).toEqual([A]);
+    await re.deliver();
+    await r;
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.info().commits).toEqual([B]);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
+  itReduxOnly("fixed (was BUG, stuck commits): a state written by an older version (commits without commitIds) keeps the count-based repush", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    env.commit(B);
+    const s = env.state();
+    const { commitIds, ...info } = s.entities[ENTITY][env.id];
+    expect(commitIds).toHaveLength(2);
+    env.store.dispatch(
+      env.actions.replace({ ...s, entities: { ...s.entities, [ENTITY]: { [env.id]: info } } })
+    );
+    const r = env.repush();
+    await flush();
+    const re = env.take("push");
+    expect(re.payload.operations).toEqual([A]);
+    await re.deliver();
+    await r;
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.info().commits).toEqual([B]);
+    expect((await env.serverEntity()).n).toBe(1);
   });
 });

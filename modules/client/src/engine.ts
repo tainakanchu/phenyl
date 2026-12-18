@@ -705,10 +705,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     const generation = this.lineages.generationOf(entityName, id);
     const { state, persistIds } = this.readEntity(entityName, id);
-    const plan = this.planRepush(state, unreachedCommit);
+    const plan = this.planRepush(
+      state,
+      unreachedCommit,
+      persistIds.length > 0
+    );
     if (plan == null) {
       // Already pushed meanwhile (e.g. by a commitAndPush queued before), or
-      // (by id) none of its commits is left.
+      // (by id, with aligned trusted ids) none of its commits is left.
       return this.assignToState(
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
@@ -1107,22 +1111,32 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * The push of an unreachedCommits entry. With `commitIds`: the commits of
    * the entry still in the LocalState (by id), sent as the prefix of the
-   * commits up to the last of them (a push is always a prefix); `null` when
-   * none is left. Without (an entry written by an older version): the first
-   * `commitCount` commits, as before.
+   * commits up to the last of them (a push is always a prefix). When none
+   * of them is found, `null` (the entry is dropped) only if the ids of the
+   * state are its own (not `relabelled` by `ensureCommitIds` in this read,
+   * and no legacy id among them): otherwise the commits of the entry may
+   * be there under legacy ids (e.g. a commit by the public
+   * `LocalStateUpdater` changed the length of the commits, or an older
+   * version wrote the state), so the first `commitCount` commits are sent,
+   * as for an entry without `commitIds` (written by an older version).
    */
   private planRepush<E>(
     state: EntitySyncState<E>,
-    unreachedCommit: UnreachedCommit<EntityNameOf<TM>>
+    unreachedCommit: UnreachedCommit<EntityNameOf<TM>>,
+    relabelled: boolean
   ) {
     const { commitIds, commitCount } = unreachedCommit;
     if (commitIds == null) return planPush(state, commitCount);
+    const stateIds = state.commitIds ?? [];
     const wanted = new Set(commitIds);
-    const last = (state.commitIds ?? []).reduce(
+    const last = stateIds.reduce(
       (found, commitId, i) => (wanted.has(commitId) ? i : found),
       -1
     );
-    return last < 0 ? null : planPush(state, last + 1);
+    if (last >= 0) return planPush(state, last + 1);
+    const trusted =
+      !relabelled && stateIds.every((commitId) => isTrustedOperationId(commitId));
+    return trusted ? null : planPush(state, commitCount);
   }
 
   /**
