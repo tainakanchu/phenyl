@@ -9,7 +9,9 @@ import PhenylRestApi from "@phenyl/rest-api";
 
 let dbClient: MongoClient;
 beforeAll(async () => {
-  dbClient = await MongoClient.connect("mongodb://localhost:27017");
+  dbClient = await MongoClient.connect(
+    process.env.MONGODB_URL ?? "mongodb://localhost:27017"
+  );
 });
 describe("createPhenylClients", () => {
   const conn = new PhenylMongoDbConnection({ dbClient, dbName: "hoge" });

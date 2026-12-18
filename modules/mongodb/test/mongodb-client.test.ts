@@ -119,7 +119,7 @@ describe("filterInputEntity", () => {
 });
 
 describe("MongodbClient", () => {
-  const url = "mongodb://localhost:27017";
+  const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017";
   const dbName = "phenyl-mongodb-test";
   const entityName = "user";
   let phenylMongodbClient: PhenylMongoDbClient<{

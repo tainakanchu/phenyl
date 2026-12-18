@@ -7,7 +7,7 @@ import {
 
 import assert from "assert";
 
-const url = "mongodb://localhost:27017";
+const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017";
 
 describe("MongoDBEntityClient", () => {
   let conn: MongoDbConnection;

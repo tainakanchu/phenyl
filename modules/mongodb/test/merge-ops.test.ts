@@ -7,7 +7,7 @@ import {
   createEntityClient,
 } from "../src/create-entity-client";
 
-const url = "mongodb://localhost:27017";
+const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017";
 const dbName = "phenyl-mongodb-test";
 
 describe("Merge Operations", () => {

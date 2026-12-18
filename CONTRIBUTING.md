@@ -57,6 +57,8 @@ After preparing monorepo settings, run the test to make sure your environment is
 ```bash
 pnpm test
 ```
+`@phenyl/mongodb` starts a local `mongod` for its tests. To use an already running MongoDB instead (as CI does), set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`.
+
 When your test failed, in most cases it's because you don't have `mongod` command.
 Install it like the following way and retry the test.
 
