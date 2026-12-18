@@ -21,6 +21,7 @@
     "clean": "rm -rf lib",
     "lint": "oxlint -c .oxlintrc.json src test type-test",
     "test": "vitest run",
+    "test:react18": "pnpm --filter @phenyl/react-react18-tests test",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {

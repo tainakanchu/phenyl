@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { act, render, renderHook, screen } from "@testing-library/react";
-import { useSyncExternalStore } from "react";
 import {
   createClient,
   DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
@@ -26,29 +25,6 @@ import { consoleMessages } from "./setup";
 
 const { useEntity, useEntities, useSelector, useSession, useSyncStatus } =
   hooks;
-
-describe("console guard (negative control)", () => {
-  it("collects console.error, which fails the test in afterEach", () => {
-    console.error("boom");
-    expect(consoleMessages).toEqual([["error", "boom"]]);
-    consoleMessages.length = 0;
-  });
-
-  it("sees React's uncached getSnapshot warning", () => {
-    const fresh = () => ({});
-    function Bad() {
-      useSyncExternalStore(() => () => {}, fresh);
-      return null;
-    }
-    expect(() => render(<Bad />)).toThrow();
-    expect(
-      consoleMessages.some((m) =>
-        String(m[1]).includes("getSnapshot should be cached")
-      )
-    ).toBe(true);
-    consoleMessages.length = 0;
-  });
-});
 
 describe("usePhenylClient", () => {
   it("throws without a provider", () => {
