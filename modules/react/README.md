@@ -87,7 +87,7 @@ LocalState の `state.error`（`actionTag` はその操作の request tag）に�
 
 ### `errorKind` / `pushSucceeded` / `mustNotRecommit`
 
-`state.error` の種類（`@phenyl/client` が export するメッセージの接頭辞で判定。`syncErrorKind(error)` でも判定できる）:
+`state.error` の種類（`@phenyl/client` の判定関数 `isFollowUpPullError` などで判定。メッセージの接頭辞による。`syncErrorKind(error)` でも判定できる）:
 
 - `"followUpPull"`: push は成功し、その後の pull が失敗した（`FOLLOW_UP_PULL_ERROR_PREFIX`）。pull すればよく、再 commit してはならない。
 - `"pushResultWriteUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。

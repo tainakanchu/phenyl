@@ -2,11 +2,11 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { GeneralUpdateOperation } from "sp2";
 import type { EntityHandle } from "@phenyl/client";
 import {
-  DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
-  FOLLOW_UP_PULL_ERROR_PREFIX,
-  PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
-  PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
-  REQUEST_TIMEOUT_ERROR_PREFIX,
+  isDeleteResultUnknownError,
+  isFollowUpPullError,
+  isPushResultUnknownError,
+  isPushResultWriteUnknownError,
+  isRequestTimeoutError,
 } from "@phenyl/client";
 import type {
   EntityNameOf,
@@ -210,8 +210,8 @@ function selectSession(state: LocalStateOf<any>) {
 }
 
 /**
- * The kind of `state.error` (by the message prefixes `@phenyl/client`
- * exports):
+ * The kind of `state.error` (by the error predicates of `@phenyl/client`:
+ * `isFollowUpPullError` etc., which test the message prefixes):
  * - `"followUpPull"`: the push succeeded but the pull after it failed
  *   (`FOLLOW_UP_PULL_ERROR_PREFIX`). Pull; do not re-commit.
  * - `"pushResultWriteUnknown"`: the push succeeded but whether its result
@@ -240,12 +240,13 @@ export type SyncErrorKind =
   | "timeout"
   | "other";
 
-const ERROR_KINDS: [string, SyncErrorKind][] = [
-  [FOLLOW_UP_PULL_ERROR_PREFIX, "followUpPull"],
-  [PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX, "pushResultWriteUnknown"],
-  [PUSH_RESULT_UNKNOWN_ERROR_PREFIX, "pushResultUnknown"],
-  [DELETE_RESULT_UNKNOWN_ERROR_PREFIX, "deleteResultUnknown"],
-  [REQUEST_TIMEOUT_ERROR_PREFIX, "timeout"],
+// The client's error predicates (by the message prefixes it exports).
+const ERROR_KINDS: [(error: unknown) => boolean, SyncErrorKind][] = [
+  [isFollowUpPullError, "followUpPull"],
+  [isPushResultWriteUnknownError, "pushResultWriteUnknown"],
+  [isPushResultUnknownError, "pushResultUnknown"],
+  [isDeleteResultUnknownError, "deleteResultUnknown"],
+  [isRequestTimeoutError, "timeout"],
 ];
 
 export type SyncStatus = {
@@ -289,11 +290,8 @@ export type SyncStatus = {
 
 export function syncErrorKind(error: unknown): SyncErrorKind | undefined {
   if (error == null) return undefined;
-  const message = (error as { message?: unknown }).message;
-  if (typeof message === "string") {
-    for (const [prefix, kind] of ERROR_KINDS) {
-      if (message.startsWith(prefix)) return kind;
-    }
+  for (const [is, kind] of ERROR_KINDS) {
+    if (is(error)) return kind;
   }
   return "other";
 }

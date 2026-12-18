@@ -252,8 +252,11 @@ describe("useQuery", () => {
     unmount();
     const rendersAtUnmount = renders;
     await act(async () => d.resolve(1));
-    // No render after unmount and no React warning (console guard). A
-    // refetch after unmount settles without throwing either.
+    // No render after unmount, no React warning (console guard), and a
+    // refetch after unmount settles without throwing. (Whether the run is
+    // invalidated on unmount is not observable here: React drops updates of
+    // unmounted components. The invalidation itself is covered by "goes back
+    // to idle when disabled during a run".)
     await act(() => refetch());
     expect(renders).toBe(rendersAtUnmount);
     expect(result.current.status).toBe("loading");
