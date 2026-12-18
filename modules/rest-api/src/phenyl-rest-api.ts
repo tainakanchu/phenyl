@@ -90,6 +90,18 @@ function validationFailed(e: unknown): Error {
   return error;
 }
 
+/** An executor for each definition of `definitions` (none if undefined). */
+function mapDefinitions<D, E>(
+  definitions: { [name: string]: D } | undefined,
+  createExecutor: (definition: D) => E
+): { [name: string]: E } {
+  const executors: { [name: string]: E } = {};
+  for (const [name, definition] of Object.entries(definitions ?? {})) {
+    executors[name] = createExecutor(definition);
+  }
+  return executors;
+}
+
 type DefinitionExecutorMap = {
   user: { [key: string]: UserDefinitionExecutor };
   entity: { [key: string]: EntityDefinitionExecutor };
@@ -295,46 +307,24 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
   private createDefinitionExecutors(
     fg: GeneralFunctionalGroup
   ): DefinitionExecutorMap {
-    const user = fg.users
-      ? Object.entries(fg.users).reduce(
-          (acc, [name, def]) => ({
-            ...acc,
-            [name]: new UserDefinitionExecutor(
-              def,
-              this.entityClient,
-              this.sessionClient
-            )
-          }),
-          {}
-        )
-      : {};
-    const entity = fg.nonUsers
-      ? Object.entries(fg.nonUsers).reduce(
-          (acc, [name, def]) => ({
-            ...acc,
-            [name]: new EntityDefinitionExecutor(def, this.entityClient)
-          }),
-          {}
-        )
-      : {};
-    const customQuery = fg.customQueries
-      ? Object.entries(fg.customQueries).reduce(
-          (acc, [name, def]) => ({
-            ...acc,
-            [name]: new CustomQueryDefinitionExecutor(def, this.entityClient)
-          }),
-          {}
-        )
-      : {};
-    const customCommand = fg.customCommands
-      ? Object.entries(fg.customCommands).reduce(
-          (acc, [name, def]) => ({
-            ...acc,
-            [name]: new CustomCommandDefinitionExecutor(def, this.entityClient)
-          }),
-          {}
-        )
-      : {};
-    return { user, entity, customQuery, customCommand };
+    const { entityClient, sessionClient } = this;
+    return {
+      user: mapDefinitions(
+        fg.users,
+        (def) => new UserDefinitionExecutor(def, entityClient, sessionClient)
+      ),
+      entity: mapDefinitions(
+        fg.nonUsers,
+        (def) => new EntityDefinitionExecutor(def, entityClient)
+      ),
+      customQuery: mapDefinitions(
+        fg.customQueries,
+        (def) => new CustomQueryDefinitionExecutor(def, entityClient)
+      ),
+      customCommand: mapDefinitions(
+        fg.customCommands,
+        (def) => new CustomCommandDefinitionExecutor(def, entityClient)
+      ),
+    };
   }
 }
