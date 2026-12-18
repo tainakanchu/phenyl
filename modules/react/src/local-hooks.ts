@@ -292,7 +292,7 @@ export function syncErrorKind(error: unknown): SyncErrorKind | undefined {
  * unique per entity name only). `id: null` means no entity (as with
  * `useEntity`): nothing is counted, `requests` / `error` are still global.
  */
-export function useSyncStatus<TM extends GeneralTypeMap>(): SyncStatus;
+export function useSyncStatus(): SyncStatus;
 export function useSyncStatus<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>

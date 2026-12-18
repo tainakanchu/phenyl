@@ -6,12 +6,14 @@
  */
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 const SRC = join(__dirname, "..", "src");
 
 const FORBIDDEN: [string, RegExp][] = [
-  ["react-dom", /from\s+["']react-dom|require\(\s*["']react-dom/],
+  // Any module specifier naming react-dom (static, side-effect, dynamic,
+  // require, re-export; react-dom/*): any string literal starting with it.
+  ["react-dom", /["'`]react-dom(\/[^"'`]*)?["'`]/],
   ["window", /\bwindow\b/],
   ["document", /\bdocument\b/],
   ["navigator", /\bnavigator\b/],
@@ -29,13 +31,22 @@ function findViolations(source: string): string[] {
   return FORBIDDEN.filter(([, re]) => re.test(code)).map(([name]) => name);
 }
 
+/** Every .ts / .tsx file under `dir`, recursively. */
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
 describe("React Native compatibility", () => {
   it("src uses no DOM API and does not import react-dom", () => {
-    const files = readdirSync(SRC).filter((f) => f.endsWith(".ts"));
+    const files = sourceFiles(SRC);
     expect(files.length).toBeGreaterThan(0);
     const violations = files.flatMap((file) =>
-      findViolations(readFileSync(join(SRC, file), "utf8")).map(
-        (name) => `${file}: ${name}`
+      findViolations(readFileSync(file, "utf8")).map(
+        (name) => `${relative(SRC, file)}: ${name}`
       )
     );
     expect(violations).toEqual([]);
@@ -49,5 +60,15 @@ describe("React Native compatibility", () => {
       findViolations("const w = window.innerWidth; document.body;")
     ).toEqual(["window", "document"]);
     expect(findViolations("// window and document in a comment")).toEqual([]);
+    for (const code of [
+      'import "react-dom";',
+      'export { flushSync } from "react-dom";',
+      'const m = await import("react-dom/client");',
+      "const m = require('react-dom/server');",
+      "const m = import(`react-dom`);",
+    ]) {
+      expect(findViolations(code), code).toEqual(["react-dom"]);
+    }
+    expect(findViolations('import { useState } from "react";')).toEqual([]);
   });
 });
