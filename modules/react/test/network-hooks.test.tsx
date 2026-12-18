@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { useEffect } from "react";
+import { act, render, renderHook } from "@testing-library/react";
 import { alice, createTestClient, hooks, strict, wrapper } from "./helpers";
 
 const { useQuery, useCommand, useEntity } = hooks;
@@ -317,6 +318,48 @@ describe("useCommand", () => {
     expect(result.current[1].data).toBe("second");
     expect(await first).toEqual({ ok: true, data: "first" });
     expect(await second).toEqual({ ok: true, data: "second" });
+  });
+
+  it("tracks a call made by a child's mount effect (before the owner's effects ran)", async () => {
+    const { client } = await createTestClient();
+    const d = deferred<string>();
+    const statuses: string[] = [];
+    function Child({ run }: { run: () => Promise<unknown> }) {
+      useEffect(() => {
+        void run();
+      }, [run]);
+      return null;
+    }
+    function Parent() {
+      const [run, state] = useCommand(() => d.promise);
+      statuses.push(state.status);
+      return <Child run={run} />;
+    }
+    const Wrapper = wrapper(client);
+    render(
+      <Wrapper>
+        <Parent />
+      </Wrapper>
+    );
+    expect(statuses[statuses.length - 1]).toBe("running");
+    await act(async () => d.resolve("done"));
+    expect(statuses[statuses.length - 1]).toBe("success");
+  });
+
+  it("a call settling after unmount resolves and reports nothing", async () => {
+    const { client } = await createTestClient();
+    const d = deferred<string>();
+    const { result, unmount } = renderHook(() => useCommand(() => d.promise), {
+      wrapper: wrapper(client),
+    });
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = result.current[0]();
+    });
+    unmount();
+    await act(async () => d.resolve("late"));
+    expect(await pending).toEqual({ ok: true, data: "late" });
+    // The console guard (test/setup.ts) fails the test on any React warning.
   });
 
   it("pushes through the client", async () => {

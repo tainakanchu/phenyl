@@ -193,14 +193,9 @@ export function useCommand<
   useEffect(() => {
     fnRef.current = fn;
   });
+  // No "mounted" guard: a child's mount effect may call `run` before this
+  // component's effects ran, and React ignores updates after unmount.
   const callId = useRef(0);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const [state, setState] = useState<{
     status: CommandStatus;
     data: T | undefined;
@@ -210,14 +205,12 @@ export function useCommand<
   const run = useCallback(
     async (...args: A): Promise<CommandResult<T>> => {
       const current = ++callId.current;
-      const isLatest = () => mounted.current && current === callId.current;
-      if (mounted.current) {
-        setState((s) => ({
-          status: "running",
-          data: s.data,
-          error: undefined,
-        }));
-      }
+      const isLatest = () => current === callId.current;
+      setState((s) => ({
+        status: "running",
+        data: s.data,
+        error: undefined,
+      }));
       try {
         const data = await fnRef.current(client, ...args);
         if (isLatest()) setState({ status: "success", data, error: undefined });
