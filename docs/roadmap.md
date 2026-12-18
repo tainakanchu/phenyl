@@ -48,7 +48,7 @@
 - ✅ Store インターフェース（`getState` / `subscribe`）と単体 Store `createLocalStore`（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）。書き込み口は `apply(ops)`（ADR-0008）
 - ✅ `createClient` / `client.entity()`
 - ✅ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）。118 件中 116 件が両経路、2 件は Redux 固有（`phenyl/replace` と `next(action)` の同一性）
-- ⬜ クライアント内部の Operation ID（`commitIds`、ADR-0007）。N3・H8/N4 を ID 判定で解消
+- ✅ クライアント内部の Operation ID（`commitIds`、ADR-0007）。commit の同一性を ID で判定し、確定済み ID レジストリで N3・F1（push 応答の書き込みが着地しない場合）の再送を防ぎ、unreachedCommits を ID ベースにして H8/N4 を解消。レジストリはメモリのみ（アプリ再起動をまたぐ再送は H7 と同じく Phase 6）
 - ⬜ Transport: 現状は既存 `RestApiClient` の部分集合（`SyncTransport`）。in-memory transport（テスト用）
 
 ## Phase 3 — Redux 互換 ⬜

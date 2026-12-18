@@ -57,6 +57,19 @@ const unsubscribe = user.subscribe(() => {
   渡した `LocalStore` そのものではない。書き込みはすべて client 経由で、LocalState のリセットは `client.reset()`。
   `store` オプションで渡した `LocalStore` にも client 以外から書き込まないこと（engine の lineage 管理を迂回するため）。
 
+### Operation ID（ADR-0007）
+
+commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持つ。サーバーには送らない。
+
+- push 応答で確定した commit は ID で照合する（同一内容の別の commit を確定済みと誤認しない）。ID の無い状態（旧バージョンが永続化した状態）には
+  `"legacy-"` で始まる ID を補完し、その場合は従来どおり deep equal で照合する。
+- engine はサーバーが適用した push の ID をメモリに覚えており（直近 1000 件。logout / reset でも消さない。アプリの再起動で空になる）、
+  その ID を持つ commit が LocalState に戻ってきても（`phenyl/replace` での復元、push 応答の書き込みが着地しなかった等）送らずに除去して pull する。
+- `unreachedCommits` のエントリは届かなかった commit の ID（`commitIds`）を持ち、repush はその commit だけを送る。再 follow でその Entity のエントリは消える。
+- ID の生成は `createClient({ createOperationId })` / `new SyncEngine({ createOperationId })` で差し替えられる（省略時 `crypto.randomUUID()`、無ければ `randomStringWithTimeStamp()`。一意であること）。
+
+詳細は `docs/synchronization.md` §3・§7、移行時の注意は `docs/migration.md`。
+
 ### Store
 
 ```ts
@@ -98,6 +111,7 @@ const engine = new SyncEngine<TypeMap, W>({
   transport, // RestApiClient<TM> の push / pull / login / logout / delete
   getState, // () => LocalStateOf<TM>
   writer, // { apply(ops): W; reset(): W } — 同期的に状態を更新する
+  // createOperationId, // 省略可: commit の Operation ID の生成（ADR-0007）
 });
 
 await engine.follow({ entityName: "user", entity, versionId });

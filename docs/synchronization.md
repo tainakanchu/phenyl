@@ -57,12 +57,18 @@ entities[entityName][id] = {
 | VersionDiff | `operation` があり `prevVersionId === versionId` | origin に適用 |
 | VersionDiff（その他） | `operation` なし / 不一致 | 何もしない（versionId を進めない）。必要なら pull |
 
-commit の同一性は「参照一致 → deep equal」で判定する。**制約**: 送信中に follow / reset 等で commits が置き換わり、同一内容の操作が再度 commit された場合、
-sync-core 単体ではそれを確定済みと誤認し得る（`sync-core` のユニットテストで固定）。
-このため **呼び出し側が系譜（lineage）を保証する** ことを sync-core の前提とする。`@phenyl/redux` の middleware は Entity ごとの
+commit の同一性は **Operation ID**（ADR-0007）で判定する: 各 commit はクライアントが生成した ID を `LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持ち、
+送信時の `sent` にも `ids` を記録する。state と `sent` の両方に ID があれば ID で照合する
+（先頭一致を ID で判定。stale 経路では、先頭一致分に加えて、送信した ID を持つ commit を位置によらず除く）。
+同一内容の操作が再度 commit されても ID が違うので確定済みとは誤認しない（sync-core のユニットテスト・property test で固定）。
+ID が無い場合（旧バージョンが書いた状態、`commitIds` の長さが `commits` と違う状態）は従来どおり「参照一致 → deep equal」で判定する。
+このとき engine は `"legacy-"` で始まる ID を補完するが、legacy ID は「別物」と判定する根拠にはしない（同じ commit を二度補完すると別の ID になるため）。
+
+**ID の無い比較での制約**: 送信中に follow / reset 等で commits が置き換わり、同一内容の操作が再度 commit された場合、
+deep equal ではそれを確定済みと誤認し得る（`sync-core` のユニットテストで固定）。
+このため **呼び出し側が系譜（lineage）を保証する** ことを sync-core の前提として残す。`@phenyl/client` の engine は Entity ごとの
 generation を持ち、送信後に generation が変わった応答は sync-core に渡さずに破棄する（§7）。
 stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingMatches`）は、同一系譜内で versionId が pull / VersionDiff により進んだ場合のために残している。
-同一系譜内の誤認の余地はクライアント内部 Operation ID（Phase 2）で解消する。
 
 ## 4. 現行実装（v4.2.0 `@phenyl/redux`）で確認した問題
 
@@ -76,7 +82,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | H5 | 全体応答の pull、ローカル commit あり | **バグ** | 未確定 commit が消える | ✅ 修正 |
 | H6 | logout 後に push 応答 | **バグ** | エラーが記録される／全体応答ではログアウト済みユーザーの Entity が復活 | ✅ 修正（push / pull の応答・失敗、delete の失敗が対象。Entity 不在、または generation が変わった場合は何も確定・記録せず破棄。再 follow 済みの場合も含む（成功応答なら新しい系譜で pull する。N2）。`phenyl/replace` による置き換えは generation を変えないため対象外） |
 | H7 | サーバー保存後に応答消失 → repush | **プロトコル制約** | サーバーで二重適用 | 未解決（ADR-0004） |
-| H8 | unreachedCommits の件数管理 | **バグ（一部）** | 古い push の成功で新しい失敗分が消える／unfollow 済み Entity で repush が詰まる 等 | 🟡 一部修正: 直列化により順序起因の消失は解消。unfollow / delete 成功で該当エントリを除去、repush は Entity 不在のエントリを破棄し残りを続行、送るものが無いエントリは送信せず除去、logout / unfollow 後の失敗はエントリを追加しない。**未解決**: 再 follow 後に古いエントリが残り、repush が無関係な後続 commit を送る（件数ベースの限界。Phase 2 で Operation ID ベースに置換） |
+| H8 | unreachedCommits の件数管理 | **バグ（一部）** | 古い push の成功で新しい失敗分が消える／unfollow 済み Entity で repush が詰まる 等 | ✅ 修正: 直列化により順序起因の消失は解消。unfollow / delete 成功で該当エントリを除去、repush は Entity 不在のエントリを破棄し残りを続行、送るものが無いエントリは送信せず除去、logout / unfollow 後の失敗はエントリを追加しない。Phase 2 でエントリを Operation ID ベースにした（`commitIds`。repush は ID で残っている commit だけを送り、全て無いエントリは送信せず除去。再 follow でエントリを除去: N4）。`commitIds` の無い旧エントリは件数ベースのまま |
 | H9 | pushAndCommit 中の commit B | **バグ** | B が消える（送信数で slice するため） | ✅ 修正 |
 | H10 | network.requests の順序逆転 | 正常 | — | — |
 | H11 | 古い pull 応答が push 後に到着 | **バグ** | versionId が巻き戻り、次の pull で二重適用 | ✅ 修正（直列化に加え、送信時の baseVersionId と現在の versionId が異なる pull 応答は適用しない） |
@@ -197,8 +203,10 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   - **適用前の例外**（reducer が例外を投げた、下流の middleware が assign を渡す前に投げた等。その間に別の action で状態が変わっていてもよい）:
     通信前の書き込みなら操作は通信せずにその例外で reject する（tag は残らない）。
     push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。この場合、サーバーは
-    push を適用済みだが commit は LocalState に残る（engine はこれを自動では解消しない）。`state.error`（`message` は writer の例外のもの）が
-    それを知らせる。残った commit をそのまま push すると二重適用になる（§8 の H7 と同じく「結果を LocalState に反映できなかった」状態）。
+    push を適用済みだが commit は LocalState に残る。`state.error`（`message` は writer の例外のもの）がそれを知らせる。
+    以前は残った commit をそのまま push すると二重適用になった（F1）。Phase 2 からは engine の確定済み ID レジストリ（下記）がその commit の ID を
+    覚えているため、次の push はそれを送らずに除去して pull する。ただしレジストリはメモリのみなので、アプリを再起動した後は
+    以前と同じく二重適用になり得る（§8 の H7 と同じく「結果を LocalState に反映できなかった」状態）。
   - **reject は「適用されなかった」を意味しない**: `commitAndPush` / `push` / `pushAndCommit`（および `repush`・`delete`・`login`）の Promise が
     writer の例外（subscriber / middleware の例外）で reject しても、それは push の結果について何も示さない。次の 3 通りがあり、状態でしか区別できない:
     （1）送信していない（tag の登録が適用されなかった。commitAndPush の commit も適用されていない）、
@@ -217,6 +225,21 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   - `repush` では、あるエントリが reject（上記の例外）しても残りのエントリを続行し、最後の書き込みの後で最初の例外で reject する
     （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
   - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
+- **確定済み Operation ID レジストリ**（Phase 2、ADR-0007）: engine は、サーバーが適用したことが分かっている push の（legacy でない）ID をメモリに保持する
+  （直近 1000 件）。記録するのは、応答が sync-core で適用可能だった時点（書き込みの前なので、書き込みが着地しなくても残る）と、
+  系譜規則で破棄した成功応答（reset / logout をまたいだ場合を含む）。push / commitAndPush / pushAndCommit / repush は、送信内容を読む前に
+  レジストリにある ID の commit を除き、その Entity を pull する（stale push と同じ `pullUntilApplied`、1 回の assign。
+  pull が失敗・上限到達でも除去し、その操作の tag で「push 成功・後続 pull 失敗」の error を記録）。該当する commit が無ければ何もしない（従来どおり同期的に開始する）。
+  除去の書き込みが着地しなかった場合（writer の例外）は送信しない。`push` の `until` は除去後の commits に対して数える。
+  - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
+    サーバーが適用した当の commit であり、送ってはならない（N3）。
+  - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約（Phase 6）。
+  - 不正な形式の push 応答（sync-core が適用できない応答）は記録しない（サーバーが適用したとは言えないため）。
+- **unreachedCommits（Operation ID ベース、Phase 2）**: NetworkFailed で失敗した push は、送信した commit の ID を `UnreachedCommit.commitIds` に記録する
+  （同じ Entity の既存エントリに無い ID だけ。`commitCount` はその数で、互換性のため残す）。repush は、エントリの ID を持つ commit のうち LocalState に
+  残っているものを送る（push は常に先頭からの prefix なので、その最後の commit までを送る）。ID が全て無くなったエントリは送信せずに除去する。
+  `follow` / `followAll` / `setSession`・`login`（user を follow する場合）は、その Entity のエントリを除去する（N4。エントリがある場合のみ payload に `$pull` が加わる）。
+  `network.isOnline` は Entity ごとではないため変えない。`commitIds` の無いエントリ（旧バージョンが書いたもの、または永続化されていない legacy ID の commit の失敗）は従来どおり件数で扱う。
 - push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
   （以前は error の作成で例外になり、push 成功後でも commit が残って二重送信される、または dispatch が reject して tag が残ることがあった）。
 - 未 follow の Entity への `pushAndCommit` は、`network.requests` に tag を残さずに reject する。
@@ -227,13 +250,14 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 ## 8. 未解決の問題（Phase 2 以降）
 
 - H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）
-- H8: unreachedCommits の件数ベース管理（再 follow 後に古いエントリが残り、repush が無関係な後続 commit を送る）。unfollow 済み Entity での repush の reject は Phase 1 で修正済み
+- H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る
 - Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める（タイムアウトは Transport 層で Phase 2）
 - stale push の後続 pull、または N2 の追いつき pull が失敗した場合・再 pull の上限（3 回）まで stale だった場合、次の pull 成功まで確定済み操作（N2 ではサーバーの最新状態）が head に現れない（`state.error` に「push 成功・後続 pull 失敗」として記録される）
 - push 送信中に logout / reset があった場合、追いつき pull は行わない（状態は初期化済み。同じ Entity を再 follow した場合は、その時点のデータのまま）
 - サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる
 - push / updateById の VersionDiff が operation を持たない
-- commit の同一性を deep equal で判定することによる誤認。系譜をまたぐ誤認は generation 規則で防止済み。同一系譜内の余地は Operation ID で解消
+- commit の同一性を deep equal で判定することによる誤認。Operation ID のある commit では解消（§3）。ID の無い状態（旧バージョンが書いた状態の legacy ID）では残り、系譜をまたぐ誤認は generation 規則で防止
+- （H8 は Phase 2 で Operation ID ベースにして解消。§4）
 
 ## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
 
@@ -245,7 +269,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | N2-R2 | 中 | （同）push 送信中に logout → 別セッションの setSession → 再 follow すると、追いつき pull が新しいセッションの sessionId で送られ、失敗すると logout 前の push の tag で新しいセッションに error が記録される | ✅ 修正: 送信時の epoch を記録し、logout / reset をまたいだら追いつき pull・N1 の再 pull・error 記録をしない（§7）。logout を経ない別セッションへの切り替えや同じセッション内の再 follow では、現在のセッションで追いつく。テスト: `sync-reliability-5.test.ts` の `[R2] the catch-up does not cross a logout / reset boundary`。`sync-reliability-3.test.ts` の reset / logout 後の再 follow のテストは「追いつき pull しない」に変更 |
 | N2-R3 | 低 | （同）後続 pull の失敗が pull の生のエラーとして push の tag に記録され、push 自体の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: `type` / `at` / 形は維持し、message を「Push succeeded, but the follow-up pull failed: …」にする（§7）。テスト: `sync-reliability-5.test.ts` の `[R3] a failed follow-up pull after a successful push is distinguishable` |
 | N2-R4 | 低 | （N1/N2 修正の 2 回目のレビュー）push・後続 pull が `null` / `undefined` で reject すると error の作成で例外になる。N1 では commit が残りサーバー適用済みの操作を再送して二重適用、N2・通常の push 失敗では dispatch が reject し tag が `network.requests` に残る | ✅ 修正: reject 理由を Error に正規化し、追いつき pull も例外処理の対象に含める（§7）。テスト: `sync-reliability-5.test.ts` の `[R4] a request that rejects with null / undefined` |
-| N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | 文書化、または同一 versionId かつ参照一致の prefix なら epoch 変更時も確定扱いにする |
-| N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | follow / followAll / setSession で該当 Entity の unreachedCommits を消す |
+| N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | ✅ 修正（Phase 2、ADR-0007）: 破棄した成功応答の ID を確定済み ID レジストリに記録し、次の push は復元された commit を送らずに除去して pull する（§7）。テスト: `sync-reliability-7.test.ts` の `[N3]`（Redux のみ。`phenyl/replace`）。アプリ再起動をまたぐ場合は残る（H7 と同類） |
+| N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | ✅ 修正（Phase 2）: follow / followAll / setSession・login（user あり）で該当 Entity のエントリを除去。エントリは ID ベースになり、repush は ID の無くなったエントリを送信せずに除去する（§7）。`isOnline` は Entity ごとではないため変えない。テスト: `sync-reliability-2.test.ts` の `fixed (was BUG, N4): re-follow ...`、`sync-reliability-7.test.ts` の `[N4]`・`[H8]` |
 | N5 | 低 | delete 成功応答には系譜チェックがない（送信中に再 follow しても unfollow される） | 仕様として明文化しテスト追加 |
-| — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | Phase 6 の Operation ID |
+| — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | 未解決: 不正な応答はサーバーが適用した証拠にならないためレジストリに記録しない（§7）。Phase 6 の Operation ID（サーバー側重複排除） |
+| F1 | 中 | push 応答の書き込みが着地しない（下流の middleware が例外を投げる等）と、サーバー適用済みの commit が LocalState に残り、次の push で二重適用される（§7） | ✅ 修正（Phase 2）: 応答を適用可能と判定した時点（書き込みの前）で ID を確定済み ID レジストリに記録し、次の push は送らずに除去して pull する。テスト: `sync-reliability-6.test.ts` の `fixed (was BUG, F1 residual)`。アプリ再起動をまたぐ場合は残る |

@@ -83,7 +83,7 @@
 - push / pull 等の dispatch が以前より遅れて開始・resolve し得る（直列化、stale 後の pull）。`network.requests` を「送信中」表示に使っている場合は、待機中の request が含まれない（commitAndPush を除く）点に注意。
 - client のタイムアウトが無い環境では、1 件の無応答が同一 Entity の同期を止める。Transport にタイムアウトを設定すること。
 - 送信中に同じ Entity を `follow` し直すと、その送信の結果は LocalState に反映されない（サーバーには反映済み）。再取得したデータを正とする。
-- LocalState の形状は変わらないため、redux-persist 等で永続化された状態はそのまま読み込める。
+- LocalState の形状は変わらないため、redux-persist 等で永続化された状態はそのまま読み込める（Phase 2 で optional の `commitIds` が加わるが、無い状態も読み込める）。
 
 ## Phase 2: sync engine の抽出（挙動変更なし）
 
@@ -103,6 +103,36 @@
 - `@phenyl/sync-core` と `fast-deep-equal` は `@phenyl/redux` の実行時依存ではなくなった（`@phenyl/client` 経由で使われる）。
 - 新 API: `@phenyl/client` の `createClient` / `createLocalStore`（Redux を使わない front-end。同じ `SyncEngine` を使う）。
   使い方は `modules/client/README.md`、設計は `architecture.md` §4–§5 と ADR-0008。
+
+## Phase 2: クライアント内部の Operation ID（ADR-0007）
+
+LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と Redux の action の形式は変わらない。
+
+| 項目 | 変化 |
+|---|---|
+| `LocalEntityInfo.commitIds?: string[]` | commit ごとにクライアントが生成した ID（`commits` と同じ長さ・順序）。commit / commitAndPush で追加され、push の確定で除かれる。follow 直後は無い（commits が空なら無いことと `[]` は同じ扱い） |
+| `UnreachedCommit.commitIds?: string[]` | NetworkFailed で届かなかった commit の ID。`commitCount` は互換性のため残る（その ID の数） |
+| `createClient` / `SyncEngine` の `createOperationId` | ID 生成関数（省略時 `crypto.randomUUID()`、無ければ `randomStringWithTimeStamp()`） |
+
+- **旧バージョンで永続化した状態（`commitIds` なし）はそのまま読める**。engine は ID の無い commit に `"legacy-"` で始まる ID を補完し
+  （push / repush の送信時、commit 時に永続化）、legacy ID が絡む比較は従来どおり deep equal で行う。`commitIds` の無い unreachedCommits エントリは従来どおり件数で扱う。
+- **新→旧へのダウングレード**: 旧バージョンは `commitIds` を無視するが、残したまま `commits` を変更する。長さが変われば新バージョンは
+  legacy ID を振り直す（安全側）。長さを保ったまま整列が崩れる変更（旧バージョンの `LocalStateUpdater.revert` の後に commit した等）は検出できず、
+  ID が別の commit を指し得る。ダウングレードした状態を新バージョンに戻す場合は、push で commits を空にしてから戻すか、`commitIds` を取り除くこと。
+- `LocalStateUpdater`（公開 API）の各関数の出力は変わらない（`commit` は `commitIds` を更新しない）。アプリが `LocalStateUpdater.commit` 等で
+  直接 commits を変更した場合は ID が揃わなくなり、上記の legacy ID 補完の対象になる。
+- 挙動の変化:
+
+| ケース | 旧挙動 | 新挙動 |
+|---|---|---|
+| 送信中に re-follow し、同一内容の操作を commit した後に古い応答が sync-core に渡された場合 | 確定済みと誤認し得た（engine は系譜規則で破棄していた） | ID が違うので誤認しない（系譜規則も維持） |
+| `phenyl/reset` → `phenyl/replace(保存済み状態)` を push 送信中に行う（N3） | 復元された commit を次の push で再送し二重適用 | 送らずに除去して pull する（サーバーで 1 回だけ適用） |
+| push 応答の書き込みが着地しなかった後の push（F1） | 残った commit を再送し二重適用 | 送らずに除去して pull する |
+| 再 follow（follow / followAll / setSession・login の user） | unreachedCommits が残り、repush が無関係な commit を送る | その Entity のエントリを除去（ある場合のみ payload に `$pull` が加わる） |
+| 失敗が 2 回続いた後の unreachedCommits | 同じ形のエントリ `[{commitCount: 1}, {commitCount: 1}]`（最初の repush で両方消える） | commit ごとに別のエントリ（`commitIds` が違う）。repush は自分のエントリだけを消す |
+| 部分 push（`until`）の後の repush | 先頭から `commitCount` 件を送る（失敗していない commit も送り得る） | エントリの ID を持つ commit だけを送る（その最後の commit までの prefix） |
+
+- 確定済み ID レジストリ（上記 N3 / F1 の修正）はメモリのみで、アプリを再起動すると空になる（再起動をまたぐ二重適用は H7 と同じく Phase 6 で扱う）。
 
 ### リリース時の注意
 

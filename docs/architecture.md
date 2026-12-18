@@ -59,6 +59,7 @@ type EntitySyncState<E> = {
   versionId: string | null | undefined
   commits: GeneralUpdateOperation[] // 未確定のローカル操作（順序付き）
   head: E | null                // update(origin, ...commits)。commits が空なら null（旧規約）
+  commitIds?: string[]          // commits の Operation ID（同じ長さ・順序。ADR-0007）
 }
 ```
 
@@ -67,9 +68,9 @@ type EntitySyncState<E> = {
 | 関数 | 役割 |
 |---|---|
 | `follow` | サーバーから取得した Entity で状態を初期化 |
-| `commit` | ローカル操作を積む |
-| `planPush` | push すべき operations と送信時の `baseVersionId` を決める |
-| `applyPushResult` | push 応答を反映（確定した commit だけを取り除く） |
+| `commit` | ローカル操作を積む（Operation ID は引数で受け取る） |
+| `planPush` | push すべき operations（と ID）と送信時の `baseVersionId` を決める |
+| `applyPushResult` | push 応答を反映（確定した commit だけを取り除く。ID があれば ID で照合） |
 | `applyPullResult` | pull 応答を反映（未確定 commit を再適用） |
 | `applyVersionDiff` | WebSocket 等の VersionDiff を反映 |
 
