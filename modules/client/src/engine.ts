@@ -59,6 +59,7 @@ import {
 import {
   deleteTimedOutError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   pushRefusedError,
   pushResultWriteUnknownError,
   pushTimedOutError,
@@ -1437,7 +1438,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const session = this.lineages.sessionOf(generation);
     const ms = this.requestTimeoutMs;
     if (ms === undefined) {
-      // Without a timeout, exactly as before (no extra promise hop).
+      // Without a timeout: no timer and no race, the transport is called as
+      // before (the response is handled by `handlePushResponse`).
       const response = await settle(() =>
         this.transport.push(task.command, this.sessionId)
       );
@@ -1482,9 +1484,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
     void late
       .then((response) =>
-        this.entityQueue.run(key, () => {
+        this.entityQueue.run(key, async () => {
           this.unknownPushes.remove(key, unknown);
-          return this.handlePushResponse(task, session, response);
+          const written = await this.handlePushResponse(
+            task,
+            session,
+            response
+          );
+          // The server applied the push: the result-unknown error recorded
+          // at the timeout no longer holds (any other error is kept).
+          return response.ok && this.isUnknownErrorOf(tag)
+            ? this.assignToState(LocalStateUpdater.resolveError())
+            : written;
         })
       )
       .catch(() => {
@@ -1495,6 +1506,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return this.assignToState(
       ...(discarded ? [] : [LocalStateUpdater.error(pushTimedOutError(ms), tag)]),
       LocalStateUpdater.removeNetworkRequest(this.state, tag)
+    );
+  }
+
+  /** Whether `state.error` is the `pushTimedOutError` recorded with `tag`. */
+  private isUnknownErrorOf(tag: string): boolean {
+    const error = this.state.error as
+      | { actionTag?: string; message?: unknown }
+      | undefined;
+    return (
+      error != null &&
+      error.actionTag === tag &&
+      typeof error.message === "string" &&
+      error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX) &&
+      error.message.includes("the server may have applied it")
     );
   }
 

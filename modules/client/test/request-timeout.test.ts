@@ -166,6 +166,36 @@ describe("push timeout: the result is unknown", () => {
     expect((await env.serverEntity()).n).toBe(1);
   });
 
+  it("late success clears the result-unknown error it recorded (and only that one)", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    await timeOut();
+    await push;
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    await late.deliver();
+    await flush();
+    expect(env.client.getState().error).toBeUndefined();
+  });
+
+  it("a push queued behind the timed-out push (before the timer fired) is refused", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const first = env.counter.push();
+    const late = env.take("push");
+    const second = env.counter.push();
+    await timeOut();
+    await first;
+    await second;
+    expect(env.sent("push")).toBe(1);
+    expect(env.client.getState().error!.message).toMatch(/an earlier push of this entity timed out/);
+    await late.deliver();
+    await flush();
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.counter.get()).toEqual(await env.serverEntity());
+  });
+
   it("late failure: the commits become pushable again and are sent once", async () => {
     const env = await createEnv();
     env.counter.commit(A);
