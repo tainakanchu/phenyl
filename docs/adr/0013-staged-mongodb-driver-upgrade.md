@@ -61,7 +61,7 @@
 削除・非推奨のオプションを `connect(url, dbName, options)` の `options` または接続文字列に渡したときの挙動。
 各ドライバ（4.17.2 / 5.9.2 / 6.22.0 / 7.10.1）を別ディレクトリに入れ、MongoDB 8.0.40 に対して `new MongoClient(...)` + `connect()` + `ping` を実行して確認した（2026-12-18）。
 「例外」は `MongoClient` の生成時に投げられ、Phenyl の `connect()` は reject する（アプリは起動時に失敗する）。
-型は 6.x では非推奨の印が付くだけ、7.x では `MongoClientOptions` から消えるが、JS や `as any` で渡すと型の警告は無い。
+型（`MongoClientOptions`）: `keepAlive` / `sslValidate` / `ssl*` は 5.9 まであり 6.x で無くなる。`useNewUrlParser` / `useUnifiedTopology` は 4.17 から型に無い。いずれも JS、`as any`、オブジェクトリテラルでない変数で渡すと型エラーにならない。接続文字列は型で検査されない。
 
 | オプション | 4.17 | 5.9 | 6.22 | 7.10 |
 |---|---|---|---|---|
@@ -75,7 +75,7 @@
 | URL の真偽値 `retryWrites=1` / `yes` など | 警告（true として受理） | 警告 | **例外** `MongoParseError`（`true` / `false` のみ） | **例外** |
 | URL の真偽値 `retryWrites=TRUE`（大文字） | 受理 | 受理 | **例外** | **例外** |
 | URL のオプションの重複 `w=majority&w=1`、`retryWrites=true&retryWrites=false`、`appName=a&appName=b` | 最初の値を採用 | 同左 | **例外** `MongoInvalidArgumentError`（`cannot appear more than once`） | **例外** |
-| `ssl`、`tls*`、`retryWrites=true`、`w=majority` | 受理 | 受理 | 受理 | 受理 |
+| `ssl: false`、`tlsInsecure: false`（options）、`tls=false`、`retryWrites=true&w=majority`（URL） | 受理 | 受理 | 受理 | 受理 |
 
 「警告」は `process.emitWarning`（DeprecationWarning）を出して動作する。
 7.10 で例外になるもの（`keepAlive`、`sslValidate`、`ssl*`、`useNewUrlParser`、`useUnifiedTopology`、真偽値、重複）は特性テスト `test/driver-contract.test.ts` で固定している。

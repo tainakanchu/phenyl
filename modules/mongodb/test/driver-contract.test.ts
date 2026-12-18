@@ -106,6 +106,15 @@ describe("ids", () => {
     expect(one.id).toBe("plain");
   });
 
+  it("sort by id sorts mixed ids in MongoDB's type order (strings before ObjectIds)", async () => {
+    const sorted = await client.find({
+      entityName,
+      where: {},
+      sort: { id: 1 },
+    });
+    expect(sorted.map((e) => e.id)).toEqual(["plain", HEX_A, HEX_B]);
+  });
+
   it("$ne, $nin and $not match ObjectId-like ids as their stored ObjectId", async () => {
     const ids = async (where: any) =>
       (await client.find({ entityName, where })).map((e) => e.id).sort();
@@ -205,16 +214,24 @@ describe("results and errors", () => {
   });
 
   it("find honours where, sort, skip and limit", async () => {
-    // r1..r3 were inserted in ascending order, so only a descending sort
-    // that is actually applied yields this order (not the insertion order).
+    // Inserted out of order of n, so that only an applied sort yields it.
+    await client.insertMulti({
+      entityName,
+      values: [
+        { id: "s2", name: "sorted", n: 2, tags: [] },
+        { id: "s0", name: "sorted", n: 0, tags: [] },
+        { id: "s1", name: "sorted", n: 1, tags: [] },
+      ],
+    });
     const result = await client.find({
       entityName,
-      where: { name: "r" },
-      sort: { name: 1, n: 1, id: -1 },
+      where: { name: "sorted" },
+      sort: { n: -1 },
       skip: 1,
-      limit: 2,
+      limit: 1,
     });
-    expect(result.map((e) => e.id)).toEqual(["r2", "r1"]);
+    expect(result.map((e) => e.id)).toEqual(["s1"]);
+    await client.delete({ entityName, where: { name: "sorted" } });
   });
 
   it("sort by id sorts by the stored _id (find and findOne)", async () => {
