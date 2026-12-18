@@ -35,8 +35,9 @@ ADR-0009 は「結果不明」の push をブロックして再送しないこ�
      「この request は何も適用していない」が、「その操作がサーバーに無い」ことは示さないため、印だけで「適用されていない」とは読ませない。
      クライアント（ADR-0009）は結果不明として pull で確かめる。拒否は version を増やさないので、base が最新なら pull が送信時の versionId を返し、
      push は `failed` になる（commits は残る。同じ ID の並びで再送すれば再び拒否されるので、二重適用も消失も起きないが、ID を揃え直すまで送れない）。
-     この拒否から自動で抜ける経路は無い。出口は、`resolveUnknown(..., "discard")`（commits を捨てて pull する）か、
-     クライアントの `operationIdDedup: "off"`（ID を送らない。拒否の原因の操作も含めて従来どおり適用する＝二重適用を受け入れる）。
+     この拒否から自動で抜ける経路は無い。pull で `failed` と確かめた後は結果不明の記録が残らないので、`resolveUnknown(..., "discard")` は何も捨てない。
+     出口は、Entity を follow し直す（commits を捨てる）か、`operationIdDedup: "off"` で作り直したクライアントで送る（ID を送らない。
+     従来どおり適用する＝二重適用を受け入れる）。pull が別の versionId を見て結果不明のまま残った場合は `resolveUnknown(..., "discard")` でも抜けられる。
 3. 窓（versions は直近 100 件。`$slice: -100` でだけ切り捨てる）: 一度も version が切り捨てられていない（version が 100 件未満、
    または 100 件で最初の version が作成時の `op: ""`）なら、記録された ID はすべて残っているので、ID が無いことはそれで示せる
    （100 件未満なら最初の version が作成時のものでなくてもよい。例: version 管理以前に保存された Entity）。
@@ -78,8 +79,8 @@ ADR-0009 は「結果不明」の push をブロックして再送しないこ�
   （出口は ADR-0009 と同じ: 応答の到着、pull による確認、`resolveUnknown`、follow し直し）。
   - 再送の**成功応答**で、送った ID がすべて `appliedOperationIds` か `duplicateOperationIds` にあれば、その結果不明の push は解消する（適用はちょうど 1 回）。
     その push 自身の遅れた応答は、以後無視する（error も記録しない）。
-  - 再送の成功応答に ID が無い（重複排除しない旧ノードが応答した。証明は取り消す）場合も、その結果不明の push は解消する。操作は少なくとも 1 回、
-    二重に適用されたかもしれない。commits は確定して二度と送られないので、止め続けても守るものが無く、versionId が動いたため pull でも確かめられない
+  - 再送の成功応答に ID が無い場合も、その結果不明の push は解消する（証明は取り消す）。記録モードのノードが応答したなら適用はちょうど 1 回
+    （記録モードから ID を載せる設定へ切り替える途中に起こる）。重複排除しない旧ノードが応答したなら、操作は少なくとも 1 回、二重に適用されたかもしれない。commits は確定して二度と送られないので、止め続けても守るものが無く、versionId が動いたため pull でも確かめられない
     （止めると `resolveUnknown` まで Entity が止まる）。この場合は記録モードの手順（下の「ローリングデプロイ」）で防ぐ。
   - 再送の **error** は（`"notApplied"` の印があっても）結果不明を解消しない。その request が何も適用しなかったことしか示さないため。結果不明の記録は残り、次の push でまた再送する。
   - 元の request への `"notApplied"` の error は従来どおり「適用されていない」。
@@ -126,7 +127,7 @@ ADR-0009 は「結果不明」の push をブロックして再送しないこ�
 - テスト: `modules/memory-db/test/push-dedup.test.ts` / `modules/mongodb/test/push-dedup.test.ts`（再送・先頭部分・非先頭の拒否・並行再送・窓・検証）、
   `modules/memory-db/test/push-dedup-rest.test.ts`（REST 層の印と VersionDiff）、golden（`modules/express/test/wire-protocol`）、
   `modules/client/test/operation-id-dedup.test.ts`（送る条件、`weak-` の ID、H7、再起動、結果不明の再送、旧サーバー、証明の取り消し、
-  証明の前に送った push・versionId が動いた後は再送しない、ID の無い再送応答、記録モード）、
+  証明の前に送った push・versionId が動いた後は再送しない、ID の無い再送応答（旧ノード・記録モードのノード）、記録モード、拒否からの出口）、
   `modules/central-state/test/versioning.test.ts`（窓の判定）、`modules/memory-db/test/push-dedup-rest.test.ts` の記録モード、
   `modules/redux/test/spec/operation-id-compat.test.ts`（v4.2.0 middleware × 新サーバー、Redux での再起動）、
   `modules/redux/test/differential/random-operation-sequences.test.ts` の重複排除モード（H7 の例外を外し、トークンがサーバーに 2 回あれば失敗）。

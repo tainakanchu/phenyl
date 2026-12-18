@@ -117,7 +117,7 @@ push は、送るすべての commit が信頼できる ID（legacy ID でない
   `createOperationId` を指定した場合と、Web Crypto の無い環境の fallback が作った `weak-` で始まる ID は送らない）、
   `"on"`（独自の生成器・`weak-` の ID でも送る。ID がクライアント間で衝突しないことはアプリが保証する）、`"off"`（送らない）。
 - `"on"` で弱い生成器（`Math.random` の fallback など）を使うと、別のクライアントの ID と衝突し得る。衝突した ID の操作が同じなら、サーバーはそれを
-  適用済みとして飛ばし、**黙って消失する**。別の操作なら push は拒否され続け（`"unknown"`）、`resolveUnknown(..., "discard")` か `"off"` にするまでその commits は送れない。
+  適用済みとして飛ばし、**黙って消失する**。別の操作なら push は拒否され続け（`"unknown"`）、Entity を follow し直す（commits を捨てる）か `"off"` のクライアントで送るまで、その commits は送れない。
 
 ### Store
 

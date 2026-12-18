@@ -14,6 +14,7 @@ import {
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
 } from "../src";
 import { createServerError, markWriteResult } from "@phenyl/utils";
+import PhenylRestApi from "@phenyl/rest-api";
 import {
   createControllableClient,
   createSyncServer,
@@ -315,6 +316,31 @@ describe("the server's refusal of a deduplication (BadRequest marked unknown)", 
     expect(env.counter.info()!.commits).toEqual([B]);
     expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
   });
+  it("after a verified refusal, resolveUnknown has nothing to discard; following the entity again drops the commits", async () => {
+    const env = await createEnv();
+    await pushDelivered(env, A);
+    const [appliedId] = env.pushes()[0].operationIds;
+    await env.counter.commit(B);
+    const outcome = env.client.pushWithOutcome(env.ref);
+    await flush();
+    const call = env.take("push");
+    const refusal = await env.server
+      .push({ ...call.payload, operations: [B, A], operationIds: [call.payload.operationIds[0], appliedId] })
+      .catch((e: unknown) => e);
+    call.fail(refusal);
+    await flush();
+    await env.take("pull").deliver();
+    expect(await outcome).toMatchObject({ status: "failed" });
+    // Verified as not applied: nothing unknown is left, so resolveUnknown
+    // ("discard") has nothing to discard.
+    await env.client.resolveUnknown(env.ref, "discard");
+    expect(env.counter.info()!.commits).toEqual([B]);
+    // Following the entity again drops the commits.
+    const { entity, versionId } = await env.server.get({ entityName: ENTITY, id: env.id });
+    await env.counter.follow(entity, versionId);
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 1, tags: ["a"] });
+  });
 });
 
 describe("a push of unknown result", () => {
@@ -579,5 +605,33 @@ describe("resending a push of unknown result: when it is safe", () => {
     expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
     expect(counter.info()!.commits).toEqual([]);
     expect(counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
+  });
+
+  it("a resend answered by a node in \"record\" mode (switching to emitting ids) is applied once and resolves it", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    await timedOutApplied(env, B);
+    const recordNode = new PhenylRestApi<any>(
+      {
+        customQueries: {},
+        customCommands: {},
+        users: {},
+        nonUsers: { [ENTITY]: {} },
+      } as any,
+      { entityClient: env.dbClient as any, respondWithOperationIds: false }
+    ).createDirectClient();
+    const again = env.counter.push();
+    await flush();
+    const call = env.take("push");
+    const answer = await recordNode.push(call.payload);
+    expect(answer).not.toHaveProperty("duplicateOperationIds");
+    call.respondWith(answer);
+    await again;
+    expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(env.client.getState().error).toBeFalsy();
+    await pushDelivered(env, C);
+    expect(await env.serverEntity()).toMatchObject({ n: 111 });
   });
 });

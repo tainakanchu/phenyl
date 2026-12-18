@@ -378,7 +378,8 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 - **複数ノードのサーバーをローリングデプロイする場合**（ADR-0012 以前の版から）: まず全ノードを `respondWithOperationIds: false`（記録モード）で更新し、
   旧ノードが残っていないことを確かめてから `true`（既定）に切り替える。既定のまま新旧ノードが混在すると、新ノードで証明を得たクライアントの再送が
   旧ノードに届いて二重適用し得る。ロールバックは逆順（`false` に戻してから旧版へ）。単一ノード・一斉入れ替えなら既定のままでよい。
-- 重複排除の拒否（`BadRequest`、`"unknown"`）は同じ ID の並びで送り直しても続く。出口は `resolveUnknown(..., "discard")` か `operationIdDedup: "off"`（ADR-0012）。
+- 重複排除の拒否（`BadRequest`、`"unknown"`）は同じ ID の並びで送り直しても続く。出口は Entity の follow し直し（commits を捨てる）か、
+  `operationIdDedup: "off"` で作り直したクライアント（二重適用を受け入れる）。結果不明のまま残った場合は `resolveUnknown(..., "discard")` でもよい（ADR-0012）。
 
 ## 将来の移行（構想）
 
