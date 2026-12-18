@@ -554,6 +554,20 @@ describe("unknown delete", () => {
     });
   }
 
+  for (const requestTimeoutMs of [TIMEOUT, undefined]) {
+    it(`a failed delete of an entity that is not followed records its error (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
+      const env = await createEnv({ requestTimeoutMs });
+      const del = env.client.delete({ entityName: ENTITY, id: "not-followed" });
+      const [tag] = env.client.getState().network.requests;
+      env.take("delete").fail(createServerError("Forbidden", "Forbidden"));
+      await del;
+      expect(env.client.getState().error).toMatchObject({
+        type: "Forbidden",
+        actionTag: tag,
+      });
+    });
+  }
+
   it("a late delete success does not unfollow an entity followed again meanwhile", async () => {
     const env = await createEnv();
     const fresh = await env.server.get({ entityName: ENTITY, id: env.id });

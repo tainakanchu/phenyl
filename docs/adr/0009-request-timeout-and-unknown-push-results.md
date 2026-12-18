@@ -83,7 +83,8 @@ push 後の追従 pull がタイムアウトした場合は、追従 pull の失
 
 delete の成功で unfollow するのは、**時間内でも遅れても、送信時と同じ系譜の場合だけ**とする（`requestTimeoutMs` の有無によらない）。
 以前は、時間内の成功は途中で follow し直した Entity も unfollow していた。follow し直した後の commits を失うため、push の応答と同じ系譜規則に揃えた。
-失敗の error も同じ系譜の場合だけ記録する（従来どおり）。遅れた成功は、記録した delete の結果不明の error を消す。
+その代わり、サーバーでは削除済みの Entity が follow されたまま残り、その後の push / pull は `NotFound` で失敗する（アプリが unfollow する）。
+失敗の error は、系譜が変わっていない場合に記録する（follow していない Entity の delete の失敗も含む。従来どおり）。遅れた成功は、記録した delete の結果不明の error を消す。
 
 ### Transport 自身のタイムアウト
 
@@ -97,6 +98,8 @@ delete の成功で unfollow するのは、**時間内でも遅れても、送�
 `requestTimeoutMs` はこれより長くすること。短いと、ロック待ちの push が結果不明になり、その Entity の push が止まる。
 存在しない Entity への push は、ロック待ちをせず即座に `NotFound` で失敗する（以前はロック競合と区別できず、約 6.6 秒待ってから `BadRequest` で失敗していた。
 memory-db / mongodb の `updateAndGet` / `updateById` は、filter に合わないだけの場合に `NotFound` ではなく `BadRequest` を投げる）。
+`DbClient` の契約: filter に合わないだけの場合に `NotFound` を投げる独自の `DbClient` では、ロック競合中の push が待たずに即座に失敗する。
+`acquireLock` は `NotFound` 以外の error（DB の接続エラーなども）はロック競合とみなして再試行する（従来どおり。最悪で上記の時間の後に `Cannot acquire lock` になる）。
 
 ## Consequences
 

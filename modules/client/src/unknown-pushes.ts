@@ -12,11 +12,12 @@ export type UnknownPush = {
   /** The trusted operation ids it sent (none when unusable, and for a delete). */
   ids: ReadonlySet<string>;
   /**
-   * The tags of the errors recorded about it (the timeout, refused pushes,
-   * a late failure made on the client): `state.error` with one of them is
-   * cleared once the result is known and the entity is no longer blocked.
+   * The tag of the latest error recorded about it (the timeout, a refused
+   * push, a late failure made on the client; `state.error` holds one error,
+   * so the latest is enough): `state.error` with this tag is cleared once
+   * the result is known and the entity is no longer blocked.
    */
-  tags: Set<string>;
+  tag: string | undefined;
 };
 
 /**
@@ -73,7 +74,7 @@ export class UnknownPushes {
       kind,
       generation,
       ids: new Set(ids),
-      tags: new Set(),
+      tag: undefined,
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
     this.order.set(unknown, key);

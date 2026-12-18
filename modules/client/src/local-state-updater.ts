@@ -445,7 +445,13 @@ export class LocalStateUpdater {
     const $setOp = {};
 
     for (const entity of entities) {
-      const versionId = versionsById[entity.id];
+      // Own properties only (an id such as "constructor" is an id like any other).
+      const versionId = Object.prototype.hasOwnProperty.call(
+        versionsById,
+        entity.id
+      )
+        ? versionsById[entity.id]
+        : (undefined as any);
       const operation = this.follow(state, entityName, entity, versionId);
       Object.assign($setOp, operation.$set);
     }

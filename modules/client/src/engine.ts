@@ -259,20 +259,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
   /**
    * The error of a push refused because of `blocker` (recorded with `tag`,
-   * which is remembered so that the error is cleared once the result is
+   * which is remembered as its latest tag so that the error is cleared once the result is
    * known: `clearResolvedUnknownErrors`).
    */
   private refusedPushError(
     blocker: UnknownPush,
     tag: string
   ): GeneralUpdateOperation {
-    blocker.tags.add(tag);
+    blocker.tag = tag;
     return LocalStateUpdater.error(pushRefusedError(blocker.kind), tag);
   }
 
   /**
    * Clears `state.error` when it is a result-unknown error recorded about
-   * `unknown` (by its tags), whose result is now known, and the entity is
+   * `unknown` (by its latest tag), whose result is now known, and the entity is
    * no longer blocked by another one. Any other error is kept.
    */
   private clearResolvedUnknownErrors(
@@ -284,7 +284,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (
       error == null ||
       typeof error.actionTag !== "string" ||
-      !unknown.tags.has(error.actionTag) ||
+      unknown.tag !== error.actionTag ||
       !(isPushResultUnknownError(error) || isDeleteResultUnknownError(error)) ||
       this.pushBlocker(entityName, id) !== undefined
     ) {
@@ -1043,7 +1043,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           if (!(response.ok || isServerError(response.error))) {
             // A failure made on the client: still unknown, the block stays.
             if (!sameLineage) return undefined;
-            unknown.tags.add(tag);
+            unknown.tag = tag;
             return this.assignToState(
               LocalStateUpdater.error(deleteLateFailureError(response.error), tag)
             );
@@ -1070,7 +1070,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // A writer exception: nobody awaits the late response.
       });
     const recorded = this.lineages.generationOf(entityName, id) === generation;
-    if (recorded) unknown.tags.add(tag);
+    if (recorded) unknown.tag = tag;
     return this.rethrowAfter(
       held,
       this.assignToState(
@@ -1083,7 +1083,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * The writes for a settled delete request (timely or late). Only in the
    * lineage the delete was sent in (`generation`): a success unfollows the
-   * entity (bumping its lineage), a failure records the error with the tag.
+   * entity (bumping its lineage), a failure records the error with the tag
+   * (also when the entity is not followed).
    * An entity followed again (or unfollowed, reset) meanwhile is left as it
    * is, success included: the application replaced it, and its commits
    * since then must not be dropped (ADR-0009).
@@ -1095,8 +1096,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     generation: string,
     tag: string
   ): GeneralUpdateOperation[] {
+    if (!response.ok) {
+      // Recorded unless the entity was replaced, unfollowed or reset
+      // meanwhile (also for an entity that was never followed).
+      return this.lineages.generationOf(entityName, id) === generation
+        ? [LocalStateUpdater.error(response.error, tag)]
+        : [];
+    }
     if (!this.isSameLineage(entityName, id, generation)) return [];
-    if (!response.ok) return [LocalStateUpdater.error(response.error, tag)];
     this.lineages.bump(entityName, id);
     return [
       LocalStateUpdater.unfollow(this.state, entityName, id),
@@ -1588,7 +1595,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // awaits the late response (see the class comment).
       });
     const discarded = !this.isSameLineage(entityName, id, generation);
-    if (!discarded) unknown.tags.add(tag);
+    if (!discarded) unknown.tag = tag;
     return this.assignToState(
       ...(discarded ? [] : [LocalStateUpdater.error(pushTimedOutError(ms), tag)]),
       LocalStateUpdater.removeNetworkRequest(this.state, tag)
@@ -1609,7 +1616,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (!this.isSameLineage(entityName, id, generation)) {
       return Promise.resolve(undefined);
     }
-    unknown.tags.add(tag);
+    unknown.tag = tag;
     return this.assignToState(
       LocalStateUpdater.error(
         pushLateFailureError(

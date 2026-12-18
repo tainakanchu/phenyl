@@ -115,6 +115,21 @@ describe("createClient", () => {
     expect(handle.get()).toEqual({ id: "constructor", name: "D" });
     // The other prototype-keyed ids are still not followed.
     expect(client.entity("user", "toString").get()).toBeUndefined();
+
+    // followAll reads versionsById by own properties too.
+    await client.followAll({
+      entityName: "user",
+      entities: [{ id: "toString", name: "T" }],
+      versionsById: {},
+    } as any);
+    expect(client.entity("user", "toString").info()!.versionId).toBeUndefined();
+
+    // "__proto__" cannot be stored as a key of the LocalState (sp2 drops the
+    // write): following it does not crash and follows nothing.
+    const proto = client.entity("user", "__proto__");
+    await proto.follow({ id: "__proto__", name: "P" }, "v1");
+    expect(proto.get()).toBeUndefined();
+    expect(proto.info()).toBeUndefined();
   });
 
   it("createOperationId: each commit gets an id, kept in the LocalState only (not sent)", async () => {
