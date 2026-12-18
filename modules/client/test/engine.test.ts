@@ -558,3 +558,93 @@ describe("SyncEngine: writer exceptions", () => {
     expect(env.getState().entities.item.e1.commits).toHaveLength(1);
   });
 });
+
+/**
+ * N4: in-memory bookkeeping of the engine stays bounded: the drop-pull
+ * failure of a tag is forgotten once the operation of that tag has finished
+ * with the entity (and on reset), and the confirmed-ids registry protects
+ * the entities that have commits.
+ */
+describe("SyncEngine: bounded bookkeeping", () => {
+  const op = { $inc: { n: 1 } };
+
+  function createDroppingEnv() {
+    let state: any = initialState();
+    let dropNextResult = false;
+    const removesTag = (ops: GeneralUpdateOperation[]) =>
+      ops.some((o: any) => o.$set && "network.requests" in o.$set);
+    const writer: SyncWriter<void> = {
+      apply(ops) {
+        if (dropNextResult && removesTag(ops)) {
+          dropNextResult = false;
+          throw new Error("result write did not land");
+        }
+        state = update(state, ...ops);
+      },
+      reset() {
+        state = initialState();
+      },
+    };
+    let version = 1;
+    const engine = new SyncEngine<any, void>({
+      getState: () => state,
+      transport: {
+        push: async () =>
+          ({ hasEntity: 0, operations: [], versionId: `v${++version}` }) as any,
+        pull: async () => {
+          throw Object.assign(new Error("pull failed"), { type: "NetworkFailed" });
+        },
+      } as unknown as SyncTransport<any>,
+      writer,
+    });
+    return {
+      engine,
+      getState: () => state,
+      dropNextResult: () => {
+        dropNextResult = true;
+      },
+    };
+  }
+
+  it("the drop-pull failure of a tag is forgotten once its operation has finished", async () => {
+    const env = createDroppingEnv();
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    await env.engine.commit({ entityName: "item", id: "e1", operation: op });
+    env.dropNextResult();
+    await env.engine.push({ entityName: "item", id: "e1" }, "t1", () => undefined).catch(() => undefined);
+    expect(env.getState().entities.item.e1.commits).toEqual([op]);
+
+    // The confirmed commit is dropped; its pull fails (recorded with t2).
+    await env.engine.push({ entityName: "item", id: "e1" }, "t2", () => undefined);
+    expect(env.getState().entities.item.e1.commits).toEqual([]);
+    expect(env.getState().error).toMatchObject({ actionTag: "t2" });
+    expect((env.engine as any).dropPullFailures.size).toBe(0);
+  });
+
+  it("reset / logout forget the drop-pull failures", async () => {
+    const env = createDroppingEnv();
+    (env.engine as any).dropPullFailures.set("t", "item\u0000e1");
+    env.engine.reset();
+    expect((env.engine as any).dropPullFailures.size).toBe(0);
+    (env.engine as any).dropPullFailures.set("t", "item\u0000e1");
+    await env.engine.resetState();
+    expect((env.engine as any).dropPullFailures.size).toBe(0);
+  });
+
+  it("the confirmed-ids registry protects the entities that have commits", async () => {
+    const env = createDroppingEnv();
+    const confirmed = (env.engine as any).confirmed;
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    const others = Array.from({ length: confirmed.maxEntities }, (_, i) => `other\u0000${i}`);
+    await env.engine.commit({ entityName: "item", id: "e1", operation: op });
+    env.dropNextResult();
+    await env.engine.push({ entityName: "item", id: "e1" }, "t1", () => undefined).catch(() => undefined);
+    expect(confirmed.of("item\u0000e1").size).toBe(1);
+    for (const key of others) confirmed.add(key, [`id-${key}`], [op]);
+    // e1 (with commits) was recorded first, but is kept; the oldest other
+    // entity was forgotten instead.
+    expect(confirmed.of("item\u0000e1").size).toBe(1);
+    expect(confirmed.of(others[0]).size).toBe(0);
+    expect(confirmed.of(others[others.length - 1]).size).toBe(1);
+  });
+});

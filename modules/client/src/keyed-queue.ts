@@ -41,3 +41,9 @@ export class KeyedQueue {
 export function entityKey(entityName: string, id: string): string {
   return entityName + "\u0000" + id;
 }
+
+/** The entity name and id of an `entityKey`. */
+export function fromEntityKey(key: string): { entityName: string; id: string } {
+  const i = key.indexOf("\u0000");
+  return { entityName: key.slice(0, i), id: key.slice(i + 1) };
+}

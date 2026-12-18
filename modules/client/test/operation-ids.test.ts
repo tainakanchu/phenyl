@@ -55,6 +55,44 @@ describe("ConfirmedOperations", () => {
     expect(r.of("e/2").has("a")).toBe(false);
   });
 
+  // N4: the registry was unbounded in the number of entities.
+  it("is bounded in entities: the least recently recorded unprotected entity is forgotten first", () => {
+    const protectedKeys = new Set<string>();
+    const r = new ConfirmedOperations(10, 2, (key) => protectedKeys.has(key));
+    expect(r.maxEntities).toBe(2);
+    r.add("e/1", ["a"], [op(1)]);
+    r.add("e/2", ["b"], [op(2)]);
+    r.add("e/1", ["c"], [op(3)]); // e/1 is now the most recent
+    r.add("e/3", ["d"], [op(4)]);
+    expect(ids(r, "e/2")).toEqual([]);
+    expect(ids(r, "e/1")).toEqual(["a", "c"]);
+    expect(ids(r, "e/3")).toEqual(["d"]);
+
+    // An entity with commits in the LocalState is never forgotten.
+    protectedKeys.add("e/1");
+    r.add("e/4", ["e"], [op(5)]);
+    expect(ids(r, "e/1")).toEqual(["a", "c"]);
+    expect(ids(r, "e/3")).toEqual([]);
+    expect(ids(r, "e/4")).toEqual(["e"]);
+
+    // Every other entity protected: the registry exceeds the cap, and the
+    // entity being added is kept.
+    protectedKeys.add("e/4");
+    r.add("e/5", ["f"], [op(6)]);
+    expect(ids(r, "e/1")).toEqual(["a", "c"]);
+    expect(ids(r, "e/4")).toEqual(["e"]);
+    expect(ids(r, "e/5")).toEqual(["f"]);
+  });
+
+  it("defaults to 1000 entities", () => {
+    const r = new ConfirmedOperations();
+    expect(r.maxEntities).toBe(1000);
+    for (let i = 0; i <= 1000; i++) r.add(`e/${i}`, [`id${i}`], [op(i)]);
+    expect(r.of("e/0").size).toBe(0);
+    expect(r.of("e/1").size).toBe(1);
+    expect(r.of("e/1000").size).toBe(1);
+  });
+
   it("defaults to 1000 ids per entity", () => {
     const r = new ConfirmedOperations();
     expect(r.capacityPerEntity).toBe(1000);

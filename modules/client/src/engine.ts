@@ -37,7 +37,7 @@ import {
 } from "@phenyl/sync-core";
 import { LocalStateUpdater } from "./local-state-updater";
 import { LocalStateFinder } from "./local-state-finder";
-import { entityKey, KeyedQueue } from "./keyed-queue";
+import { entityKey, fromEntityKey, KeyedQueue } from "./keyed-queue";
 import {
   entityInfoToOperation,
   originChangeToOperation,
@@ -146,13 +146,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * Trusted operation ids (with their operations) of the pushes the server
    * applied, per entity (see `dropConfirmedCommits`). Not reset by logout /
-   * reset: see `ConfirmedOperations`.
+   * reset: see `ConfirmedOperations`. Bounded in entities; an entity with
+   * commits in the LocalState is never forgotten (`hasCommits`).
    */
-  private confirmed = new ConfirmedOperations();
+  private confirmed = new ConfirmedOperations(
+    undefined,
+    undefined,
+    (key) => this.hasCommits(key)
+  );
   /**
    * The entity (`entityKey`) whose drop-pull failure was recorded with a
    * tag (`dropConfirmedCommits`), so that only a push of that entity with
-   * that tag clears it (repush uses one tag for every entry).
+   * that tag clears it (repush uses one tag for every entry). An entry is
+   * forgotten once the operation of that tag has finished with the entity
+   * (`forgetDropPullFailure`), and on logout / reset.
    */
   private dropPullFailures = new Map<string, string>();
 
@@ -204,6 +211,33 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       trusted.map(([, op]) => op),
       info?.commitIds ?? []
     );
+  }
+
+  /** Whether the entity (`entityKey`) is followed and has commits. */
+  private hasCommits(key: string): boolean {
+    const { entityName, id } = fromEntityKey(key);
+    return (
+      this.isFollowed(entityName as EntityNameOf<TM>, id) &&
+      LocalStateFinder.getEntityInfo(this.state, {
+        entityName: entityName as EntityNameOf<TM>,
+        id,
+      }).commits.length > 0
+    );
+  }
+
+  /**
+   * Forgets the drop-pull failure recorded with `tag` for the entity: the
+   * operation of that tag has finished with the entity, so no push of it can
+   * clear the error any more (`clearFollowUpPullErrorOf`).
+   */
+  private forgetDropPullFailure(
+    tag: string,
+    entityName: EntityNameOf<TM>,
+    id: string
+  ): void {
+    if (this.dropPullFailures.get(tag) === entityKey(entityName, id)) {
+      this.dropPullFailures.delete(tag);
+    }
   }
 
   /** The confirmed operations of the entity (operation id -> operation). */
@@ -306,9 +340,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (afterDrop || !this.hasConfirmedCommits(entityName, id)) {
       return undefined;
     }
-    return this.dropConfirmedCommits(entityName, id, tag).then((held) =>
-      this.rethrowAfter(held, again())
-    );
+    return this.dropConfirmedCommits(entityName, id, tag)
+      .then((held) => this.rethrowAfter(held, again()))
+      .finally(() => this.forgetDropPullFailure(tag, entityName, id));
   }
 
   /**
@@ -354,6 +388,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   async resetState(): Promise<W> {
     this.lineages.reset();
+    this.dropPullFailures.clear();
     return this.writer.reset();
   }
 
@@ -926,6 +961,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   reset(write: () => W = () => this.writer.reset()): W {
     this.lineages.reset();
+    this.dropPullFailures.clear();
     return write();
   }
 
@@ -971,6 +1007,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * an entity that was never followed rejects without leaking the tag.
    */
   private async pushAndCommitNow<EN extends EntityNameOf<TM>>(
+    payload: PushAndCommitActionOf<TM, EN>["payload"],
+    tag: string
+  ) {
+    const { id, entityName } = payload;
+    return this.pushAndCommitAfterDrop(payload, tag).finally(() =>
+      this.forgetDropPullFailure(tag, entityName, id)
+    );
+  }
+
+  /** `pushAndCommitNow` (whose drop-pull failure is forgotten after it). */
+  private async pushAndCommitAfterDrop<EN extends EntityNameOf<TM>>(
     payload: PushAndCommitActionOf<TM, EN>["payload"],
     tag: string
   ) {

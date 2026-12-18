@@ -169,8 +169,16 @@ export function addUnreachedCommitIds<
  * Bounded per entity (`capacityPerEntity`, the oldest ids are forgotten
  * first), but an id is never forgotten while it is in the push being added
  * or still present among the entity's commits (`present`): an entity may
- * hold more ids than the capacity. Entries of other entities are never
- * evicted by an addition.
+ * hold more ids than the capacity.
+ *
+ * Bounded in entities as well (`maxEntities`): when an addition makes more
+ * entities than that, the entities recorded least recently are forgotten
+ * first, except the entity being added and any entity for which
+ * `isProtected` holds (the engine protects every entity that has commits in
+ * the LocalState: its confirmed commits may still be there). When every
+ * other entity is protected, the registry holds more than `maxEntities`.
+ * A forgotten entity's commits are compared as without a registry (the
+ * response of a push is still applied by id).
  *
  * It is about server facts, so it survives logout / reset: an id is unique
  * (generated per commit), so a commit of the same entity carrying it with
@@ -186,7 +194,11 @@ export class ConfirmedOperations {
     Map<string, GeneralUpdateOperation>
   >();
 
-  constructor(readonly capacityPerEntity = 1000) {}
+  constructor(
+    readonly capacityPerEntity = 1000,
+    readonly maxEntities = 1000,
+    private readonly isProtected: (key: string) => boolean = () => false
+  ) {}
 
   /**
    * Records the pairs (`ids[i]`, `operations[i]`) of a push the server
@@ -200,14 +212,16 @@ export class ConfirmedOperations {
     present: readonly string[] = []
   ): void {
     if (ids.length === 0) return;
-    let entries = this.byEntity.get(key);
-    if (!entries) {
-      entries = new Map();
-      this.byEntity.set(key, entries);
-    }
+    const entries =
+      this.byEntity.get(key) ?? new Map<string, GeneralUpdateOperation>();
+    // Re-inserted: a Map iterates in insertion order, the most recently
+    // recorded entity last.
+    this.byEntity.delete(key);
+    this.byEntity.set(key, entries);
+    this.evictEntities(key);
     ids.forEach((id, i) => {
-      entries!.delete(id);
-      entries!.set(id, operations[i]);
+      entries.delete(id);
+      entries.set(id, operations[i]);
     });
     if (entries.size <= this.capacityPerEntity) return;
     const kept = new Set([...ids, ...present]);
@@ -215,6 +229,15 @@ export class ConfirmedOperations {
     for (const id of entries.keys()) {
       if (entries.size <= this.capacityPerEntity) break;
       if (!kept.has(id)) entries.delete(id);
+    }
+  }
+
+  /** Forgets the least recently recorded unprotected entities over `maxEntities`. */
+  private evictEntities(added: string): void {
+    if (this.byEntity.size <= this.maxEntities) return;
+    for (const key of [...this.byEntity.keys()]) {
+      if (this.byEntity.size <= this.maxEntities) break;
+      if (key !== added && !this.isProtected(key)) this.byEntity.delete(key);
     }
   }
 
