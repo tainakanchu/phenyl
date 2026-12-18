@@ -3,6 +3,7 @@ import {
   FindOperation,
   SimpleFindOperation,
   SortNotation,
+  convertToDotNotationString,
   toMongoFindOperation,
   toMongoUpdateOperation,
   update,
@@ -102,15 +103,18 @@ function composedFindOperationFilters(
 }
 
 /**
- * Maps `id` to the stored `_id` in a sort notation (keeping the key order,
- * which is the sort precedence). Without it, sorting by `id` sorted by a
+ * Maps `id` to the stored `_id` and bracket paths to dot paths in a sort
+ * notation (keeping the key order, which is the sort precedence). Without it, sorting by `id` sorted by a
  * field that no stored document has, i.e. not at all.
  */
 export function filterSortNotation(sort: SortNotation): SortNotation {
   if (typeof sort !== "object" || sort === null) return sort;
   const mapped: { [docPath: string]: 1 | -1 } = {};
   for (const [key, direction] of Object.entries(sort)) {
-    mapped[key === "id" ? "_id" : key] = direction;
+    // Bracket paths (`items[0].n`) to the dot paths MongoDB sorts by
+    // (`items.0.n`), as the where clause already does.
+    const path = convertToDotNotationString(key);
+    mapped[path === "id" ? "_id" : path] = direction;
   }
   return mapped;
 }

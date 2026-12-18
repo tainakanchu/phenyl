@@ -234,6 +234,30 @@ describe("results and errors", () => {
     await client.delete({ entityName, where: { name: "sorted" } });
   });
 
+  it("sort by a bracket path sorts by the dot path (items[0].n)", async () => {
+    await client.insertMulti({
+      entityName,
+      values: [
+        { id: "b2", name: "bracket", n: 0, tags: ["y", "b"], items: [{ n: 2 }] },
+        { id: "b0", name: "bracket", n: 0, tags: ["x", "c"], items: [{ n: 0 }] },
+        { id: "b1", name: "bracket", n: 0, tags: ["z", "a"], items: [{ n: 1 }] },
+      ] as any,
+    });
+    const byItem = await client.find({
+      entityName,
+      where: { name: "bracket" },
+      sort: { "items[0].n": 1 } as any,
+    });
+    expect(byItem.map((e) => e.id)).toEqual(["b0", "b1", "b2"]);
+    const byTag = await client.find({
+      entityName,
+      where: { name: "bracket" },
+      sort: { "tags[1]": -1 } as any,
+    });
+    expect(byTag.map((e) => e.id)).toEqual(["b0", "b2", "b1"]);
+    await client.delete({ entityName, where: { name: "bracket" } });
+  });
+
   it("sort by id sorts by the stored _id (find and findOne)", async () => {
     const found = await client.find({
       entityName,
