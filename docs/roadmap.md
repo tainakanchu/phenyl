@@ -96,7 +96,7 @@
 - ✅ 旧プロトコル互換性テスト（HTTP の request / response のゴールデンテスト。`modules/express/test/wire-protocol.golden.test.ts`）
   - http-rules の全メソッド（find / findOne / get / getByIds / pull / insertOne / insertMulti / insertAndGet / insertAndGetMulti /
     updateById / updateMulti / updateAndGet / updateAndFetch / push / delete（単一・複数）/ runCustomQuery / runCustomCommand / login / logout）と、
-    代表的なエラー（BadRequest / Unauthorized / Forbidden / NotFound / InternalServer、`detail.writeResult` の notApplied / unknown、デコード失敗）を 41 ケース
+    代表的なエラー（BadRequest / Unauthorized / Forbidden / NotFound / InternalServer、`detail.writeResult` の notApplied / unknown、デコード失敗・不正 JSON 本文、`sessionId` の無い logout）を 43 ケース
   - 3 つのフロント（express の `createPhenylApiMiddleware` / `createPhenylMiddleware`、`@phenyl/http-server`）+ memory-db で実 HTTP サーバーを立て、
     ステータスと JSON 本文が全フロントで一致し、固定した期待値（`wire-protocol/expected.ts`）と一致することを検査。サーバーが生成する id と stack のみ正規化
   - `PhenylHttpClient` が送る request（method・URL・クエリ・全ヘッダ（fetch 実装の既定を除く）・本文）が期待値と一致することを記録サーバーで検査

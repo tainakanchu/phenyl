@@ -98,12 +98,15 @@ describe("PhenylHttpClient sends the encoded request as is", () => {
         const body = Buffer.concat(chunks).toString("utf8");
         // Every header sent, except those of the fetch implementation
         // (node-fetch) with their default values: an extra header set by
-        // PhenylHttpClient (or a default value it overrides) is recorded.
+        // PhenylHttpClient (or a default value it overrides) is recorded, and
+        // so is a content-length that is not the length of the body.
         const headers: { [name: string]: string } = {};
         for (const [name, value] of Object.entries(req.headers)) {
           if (name === "host") continue;
-          if (name === "content-length") {
-            expect(value).toBe(String(Buffer.byteLength(body)));
+          if (
+            name === "content-length" &&
+            value === String(Buffer.byteLength(body))
+          ) {
             continue;
           }
           const fetchDefault = FETCH_DEFAULT_HEADERS[name];

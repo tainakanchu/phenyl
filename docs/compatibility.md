@@ -263,7 +263,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 >   `detail.writeResult`（`"notApplied"` / `"unknown"`、ADR-0009）を持つ。デコード失敗（パス深さ超過など）は持たない。
 >   型を持たない `Error` は `BadRequest`（400）、それ以外のクラスは `InternalServer`（500）に推定される（既定の push 検証の失敗は 400）。
 > - logout: 未知の sessionId でも `{ok:1}`（200。memory-db で実行確認、mongodb も削除件数を見ないため同じ）。`PhenylSessionClient#delete` は存在を確認しない。
->   **これを意図した挙動とする（冪等。Phase 5 で決定）**: 期限切れ・削除済みの session での logout も成功する。400（`"sessionId not found"`）は `sessionId` が無い（null）場合だけ。
+>   **これを意図した挙動とする（冪等。Phase 5 で決定）**: 期限切れ・削除済みの session での logout も成功する。400（`"sessionId not found"`、`writeResult: "unknown"`）は `sessionId` が無い（null）場合だけ（実行確認。ゴールデンテストで固定）。
 > - 複数 op の push の `prevVersionId` は push 前ではなく最後の op の直前の version（D12。**変更しないと決定**。理由は下記 §5-10）。
 > - updateMulti / updateAndFetch では、更新された全 Entity が同じ新 versionId を持つ。
 > - 単一 DELETE（本文なし）にも `Content-Type: application/json` が付く。`?sessionId=` は `authorization` ヘッダより優先される。

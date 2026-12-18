@@ -548,6 +548,19 @@ export const cases: Case[] = [
     ],
   },
   {
+    name: "logout (null sessionId: BadRequest)",
+    steps: [
+      {
+        raw: {
+          method: "POST",
+          url: "/api/member/logout",
+          headers: { "Content-Type": "application/json" },
+          body: '{"entityName":"member","sessionId":null,"userId":"m1"}',
+        },
+      },
+    ],
+  },
+  {
     name: "malformed JSON body (decode error: InternalServer)",
     steps: [
       {

@@ -1164,6 +1164,37 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
+  // The only logout answered with BadRequest (an unknown session id answers
+  // 200, see above). ODDITY: marked "unknown" although nothing was written
+  // (an error of the execution of a write method).
+  "logout (null sessionId: BadRequest)": [
+    {
+      request: {
+        method: "POST",
+        url: "/api/member/logout",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"member","sessionId":null,"userId":"m1"}',
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message: "sessionId not found",
+            stack: "<stack>",
+            detail: {
+              writeResult: "unknown",
+            },
+          },
+        },
+      },
+    },
+  ],
   // ODDITY: the SyntaxError of JSON.parse is not a plain Error, so it is
   // guessed InternalServer (500), not BadRequest; like any decode error it
   // has no writeResult.

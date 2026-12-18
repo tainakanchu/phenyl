@@ -1,11 +1,12 @@
 # 移行ガイド
 
 現行 Phenyl（v4.x, `@phenyl/redux` 利用）から段階的に移行するための方針。
-**現時点で API・データ形式の破壊的変更はない。** ただし配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
+**API・データ形式の破壊的変更は、Phase 5 の HTTP ステータスコードの 1 点だけ**（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」。メジャーバージョンでリリースする）。
+ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
 
 ## 方針
 
-1. データ形式（LocalState、HTTP プロトコル、MongoDB の `_PhenylMeta`）は Phase 5 まで変えない。
+1. データ形式（LocalState、HTTP プロトコル、MongoDB の `_PhenylMeta`）は Phase 5 まで変えない。Phase 5 の HTTP 応答の変更は「Phase 5」の表に限る（保存形式は変えない）。
 2. 公開 API は追加のみ。削除・改名は deprecation 期間を設ける。
 3. 挙動の変更は「バグ修正」として `synchronization.md` とリリースノート（Changesets 導入後）に明記する。
 
@@ -324,7 +325,7 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 
 ## Phase 5: サーバー（HTTP 応答が変わるバグ修正）
 
-サーバー（`@phenyl/rest-api` / `@phenyl/central-state`）のバグ修正のうち、HTTP 応答の内容が変わるもの。
+サーバー（`@phenyl/rest-api` / `@phenyl/central-state` / `@phenyl/http-rules`）のバグ修正のうち、HTTP 応答の内容が変わるもの。
 成功応答の形（キー）は変わらない。ステータスコードは **insertOne / insertMulti の成功（200 → 201、D35）** と、D7 の object 以外を throw した場合（500 → 400）が変わる。
 エラーの `type` は D7 の後者を除き変わらない。現行の HTTP 応答は
 `modules/express/test/wire-protocol.golden.test.ts`（`compatibility.md` §4）で固定しており、下表の変化はそのテストの期待値の変更として現れる。
