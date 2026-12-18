@@ -57,6 +57,7 @@ import {
   withPushedOperation,
 } from "./push-task";
 import {
+  FOLLOW_UP_PULL_ERROR_PREFIX,
   followUpPullError,
   MAX_STALE_PUSH_PULL_ATTEMPTS,
   settle,
@@ -1283,6 +1284,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         tag,
         session,
         ...task.onSuccess(),
+        ...this.clearFollowUpPullErrorOf(tag),
         entityInfoToOperation(entityName, id, pushed.state),
         removeTag()
       );
@@ -1312,6 +1314,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               tag,
               session,
               ...task.onSuccess(),
+              ...this.clearFollowUpPullErrorOf(tag),
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
             );
@@ -1328,6 +1331,25 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         }
       }
     );
+  }
+
+  /**
+   * Clears `state.error` when it is the follow-up pull error recorded with
+   * `tag` (by `dropConfirmedCommits` of the same operation, whose pull
+   * failed): the push of the same tag has been applied, and its result
+   * caught origin up. Any other error is kept. Empty otherwise.
+   */
+  private clearFollowUpPullErrorOf(tag: string): GeneralUpdateOperation[] {
+    // `LocalStateUpdater.error` stores the tag next to the error fields.
+    const error = this.state.error as
+      | { actionTag?: string; message?: unknown }
+      | undefined;
+    return error != null &&
+      error.actionTag === tag &&
+      typeof error.message === "string" &&
+      error.message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)
+      ? [LocalStateUpdater.resolveError()]
+      : [];
   }
 
   /**

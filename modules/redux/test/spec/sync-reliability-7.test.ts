@@ -122,7 +122,7 @@ describe("[N3] reset, then the saved state is restored while its push is in flig
 });
 
 describe("[N3] the follow-up pull fails while other commits remain", () => {
-  itReduxOnly("the remaining commit is still pushed and its response catches origin up; the follow-up pull error stays recorded with the tag", async () => {
+  itReduxOnly("the remaining commit is still pushed and its response catches origin up; the follow-up pull error of the tag is cleared by that push", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const saved = structuredClone(env.state());
@@ -147,12 +147,9 @@ describe("[N3] the follow-up pull fails while other commits remain", () => {
     expect((await env.serverEntity()).n).toBe(11);
     expect(env.info().commits).toEqual([]);
     expect(env.info().origin).toEqual(await env.serverEntity());
-    // Documented: recorded when the pull failed, not cleared by the push
-    // that followed (docs/synchronization.md section 7).
-    expect(env.state().error).toMatchObject({
-      actionTag: action.tag,
-      message: expect.stringMatching(/^Push succeeded, but the follow-up pull failed/),
-    });
+    // Recorded when the pull failed; cleared once the push of the same tag
+    // was applied, which caught origin up (review decision Q3).
+    expect(env.state().error).toBeUndefined();
     expect(env.state().network.requests).toEqual([]);
   });
 });
