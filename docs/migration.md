@@ -331,6 +331,7 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
 | `validate` が throw したリクエストのエラーメッセージ（D7） | 常に `"Validation Failed. undefined"`（`mesage` の typo）。throw した Error の `message` を書き換えていた。文字列など object 以外を throw すると `TypeError` になり、`InternalServer`（500）で応答 | `"Validation Failed. " + 投げた値の message`（object 以外は `String(値)`）。投げた Error は書き換えない（同じ instance を再度投げても接頭辞は重ならない）。object 以外を投げた場合も `BadRequest`（400） | メッセージ文字列 `"Validation Failed. undefined"` で分岐していた場合は見直す。`type`・ステータス・`detail`（`writeResult` を含む）・`stack` は従来どおり。応答は新しい error から作るため、投げた error が独自の `toJSON` で出していたその他のフィールドは応答に含まれない |
+| push 応答 `hasEntity: 1` の `entity`（D9。既定の `validatePushCommand` では到達せず、独自の検証関数を渡した場合のみ） | サーバー内部の `_PhenylMeta`（versions・op の JSON 文字列）を含む | 他の応答と同じく `_PhenylMeta` を除く | クライアントはこの `entity` を origin にするため、以前は LocalState に `_PhenylMeta` が入っていた。それを読んでいたコードは無くなる前提で直す |
 | 単一 operation の push が保存する version の op と、それを返す pull / push 応答の `operations`（D36） | push のロック解除 `$unset: {"_PhenylMeta.locked": ""}` を合成した op を保存し、以後の `pull`（`pulled: 1`）/ push（`hasEntity: 0`）がその op をそのまま返す | push された operation だけを保存する（ロック解除は同じ書き込みで行う）。修正前のサーバーが保存した version（Entity ごとに直近 100 件まで残る）も、読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す（`$unset` が空になれば `$unset` ごと除く） | クライアントは origin に `_PhenylMeta` を持たないため、従来も実害はなかった（推測）。DB に保存済みの op 文字列は書き換えない（保存形式は変わらない）。独自の `validatePushCommand` に渡る `masterOperations` も同じく除かれる |
 
 ## 将来の移行（構想）

@@ -253,7 +253,7 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
   authorize → normalize → validate → `DefinitionExecutor#run`。失敗には `detail.writeResult` を付ける、ADR-0009）→ `PhenylEntityClient`
   （`_PhenylMeta` の付与・除去、push のロックと rollback）→ `DbClient`（memory-db / mongodb）。デコード失敗は `PhenylRestApi` に届かず、
   `writeResult` の無いエラーになる。
-- `_PhenylMeta` はサーバー内部の情報で、応答には出さない（例外: `hasEntity: 1` の `entity` に漏れる D9 は未修正。roadmap Phase 5）。version の `op` は push された operation そのもの
+- `_PhenylMeta` はサーバー内部の情報で、応答には出さない（D9 で `hasEntity: 1` を修正）。version の `op` は push された operation そのもの
   （ロック解除などのサーバー内部の操作は含めない。D36。修正前に保存された version は読み出し時に除く）。保存形式（直近 100 件・JSON 文字列）は変えない。
 - 複数 operation の push は operation ごとに version を作る（1 version にまとめると保存データの意味が変わるため、Phase 6 で operation ID と合わせて検討）。
 

@@ -255,7 +255,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > **Phase 5 以降、この節の取り決めはゴールデンテストで固定している**: `modules/express/test/wire-protocol.golden.test.ts`
 > （ケースは `wire-protocol/cases.ts`、期待値は `wire-protocol/expected.ts`）。全メソッドと代表的なエラーについて、
 > `PhenylHttpClient` が送る request と、express の 2 つの middleware・`@phenyl/http-server` が返すステータス・JSON 本文を固定する（3 フロントで一致）。
-> 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D36 の 2 点（`migration.md`「Phase 5」）。
+> 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D9・D36 の 3 点（`migration.md`「Phase 5」）。
 > テストで確認した事実（この節の推測を置き換える）:
 >
 > - insertOne / insertMulti は **200**、insertAndGet / insertAndGetMulti は 201（D35。実行確認。互換性のため変更しない）。
@@ -317,7 +317,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 1. 公開名は `createRedux` (`createPhenylRedux` は非公開)。README・docs はどちらも説明しておらず、README の使用例は reducer をルートに置いており **そのままでは動作しない** (実行確認)。
 2. dispatch の戻り値は二種混在: `assign/replace/reset` は同期で action、他の `phenyl/*` は Promise<assign action>。`logout` と `pull` だけ失敗時に reject され、他の通信系は `state.error` に入る (resolve される)。利用者が `await dispatch(...)` の resolve だけで成功判定していると、`push` 等の失敗を見逃す (state.error を見る必要がある)。
 3. `VersionDiff` は op を持たず、`patch` は origin を更新しないで versionId だけ進める (テストで固定)。サーバー側の `updateMulti` 系だけ実行時に `operation` 余剰プロパティを付ける。型と実態が不一致。
-4. サーバーの既定 push 検証は `versionId: null` / 古すぎる versionId を拒否する。`PushCommandResult.hasEntity: 1` (フル entity 返却) は custom validator 時のみ到達可能で、かつ `_PhenylMeta` が混入する (実行確認)。 Phase 5: ゴールデンテストで現状のまま固定 (修正は redux のテスト更新と同時に行う。roadmap Phase 5)。
+4. サーバーの既定 push 検証は `versionId: null` / 古すぎる versionId を拒否する。`PushCommandResult.hasEntity: 1` (フル entity 返却) は custom validator 時のみ到達可能で、かつ `_PhenylMeta` が混入する (実行確認)。 **Phase 5 で `_PhenylMeta` の混入を修正 (D9)。**
 5. `ActionCreator.setSession(session, user)` は user を state に登録しない (実行確認)。`ActionCreator.patch` は存在しない。
 6. `HttpClientParams.sessionId` は型にあるが実装は無視する。
 7. 永続データ形式 (`_PhenylMeta.versions` 100 件・`op` の JSON 文字列・`_PhenylMeta.locked`・`_PhenylSession` entity) とワイヤ形式 (§4) は、型定義よりも変更コストが高い。

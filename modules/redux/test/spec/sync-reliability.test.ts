@@ -98,9 +98,9 @@ describe("[H1] commit during an in-flight push", () => {
     expect(env.head().n).toBe(11);
   });
 
-  // CORRECT (NEW issue): the origin stored locally must not contain server
-  // meta info: Object.keys(origin).sort() === ["id", "n", "tags"].
-  it("current behavior (BUG): full-entity push response leaks _PhenylMeta (server version history) into local origin", async () => {
+  // The origin stored locally must not contain server meta info. Before the
+  // D9 fix (Phase 5) the keys were ["_PhenylMeta", "id", "n", "tags"].
+  it("fixed (was BUG): full-entity push response no longer leaks _PhenylMeta (server version history) into local origin", async () => {
     const env = await createSyncEnv({ lenientPush: true });
     env.follow(null);
     env.commit(A);
@@ -109,8 +109,8 @@ describe("[H1] commit during an in-flight push", () => {
     await call.deliver();
     await p;
     const origin: any = env.info().origin;
-    expect(Object.keys(origin).sort()).toEqual(["_PhenylMeta", "id", "n", "tags"]);
-    expect(Array.isArray(origin._PhenylMeta.versions)).toBe(true);
+    expect(Object.keys(origin).sort()).toEqual(["id", "n", "tags"]);
+    expect(origin._PhenylMeta).toBeUndefined();
   });
 
   it("current behavior (OK): default server rejects a push with versionId null (no full-entity response)", async () => {

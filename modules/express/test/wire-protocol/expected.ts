@@ -674,7 +674,7 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY (D9): the entity of a hasEntity 1 result includes _PhenylMeta.
+  // Before the D9 fix, the entity included _PhenylMeta.
   "push (custom validatePushCommand: hasEntity 1)": [
     {
       request: {
@@ -695,18 +695,6 @@ export const expected: { [name: string]: Exchange[] } = {
             entity: {
               id: "d2",
               title: "pushed",
-              _PhenylMeta: {
-                versions: [
-                  {
-                    id: "v-d2-1",
-                    op: "",
-                  },
-                  {
-                    id: "<id1>",
-                    op: '{"$set":{"title":"pushed"}}',
-                  },
-                ],
-              },
             },
             prevVersionId: "v-d2-1",
             versionId: "<id1>",

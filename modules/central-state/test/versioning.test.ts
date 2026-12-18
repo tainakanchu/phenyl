@@ -116,9 +116,11 @@ describe("Versioning", () => {
         updatedEntity: entity,
         versionId,
       });
+      // The entity is returned without _PhenylMeta (D9: it was returned
+      // with it).
       assert.deepStrictEqual(result, {
         hasEntity: 1,
-        entity,
+        entity: { id: "user1" },
         n: 1,
         prevVersionId: "version1",
         versionId: "version2",
