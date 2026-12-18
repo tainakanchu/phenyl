@@ -132,7 +132,13 @@ const commandArb: fc.Arbitrary<Command> = fc.oneof(
   },
   { weight: 2, arbitrary: fc.record({ t: fc.constant("fail" as const), k }) }
 );
-const sequenceArb = fc.array(commandArb, { minLength: 1, maxLength: 40 });
+// size: "max" — without it fast-check caps the length by its default size
+// (measured max 12, mean ~6), leaving most sequences without concurrency.
+const sequenceArb = fc.array(commandArb, {
+  minLength: 1,
+  maxLength: 40,
+  size: "max",
+});
 
 type Doc = { id: string; n: number; tags: string[] };
 type Snapshot = { versionId: string; entity: Doc };
