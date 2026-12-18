@@ -25,4 +25,19 @@ describe("UnknownPushes bound", () => {
     expect(unknowns.size).toBe(MAX_UNKNOWN_PUSHES + 5);
     expect(unknowns.blocks("e-0", "g", [])).toBe(true);
   });
+
+  it("keeps one tag per entity (the latest) and forgets it with the entity's evicted entries", () => {
+    const unknowns = new UnknownPushes((key) => key === "live");
+    unknowns.add("live", "g", []);
+    unknowns.setTag("live", "t1");
+    unknowns.setTag("live", "t2");
+    unknowns.add("gone", "g", []);
+    unknowns.setTag("gone", "t3");
+    for (let i = 0; i < MAX_UNKNOWN_PUSHES + 1; i++) {
+      unknowns.add(`other-${i}`, "g", []);
+    }
+    expect(unknowns.takeTag("gone")).toBeUndefined();
+    expect(unknowns.takeTag("live")).toBe("t2");
+    expect(unknowns.takeTag("live")).toBeUndefined();
+  });
 });

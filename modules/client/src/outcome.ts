@@ -8,16 +8,20 @@
  * - `confirmed`: the server applied the operation (push family: the commits
  *   sent are confirmed; delete: the entity was deleted; login: logged in).
  *   Also when the response belongs to an older lineage (re-followed, reset
- *   meanwhile) and was discarded: the server applied it all the same.
+ *   meanwhile) and was discarded: the server applied it all the same; and
+ *   when the push only removed local commits the server is known to have
+ *   applied (`dropConfirmedCommits`) and had nothing else to send.
  *   `followUpError` is set when the push succeeded but something after it
  *   failed (the follow-up pull of a stale response, the catch-up of a
  *   discarded response, or the write of its result could not be observed):
  *   the error recorded in `state.error`. Do not commit again.
- * - `failed`: the server did not apply it (an error the server sent, other
- *   than `InternalServer`; or a failure made on the client, e.g.
- *   `NetworkFailed`, which by the `SyncTransport` contract means "not
- *   applied"). `error` is the request's error. The commits are kept and may
- *   be pushed again.
+ * - `failed`: the request failed and is handled as "not applied": the
+ *   commits are kept and may be pushed again (`error` is the request's
+ *   error). An error the server sent (other than `InternalServer`,
+ *   `isServerError(error)`) proves it. A failure made on the client (e.g.
+ *   `NetworkFailed`) is a send failure as before (a `NetworkFailed` push
+ *   goes to `unreachedCommits`), but the server may still have applied it
+ *   (H7, ADR-0009): pushing again then applies it twice.
  * - `unknown`: the server may or may not have applied it (the request timed
  *   out, failed with `InternalServer`, its response is malformed; or a push
  *   was refused because an earlier push / delete of the entity has an

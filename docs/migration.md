@@ -191,6 +191,7 @@ opt-in の `requestTimeoutMs`（`createClient` / `SyncEngine` / `createRedux`）
 | 結果不明の error の消去 | 最初にブロックしていた記録の、最後の tag だけで判定（複数の記録があると、拒否の error が残り得た） | Entity ごとの tag の集合で判定し、その Entity をブロックするものが無くなったら消す。時間内に処理した push の応答の後も判定する（例: follow していない id の delete がタイムアウトした後、follow して push が成功すると delete の結果不明の error が消える） |
 | follow していない id の delete がタイムアウトし、遅れた応答がクライアント側の失敗 | 記録しない | 結果不明の error を記録する（時間内の失敗と同じ） |
 | サーバー（`@phenyl/central-state`）: 操作を書き始めた後の push の失敗（トランザクション終了・ロールバックの失敗） | DbClient が投げた error の型のまま（素の `Error` は `BadRequest`） | `InternalServer`（「適用されたか不明」としてクライアントに伝える） |
+| サーバー（`@phenyl/rest-api`）: request の実行後に `versionDiffPublisher.publishVersionDiff` が投げた | 投げた error の型のまま（素の `Error` は `BadRequest`。クライアントは「適用していない」と読み、再送して二重適用） | `InternalServer` |
 | サーバー: filter の不一致を `NotFound` で返す DbClient（以前の memory-db / mongodb、独自の DbClient）でのロック競合 | 競合した push が即座に `NotFound` で失敗 | `dbClient.get` で存在を確かめ、存在すればロック競合として再試行する |
 
 `InternalServer` は、適用していない一時的な障害でもブロックする（安全側）。`isServerError` の意味は変わらない。

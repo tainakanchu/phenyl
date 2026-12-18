@@ -320,7 +320,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     blocker: UnknownPush,
     tag: string
   ): GeneralUpdateOperation {
-    this.unknownPushes.addTag(entityKey(entityName, id), tag);
+    this.unknownPushes.setTag(entityKey(entityName, id), tag);
     const error = pushRefusedError(blocker.kind);
     this.report(tag, "unknown", { error });
     return LocalStateUpdater.error(error, tag);
@@ -336,15 +336,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     error: Error,
     tag: string
   ): GeneralUpdateOperation {
-    this.unknownPushes.addTag(entityKey(entityName, id), tag);
+    this.unknownPushes.setTag(entityKey(entityName, id), tag);
     return LocalStateUpdater.error(error, tag);
   }
 
   /**
    * Once no unknown push / delete blocks the entity any more (`pushBlocker`;
    * none for an entity that is not followed): clears `state.error` when it
-   * is a result-unknown error recorded about the entity (by any of its
-   * tags, `UnknownPushes.addTag`), and forgets those tags. Any other error
+   * is the latest result-unknown error recorded about the entity (by its
+   * tag, `UnknownPushes.setTag`), and forgets that tag. Any other error
    * is kept. While the entity is still blocked, nothing changes. Called
    * after a late response resolved an unknown push / delete and after every
    * push response handled in time (a push that was sent proves that nothing
@@ -355,12 +355,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     id: string
   ): GeneralUpdateOperation[] {
     if (this.pushBlocker(entityName, id) !== undefined) return [];
-    const tags = this.unknownPushes.takeTags(entityKey(entityName, id));
+    const tag = this.unknownPushes.takeTag(entityKey(entityName, id));
     const error = this.state.error as { actionTag?: unknown } | undefined;
     if (
+      tag === undefined ||
       error == null ||
-      typeof error.actionTag !== "string" ||
-      !tags.has(error.actionTag) ||
+      error.actionTag !== tag ||
       !(isPushResultUnknownError(error) || isDeleteResultUnknownError(error))
     ) {
       return [];
@@ -369,9 +369,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * `written`, after clearing the result-unknown errors that no longer hold
-   * (`clearResolvedUnknownErrors`); the result of that write when there was
-   * one.
+   * `written` (the operation's result, unchanged), after clearing the
+   * result-unknown errors that no longer hold (`clearResolvedUnknownErrors`).
    */
   private async clearResolvedAfter(
     entityName: EntityNameOf<TM>,
@@ -379,7 +378,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     written: W
   ): Promise<W> {
     const clear = this.clearResolvedUnknownErrors(entityName, id);
-    return clear.length > 0 ? this.assignToState(...clear) : written;
+    if (clear.length > 0) await this.assignToState(...clear);
+    return written;
   }
 
 
@@ -516,15 +516,21 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               // reads the new state (and checks it again).
               return undefined;
             case "applied":
+              // The dropped commits are confirmed (the push that follows,
+              // if any, reports its own outcome over this one).
+              this.report(tag, "confirmed");
               return this.writer.apply([
                 entityInfoToOperation(entityName, id, outcome.state),
               ]);
-            case "failed":
+            case "failed": {
               this.dropPullFailures.set(tag, entityKey(entityName, id));
+              const followUpError = followUpPullError(outcome.error);
+              this.report(tag, "confirmed", { followUpError });
               return this.writer.apply([
                 entityInfoToOperation(entityName, id, outcome.state),
-                LocalStateUpdater.error(followUpPullError(outcome.error), tag),
+                LocalStateUpdater.error(followUpError, tag),
               ]);
+            }
           }
         }
       );

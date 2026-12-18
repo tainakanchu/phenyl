@@ -91,7 +91,9 @@ head-of-line blocking を起こさないため、対象外とする。
 - サーバー側: `PhenylEntityClient#push` は、操作を書き始めた後の失敗（トランザクション終了の失敗、ロールバックの失敗）を、DbClient が何を投げたかによらず
   `InternalServer` にする（素の `Error` は REST 層で `BadRequest` として返り、「適用していない」と読まれてしまうため）。
   書き込みの前の失敗（検証、ロック取得の失敗、ロールバックに成功した失敗）は従来どおりの型で返る。
-  限界: 独自の DbClient・独自の定義が、適用後に `InternalServer` 以外の error を返した場合は「適用していない」と扱われる（二重適用の危険は残る。H7）。
+  `PhenylRestApi` も、request の実行後の VersionDiff の配信（`versionDiffPublisher`）の失敗を `InternalServer` にする。
+  限界: 独自の DbClient・独自の定義（`wrapExecution` 等で実行後に投げる場合を含む）が、適用後に `InternalServer` 以外の error を返した場合は
+  「適用していない」と扱われる（二重適用の危険は残る。H7）。
   逆に、適用していない `InternalServer`（DB の一時的な障害など）でもブロックする（安全側。follow し直して再取得してから push する）。
 
 ### pull のタイムアウト
@@ -142,6 +144,7 @@ filter に合わないだけの場合にも `NotFound` を投げる `DbClient`�
   応答前の再 push、pull を挟んだ場合、pushAndCommit の再試行、再 follow、reset 後の復元、pull / 追従 pull / delete のタイムアウト、
   delete の結果不明による push の拒否、delete の系譜規則、解消済みの結果不明 error の消去、error の判定関数を扱う。
   `modules/client/test/unknown-pushes.test.ts` は記録の上限（ブロック中の記録を忘れない）を、
-  `modules/memory-db/test/push-lock.test.ts` / `modules/mongodb/test/push-lock.test.ts` はロック待ちと NotFound の区別
-  （filter の不一致を NotFound で返す DbClient を含む）と、書き込み後の失敗が `InternalServer` になることを扱う。
+  `modules/memory-db/test/push-lock.test.ts` / `modules/mongodb/test/push-lock.test.ts` はロック待ちと NotFound の区別を扱う。
+  filter の不一致を NotFound で返す DbClient と、書き込み後の失敗が `InternalServer` になることは memory-db の方だけが扱う。
+  VersionDiff の配信の失敗が `InternalServer` になることは `request-timeout.test.ts` が扱う。
   `InternalServer` の扱いと Entity ごとの tag の集合は `request-timeout.test.ts` の `InternalServer: ...` と `stale result-unknown errors with several blockers (N2)` で扱う。

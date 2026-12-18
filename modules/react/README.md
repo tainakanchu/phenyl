@@ -100,7 +100,7 @@ const [push, pushState] = usePush("memo", id)
 - `"followUpPull"`: push は成功し、その後の pull が失敗した（`FOLLOW_UP_PULL_ERROR_PREFIX`）。pull すればよく、再 commit してはならない。
 - `"pushResultWriteUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。
 - `"pushResultUnknown"`: push が timeout した（`requestTimeoutMs`）か `InternalServer` で失敗し、サーバーが適用したか不明（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`、ADR-0009）。
-  commit は残り、遅れた応答が届くまで push されない。再 commit してはならない。
+  commit は残り、遅れた応答が届くまで（`InternalServer` の場合は follow し直すまで）push されない。再 commit してはならない。
 - `"deleteResultUnknown"`: delete の同様の状態（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）。
 - `"timeout"`: pull などの request が timeout した（`REQUEST_TIMEOUT_ERROR_PREFIX`）。再試行してよい。
   timeout した pull は reject し、`state.error` には書かれないので、**`useSyncStatus` の `errorKind` が `"timeout"` になることはない**。

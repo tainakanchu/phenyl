@@ -44,12 +44,15 @@ export function blocksPush(
 export class UnknownPushes {
   private byEntity = new Map<string, UnknownPush[]>();
   /**
-   * Per entity, the tags of the result-unknown errors recorded about it
-   * (timeouts, refused pushes, late failures that tell nothing, whichever
-   * entry they were about): `state.error` with one of these tags is
-   * cleared once no entry blocks the entity any more (`takeTags`).
+   * Per entity, the tag of the latest result-unknown error recorded about
+   * it (a timeout, a refused push, a late failure that tells nothing,
+   * whichever entry it was about): `state.error` with this tag is cleared
+   * once no entry blocks the entity any more (`takeTag`). The latest is
+   * enough: each such error is written to the single `state.error` slot,
+   * over the earlier ones. Forgotten with the entity's last entry when that
+   * is evicted, so the map stays bounded.
    */
-  private tags = new Map<string, Set<string>>();
+  private tags = new Map<string, string>();
   /** Every entry with its key, oldest first (a Map keeps insertion order). */
   private order = new Map<UnknownPush, string>();
 
@@ -82,20 +85,15 @@ export class UnknownPushes {
   }
 
   /** Remembers that a result-unknown error was recorded with `tag`. */
-  addTag(key: string, tag: string): void {
-    let tags = this.tags.get(key);
-    if (tags === undefined) {
-      tags = new Set();
-      this.tags.set(key, tags);
-    }
-    tags.add(tag);
+  setTag(key: string, tag: string): void {
+    this.tags.set(key, tag);
   }
 
-  /** The tags of the entity (`addTag`), forgotten. */
-  takeTags(key: string): ReadonlySet<string> {
-    const tags = this.tags.get(key) ?? new Set<string>();
+  /** The tag of the entity (`setTag`), forgotten. */
+  takeTag(key: string): string | undefined {
+    const tag = this.tags.get(key);
     this.tags.delete(key);
-    return tags;
+    return tag;
   }
 
   /** Forgets every tag (the LocalState, and so its error, was reset). */
@@ -141,6 +139,7 @@ export class UnknownPushes {
       if (this.order.size <= MAX_UNKNOWN_PUSHES) break;
       if (unknown !== added && !this.isProtected(key, unknown)) {
         this.remove(key, unknown);
+        if (!this.byEntity.has(key)) this.tags.delete(key);
       }
     }
   }

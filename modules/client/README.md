@@ -69,8 +69,8 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 
 | `status` | 意味 | アプリの扱い |
 |---|---|---|
-| `"confirmed"` | サーバーが適用した（delete: 削除した、login: ログインした）。送信後に follow し直す・reset して応答を破棄した場合も含む | 済み。`followUpError` があれば、適用後の処理が失敗した（stale な応答の後の追従 pull・破棄した応答の追いつき pull の失敗、結果の書き込みが観測できない）。`state.error` にも記録される。再 commit しない（pull すればよい） |
-| `"failed"` | サーバーは適用していない（`InternalServer` 以外のサーバーの error、または `NetworkFailed` などクライアント側の失敗。`SyncTransport` の契約で「適用していない」）。`error` は request の error | commits は残る。`push` し直してよい（再 commit しない） |
+| `"confirmed"` | サーバーが適用した（delete: 削除した、login: ログインした）。送信後に follow し直す・reset して応答を破棄した場合と、サーバーが適用済みと分かっている commit を除いただけで送るものが無かった場合も含む | 済み。`followUpError` があれば、適用後の処理が失敗した（stale な応答の後の追従 pull・破棄した応答の追いつき pull の失敗、結果の書き込みが観測できない）。`state.error` にも記録される。再 commit しない（pull すればよい） |
+| `"failed"` | 「適用していない」として扱う失敗。`error` は request の error。`InternalServer` 以外のサーバーの error（`isServerError(error)`）なら適用していない。`NetworkFailed` などクライアント側の失敗は従来どおり送信失敗として扱うが、サーバーが適用した可能性は残る（H7） | commits は残る。`push` し直す（再 commit しない。クライアント側の失敗では二重適用の可能性がある） |
 | `"unknown"` | 適用されたか分からない（タイムアウト、`InternalServer`、形の不正な応答）。または、先行する push / delete の結果が不明なため送らずに拒否した。`error` は結果不明の error（`isPushResultUnknownError` / `isDeleteResultUnknownError`。形の不正な応答は `InvalidData` の error） | **再 commit しない**（ADR-0009）。ブロックが解けるまで push は拒否される |
 | `"nothing"` | 何も送らず、何も記録しなかった（push する commit が無い、先に並んだ push が送信済み、待っている間に unfollow / reset された） | 何もしない |
 

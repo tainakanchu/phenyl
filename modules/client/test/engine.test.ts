@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { GeneralUpdateOperation, update } from "sp2";
-import { SyncEngine, SyncTransport, SyncWriter } from "../src";
+import { isFollowUpPullError, SyncEngine, SyncTransport, SyncWriter } from "../src";
 
 type Write =
   | { type: "apply"; ops: GeneralUpdateOperation[] }
@@ -619,6 +619,21 @@ describe("SyncEngine: bounded bookkeeping", () => {
     expect(env.getState().entities.item.e1.commits).toEqual([]);
     expect(env.getState().error).toMatchObject({ actionTag: "t2" });
     expect((env.engine as any).dropPullFailures.size).toBe(0);
+  });
+
+  it("outcome: a push that only dropped confirmed commits (their pull failed) is confirmed with the follow-up error, not nothing", async () => {
+    const env = createDroppingEnv();
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    await env.engine.commit({ entityName: "item", id: "e1", operation: op });
+    env.dropNextResult();
+    await env.engine.push({ entityName: "item", id: "e1" }, "t1", () => undefined).catch(() => undefined);
+
+    env.engine.trackOutcome("t2");
+    await env.engine.push({ entityName: "item", id: "e1" }, "t2", () => undefined);
+    expect(env.getState().error).toMatchObject({ actionTag: "t2" });
+    const outcome = env.engine.takeOutcome("t2");
+    expect(outcome.status).toBe("confirmed");
+    expect(isFollowUpPullError(outcome.followUpError)).toBe(true);
   });
 
   it("reset / logout forget the drop-pull failures", async () => {

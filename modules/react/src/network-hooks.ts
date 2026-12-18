@@ -334,9 +334,10 @@ function useOutcomeCommand(
  * - `push()` calls the client's `pushWithOutcome` and resolves with
  *   `{ ok: true, data: outcome }` (or `{ ok: false, error }` when it
  *   rejected); it never rejects. `state.status` is the outcome's status:
- *   `confirmed`, `failed` (the server did not apply it: the commits are kept
- *   and can be pushed again), `unknown` (it may have been applied: do not
- *   commit again; ADR-0009) or `nothing` (nothing to push).
+ *   `confirmed`, `failed` (handled as not applied: the commits are kept and
+ *   can be pushed again; see `OperationOutcome` for client-made failures),
+ *   `unknown` (it may have been applied: do not commit again; ADR-0009) or
+ *   `nothing` (nothing to push).
  * - As `useCommand`: `state` follows the latest call; calls made before
  *   `reset()` or finished after unmount do not update it. `push` is stable
  *   for a given client and pushes the entity of the latest render.
