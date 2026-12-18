@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { createInitialState, createLocalStore, LocalStore } from "../src";
+import {
+  createInitialState,
+  createLocalStore,
+  LocalStore,
+  rethrowListenerError,
+} from "../src";
 import { preserveReferences } from "../src/store";
 
 const followOp = (id: string, n = 0) => ({
@@ -206,11 +211,60 @@ describe("createLocalStore", () => {
     ]);
   });
 
-  it("by default, a listener error is rethrown in a microtask, not to the writer", () => {
+  it("by default, a listener error is reported with globalThis.reportError (non-fatal), not to the writer", () => {
+    const reported: unknown[] = [];
     const tasks: (() => void)[] = [];
+    vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
     vi.stubGlobal("queueMicrotask", (task: () => void) => tasks.push(task));
     try {
       const store = createLocalStore<any>();
+      const failure = new Error("listener failed");
+      store.subscribe(() => {
+        throw failure;
+      });
+      expect(() =>
+        store.apply([{ $set: { "network.isOnline": false } }])
+      ).not.toThrow();
+      expect(store.getState().network.isOnline).toBe(false);
+      expect(reported).toEqual([failure]);
+      expect(reported[0]).toBe(failure);
+      // Nothing is rethrown asynchronously (which would crash Node / React Native).
+      expect(tasks).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("by default, without reportError, a listener error goes to console.error", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const tasks: (() => void)[] = [];
+    vi.stubGlobal("reportError", undefined);
+    vi.stubGlobal("queueMicrotask", (task: () => void) => tasks.push(task));
+    try {
+      const store = createLocalStore<any>();
+      const failure = new Error("listener failed");
+      store.subscribe(() => {
+        throw failure;
+      });
+      expect(() =>
+        store.apply([{ $set: { "network.isOnline": false } }])
+      ).not.toThrow();
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0]).toContain(failure);
+      expect(tasks).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("rethrowListenerError (opt-in) rethrows the listener error in a microtask, not to the writer", () => {
+    const tasks: (() => void)[] = [];
+    vi.stubGlobal("queueMicrotask", (task: () => void) => tasks.push(task));
+    try {
+      const store = createLocalStore<any>(undefined, {
+        onListenerError: rethrowListenerError,
+      });
       const failure = new Error("listener failed");
       store.subscribe(() => {
         throw failure;
@@ -226,22 +280,54 @@ describe("createLocalStore", () => {
     }
   });
 
-  it("an exception of onListenerError itself reaches the writer, after the notification", () => {
-    const store = createLocalStore<any>(undefined, {
-      onListenerError: (e) => {
-        throw e;
-      },
-    });
-    let after = 0;
-    store.subscribe(() => {
-      throw new Error("listener failed");
-    });
-    store.subscribe(() => after++);
-    expect(() => store.apply([{ $set: { "network.isOnline": false } }])).toThrow(
-      "listener failed"
-    );
-    expect(after).toBe(1);
-    expect(store.getState().network.isOnline).toBe(false);
+  it("rethrowListenerError without queueMicrotask falls back to a timer, never throwing to the writer", () => {
+    const timers: (() => void)[] = [];
+    vi.stubGlobal("queueMicrotask", undefined);
+    vi.stubGlobal("setTimeout", (task: () => void) => timers.push(task));
+    try {
+      const failure = new Error("listener failed");
+      expect(() => rethrowListenerError(failure)).not.toThrow();
+      expect(timers).toHaveLength(1);
+      expect(timers[0]).toThrow(failure);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("an exception of onListenerError itself does not reach the writer: both errors go to the default reporter, later errors are still reported", () => {
+    const reported: unknown[] = [];
+    vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
+    try {
+      const handled: unknown[] = [];
+      const handlerFailure = new Error("onListenerError failed");
+      const store = createLocalStore<any>(undefined, {
+        onListenerError: (e) => {
+          handled.push(e);
+          throw handlerFailure;
+        },
+      });
+      const first = new Error("first listener failed");
+      const second = new Error("second listener failed");
+      let after = 0;
+      store.subscribe(() => {
+        throw first;
+      });
+      store.subscribe(() => {
+        throw second;
+      });
+      store.subscribe(() => after++);
+      expect(() =>
+        store.apply([{ $set: { "network.isOnline": false } }])
+      ).not.toThrow();
+      expect(after).toBe(1);
+      expect(store.getState().network.isOnline).toBe(false);
+      // Every listener error still reaches onListenerError, in order.
+      expect(handled).toEqual([first, second]);
+      // Each listener error, and each failure of the handler, is reported.
+      expect(reported).toEqual([first, handlerFailure, second, handlerFailure]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("reset replaces the state with createInitialState(), not the initial argument", () => {

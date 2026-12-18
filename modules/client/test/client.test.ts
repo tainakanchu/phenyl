@@ -1,4 +1,4 @@
-import { describe, it, expect, expectTypeOf } from "vitest";
+import { describe, it, expect, expectTypeOf, vi } from "vitest";
 import { GeneralTypeMap } from "@phenyl/interfaces";
 import { createClient, createLocalStore, SyncTransport } from "../src";
 
@@ -203,15 +203,78 @@ describe("createClient", () => {
     expect(client.entity("memo", "u1")).toBe(client.entity("memo", "u1"));
   });
 
-  it("handle.follow throws for an entity with another id", async () => {
+  it("handle.follow rejects (does not throw synchronously) for an entity with another id", async () => {
     const { transport } = createTransport();
     const client = createClient<TestTypeMap>({ transport });
     await client.useEntities(["user"]);
     const before = client.getState();
-    expect(() =>
-      client.entity("user", "u2").follow(alice, "v1")
-    ).toThrow('Cannot follow the entity "u1" through the handle of "user" "u2".');
+    let result: Promise<void> | undefined;
+    expect(() => {
+      result = client.entity("user", "u2").follow(alice, "v1");
+    }).not.toThrow();
+    await expect(result).rejects.toThrow(
+      'Cannot follow the entity "u1" through the handle of "user" "u2".'
+    );
     expect(client.getState()).toBe(before);
+  });
+
+  it("client.store is read-only at runtime too: a frozen view without apply / reset", async () => {
+    const { transport } = createTransport();
+    const store = createLocalStore<TestTypeMap>();
+    const client = createClient<TestTypeMap>({ transport, store });
+    expect(client.store).not.toBe(store);
+    expect(Object.isFrozen(client.store)).toBe(true);
+    expect((client.store as any).apply).toBeUndefined();
+    expect((client.store as any).reset).toBeUndefined();
+    expect(client.store.getState()).toBe(store.getState());
+    let calls = 0;
+    const unsubscribe = client.store.subscribe(() => calls++);
+    await client.useEntities(["user"]);
+    expect(calls).toBe(1);
+    expect(client.store.getState()).toBe(store.getState());
+    unsubscribe();
+    await client.follow({ entityName: "user", entity: alice, versionId: "v1" });
+    expect(calls).toBe(1);
+  });
+
+  it("an onListenerError that throws does not make the operations reject or record an error", async () => {
+    const { transport, calls } = createTransport();
+    const reported: unknown[] = [];
+    vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
+    try {
+      const handlerFailure = new Error("onListenerError failed");
+      const store = createLocalStore<TestTypeMap>(undefined, {
+        onListenerError: () => {
+          throw handlerFailure;
+        },
+      });
+      const client = createClient<TestTypeMap>({ transport, store });
+      await client.useEntities(["user"]);
+      await client.follow({ entityName: "user", entity: alice, versionId: "v1" });
+      const failure = new Error("listener failed");
+      client.subscribe(() => {
+        throw failure;
+      });
+      const user = client.entity("user", "u1");
+      await expect(user.commit({ $set: { name: "Bob" } })).resolves.toBeUndefined();
+      await expect(user.push()).resolves.toBeUndefined();
+      expect(calls.map((c) => c.method)).toEqual(["push"]);
+      expect(user.info()).toMatchObject({ commits: [], origin: { name: "Bob" } });
+      expect(client.getState().network.requests).toEqual([]);
+      expect(client.getState().error).toBeUndefined();
+      // One listener error per write (commit, network request, push
+      // response), each followed by the handler's own failure.
+      expect(reported).toEqual([
+        failure,
+        handlerFailure,
+        failure,
+        handlerFailure,
+        failure,
+        handlerFailure,
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("an entity that was never followed: commit / push / pull / commitAndPush / pushAndCommit reject, patch is a no-op", async () => {

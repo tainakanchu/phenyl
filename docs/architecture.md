@@ -140,9 +140,14 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   毎回変化を書き込む listener は通知を終わらせない（無限ループ。Redux で毎回 dispatch する subscriber と同じ）。
 - ✅ listener の例外は書き込み側に伝えない: 例外を投げた listener があっても残りの listener と後続の巡回は続き（全 listener が最終状態を見る）、
   `apply` / `reset` は正常に戻る。例外は通知が終わってから投げられた順に `onListenerError`（`createLocalStore(initial, { onListenerError })`）へ渡す。
-  既定は `queueMicrotask` で非同期に再 throw（ホストの未処理例外として報告される）。engine は操作の途中で書き込むので、
+  既定（`reportListenerError`）は致命的でない報告: `globalThis.reportError` があればそれ、なければ `console.error`。
+  以前の既定（`queueMicrotask` で非同期に再 throw）は Node では `uncaughtException` でプロセスが終了し、React Native の release build でも致命的なので、
+  opt-in の `rethrowListenerError`（`queueMicrotask` が無い環境では `setTimeout`）として export する。
+  `onListenerError` 自体が投げた例外も書き込み側に伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。
+  engine は操作の途中で書き込むので、
   書き込みが適用済みの操作（`client.commit()` 等）が listener の例外で reject しないようにするため。Redux 経由では
-  Redux 自身の契約どおり（subscriber の例外は `dispatch` に伝わる）で、変えていない。
+  Redux 自身の契約どおり（subscriber の例外は `dispatch` に伝わる）で、変えていない。engine は書き込みの例外を「適用後」（状態の参照が変わった）と
+  「適用前」に区別し、適用後の例外では操作を続け、`state.error` に記録せず、操作の終了後にその例外で reject する（synchronization.md §7）。
 - ✅ `reset()` は `createInitialState()`（空の LocalState）に戻す。`createLocalStore(initial)` の `initial` ではない。
 - ✅ Entity 単位の購読は `subscribe` + 参照比較（`client.entity(name, id).subscribe` は info の参照が変わったときだけ呼ぶ）。専用の購読木は必要になるまで作らない。
   `client.entity(name, id)` は同じ Entity に同じ handle を返す（`subscribe` 等が参照として安定）。

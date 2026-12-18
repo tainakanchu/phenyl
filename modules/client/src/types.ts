@@ -22,6 +22,10 @@ export type SyncTransport<TM extends GeneralTypeMap> = Pick<
  * re-entered (e.g. a store subscriber notified during `apply` triggers another
  * engine operation that writes).
  *
+ * A writer may throw after applying the write (as Redux's `dispatch` does
+ * with a throwing subscriber); see `SyncEngine` for how such an exception is
+ * told from a write that was not applied.
+ *
  * `W` is whatever the store returns for a write (for `@phenyl/redux`, the
  * dispatched `phenyl/assign` / `phenyl/reset` action). The engine returns it
  * unchanged from its operations.

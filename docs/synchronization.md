@@ -177,6 +177,18 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - `unfollow` と `delete` 成功は、その Entity の unreachedCommits エントリを除去する（エントリがある場合のみ payload に `$pull` が加わる）。
 - logout / unfollow / 再 follow 後に失敗した push は、error・offline・unreachedCommits を記録しない（tag のみ除去）。delete の失敗も同様に error を記録しない。
 - 応答の適用中に例外が出た場合（不正な形式の応答など）は、push の tag で `state.error` に記録し tag を除去する（dispatch は reject しない）。後続 pull の応答が適用できない場合は pull の失敗と同じ扱い。
+- **store の subscriber が例外を投げた場合**（Redux の `dispatch` は reducer の実行後に subscriber の例外を投げる）: engine は書き込み（writer）の例外を、
+  書き込みの前後で LocalState の参照が変わったかで区別する。
+  - **適用後の例外**（参照が変わった = reducer は実行済み）: 操作の失敗とはしない。push 応答の書き込みで起きた場合も `state.error` に記録しない
+    （サーバーは適用済みで、LocalState でも commit の確定・tag の除去が済んでいる。以前は push の tag で `InvalidData` として記録され、
+    アプリが再 commit すると二重適用になり得た）。通信前の書き込み（tag の登録、commitAndPush の commit）で起きた場合も操作は続行する
+    （以前は未処理の rejection になり、Node ではプロセスが終了し得た）。いずれも、操作が終わった後に dispatch の Promise がその例外
+    （同じオブジェクト）で reject する（複数あれば最初のもの）。
+  - **適用前の例外**（参照が変わらない = reducer が例外を投げた等）: 通信前の書き込みなら操作は通信せずにその例外で reject する。
+    push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。
+  - 判定は「書き込みで状態の参照が変わる」ことに依存する（空でない operation の `phenyl/assign` は reducer が必ず新しい参照を返す）。
+    subscriber 自身が別の書き込みを dispatch してから例外を投げた場合も「適用後」になる。
+  - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
 - push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
   （以前は error の作成で例外になり、push 成功後でも commit が残って二重送信される、または dispatch が reject して tag が残ることがあった）。
 - 未 follow の Entity への `pushAndCommit` は、`network.requests` に tag を残さずに reject する。

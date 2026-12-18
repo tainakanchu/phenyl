@@ -84,6 +84,18 @@ import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
  * the same queued task (see `catchUpAfterDiscardedPush`). `@phenyl/sync-core` relies on this:
  * its stale path matches the sent operations against the current commits by
  * deep equality, which is only sound within one lineage.
+ *
+ * Writer exceptions (e.g. a Redux store subscriber that throws: `dispatch`
+ * throws it after the reducer has run). A write whose exception comes after
+ * the state was changed (the state reference differs) was applied: the
+ * operation goes on, nothing is recorded in `state.error` (in particular not
+ * for a push response the server applied, which an application could
+ * otherwise re-commit), and the operation's promise rejects with that
+ * exception, as is, once the operation has finished (the first one if
+ * several). A write that threw without changing the state was not applied:
+ * before the request, the operation fails with the exception (nothing is
+ * sent); for a push response, it is recorded with the push tag as before.
+ * No writer exception becomes an unhandled rejection.
  */
 export class SyncEngine<TM extends GeneralTypeMap, W> {
   readonly getState: () => LocalStateOf<TM>;
@@ -116,6 +128,73 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   async resetState(): Promise<W> {
     this.lineages.reset();
     return this.writer.reset();
+  }
+
+  /**
+   * Calls the writer. When it throws after the state was changed (e.g. a
+   * Redux store subscriber: `dispatch` throws it after the reducer has run),
+   * the write is applied: an `AppliedWriteError` wrapping the exception is
+   * thrown. When the state is unchanged, the write was not applied and the
+   * exception is thrown as is.
+   */
+  private writeOrWrap(ops: GeneralUpdateOperation[]): W {
+    const before = this.getState();
+    try {
+      return this.writer.apply(ops);
+    } catch (error) {
+      if (this.getState() !== before) throw new AppliedWriteError(error);
+      throw error;
+    }
+  }
+
+  /**
+   * A write in the middle of an operation (e.g. registering the network
+   * request tag before the request is sent), synchronous like
+   * `assignToState`. A writer exception thrown after the write was applied
+   * does not stop the operation: it is returned, and the operation rethrows
+   * it as is once it has finished (`rethrowAfter`). An exception thrown
+   * before applying is thrown (the operation fails).
+   */
+  private writeAhead(...ops: GeneralUpdateOperation[]): HeldWriteError {
+    try {
+      this.writeOrWrap(ops);
+      return undefined;
+    } catch (e) {
+      if (e instanceof AppliedWriteError) return { error: e.error };
+      throw e;
+    }
+  }
+
+  /** `writeAhead`, awaited where the operation awaited `assignToState`. */
+  private async writeAheadAsync(
+    ...ops: GeneralUpdateOperation[]
+  ): Promise<HeldWriteError> {
+    return this.writeAhead(...ops);
+  }
+
+  /**
+   * `result` unchanged when nothing is held; otherwise a promise that, once
+   * `result` has settled, rejects with the held writer exception.
+   */
+  private rethrowAfter<T>(
+    held: HeldWriteError,
+    result: Promise<T>
+  ): Promise<T> {
+    if (!held) return result;
+    const rethrow = (): never => {
+      throw held.error;
+    };
+    return result.then(rethrow, rethrow);
+  }
+
+  /**
+   * `assignToState` for the writes that apply a push response (in
+   * `runPush`): a writer exception thrown after the write was applied is
+   * thrown as an `AppliedWriteError`, so that `runPush` does not record it
+   * as a failure of the push.
+   */
+  private async assignPushResult(...ops: GeneralUpdateOperation[]): Promise<W> {
+    return this.writeOrWrap(ops);
   }
 
   get sessionId(): string | undefined | null {
@@ -152,12 +231,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
     // The local commit is applied immediately, even when a network operation
     // on the entity is in progress; only the push waits for it.
-    this.assignToState(
+    const held = this.writeAhead(
       LocalStateUpdater.commit(this.state, payload),
       LocalStateUpdater.networkRequest(this.state, tag)
     );
-    return this.entityQueue.run(entityKey(entityName, id), () =>
-      this.pushCommitsNow(payload, tag)
+    return this.rethrowAfter(
+      held,
+      this.entityQueue.run(entityKey(entityName, id), () =>
+        this.pushCommitsNow(payload, tag)
+      )
     );
   }
 
@@ -270,30 +352,35 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return notPushed();
     }
 
-    this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
+    const held = this.writeAhead(
+      LocalStateUpdater.networkRequest(this.state, tag)
+    );
     const pushesAll = commitsToPush.length === commits.length;
-    return this.runPush({
-      entityName,
-      id,
-      tag,
-      generation,
-      command: { id, operations: commitsToPush, entityName, versionId },
-      sent: { baseVersionId: versionId, operations: commitsToPush },
-      onSuccess: () =>
-        // When pushing all local commits, the unreached commits of the entity
-        // were pushed as well.
-        pushesAll
-          ? [
-              LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
-                this.state,
-                entityName,
-                id
-              ),
-            ]
-          : [],
-      onFailure: (e) =>
-        this.networkFailureOps(e, entityName, id, commitsToPush.length),
-    });
+    return this.rethrowAfter(
+      held,
+      this.runPush({
+        entityName,
+        id,
+        tag,
+        generation,
+        command: { id, operations: commitsToPush, entityName, versionId },
+        sent: { baseVersionId: versionId, operations: commitsToPush },
+        onSuccess: () =>
+          // When pushing all local commits, the unreached commits of the entity
+          // were pushed as well.
+          pushesAll
+            ? [
+                LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
+                  this.state,
+                  entityName,
+                  id
+                ),
+              ]
+            : [],
+        onFailure: (e) =>
+          this.networkFailureOps(e, entityName, id, commitsToPush.length),
+      })
+    );
   }
 
   /**
@@ -343,19 +430,24 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
     }
-    this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
-    return this.runPush({
-      entityName,
-      id,
-      tag,
-      generation,
-      command: { id, operations, entityName, versionId },
-      sent: { baseVersionId: versionId, operations },
-      onSuccess: () => [
-        LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit),
-      ],
-      onFailure: () => [],
-    });
+    const held = this.writeAhead(
+      LocalStateUpdater.networkRequest(this.state, tag)
+    );
+    return this.rethrowAfter(
+      held,
+      this.runPush({
+        entityName,
+        id,
+        tag,
+        generation,
+        command: { id, operations, entityName, versionId },
+        sent: { baseVersionId: versionId, operations },
+        onSuccess: () => [
+          LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit),
+        ],
+        onFailure: () => [],
+      })
+    );
   }
 
   /**
@@ -376,7 +468,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string
   ) {
     const { entityName, id } = payload;
-    this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
+    const held = this.writeAhead(
+      LocalStateUpdater.networkRequest(this.state, tag)
+    );
     const generation = this.lineages.generationOf(entityName, id);
     const ops = [];
 
@@ -394,7 +488,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
     }
 
-    return this.assignToState(...ops);
+    return this.rethrowAfter(held, this.assignToState(...ops));
   }
 
   /**
@@ -437,7 +531,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     command: LoginActionOf<TM, UN>["payload"],
     tag: string
   ) {
-    await this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
+    const held = await this.writeAheadAsync(
+      LocalStateUpdater.networkRequest(this.state, tag)
+    );
     let ops = [];
 
     try {
@@ -461,7 +557,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
     }
 
-    return this.assignToState(...ops);
+    return this.rethrowAfter(held, this.assignToState(...ops));
   }
 
   /**
@@ -535,11 +631,16 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const { operation, id, entityName } = payload;
     // Throws for an entity that is not followed or an inapplicable operation.
     LocalStateUpdater.commit(this.state, payload);
-    await this.assignToState(LocalStateUpdater.networkRequest(this.state, tag));
+    const held = await this.writeAheadAsync(
+      LocalStateUpdater.networkRequest(this.state, tag)
+    );
     if (!this.isFollowed(entityName, id)) {
       // Unfollowed or reset while the tag was being registered.
-      return this.assignToState(
-        LocalStateUpdater.removeNetworkRequest(this.state, tag)
+      return this.rethrowAfter(
+        held,
+        this.assignToState(
+          LocalStateUpdater.removeNetworkRequest(this.state, tag)
+        )
       );
     }
     // Read in the same synchronous stretch as the request is sent.
@@ -549,23 +650,26 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       id,
     });
     const operations = [...commits, operation];
-    return this.runPush({
-      entityName,
-      id,
-      tag,
-      generation,
-      command: { id, operations, entityName, versionId },
-      sent: { baseVersionId: versionId, operations },
-      toBase: (current) => withPushedOperation(current, commits, operation),
-      onSuccess: () => [
-        LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
-          this.state,
-          entityName,
-          id
-        ),
-      ],
-      onFailure: () => [],
-    });
+    return this.rethrowAfter(
+      held,
+      this.runPush({
+        entityName,
+        id,
+        tag,
+        generation,
+        command: { id, operations, entityName, versionId },
+        sent: { baseVersionId: versionId, operations },
+        toBase: (current) => withPushedOperation(current, commits, operation),
+        onSuccess: () => [
+          LocalStateUpdater.clearUnreachedCommitsByEntityInfo(
+            this.state,
+            entityName,
+            id
+          ),
+        ],
+        onFailure: () => [],
+      })
+    );
   }
 
   /**
@@ -697,6 +801,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             removeTag
           ));
     } catch (e: any) {
+      // The response was written, but the writer threw afterwards (e.g. a
+      // Redux store subscriber): not a failure of the push (the server
+      // applied it and so did the LocalState, tag removal included). Thrown
+      // as is, as Redux's `dispatch` would.
+      if (e instanceof AppliedWriteError) throw e.error;
       // e.g. a malformed response or an internal error: recorded like a
       // failed request, but not after a logout / reset (reachable: the
       // catch-up path and the follow-up pulls await, so a boundary may have
@@ -728,7 +837,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
     const pushed = applyToCurrent();
     if (pushed.outcome.type !== "stale") {
-      return this.assignToState(
+      return this.assignPushResult(
         ...task.onSuccess(),
         entityInfoToOperation(entityName, id, pushed.state),
         removeTag()
@@ -755,14 +864,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               removeTag
             );
           case "applied":
-            return this.assignToState(
+            return this.assignPushResult(
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
             );
           case "failed":
             // The confirmed commits are still removed (the server has them).
-            return this.assignToState(
+            return this.assignPushResult(
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
               LocalStateUpdater.error(followUpPullError(outcome.error), tag),
@@ -798,7 +907,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       !this.isFollowed(entityName, id)
     ) {
       // Logout / reset, or unfollowed: nothing to catch up.
-      return this.assignToState(removeTag());
+      return this.assignPushResult(removeTag());
     }
     return this.pullUntilApplied(
       entityName,
@@ -811,14 +920,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       (outcome) => {
         switch (outcome.type) {
           case "discarded":
-            return this.assignToState(removeTag());
+            return this.assignPushResult(removeTag());
           case "applied":
-            return this.assignToState(
+            return this.assignPushResult(
               originChangeToOperation(entityName, id, outcome.state),
               removeTag()
             );
           case "failed":
-            return this.assignToState(
+            return this.assignPushResult(
               LocalStateUpdater.error(followUpPullError(outcome.error), tag),
               removeTag()
             );
@@ -1022,3 +1131,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return this.assignToState(LocalStateUpdater.offline());
   }
 }
+
+/**
+ * A writer exception thrown after the write was applied (see
+ * `SyncEngine.writeOrWrap`). Internal: never leaves the engine.
+ */
+class AppliedWriteError {
+  constructor(readonly error: unknown) {}
+}
+
+/** A writer exception held until the operation has finished. */
+type HeldWriteError = { error: unknown } | undefined;

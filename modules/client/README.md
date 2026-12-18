@@ -43,9 +43,14 @@ const unsubscribe = user.subscribe(() => {
 - 失敗の扱いは Redux と同じ: push 系・delete・login の失敗は `state.error` に記録して resolve、pull と logout は reject。
   一度も follow していない Entity への `commit` / `push` / `pull` / `commitAndPush` / `pushAndCommit` は reject、`patch` は何もしない（no-op）。
 - listener（`subscribe`）の例外で操作が reject することはない（Store の項を参照）。
+  独自の `SyncWriter`（Redux など）が書き込みを適用した後に例外を投げた場合は、操作は続行し、`state.error` に記録せず、
+  操作の終了後にその例外で reject する。適用前に投げた場合は操作が失敗する（docs/synchronization.md §7）。
 - `client.entity(name, id)` は同じ Entity に対して同じ handle を返す（`handle.subscribe` などは参照として安定し、`useSyncExternalStore` にそのまま渡せる）。
-  `handle.follow(entity, versionId)` は `entity.id` が handle の id と違えば throw する。
-- `client.store` は読み取り専用（`Store<LocalStateOf<TM>>`）。書き込みはすべて client 経由で、LocalState のリセットは `client.reset()`。
+  `handle.follow(entity, versionId)` は `entity.id` が handle の id と違えば reject する（同期的には throw しない。何も書き込まない）。
+  handle は client の寿命の間キャッシュされ、unfollow / delete / reset 後も破棄しない（問い合わせた Entity の種類数だけ増える。
+  handle は状態を持たない小さなオブジェクト。Entity の種類数が際限なく増える用途ではセッションごとに client を作る）。
+- `client.store` は読み取り専用（`Store<LocalStateOf<TM>>`）。実行時も `getState` / `subscribe` だけを持つ freeze されたビューで、
+  渡した `LocalStore` そのものではない。書き込みはすべて client 経由で、LocalState のリセットは `client.reset()`。
   `store` オプションで渡した `LocalStore` にも client 以外から書き込まないこと（engine の lineage 管理を迂回するため）。
 
 ### Store
@@ -71,8 +76,11 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   すべての listener が最終状態を見る。通知中の unsubscribe も安全。
   ただし毎回変化を書き込む listener は通知を終わらせない（無限ループ）。条件が満たされたら書き込まないこと。
 - listener の例外は書き込み側に伝えない。例外を投げた listener があっても残りの listener と後続の巡回は続き、`apply` / `reset` は正常に戻る。
-  例外は通知が終わってから投げられた順に `onListenerError` に渡す。既定は `queueMicrotask(() => { throw error })`
-  （ホストの未処理例外として報告される）。`onListenerError` 自体が投げた例外は書き込み側に伝わる。
+  例外は通知が終わってから投げられた順に `onListenerError` に渡す。既定は `reportListenerError`（致命的でない報告:
+  `globalThis.reportError` があればそれ、なければ `console.error`）。
+  非同期に再 throw してホストの未処理例外として扱わせたい場合は `onListenerError: rethrowListenerError` を渡す
+  （`queueMicrotask`、無ければ `setTimeout` で再 throw。Node では `uncaughtException` でプロセスが終了し、React Native の release build でも致命的）。
+  `onListenerError` 自体が投げた例外も書き込み側には伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。
   Redux store（subscriber の例外が `dispatch` に伝わる）とは異なる。engine の書き込みは操作の途中で起きるので、
   書き込みが適用済みの操作が listener の例外で reject しないようにするため。
 

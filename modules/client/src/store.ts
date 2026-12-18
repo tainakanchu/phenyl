@@ -40,23 +40,71 @@ export interface LocalStore<TM extends GeneralTypeMap>
 export type LocalStoreOptions = {
   /**
    * Receives each exception thrown by a listener, once the notification has
-   * finished (see `createLocalStore`). Defaults to rethrowing it in a
-   * microtask (`queueMicrotask(() => { throw error })`), so that it reaches
-   * the host's unhandled-error reporting (`window.onerror`, Node's
-   * `uncaughtException`) without failing the write.
+   * finished (see `createLocalStore`). Defaults to `reportListenerError`: a
+   * non-fatal report (`globalThis.reportError` when the runtime has it,
+   * otherwise `console.error`). Pass `rethrowListenerError` to rethrow it
+   * asynchronously instead, so that it reaches the host's unhandled-error
+   * handling (fatal on Node and in React Native release builds).
+   * An exception thrown by `onListenerError` itself never reaches the
+   * writer: it is reported with `reportListenerError`, together with the
+   * listener error it was handling.
    */
   onListenerError?: (error: unknown) => void;
 };
 
-// Provided by every supported runtime (browsers, Node, React Native); not in
-// the ES lib this package compiles against.
-declare function queueMicrotask(callback: () => void): void;
+/**
+ * The default `onListenerError`: reports the error without throwing, with
+ * `globalThis.reportError` (browsers, Deno, Bun; dispatches an `error`
+ * event, the page keeps running) or, when the runtime has none (Node, React
+ * Native), `console.error`. Never throws.
+ */
+export function reportListenerError(error: unknown): void {
+  try {
+    const report = (globalThis as { reportError?: (e: unknown) => void })
+      .reportError;
+    if (typeof report === "function") {
+      report(error);
+      return;
+    }
+  } catch {
+    // Fall back to the console.
+  }
+  try {
+    const { console } = globalThis as {
+      console?: { error?: (...args: unknown[]) => void };
+    };
+    if (console && typeof console.error === "function") {
+      console.error("A LocalStore listener threw:", error);
+    }
+  } catch {
+    // Nowhere left to report it.
+  }
+}
 
-const rethrowAsynchronously = (error: unknown): void => {
-  queueMicrotask(() => {
+/**
+ * Opt-in `onListenerError`: rethrows the error asynchronously (in a
+ * microtask, or a timer when the runtime has no `queueMicrotask`), so that
+ * it reaches the host's unhandled-error handling (`window.onerror`, Node's
+ * `uncaughtException`, React Native's global handler) without failing the
+ * write. On Node and in React Native release builds this is fatal by
+ * default. Never throws synchronously.
+ */
+export function rethrowListenerError(error: unknown): void {
+  const rethrow = () => {
     throw error;
-  });
-};
+  };
+  const g = globalThis as {
+    queueMicrotask?: (callback: () => void) => void;
+    setTimeout?: (callback: () => void, ms?: number) => unknown;
+  };
+  if (typeof g.queueMicrotask === "function") {
+    g.queueMicrotask(rethrow);
+  } else if (typeof g.setTimeout === "function") {
+    g.setTimeout(rethrow, 0);
+  } else {
+    reportListenerError(error);
+  }
+}
 
 /**
  * Creates a `LocalStore` holding a LocalState in memory, starting from
@@ -95,7 +143,7 @@ export function createLocalStore<TM extends GeneralTypeMap>(
   initial: LocalStateOf<TM> = createInitialState<TM>(),
   options: LocalStoreOptions = {}
 ): LocalStore<TM> {
-  const onListenerError = options.onListenerError ?? rethrowAsynchronously;
+  const onListenerError = options.onListenerError ?? reportListenerError;
   let state = initial;
   const listeners = new Set<() => void>();
   let notifying = false;
@@ -124,7 +172,14 @@ export function createLocalStore<TM extends GeneralTypeMap>(
       notifying = false;
       changedDuringNotification = false;
     }
-    for (const error of errors) onListenerError(error);
+    for (const error of errors) {
+      try {
+        onListenerError(error);
+      } catch (handlerError) {
+        reportListenerError(error);
+        reportListenerError(handlerError);
+      }
+    }
   };
 
   const setState = (next: LocalStateOf<TM>): LocalStateOf<TM> => {

@@ -62,7 +62,7 @@ export interface EntityHandle<
   info(): LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined;
   /**
    * Follows `entity`, which must be this handle's entity (`entity.id ===
-   * id`); otherwise throws.
+   * id`); otherwise the returned promise rejects (nothing is written).
    */
   follow(entity: ResponseEntityOf<TM, EN>, versionId: string): Promise<void>;
   commit(operation: GeneralUpdateOperation): Promise<void>;
@@ -89,13 +89,18 @@ export interface EntityHandle<
  * - commit / push / pull / commitAndPush / pushAndCommit on an entity that
  *   was never followed reject; `patch` for such an entity is a no-op.
  *
- * Listener exceptions do not make an operation reject: the default store
- * reports them separately (see `createLocalStore`).
+ * Listener exceptions do not make an operation reject: the store reports
+ * them separately (see `createLocalStore`; an `onListenerError` that throws
+ * is reported too, never thrown to the operation). A custom writer that
+ * throws after applying a write (as a Redux store does with a throwing
+ * subscriber) does not stop the operation either; see `SyncEngine`.
  */
 export class PhenylClient<TM extends GeneralTypeMap> {
   /**
-   * The store the client writes to, read-only: every write (including
-   * resetting the LocalState, `client.reset()`) goes through the client.
+   * A read-only view of the store the client writes to: a frozen object
+   * with only `getState` and `subscribe` (not the `LocalStore` itself), so
+   * every write (including resetting the LocalState, `client.reset()`) goes
+   * through the client.
    */
   readonly store: Store<LocalStateOf<TM>>;
   private readonly engine: SyncEngine<TM, void>;
@@ -107,7 +112,10 @@ export class PhenylClient<TM extends GeneralTypeMap> {
 
   constructor(options: ClientOptions<TM>) {
     const store = options.store ?? createLocalStore<TM>();
-    this.store = store;
+    this.store = Object.freeze({
+      getState: () => store.getState(),
+      subscribe: (listener: () => void) => store.subscribe(listener),
+    });
     this.createTag = options.createTag ?? randomStringWithTimeStamp;
     this.engine = new SyncEngine<TM, void>({
       transport: options.transport,
@@ -130,7 +138,10 @@ export class PhenylClient<TM extends GeneralTypeMap> {
 
   /**
    * The handle on the entity `id` of `entityName`. The same handle is
-   * returned for the same entity (it is kept for the client's lifetime).
+   * returned for the same entity: it is kept for the client's lifetime
+   * (also after unfollow / delete / reset), so the cache grows with the
+   * number of distinct entities asked for. A handle is small and holds no
+   * state; create one client per session if that number is unbounded.
    */
   entity<EN extends EntityNameOf<TM>>(
     entityName: EN,
@@ -167,8 +178,10 @@ export class PhenylClient<TM extends GeneralTypeMap> {
       },
       follow: (entity, versionId) => {
         if (entity.id !== id) {
-          throw new Error(
-            `Cannot follow the entity "${entity.id}" through the handle of "${entityName}" "${id}".`
+          return Promise.reject(
+            new Error(
+              `Cannot follow the entity "${entity.id}" through the handle of "${entityName}" "${id}".`
+            )
           );
         }
         return this.follow({ entityName, entity, versionId });

@@ -111,3 +111,321 @@ describe("SyncEngine (without Redux)", () => {
     expect(getState().entities).toEqual({});
   });
 });
+
+/**
+ * Writer exceptions (e.g. a Redux store subscriber that throws: Redux's
+ * `dispatch` throws it after the reducer has run). A write that threw after
+ * applying ("applied") is not a failure of the operation: the operation goes
+ * on, nothing is recorded in `state.error`, and the operation's promise
+ * rejects with the same exception once it has finished. A write that threw
+ * before applying ("not applied") makes the operation fail.
+ */
+describe("SyncEngine: writer exceptions", () => {
+  type Arm = {
+    mode: "after" | "before";
+    when: (ops: GeneralUpdateOperation[]) => boolean;
+    error: unknown;
+  };
+  const addsTag = (ops: GeneralUpdateOperation[]) =>
+    ops.some((op: any) => op.$push && "network.requests" in op.$push);
+  const removesTag = (ops: GeneralUpdateOperation[]) =>
+    ops.some((op: any) => op.$set && "network.requests" in op.$set);
+
+  function createThrowingEnv(transport: Partial<SyncTransport<any>> = {}) {
+    let state: any = initialState();
+    const armed: Arm[] = [];
+    const sent: { method: string; payload: any }[] = [];
+    const writer: SyncWriter<void> = {
+      apply(ops) {
+        const i = armed.findIndex((a) => a.when(ops));
+        const arm = i >= 0 ? armed.splice(i, 1)[0] : undefined;
+        if (arm?.mode === "before") throw arm.error;
+        state = update(state, ...ops);
+        if (arm?.mode === "after") throw arm.error;
+      },
+      reset() {
+        state = initialState();
+      },
+    };
+    const okPush = async (command: any) => {
+      sent.push({ method: "push", payload: command });
+      return {
+        ok: 1,
+        hasEntity: 0,
+        operations: [],
+        versionId: `v${sent.length + 1}`,
+        prevVersionId: command.versionId,
+      } as any;
+    };
+    const engine = new SyncEngine<any, void>({
+      getState: () => state,
+      transport: {
+        push: okPush,
+        delete: async (command: any) => {
+          sent.push({ method: "delete", payload: command });
+          return { ok: 1, n: 1 } as any;
+        },
+        login: async (command: any) => {
+          sent.push({ method: "login", payload: command });
+          return {
+            ok: 1,
+            session: { id: "s1", entityName: "user", userId: "u1" },
+            user: { id: "u1", name: "u" },
+            versionId: "uv1",
+          } as any;
+        },
+        ...transport,
+      } as SyncTransport<any>,
+      writer,
+    });
+    const arm = (a: Arm) => armed.push(a);
+    return { engine, arm, armed, sent, getState: () => state };
+  }
+
+  /** Collects the unhandled rejections until a macrotask has passed. */
+  async function unhandledRejectionsDuring(run: () => Promise<void>) {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await run();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+    return unhandled;
+  }
+
+  const op = { $inc: { n: 1 } };
+  const followAndCommit = async (engine: SyncEngine<any, void>) => {
+    await engine.follow({ entityName: "item", entity, versionId: "v1" });
+    await engine.commit({ entityName: "item", id: "e1", operation: op });
+  };
+  const expectPushedAndConfirmed = (env: ReturnType<typeof createThrowingEnv>) => {
+    const info = env.getState().entities.item.e1;
+    expect(info.commits).toEqual([]);
+    expect(info.origin).toEqual({ id: "e1", n: 1 });
+    expect(env.getState().network.requests).toEqual([]);
+    expect(env.getState().error).toBeUndefined();
+    expect(env.armed).toEqual([]);
+  };
+
+  it("push: the tag write throws after applying: the push still goes on and is confirmed; the push rejects with that error afterwards; no unhandled rejection", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .push({ entityName: "item", id: "e1", until: -1 }, "t1", () => {})
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.method)).toEqual(["push"]);
+    expectPushedAndConfirmed(env);
+  });
+
+  it("push: the tag write throws before applying: the push rejects with that error and sends nothing", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    const failure = new Error("reducer failed");
+    env.arm({ mode: "before", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .push({ entityName: "item", id: "e1", until: -1 }, "t1", () => {})
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent).toEqual([]);
+    expect(env.getState().entities.item.e1.commits).toHaveLength(1);
+    expect(env.getState().network.requests).toEqual([]);
+  });
+
+  it("commitAndPush: the commit write throws after applying: pushed and confirmed, then rejects with that error", async () => {
+    const env = createThrowingEnv();
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .commitAndPush({ entityName: "item", id: "e1", operation: op }, "t1")
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.method)).toEqual(["push"]);
+    expectPushedAndConfirmed(env);
+  });
+
+  it("commitAndPush: the commit write throws before applying: rejects, nothing committed or sent", async () => {
+    const env = createThrowingEnv();
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    const failure = new Error("reducer failed");
+    env.arm({ mode: "before", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .commitAndPush({ entityName: "item", id: "e1", operation: op }, "t1")
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent).toEqual([]);
+    expect(env.getState().entities.item.e1.commits).toEqual([]);
+    expect(env.getState().network.requests).toEqual([]);
+  });
+
+  it("repush: the tag write throws after applying: pushed and confirmed, then rejects with that error", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    await env.engine.assignToState({
+      $push: { unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 } },
+    });
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine.repush("t1").catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.method)).toEqual(["push"]);
+    expectPushedAndConfirmed(env);
+    expect(env.getState().unreachedCommits).toEqual([]);
+  });
+
+  it("delete: the tag write throws after applying: deleted and unfollowed, then rejects with that error", async () => {
+    const env = createThrowingEnv();
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .delete({ entityName: "item", id: "e1" }, "t1")
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.method)).toEqual(["delete"]);
+    expect(env.getState().entities.item.e1).toBeUndefined();
+    expect(env.getState().network.requests).toEqual([]);
+    expect(env.getState().error).toBeUndefined();
+  });
+
+  it("login: the tag write throws after applying: logged in, tag removed, then rejects with that error", async () => {
+    const env = createThrowingEnv();
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .login({ entityName: "user", credentials: {} } as any, "t1")
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.method)).toEqual(["login"]);
+    expect(env.getState().session).toMatchObject({ id: "s1" });
+    expect(env.getState().network.requests).toEqual([]);
+    expect(env.getState().error).toBeUndefined();
+  });
+
+  it("pushAndCommit: the tag write throws after applying: pushed and committed, then rejects with that error", async () => {
+    const env = createThrowingEnv();
+    await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .pushAndCommit({ entityName: "item", id: "e1", operation: op }, "t1")
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent.map((s) => s.method)).toEqual(["push"]);
+    expectPushedAndConfirmed(env);
+  });
+
+  it("push: the result write throws after applying: not recorded as a push failure; the push rejects with the same error", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: removesTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .push({ entityName: "item", id: "e1", until: -1 }, "t1", () => {})
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expectPushedAndConfirmed(env);
+  });
+
+  it("push (stale response, follow-up pull): the result write throws after applying: not recorded; rejects with the same error", async () => {
+    const env = createThrowingEnv({
+      push: async (command: any) => {
+        env.sent.push({ method: "push", payload: command });
+        // Another client's operation was applied first: stale for this push.
+        return {
+          ok: 1,
+          hasEntity: 0,
+          operations: [{ $inc: { n: 10 } }, ...command.operations],
+          versionId: "v3",
+          prevVersionId: "v1",
+        } as any;
+      },
+      pull: async (query: any) => {
+        env.sent.push({ method: "pull", payload: query });
+        return {
+          ok: 1,
+          pulled: 1,
+          operations: [{ $inc: { n: 10 } }, op],
+          versionId: "v3",
+          prevVersionId: "v1",
+        } as any;
+      },
+    });
+    await followAndCommit(env.engine);
+    const failure = new Error("subscriber failed");
+    env.arm({ mode: "after", when: removesTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .push({ entityName: "item", id: "e1", until: -1 }, "t1", () => {})
+        .catch((e) => (rejection = e));
+    });
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    const info = env.getState().entities.item.e1;
+    expect(info.commits).toEqual([]);
+    expect(env.getState().network.requests).toEqual([]);
+    expect(env.getState().error).toBeUndefined();
+  });
+
+  it("push: the result write throws before applying: recorded as before (error with the push tag, tag removed)", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    const failure = new Error("reducer failed");
+    env.arm({ mode: "before", when: removesTag, error: failure });
+    await env.engine.push(
+      { entityName: "item", id: "e1", until: -1 },
+      "t1",
+      () => {}
+    );
+    expect(env.getState().error).toMatchObject({
+      message: "reducer failed",
+      actionTag: "t1",
+    });
+    expect(env.getState().network.requests).toEqual([]);
+    // Not applied: the commit is still local.
+    expect(env.getState().entities.item.e1.commits).toHaveLength(1);
+  });
+});
