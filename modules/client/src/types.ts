@@ -51,8 +51,8 @@ export type SyncEngineOptions<TM extends GeneralTypeMap, W> = {
   /**
    * Generates the client-internal operation id of each commit (ADR-0007;
    * never sent to the server). Ids must be unique. Defaults to
-   * `crypto.randomUUID()` when available, else `randomStringWithTimeStamp()`
-   * of `@phenyl/utils`.
+   * `crypto.randomUUID()` when available, else `crypto.getRandomValues()`,
+   * else time + counter + `Math.random()` (see `defaultCreateOperationId`).
    */
   createOperationId?: () => string;
 };

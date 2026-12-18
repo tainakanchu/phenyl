@@ -78,4 +78,35 @@ describe("defaultCreateOperationId", () => {
     expect(id).toMatch(/^[A-Za-z0-9]{16,}$/);
     expect(defaultCreateOperationId()).not.toBe(id);
   });
+
+  // Review item 9: the fallback was `randomStringWithTimeStamp()`, whose
+  // result is only Math.random characters (the stamp is computed but not
+  // used): a weak Math.random (or a constant one, below) repeats ids.
+  it("without crypto, ids stay unique even when Math.random repeats itself", () => {
+    vi.stubGlobal("crypto", undefined);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const ids = Array.from({ length: 50 }, () => defaultCreateOperationId());
+      expect(new Set(ids).size).toBe(50);
+      for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9]{16,}$/);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("uses crypto.getRandomValues when crypto.randomUUID is missing", () => {
+    const real = globalThis.crypto;
+    const getRandomValues = vi.fn((array: Uint8Array) => real.getRandomValues(array));
+    vi.stubGlobal("crypto", { getRandomValues });
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const a = defaultCreateOperationId();
+      const b = defaultCreateOperationId();
+      expect(getRandomValues).toHaveBeenCalled();
+      expect(a).not.toBe(b);
+      expect(a).toMatch(/^[A-Za-z0-9]{22,}$/);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

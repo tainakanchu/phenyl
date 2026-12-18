@@ -46,7 +46,7 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
    * Generates the client-internal operation id of each commit (ADR-0007;
    * kept in `LocalEntityInfo.commitIds`, never sent to the server). Ids must
    * be unique. Defaults to `crypto.randomUUID()` when available, else
-   * `randomStringWithTimeStamp()`.
+   * `crypto.getRandomValues()`, else time + counter + `Math.random()`.
    */
   createOperationId?: () => string;
 };
