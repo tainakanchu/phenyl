@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Stops the mongod started by init-mongodb.sh (nothing to do when MONGODB_URL
-# points at an external MongoDB, or in CI). Only the process recorded in the
+# points at an already running MongoDB). Only the process recorded in the
 # pid file is stopped, and the data directory is removed after it has exited.
 set -u
-if [ -n "${MONGODB_URL:-}" ] || [ -n "${CI:-}" ]; then
+if [ -n "${MONGODB_URL:-}" ]; then
   echo "[close-mongodb.sh] Using an external MongoDB; nothing to stop."
   exit 0
 fi

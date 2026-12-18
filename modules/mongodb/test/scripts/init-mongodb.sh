@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Starts a local single-node replica set for the tests.
-# Skipped when MONGODB_URL is set (an external MongoDB, e.g. the CI service
-# container) or in CI.
+# Skipped when MONGODB_URL is set (an already running MongoDB). In CI the
+# Nix job leaves it unset, so mongod comes from the flake's dev shell.
 set -eu
-if [ -n "${MONGODB_URL:-}" ] || [ -n "${CI:-}" ]; then
+if [ -n "${MONGODB_URL:-}" ]; then
   echo "[init-mongodb.sh] Using the external MongoDB at ${MONGODB_URL:-mongodb://localhost:27017}; not starting mongod."
   exit 0
 fi

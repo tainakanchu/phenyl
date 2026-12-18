@@ -1,5 +1,9 @@
 name: CI
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [phenylene-master]
+  workflow_dispatch:
 
 jobs:
   lint:
@@ -42,16 +46,6 @@ jobs:
           - node-version: "22"
             label: floor
     name: test (Node ${{ matrix.label }})
-    services:
-      mongodb:
-        # Standalone (no replica set): the tests use no transactions.
-        # Same major version as the Nix shell's mongodb-ce.
-        image: mongo:8
-        ports:
-          - 27017:27017
-    env:
-      # @phenyl/mongodb tests use this server instead of starting mongod
-      MONGODB_URL: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -62,4 +56,26 @@ jobs:
           cache: pnpm
       - run: node -v && pnpm -v
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      # @phenyl/mongodb runs in the Nix job below, against the flake's mongod
+      - run: pnpm turbo run test --filter='!@phenyl/mongodb'
+
+  test-mongodb:
+    # Same toolchain as local development: Node.js, pnpm and MongoDB
+    # (mongodb-ce + mongosh) all come from flake.nix / flake.lock, and the
+    # test script starts its own single-node replica set (MONGODB_URL unset).
+    name: test (@phenyl/mongodb, Nix)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      # Caches /nix/store: mongodb-ce is unfree, so it is not in
+      # cache.nixos.org and would otherwise be fetched from fastdl.mongodb.org
+      # on every run.
+      - uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+      - run: nix flake check
+      - run: nix develop --command bash -c 'node -v && pnpm -v && mongod --version | head -1'
+      - run: nix develop --command pnpm install --frozen-lockfile
+      - run: nix develop --command pnpm turbo run test --filter=@phenyl/mongodb

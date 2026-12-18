@@ -69,13 +69,15 @@ After preparing monorepo settings, run the test to make sure your environment is
 ```bash
 pnpm test
 ```
-`@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead (as CI does), set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`.
+`@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead, set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`; the script then starts no `mongod`.
 
-The script starts no `mongod` when `MONGODB_URL` **or `CI`** is set (CI uses the `mongo:8` service container, a standalone server: the tests need no replica set). In an environment that sets `CI` but has no MongoDB service (e.g. a sandbox), unset both to let the script start its own `mongod` from the Nix shell:
+CI runs these tests the same way as the Nix dev shell: the `test (@phenyl/mongodb, Nix)` job installs Nix, enters `nix develop` (Node.js, pnpm and mongodb-ce pinned by `flake.lock`) and runs
 
 ```bash
-nix develop --command bash -c 'unset CI MONGODB_URL; pnpm turbo run test --filter=@phenyl/mongodb --force'
+nix develop --command pnpm turbo run test --filter=@phenyl/mongodb
 ```
+
+with `MONGODB_URL` unset, so the test script starts `mongod` from the flake. The Nix store is cached between runs (mongodb-ce is unfree and not in the public binary cache). The other packages are tested by the regular Node.js matrix jobs.
 
 When your test failed, in most cases it's because you don't have `mongod` command.
 Use the Nix development shell above, or install it like the following way and retry the test.

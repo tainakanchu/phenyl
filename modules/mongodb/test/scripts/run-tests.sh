@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the test suite against a MongoDB:
-# - MONGODB_URL (or CI) set: use that external MongoDB as is.
+# - MONGODB_URL set: use that already running MongoDB as is.
 # - otherwise: start a local mongod (see init-mongodb.sh) and always stop it
 #   afterwards, including on failure or interruption.
 # pnpm does not run "posttest" after a successful "test", so setup and
