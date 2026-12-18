@@ -210,6 +210,9 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 - `useQuery` は StrictMode（開発時）ではマウント時に 2 回実行される。取得処理は繰り返してよいもの（pull / follow）にする。
 - `useSyncStatus` の `requests` / `error` は client 全体の値（Entity ごとではない）。`mustNotRecommit` が `true`
   （`errorKind` が `"followUpPull"` / `"pushResultWriteUnknown"` / `"pushResultUnknown"`）のときは push がサーバーで適用済み（または適用されたか不明）なので、再 commit しない。
+  `state.error` は一つで後のエラーに上書きされるため、`mustNotRecommit` が `false` でも再 commit してよいとは限らない（失敗した commit は残るので push し直す）。
+- push / delete / login は失敗しても reject しない（`state.error` に記録）。
+  `useCommand((c) => c.entity(...).push())` の `success` は push の成功を意味しない。`useSyncStatus` で判断する。
 
 ## 将来の移行（構想）
 

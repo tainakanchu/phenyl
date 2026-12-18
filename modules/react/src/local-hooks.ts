@@ -224,7 +224,11 @@ function selectSession(state: LocalStateOf<any>) {
  * - `"deleteResultUnknown"`: the same for a delete
  *   (`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`).
  * - `"timeout"`: a request (e.g. a pull) timed out
- *   (`REQUEST_TIMEOUT_ERROR_PREFIX`); it may be retried.
+ *   (`REQUEST_TIMEOUT_ERROR_PREFIX`); it may be retried. A timed-out pull
+ *   rejects and is not recorded in `state.error`, so `useSyncStatus` never
+ *   reports it: only `syncErrorKind(error)` of a rejection (e.g.
+ *   `useQuery`'s `error`) does. (Timed-out pushes / deletes are
+ *   `pushResultUnknown` / `deleteResultUnknown`.)
  * - `"other"`: any other error (e.g. a failed push: its commits are kept,
  *   push again).
  */
@@ -259,8 +263,13 @@ export type SyncStatus = {
   requests: number;
   isSyncing: boolean;
   isOnline: boolean;
-  /** `state.error` (global: the LocalState keeps one error). */
+  /**
+   * `state.error`: global even when scoped by `entityName` / `id` (the
+   * LocalState keeps a single error, overwritten by the latest failure of
+   * any operation).
+   */
   error: PhenylError | undefined;
+  /** `syncErrorKind(state.error)`; never `"timeout"` (see `SyncErrorKind`). */
   errorKind: SyncErrorKind | undefined;
   /**
    * True when the error says that the push itself succeeded
@@ -270,7 +279,10 @@ export type SyncStatus = {
   /**
    * True when the operations must not be committed again because the
    * server applied, or may have applied, them (`pushSucceeded`, or
-   * `pushResultUnknown`): re-committing could apply them twice.
+   * `pushResultUnknown`): re-committing could apply them twice. Read from
+   * the single `state.error`: a later failure of another operation
+   * overwrites it and this goes back to false, so false does not mean
+   * "re-committing is safe" (push the kept commits, never re-commit).
    */
   mustNotRecommit: boolean;
 };

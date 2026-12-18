@@ -180,6 +180,10 @@ export type CommandResult<T> =
  * - `state` follows the latest call; results of earlier calls, of calls
  *   made before `reset()`, or finished after unmount do not update it.
  * - Nothing runs on render or on mount.
+ * - `ok` / `error` only reflect whether `fn` rejected. `@phenyl/client`'s
+ *   push / commitAndPush / repush / delete / login do not reject on a
+ *   network failure: it is recorded in `state.error` (read it with
+ *   `useSyncStatus`), so wrapping them gives `ok: true` for a failed push.
  */
 export function useCommand<
   A extends unknown[],

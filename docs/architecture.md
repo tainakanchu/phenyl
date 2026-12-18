@@ -206,12 +206,15 @@ if (!user.data) return <Loading />
 - ✅ 購読（通信しない）: `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`。すべて `useSyncExternalStore`。
   `useEntity` は `client.entity(name, id)` の handle（同じ Entity に同じ handle）の `subscribe` / `info` を使い、その Entity の info の参照が変わったときだけ再 render する。
   selector 系は snapshot を状態の参照ごとにキャッシュし、結果が `isEqual` なら前回の参照を返す（`useEntities` は構造共有した配列）。
-- ✅ 通信（明示的）: `useQuery(fn, deps)`（effect 内で実行、古い実行の結果は捨てる）/ `useCommand(fn)`（`[run, state]`、`run` は reject しない）。
+- ✅ 通信（明示的）: `useQuery(fn, deps)`（effect 内で実行、古い実行の結果は捨てる。結果は現在の `deps` を key に導出し、前の `deps` の結果は見せない）/
+  `useCommand(fn)`（`[run, state]`、`run` は reject しない）。client の push / delete / login は失敗で reject せず `state.error` に記録するので、
+  `useCommand` で包んでも失敗は `success` になる（判断は `useSyncStatus`。呼び出しごとの成否には client API が必要: ADR-0010）。
   `SyncTransport` に find / customQuery が無く client も transport を公開しないので、`fn` は client を受け取る利用者の関数とする。
 - ✅ Hooks が依存するのは `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）だけ（ADR-0010）。`PhenylClient` はこれを満たし、
   Redux store を包むアダプター（§4、Phase 3）も同じインターフェースを実装すれば Hooks を使える。
 - ✅ `createPhenylHooks<TM, C>()` で Entity 名の検査と Entity 型の推論（型テストあり）。
 - ✅ React Native 互換: `src` は DOM API / `react-dom` を使わない（DOM 型なしの build、oxlint、テストで検査）。実機での確認は 🚧。
+- ✅ React 18 / 19 の両方でテストを実行する（`modules/react-react18`）。
 - 購読と取得を分けることで、オフライン時・Redux 併用時の挙動を単純に保つ。
 
 ## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）

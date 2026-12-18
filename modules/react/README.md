@@ -70,9 +70,20 @@ function UserEditor({ userId }: { userId: string }) {
 | `useEntities(name)` / `useEntities(name, ids)` | follow 済みの全 Entity / `ids` の順の Entity（未 follow は `undefined`）。中身が変わらなければ同じ配列参照を返す（`ids` はインライン配列でよい） |
 | `useSelector(selector, isEqual?)` | LocalState の一部を購読。`isEqual`（既定 `Object.is`）で等しければ再 render しない。新しいオブジェクトを返す selector には `shallowEqual` を渡す |
 | `useSession()` | `state.session`（無ければ `null`） |
-| `useSyncStatus(name?, id?)` | `{ pendingCommits, unreachedCommits, requests, isSyncing, isOnline, error, errorKind, pushSucceeded, mustNotRecommit }`。`pendingCommits` / `unreachedCommits` は指定の範囲（Entity / Entity 名 / 全体）。`requests` と `error` は client 全体（LocalState が Entity ごとに持たないため） |
-| `useQuery(fn, deps, { enabled? })` | `fn(client)` をマウント後と `deps` の変化時に実行。`{ status, data, error, isLoading, refetch }` |
-| `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }` |
+| `useSyncStatus()` / `useSyncStatus(name)` / `useSyncStatus(name, id)` | `{ pendingCommits, unreachedCommits, requests, isSyncing, isOnline, error, errorKind, pushSucceeded, mustNotRecommit }`。`pendingCommits` / `unreachedCommits` は指定の範囲（全体 / Entity 名 / Entity）。`id` には Entity 名が必須（`id` は Entity 名ごとにしか一意でないため。`useSyncStatus(undefined, id)` は型エラー・実行時も throw）。`id: null` は `useEntity` と同じく「Entity なし」（件数は 0）。**`requests` と `error` は範囲を指定しても client 全体の値**（LocalState が Entity ごとに持たないため。別の Entity の失敗も見える） |
+| `useQuery(fn, deps, { enabled? })` | `fn(client)` をマウント後と `deps` の変化時に実行。`{ status, data, error, isLoading, refetch }`。結果は現在の `deps` / `enabled` のもの: `deps` が変わった最初の render から `loading`（無効なら `idle`）で、前の `deps` の `data` / `error` は見せない。`data` を残すのは同じ `deps` の `refetch` 中だけ |
+| `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }`。`fn` が reject したときだけ `error`（**push の失敗は `success` になる。次節**） |
+
+### 注意: push / delete / login の失敗は `useCommand` では `success` になる
+
+`@phenyl/client` の `push` / `commitAndPush` / `repush` / `delete` / `login` は、通信の失敗で **reject しない**。失敗は
+LocalState の `state.error`（`actionTag` はその操作の request tag）に記録され、promise は resolve する（push なら commit は残る）。
+そのため `useCommand((c) => c.entity("user", id).push())` は push が失敗しても `{ ok: true }` / `status: "success"` になる。
+
+- 失敗は `useSyncStatus("user", id)` の `error` / `errorKind` と `pendingCommits`（push 後も残っていれば未確定）で判断する。
+  ただし `error` は client 全体の一つの値（次節）なので、別の操作の失敗のこともある。
+- `useCommand` の `ok` / `error` が意味を持つのは、`fn` が reject する処理（利用者の API 呼び出し、`pull`、timeout した pull など）だけ。
+- 呼び出しごとに成否を返すには client 側の API（操作が自身の request tag か結果を返す）が必要で、現状は無い（ADR-0010）。
 
 ### `errorKind` / `pushSucceeded` / `mustNotRecommit`
 
@@ -84,10 +95,18 @@ function UserEditor({ userId }: { userId: string }) {
   commit は残り、遅れた応答が届くまで push されない。再 commit してはならない。
 - `"deleteResultUnknown"`: delete の同様の状態（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）。
 - `"timeout"`: pull などの request が timeout した（`REQUEST_TIMEOUT_ERROR_PREFIX`）。再試行してよい。
+  timeout した pull は reject し、`state.error` には書かれないので、**`useSyncStatus` の `errorKind` が `"timeout"` になることはない**。
+  `syncErrorKind(query.error)`（`useQuery` / `useCommand` が受け取った error）でだけ得られる。timeout した push / delete は
+  `"pushResultUnknown"` / `"deleteResultUnknown"` になる。
 - `"other"`: それ以外（例: push の失敗。commit は残っているので `push` し直す）。
 
 `pushSucceeded` は `followUpPull` / `pushResultWriteUnknown` のとき `true`。
 `mustNotRecommit` はそれに `pushResultUnknown` を加えたとき `true`（再 commit すると二重適用になり得る）。
+
+**`state.error` は一つしかない**（最後のエラーで上書きされる）。`pushResultUnknown` の後に別の操作（別 Entity の pull など）が失敗すると、
+`errorKind` / `mustNotRecommit` はその新しいエラーのものになり、「再 commit してはならない」という情報は `useSyncStatus` から消える
+（push の block 自体は client 内に残る）。`mustNotRecommit` が `false` であることは「再 commit してよい」ことを意味しない。
+失敗した commit は LocalState に残るので、アプリケーションは再 commit せず `push` し直すのを原則にする。
 
 ## 再 render と snapshot の性質
 
@@ -96,6 +115,7 @@ function UserEditor({ userId }: { userId: string }) {
   network request の増減などへの書き込みでは再 render しない。
 - `useEntities` / `useSelector` / `useSyncStatus` は selector の結果を前回の値と比較し、等しければ前回の参照を返す（再 render しない）。
 - StrictMode の二重 render・effect の二重実行でも購読は正しく張り直される。
+- テストは React 19 と React 18 の両方で実行する（`modules/react-react18` が同じテストを React 18 に alias して実行し、`turbo test` に含まれる）。
 - `useQuery` は StrictMode（開発時）ではマウント時に `fn` を 2 回実行し、1 回目の結果を捨てる。`fn` は繰り返してよい処理にする（pull / follow はそう）。
   deps の変化・refetch で古くなった実行の結果、アンマウント後の結果も捨てる。
 
@@ -118,8 +138,8 @@ interface PhenylReactClient<TM> {
 ## React Native
 
 - `src` は DOM API（`window` / `document` / `navigator` / `localStorage` 等）と `react-dom` を使わない。
-  build は `lib: ["ES2022"]`（DOM 型なし）で行い、oxlint（`no-restricted-imports` / `no-restricted-globals`）と
-  `test/rn-compat.test.ts` でも検査している。
+  build は `lib: ["ES2022"]`（DOM 型なし）で行い、oxlint（`src/**/*.{ts,tsx}` に `no-restricted-imports`（`react-dom` と `react-dom/*`）/
+  `no-restricted-globals`）と `test/rn-compat.test.ts`（`src` 以下を再帰的に走査。副作用 import・動的 import・`require` も検出）でも検査している。
 - 依存は `react`（peer）、`@phenyl/client`、`@phenyl/interfaces`、`sp2` のみ。
 - テストは React DOM（`@testing-library/react` + happy-dom）で行っている。React Native 実機・`react-native` renderer での確認は未実施。
 
@@ -128,6 +148,7 @@ interface PhenylReactClient<TM> {
 ```sh
 pnpm --filter "@phenyl/react^..." build   # 依存パッケージの lib を作る
 pnpm --filter @phenyl/react test          # console.error / console.warn を出したテストは失敗する
+pnpm --filter @phenyl/react test:react18  # 同じテストを React 18（サポートする下限）で実行（modules/react-react18）
 pnpm --filter @phenyl/react type-check    # type-test/ の型テストを含む
 pnpm --filter @phenyl/react lint
 ```

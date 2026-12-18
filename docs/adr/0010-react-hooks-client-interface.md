@@ -61,5 +61,26 @@ C は、操作の集合（commit / push / pull / follow ...）を Hooks 側で�
   DOM API と `react-dom` は使わない（build は DOM 型なし、oxlint と `rn-compat` テストで検査）。
 - Redux アダプター（Phase 3）は `PhenylReactClient` を実装すれば Hooks をそのまま使える。`connect` / Redux の `useSelector` と新 Hooks が同じ状態を見る。
 - `useSyncStatus` の `requests` と `error` は client 全体の値（LocalState は network request と error を Entity に紐づけていない）。
+  `useSyncStatus(name, id)` で範囲を指定しても `error` は別の Entity・別の操作の失敗であり得る。`id` には Entity 名を必須にする
+  （`id` は Entity 名ごとにしか一意でない。型の overload と実行時の throw）。`id: null` は `useEntity` と同じく「Entity なし」。
+- `state.error` は一つの slot で、最後の失敗に上書きされる。`errorKind` / `mustNotRecommit` は最新のエラーしか表さないので、
+  `pushResultUnknown` の後に別の操作が失敗すると `mustNotRecommit` は `false` に戻る（push の block は client 内に残る）。
+  `false` は「再 commit してよい」ことを意味しない。失敗した commit は残るので、アプリケーションは再 commit せず push し直す。
+- `errorKind: "timeout"` は `useSyncStatus` からは得られない。timeout した pull は reject し `state.error` に書かれない
+  （push / delete の timeout は `pushResultUnknown` / `deleteResultUnknown`）。`syncErrorKind(query.error)` でだけ判定できる。
+- **`useCommand` は push / delete / login の失敗を検出できない。** client のこれらの操作は通信の失敗で reject せず、
+  `state.error`（`actionTag` = その操作の request tag）に記録して resolve する。request tag は client 内部で生成され
+  （`EntityHandle.push(): Promise<void>`）呼び出し側に返らないため、Hooks は `state.error` が自分の呼び出しのものか判別できない。
+  `push` 後に `state.error` を読む方式は、以前のエラー・並行する操作のエラーを誤って帰属させ、`followUpPull` /
+  `pushResultWriteUnknown`（push 自体は成功）も失敗と見なすので採らない。呼び出しごとの成否（`usePush` など）は、
+  client が操作の結果（例: `{ tag }` や `"confirmed" | "failed" | "unknown" | "nothing"`）を返す API を持ってから追加する。
+  それまでは README に明記し、`useSyncStatus` の `error` / `pendingCommits` で判断する。
+- `useQuery` の結果は現在の `deps` / `enabled` を key として render 中に導出する。保存した状態は key 付きで、別の key の状態
+  （前の `deps` の `data` / `error` / `success`）は表示しない。`data` を残すのは同じ key の `refetch` だけ。
+- `useCommand` は「マウント済み」フラグで状態更新を止めない。子の mount effect（親の effect より先に走る）から `run` されても
+  `running` / `success` が表示される。アンマウント後の更新は React が無視する。
+- React 18（サポートの下限）でも同じテストを実行する（`modules/react-react18`: React 18 と、その peer で入れた
+  `@testing-library/react` に alias して `modules/react/test` を実行。`turbo test` に含まれ、alias が効いていなければ
+  `test/react-version.test.ts` が失敗する）。
 - `useQuery` は StrictMode（開発時）でマウント時に 2 回実行される。`fn` は冪等にする（pull / follow はそう）。重複排除やキャッシュ（react-query 的な機能）は持たない。
 - `useEntities(name)` は Entity 名の全 info を走査するため、状態の変化ごとに O(件数) の計算をする（再 render はしない）。必要になれば Entity 名単位の購読を client に追加する。
