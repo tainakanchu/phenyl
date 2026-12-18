@@ -269,7 +269,8 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
    ```
 
    - `client.getState()` は `store.getState().phenyl`、Hooks の操作は従来の action（`phenyl/commit` / `phenyl/push` / ...）として
-     `store.dispatch` される（ログ・DevTools・他の middleware からも見える）。同期ロジックは middleware の engine 一つだけ。
+     `store.dispatch` される。phenyl middleware より前の middleware（logger 等）には `phenyl/commit` / `phenyl/push` が、後ろの middleware・reducer・DevTools には
+     `phenyl/assign` が、直接 dispatch した場合と同じように届く。同期ロジックは middleware の engine 一つだけ。
    - phenyl 以外の reducer の action では Hooks のコンポーネントは再 render しない。
    - `connect` する前に phenyl middleware が適用されている必要がある（無ければ throw）。middleware の前に置いた middleware には
      内部 action `phenyl/@@connect`（`CONNECT_ACTION_TYPE`）が client の生成時に一度見える。logger で除外したければこの type で除く。

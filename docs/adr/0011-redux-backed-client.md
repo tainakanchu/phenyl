@@ -10,7 +10,8 @@
 
 1. Redux store を唯一の状態保持先とする。`connect` / react-redux の `useSelector` と Hooks が同じ LocalState を見る。
 2. 同期ロジックを重複させない。操作は middleware が store ごとに作る `MiddlewareHandler`（その中の `SyncEngine`）を通る。
-3. 操作は可能な限り Redux の action として dispatch する（他の middleware・ログ・Redux DevTools から見える）。
+3. 操作は可能な限り Redux の action として dispatch する（アプリが直接 dispatch した場合と同じ action が middleware の連鎖を通る。
+   phenyl middleware より前の middleware には操作の action、後ろの middleware・reducer・DevTools には engine の書き込み `phenyl/assign`）。
 4. Hooks の `usePush` / `useDelete` / `useResolveUnknown` が使う `pushWithOutcome` / `deleteWithOutcome` / `resolveUnknown` を提供する。
 5. 既存の action 形式・dispatch の戻り値・LocalState は変えない（追加のみ）。
 
@@ -34,7 +35,7 @@ client は生成時に内部 action `{ type: "phenyl/@@connect", payload: { stor
 検討した代替:
 
 - A. store → engine の WeakMap（middleware 適用時に登録）。キーにできる同一性がない。`middlewareAPI` は store ではなく、
-  `middlewareAPI.getState` は内側の store の `getState` だが、外側の enhancer（Redux DevTools など）が `getState` を差し替えると一致しない。
+  `middlewareAPI.getState` は内側の store の `getState` だが、`applyMiddleware` の外側に置いた enhancer が `getState` を差し替えると一致しない（enhancer の構成に依存する）。
 - B. client を middleware と一緒に作る（`createRedux` が client も返す）。store が作られる前に client ができ、
   一つの `createRedux` の結果を複数の store に適用した場合（テスト等）にどの store の engine か決まらない。
 - C. probe action（採用）。dispatch は必ず middleware の連鎖を通るので enhancer の構成に依存しない。phenyl middleware より後ろの

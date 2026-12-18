@@ -221,7 +221,7 @@ if (!user.data) return <Loading />
 
 ## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）
 
-- 公開 API 名は `createRedux`（内部実装 `createPhenylRedux` の別名 export。`modules/redux/src/index.ts:10`、`compatibility.md` 参照）。
+- 公開 API 名は `createRedux`（内部実装 `createPhenylRedux` の別名 export。`modules/redux/src/index.ts`、`compatibility.md` 参照）。
 - Phase 1: middleware が計算に `sync-core` を使うよう置き換え（✅）。action の形式・dispatch の戻り値・LocalState 形式は維持。
 - Phase 3: middleware を sync engine の上の薄いアダプターにする（✅ Phase 2 で `SyncEngine` を抽出し、middleware は action の振り分けのみになった）。
 - ✅ Phase 3: Redux store を状態保持先とする client（ADR-0011）。
@@ -234,7 +234,8 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
 ```
 
   - 同期ロジックは middleware が store ごとに持つ engine だけ。client の操作（`entity(...).commit` / `push` / `pushWithOutcome` / ...）は
-    `ActionCreator` の従来の action を `store.dispatch` する（他の middleware・ログ・DevTools から見え、action 列は直接 dispatch と同じ）。
+    `ActionCreator` の従来の action を `store.dispatch` する。phenyl middleware より前の middleware（logger 等）は `phenyl/commit` / `phenyl/push` を、
+    後ろの middleware・reducer（と `applyMiddleware` の内側に置いた DevTools）は engine の書き込み `phenyl/assign` を見る。どちらも直接 dispatch した場合と同じ action 列（テストで比較）。
   - client は生成時に内部 action `phenyl/@@connect` を dispatch し、同じ storeKey の phenyl middleware がそれを `next` に渡さずに
     その store の engine の outcome 追跡（`trackOutcome` / `takeOutcome`）を返す。`*WithOutcome` は action の tag を追跡してから dispatch し、完了後に outcome を読む。
   - `getState` / `subscribe` は §4。Entity の handle は `PhenylClient` と同じ `createEntityHandles`（`@phenyl/client`）。

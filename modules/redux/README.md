@@ -39,7 +39,8 @@ const outcome = await client.pushWithOutcome({ entityName: "memo", id }); // phe
 ```
 
 - 状態は Redux store の `state.phenyl` だけ。`client.getState()` はその参照を返し、`client.subscribe` は `state.phenyl` が変わったときだけ通知する。
-- 操作は従来の action を `store.dispatch` する（他の middleware・ログ・DevTools から見え、直接 dispatch した場合と同じ action）。同期ロジックは middleware の中の engine だけ。
+- 操作は従来の action を `store.dispatch` する（直接 dispatch した場合と同じ action。phenyl middleware より前の middleware には `phenyl/commit` / `phenyl/push` が、
+  後ろの middleware・reducer・DevTools には engine の書き込み `phenyl/assign` が届く）。同期ロジックは middleware の中の engine だけ。
 - `connect` / `createReduxPhenylClient` は phenyl middleware を適用した store が必要（無ければ throw）。client は生成時に内部 action
   `phenyl/@@connect`（`CONNECT_ACTION_TYPE`）を dispatch し、phenyl middleware がそれに答える（reducer には届かない。前に置いた middleware には見える）。
 - `*WithOutcome` は phenyl middleware より前の middleware が action をそのまま `next` に渡し、その戻り値を返すことを前提とする（redux-thunk / redux-saga / redux-logger はそう）。

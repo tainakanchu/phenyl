@@ -55,7 +55,7 @@
 
 - ✅ Redux store を状態保持先とする client `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）。
   `PhenylClient` と同じ公開 API（`PhenylReactClient` を満たし、`*WithOutcome` / `resolveUnknown` も持つ）で、Hooks をそのまま使える
-  - 同期ロジックは middleware の engine 一つ。操作は従来の action を `store.dispatch` する（他の middleware・DevTools から見える。action 列が直接 dispatch と同じことをテスト）
+  - 同期ロジックは middleware の engine 一つ。操作は従来の action を `store.dispatch` する（phenyl middleware より前の middleware は `phenyl/commit` / `phenyl/push` を、後ろの middleware・reducer は `phenyl/assign` を見る。どちらの action 列も直接 dispatch と同じことをテスト）
   - engine へは probe action（`phenyl/@@connect`）で到達し、outcome は dispatch した action の tag で engine から読む
   - `getState` は phenyl の slice、`subscribe` は slice の参照が変わったときだけ通知（他の reducer の action で通知しない・再 render しない）
 - ✅ `@phenyl/react` のテストを `createClient` と Redux-backed client の両方で実行（React 18 でも）。`usePush` の confirmed / failed / unknown、`useResolveUnknown`、in-memory サーバーとの通しの流れを含む
