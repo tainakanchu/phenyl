@@ -63,10 +63,14 @@ commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.c
 
 - push 応答で確定した commit は ID で照合する（同一内容の別の commit を確定済みと誤認しない）。ID の無い状態（旧バージョンが永続化した状態）には
   `"legacy-"` で始まる ID を補完し、その場合は従来どおり deep equal で照合する。
-- engine はサーバーが適用した push の ID をメモリに覚えており（直近 1000 件。logout / reset でも消さない。アプリの再起動で空になる）、
-  その ID を持つ commit が LocalState に戻ってきても（`phenyl/replace` での復元、push 応答の書き込みが着地しなかった等）送らずに除去して pull する。
+- engine はサーバーが適用した push の ID と操作を Entity ごとにメモリに覚えており（Entity ごとに直近 1000 件。ただし追加中の push の ID と commits に残っている ID は忘れない。
+  logout / reset でも消さない。アプリの再起動で空になる）、その ID を持ち同じ操作の commit が LocalState に戻ってきても（`phenyl/replace` での復元、
+  push 応答の書き込みが着地しなかった等）送らずに除去して pull する。公開の `pull` も応答の適用時にそれらの commit を除く。
+- 同じ ID が別の操作に付いている（公開 `LocalStateUpdater` の `revert` → `commit` 等で整列が崩れた）場合、その state の ID は信用せず deep equal で照合する。
+- push 応答の形が正しくない場合は、適用されたか不明として error（`InvalidData`）を記録し commits を残す。`transport.push` の resolve は「サーバーが適用した」ことを意味する。
 - `unreachedCommits` のエントリは届かなかった commit の ID（`commitIds`）を持ち、repush はその commit だけを送る。再 follow でその Entity のエントリは消える。
-- ID の生成は `createClient({ createOperationId })` / `new SyncEngine({ createOperationId })` で差し替えられる（省略時 `crypto.randomUUID()`、無ければ `randomStringWithTimeStamp()`。一意であること）。
+- ID の生成は `createClient({ createOperationId })` / `new SyncEngine({ createOperationId })`（Redux では `createRedux({ client, createOperationId })`）で差し替えられる
+  （省略時 `crypto.randomUUID()`、無ければ `crypto.getRandomValues()`、それも無ければ時刻 + カウンタ + `Math.random()`。一意であること）。
 
 詳細は `docs/synchronization.md` §3・§7、移行時の注意は `docs/migration.md`。
 

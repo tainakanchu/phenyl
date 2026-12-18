@@ -112,17 +112,21 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 |---|---|
 | `LocalEntityInfo.commitIds?: string[]` | commit ごとにクライアントが生成した ID（`commits` と同じ長さ・順序）。commit / commitAndPush で追加され、push の確定で除かれる。follow 直後は無い（commits が空なら無いことと `[]` は同じ扱い） |
 | `UnreachedCommit.commitIds?: string[]` | NetworkFailed で届かなかった commit の ID。`commitCount` は互換性のため残る（その ID の数） |
-| `createClient` / `SyncEngine` の `createOperationId` | ID 生成関数（省略時 `crypto.randomUUID()`、無ければ `randomStringWithTimeStamp()`） |
+| `createClient` / `SyncEngine` / `createRedux`・`createMiddleware` の `createOperationId` | ID 生成関数（省略時 `crypto.randomUUID()`、無ければ `crypto.getRandomValues()`、それも無ければ時刻 + カウンタ + `Math.random()`） |
 
 - **旧バージョンで永続化した状態（`commitIds` なし）はそのまま読める**。engine は ID の無い commit に `"legacy-"` で始まる ID を補完し
   （push / repush の送信時、commit 時に永続化）、legacy ID が絡む比較は従来どおり deep equal で行う。`commitIds` の無い unreachedCommits エントリは従来どおり件数で扱う。
 - **新→旧へのダウングレード**: 旧バージョンは `commitIds` を無視するが、残したまま `commits` を変更する。長さが変われば新バージョンは
-  legacy ID を振り直す（安全側）。長さを保ったまま整列が崩れる変更（旧バージョンの `LocalStateUpdater.revert` の後に commit した等）は検出できず、
-  ID が別の commit を指し得る。ダウングレードした状態を新バージョンに戻す場合は、push で commits を空にしてから戻すか、`commitIds` を取り除くこと。
+  legacy ID を振り直す。このとき ID 付きの unreachedCommits エントリは ID で commit を見つけられないため、件数（`commitCount`）で先頭から送る
+  （エントリを送らずに捨てることはない。件数ベースなので、旧挙動と同じく失敗していない commit を送ることはある）。
+  長さを保ったまま整列が崩れる変更（旧バージョンの `LocalStateUpdater.revert` の後に commit した等）は長さでは検出できない。
+  送信中の push や確定済み ID と矛盾すれば（同じ ID が別の操作に付いている）その state の ID を信用せず deep equal に戻るが、矛盾が観測されなければ
+  ID が別の commit を指したまま残り得る。ダウングレードした状態を新バージョンに戻す場合は、push で commits を空にしてから戻すか、`commitIds` を取り除くこと。
 - `LocalStateUpdater`（公開 API）の各関数の出力は変わらない（`commit` は `commitIds` を更新しない）。アプリが `LocalStateUpdater.commit` 等で
   直接 commits を変更した場合は ID が揃わなくなり、上記の legacy ID 補完の対象になる（push の送信中に変更した場合も、
-  応答の適用で揃わなくなった `commitIds` は捨てられ、別の commit に ID がずれて付くことはない）。ただし長さを保ったまま整列を崩す変更
-  （`revert` の後に `LocalStateUpdater.commit` する等）は検出できず、ID が別の commit を指し得る（その commit を確定済みとみなして送らない可能性がある）。
+  応答の適用で揃わなくなった `commitIds` は捨てられ、別の commit に ID がずれて付くことはない）。長さを保ったまま整列を崩す変更
+  （`revert` の後に `LocalStateUpdater.commit` する等）は長さでは検出できないが、ID が一致する送信済み・確定済みの操作と commit の操作が違えば
+  その state の ID を信用せず、ID では何も確定しない（deep equal での照合に戻る。送っていない commit を確定済みとして捨てることはない）。
   commits を直接変更する場合は `commitIds` も合わせて更新するか取り除くこと。
 - 挙動の変化:
 
@@ -136,6 +140,12 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 | 部分 push（`until`）の後の repush | 先頭から `commitCount` 件を送る（失敗していない commit も送り得る） | エントリの ID を持つ commit だけを送る（その最後の commit までの prefix） |
 
 - 確定済み ID レジストリ（上記 N3 / F1 の修正）はメモリのみで、アプリを再起動すると空になる（再起動をまたぐ二重適用は H7 と同じく Phase 6 で扱う）。
+  Entity ごとに保持し、追加中の push の ID とその Entity の commits に残っている ID は追い出さない。
+- 形の正しくない push 応答（`hasEntity: 1` で `entity` が無い等）は、適用されたか不明として扱う（`InvalidData` の error を tag で記録し、commits を残す）。
+  `SyncTransport.push` を自作する場合、resolve は「サーバーが適用した」ことを意味する（適用していなければ reject すること）。
+- push 応答の書き込み時に tag が既に無かった（送信中に `phenyl/replace` で置き換えた）場合、書き込みの例外は「着地しなかった」ものとして tag で `state.error` に記録する
+  （以前は着地したものとして push が reject していた）。logout / reset をまたいだ場合は従来どおり push が reject する。
+- 除去の pull が失敗して記録された「Push succeeded, but the follow-up pull failed」の error は、同じ tag の push が適用されると消える（以前は残っていた）。
 
 ### リリース時の注意
 

@@ -63,6 +63,10 @@ commit の同一性は **Operation ID**（ADR-0007）で判定する: 各 commit
 同一内容の操作が再度 commit されても ID が違うので確定済みとは誤認しない（sync-core のユニットテスト・property test で固定）。
 ID が無い場合（旧バージョンが書いた状態、`commitIds` の長さが `commits` と違う状態）は従来どおり「参照一致 → deep equal」で判定する。
 このとき engine は `"legacy-"` で始まる ID を補完するが、legacy ID は「別物」と判定する根拠にはしない（同じ commit を二度補完すると別の ID になるため）。
+長さが同じでも整列が崩れている場合（公開 `LocalStateUpdater` の `revert` → `commit` 等）は長さでは分からない。そこで、送信した ID（または確定済み ID レジストリの ID）と
+同じ ID が、その操作と参照一致も deep equal もしない commit に付いていれば、その state の ID は整列が崩れているとみなし、一切使わない
+（ID では何も確定せず「参照一致 → deep equal」で判定し、遷移結果から `commitIds` を外す）。送っていない commit を ID のずれで確定済みとして捨てることはない
+（sync-core のユニットテスト・property test、redux の sync-reliability-8 [R1] で固定）。JSON の往復で値の変わる操作は、復元後に「別の操作」と判定され得る（その場合も deep equal に戻るだけ）。
 
 **ID の無い比較での制約**: 送信中に follow / reset 等で commits が置き換わり、同一内容の操作が再度 commit された場合、
 deep equal ではそれを確定済みと誤認し得る（`sync-core` のユニットテストで固定）。
@@ -182,13 +186,21 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   実行開始時点で送る commit が無いエントリ（先行する commitAndPush 等で送信済み）は、空の push を送らずに除去する。
 - `unfollow` と `delete` 成功は、その Entity の unreachedCommits エントリを除去する（エントリがある場合のみ payload に `$pull` が加わる）。
 - logout / unfollow / 再 follow 後に失敗した push は、error・offline・unreachedCommits を記録しない（tag のみ除去）。delete の失敗も同様に error を記録しない。
-- 応答の適用中に例外が出た場合（不正な形式の応答など）は、push の tag で `state.error` に記録し tag を除去する（dispatch は reject しない）。後続 pull の応答が適用できない場合は pull の失敗と同じ扱い。
+- push 応答の形は、成功（resolve）直後・系譜の判定より前に検査する（`hasEntity` が 1 / true なら `entity`、0 / false なら `operations` 配列、`versionId` は文字列か null）。
+  形の正しくない応答は「サーバーが適用したか不明」として扱う: 確定済み ID レジストリに何も記録せず、commits を残し、push の tag で `InvalidData` の error を記録して tag を除去する
+  （破棄する系譜の応答なら error も記録せず、追いつき pull もしない。dispatch は reject しない）。以前は `entity` の無い `hasEntity: 1` で entity info が壊れ、
+  stale 経路（応答を読まない）では形が不正でも ID を確定済みとして記録していた。
+  `SyncTransport.push` の resolve は「サーバーが適用した」ことを意味する（適用していない push は reject すること）。
+- 応答の適用中に例外が出た場合（内部エラーなど）は、push の tag で `state.error` に記録し tag を除去する（dispatch は reject しない）。後続 pull の応答が適用できない場合は pull の失敗と同じ扱い。
 - **書き込み（writer）が例外を投げた場合**（Redux の `dispatch` は reducer の実行後に subscriber の例外を投げる。`next` より下流の middleware や
   store enhancer が投げることもある）: engine は、その書き込みが**自分の効果**を LocalState に残したか（landed）で区別する。
   engine が途中で行う書き込みはどれも、1 つの `phenyl/assign`（reducer は全 operation を適用するか、例外で何も適用しないか）で、
   network request の tag を増減させる。そこで判定は tag の個数で行う:
   tag の登録（push / commitAndPush（commit と同じ assign）/ pushAndCommit / repush / delete / login）は「書き込み後に tag が 1 つ増えた」、
-  push 応答の書き込みは「書き込み後に tag が 1 つ減った、または tag が無い」（reset 済みで tag がもう無い場合を含む）を適用済みとする。
+  push 応答の書き込みは「書き込み前より tag が 1 つ減った」を適用済みとする。書き込みの前に tag が既に無かった場合は書き込みの効果が観測できないため、
+  push の送信後に logout / reset があった場合（何も記録しないので、例外を失わないよう reject させる）だけ適用済みとし、それ以外
+  （送信中に `phenyl/replace` で tag の無い状態に置き換えた等）は適用されなかったものとして push の tag で記録する
+  （以前は「tag が無い」だけで適用済みとしていたため、着地しなかった書き込みが記録されなかった。実際に着地していて subscriber が投げた場合も、区別できないので記録される）。
   以前（edb43d6 まで）は「書き込みの前後で状態の参照が変わったか」で判定していたため、下流の middleware が別の phenyl action を
   dispatch して状態を変えてから、assign を reducer に渡す前に例外を投げると「適用後」と誤判定され、push 応答の場合は tag が
   `network.requests` に残り続け、`state.error` も記録されず、サーバーが適用済みの commit が残った（次の push で二重適用）。
@@ -226,21 +238,31 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
   - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
 - **確定済み Operation ID レジストリ**（Phase 2、ADR-0007）: engine は、サーバーが適用したことが分かっている push の（legacy でない）ID をメモリに保持する
-  （直近 1000 件）。記録するのは、応答が sync-core で適用可能だった時点（書き込みの前なので、書き込みが着地しなくても残る）と、
-  系譜規則で破棄した成功応答（reset / logout をまたいだ場合を含む）。push / commitAndPush / pushAndCommit / repush は、送信内容を読む前に
+  （直近 1000 件）。記録するのは、形の正しい成功応答を受けた時点（書き込みの前なので、書き込みが着地しなくても残る）と、
+  系譜規則で破棄した成功応答（reset / logout をまたいだ場合を含む）。
+  - ID は送った操作と組にして **Entity ごと**に持つ。上限は Entity ごとに直近 1000 件だが、追加中の push の ID と、その Entity の commits に残っている ID は追い出さない
+    （上限を超えることがある。以前は全体で 1000 件だったため、1000 件を超える push の書き込みが着地しなかった後に、追い出された分を再送して二重適用した）。
+    別の Entity にコピーされた commit（`phenyl/replace` 等）は、その Entity では確定済みとみなさない。
+  - commit を確定済みとみなすのは、ID が一致し、かつ操作が記録した操作と deep equal の場合だけ。ID が一致して操作が違う commit があれば、
+    その state の ID は整列が崩れている（§3）ので何も除かない（送っていない commit を捨てない）。push / commitAndPush / pushAndCommit / repush は、送信内容を読む前に
   レジストリにある ID の commit を除き、その Entity を pull する（stale push と同じ `pullUntilApplied`、1 回の assign。
   pull が失敗・上限到達でも除去し、その操作の tag で「push 成功・後続 pull 失敗」の error を記録）。該当する commit が無ければ何もしない（従来どおり同期的に開始する）。
-  除去の書き込みが着地しなかった場合（writer の例外）は送信しない。`push` の `until` は除去後の commits に対して数える。
+  除去の書き込みが着地しなかった場合（writer の例外）は送信しない。`push` の `until` は除去後に残っている commits の先頭から数え、送るのは高々 `until` 件
+  （除去された commit は送る対象ではないため。例: `[A(確定済み), B, C]` に `until: 1` なら A を除いて pull し、B だけを送る）。
+  公開の `pull` も、応答を適用するときにレジストリにある commit を除く（以前は除かず、次の push まで head がその操作を二重に数えた）。
   - この pull の間、`push` と `repush` の tag はまだ `network.requests` に無い（tag は pull の後、送信の直前に入る。commitAndPush・pushAndCommit は既に入っている）。
   - pull が失敗し、まだ送る commit が残っている場合も、その push は続けて送られ、その応答（差分応答・stale なら追従 pull）で origin は追いつく。
-    ただし pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、その後の push の成功では消えない（`state.error` は従来どおり次の error か `resolveError` まで残る）。
+    pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）の push が適用されると消す
+    （`state.error.actionTag` がその tag で、その error である場合だけ。他の error は残す）。送る commit が残っていなければ push しないので error は残る。
   - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
     サーバーが適用した当の commit であり、送ってはならない（N3）。
   - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約（Phase 6）。
-  - 不正な形式の push 応答（sync-core が適用できない応答）は記録しない（サーバーが適用したとは言えないため）。
+  - 形の正しくない push 応答は記録しない（サーバーが適用したとは言えないため）。
 - **unreachedCommits（Operation ID ベース、Phase 2）**: NetworkFailed で失敗した push は、送信した commit の ID を `UnreachedCommit.commitIds` に記録する
   （同じ Entity の既存エントリに無い ID だけ。`commitCount` はその数で、互換性のため残す）。repush は、エントリの ID を持つ commit のうち LocalState に
-  残っているものを送る（push は常に先頭からの prefix なので、その最後の commit までを送る）。ID が全て無くなったエントリは送信せずに除去する。
+  残っているものを送る（push は常に先頭からの prefix なので、その最後の commit までを送る）。ID が全て無くなったエントリは、state の ID が揃っていて
+  信用できる（その読み込みで legacy ID を振り直しておらず、legacy ID も含まない）場合だけ送信せずに除去する。そうでなければ（公開 `LocalStateUpdater.commit` で
+  `commits` と `commitIds` の長さがずれた、旧バージョンが書いた状態など）エントリの commit が legacy ID で残っている可能性があるため、`commitCount` 件を先頭から送る（件数ベース）。
   `follow` / `followAll` / `setSession`・`login`（user を follow する場合）は、その Entity のエントリを除去する（N4。エントリがある場合のみ payload に `$pull` が加わる）。
   `network.isOnline` は Entity ごとではないため変えない。`commitIds` の無いエントリ（旧バージョンが書いたもの、または永続化されていない legacy ID の commit の失敗）は従来どおり件数で扱う。
 - push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
