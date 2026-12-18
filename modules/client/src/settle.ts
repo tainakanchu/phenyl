@@ -1,4 +1,9 @@
-import { createError, writeResultOf } from "@phenyl/utils";
+import {
+  createError,
+  createServerError,
+  markedServerErrorJSON,
+  writeResultOf,
+} from "@phenyl/utils";
 
 /**
  * Maximum number of pulls after a successful push (the follow-up pull of a
@@ -245,6 +250,19 @@ export function isServerRejection(error: unknown): boolean {
  */
 export function isNotAppliedError(error: unknown): boolean {
   return isServerRejection(error);
+}
+
+/**
+ * The error of a push / delete whose unknown result a pull proved not
+ * applied (`SyncEngine.verifyAnswered`): a copy of the server error marked
+ * `detail.writeResult: "notApplied"` (`isNotAppliedError` is true on it),
+ * the original being left as it is. Any other error is returned as it is.
+ */
+export function provenNotAppliedError<E>(error: E): E {
+  if (!isServerError(error)) return error;
+  return createServerError(
+    markedServerErrorJSON(error, "notApplied") as any
+  ) as unknown as E;
 }
 
 /**

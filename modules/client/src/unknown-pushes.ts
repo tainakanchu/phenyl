@@ -28,9 +28,15 @@ export type UnknownPush = {
   answered: boolean;
   /**
    * How many commits of the LocalState it sent (from the first one), used
-   * by `resolveUnknown(..., "discard")` when `ids` is empty.
+   * by `resolveUnknown(..., "discard")` when `ids` does not cover them
+   * (`idsCoverSent`).
    */
   sentCommitCount: number;
+  /**
+   * Whether `ids` holds the id of every operation it sent (each one was a
+   * trusted id). False when some were legacy ids (or none was usable).
+   */
+  idsCoverSent: boolean;
 };
 
 /** The optional fields of a new entry (`UnknownPushes.add`). */
@@ -38,6 +44,7 @@ export type UnknownPushFields = {
   baseVersionId?: string | null;
   answered?: boolean;
   sentCommitCount?: number;
+  idsCoverSent?: boolean;
 };
 
 /**
@@ -111,6 +118,7 @@ export class UnknownPushes {
           : undefined,
       answered: fields.answered ?? false,
       sentCommitCount: fields.sentCommitCount ?? 0,
+      idsCoverSent: fields.idsCoverSent ?? false,
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
     this.order.set(unknown, key);

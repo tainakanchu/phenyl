@@ -6,6 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createClient,
+  createInitialState,
+  createLocalStore,
   isDeleteResultUnknownError,
   isNotAppliedError,
   isPushResultUnknownError,
@@ -176,6 +178,9 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
       await pull.deliver();
       const result = await outcome;
       expect(result.status).toBe("failed");
+      // Proved not applied by the pull: reported as such.
+      expect(isNotAppliedError(result.error)).toBe(true);
+      expect(result.error).toMatchObject({ type: "InternalServer", at: "server" });
       expect(env.client.getState().error).toMatchObject({ type: "InternalServer", actionTag: tag });
       expect(env.client.getState().network.requests).toEqual([]);
       const retry = env.counter.push();
@@ -289,6 +294,7 @@ describe("an unknown delete", () => {
     await flush();
     await env.deliverAll("pull");
     expect((await outcome).status).toBe("failed");
+    expect(isNotAppliedError((await outcome).error)).toBe(true);
     expect(env.counter.info()).toBeDefined();
     env.counter.commit(A);
     const push = env.counter.push();
@@ -335,6 +341,215 @@ describe("an unknown delete", () => {
     await env.take("pull").deliver();
     expect(await pull).toMatchObject({ type: "NotFound" });
     expect(env.counter.info()!.commits).toEqual([A]);
+  });
+});
+
+/** Another client writes first: the client is behind the server. */
+async function writeElsewhere(env: Awaited<ReturnType<typeof createEnv>>) {
+  await env.server.push({
+    entityName: ENTITY,
+    id: env.id,
+    operations: [{ $inc: { n: 100 } }],
+    versionId: env.inserted.versionId,
+  });
+}
+
+const forbidden = () => createServerError("Forbidden.", "Forbidden");
+
+describe("wrapExecution failing without a write, the client behind the server: failed, not blocked", () => {
+  it("Forbidden before the execution of the push: failed, pushable again", async () => {
+    let forbid = false;
+    const env = await createEnv({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          if (forbid && reqData.method === "push") {
+            forbid = false;
+            throw forbidden();
+          }
+          return execute(reqData, session);
+        },
+      },
+    });
+    await writeElsewhere(env);
+    forbid = true;
+    env.counter.commit(A);
+    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    await flush();
+    await env.take("push").deliver();
+    await flush();
+    await env.deliverAll("pull");
+    const result = await outcome;
+    expect(result.status).toBe("failed");
+    expect(isNotAppliedError(result.error)).toBe(true);
+    expect(isPushResultUnknownError(env.client.getState().error)).toBe(false);
+    const retry = env.counter.push();
+    await flush();
+    await env.deliverAll("push");
+    await env.deliverAll("pull");
+    await retry;
+    expect((await env.serverEntity()).n).toBe(101);
+    expect(env.counter.info()!.commits).toEqual([]);
+  });
+
+  it("Forbidden for the push and for every pull too: failed, pushable again", async () => {
+    let forbidPush = false;
+    const env = await createEnv({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          if (reqData.method === "pull") throw forbidden();
+          if (forbidPush && reqData.method === "push") {
+            forbidPush = false;
+            throw forbidden();
+          }
+          return execute(reqData, session);
+        },
+      },
+    });
+    await writeElsewhere(env);
+    forbidPush = true;
+    env.counter.commit(A);
+    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    await flush();
+    await env.take("push").deliver();
+    await flush();
+    await env.deliverAll("pull");
+    expect((await outcome).status).toBe("failed");
+    const retry = env.counter.push();
+    await flush();
+    await env.deliverAll("push");
+    await env.deliverAll("pull");
+    await retry;
+    expect((await env.serverEntity()).n).toBe(101);
+  });
+
+  it("a new Error re-thrown around a push rolled back (notApplied): failed, pushable again", async () => {
+    const env = await createEnv({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          try {
+            return await execute(reqData, session);
+          } catch (e: any) {
+            throw new Error(`wrapped: ${e.message}`);
+          }
+        },
+      },
+    });
+    await writeElsewhere(env);
+    const db = env.dbClient.dbClient;
+    const original = db.updateAndGet.bind(db);
+    let thrown = false;
+    db.updateAndGet = (async (command: any) => {
+      if (command.filter == null && !thrown) {
+        thrown = true;
+        throw new DriverError("connection reset");
+      }
+      return original(command);
+    }) as any;
+    env.counter.commit(A);
+    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    await flush();
+    await env.take("push").deliver();
+    await flush();
+    await env.deliverAll("pull");
+    const result = await outcome;
+    expect(result.status).toBe("failed");
+    expect(isNotAppliedError(result.error)).toBe(true);
+    const retry = env.counter.push();
+    await flush();
+    await env.deliverAll("push");
+    await env.deliverAll("pull");
+    await retry;
+    expect((await env.serverEntity()).n).toBe(101);
+  });
+
+  it("a forbidden delete: failed, the entity can be pushed", async () => {
+    let forbid = false;
+    const env = await createEnv({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          if (forbid && reqData.method === "delete") throw forbidden();
+          return execute(reqData, session);
+        },
+      },
+    });
+    await writeElsewhere(env);
+    forbid = true;
+    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    await flush();
+    await env.take("delete").deliver();
+    await flush();
+    await env.deliverAll("pull");
+    expect((await outcome).status).toBe("failed");
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(false);
+    env.counter.commit(A);
+    const push = env.counter.push();
+    await flush();
+    await env.deliverAll("push");
+    await env.deliverAll("pull");
+    await push;
+    expect((await env.serverEntity()).n).toBe(101);
+  });
+
+  it("an unknown delete of a client behind: a pull finding the entity (another versionId) proves it not deleted", async () => {
+    const env = await createEnv();
+    await writeElsewhere(env);
+    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    await flush();
+    env.take("delete").fail(internal());
+    await flush();
+    await env.deliverAll("pull");
+    const result = await outcome;
+    expect(result.status).toBe("failed");
+    expect(isNotAppliedError(result.error)).toBe(true);
+    expect(env.counter.info()).toBeDefined();
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(false);
+  });
+
+  it("wrapExecution failing while the push is still being written: not verified before the write, applied once (n = 1)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    const env = await createEnv({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          if (first && reqData.method === "push") {
+            first = false;
+            // E.g. a timeout of the wrapper: it answers without waiting.
+            void execute(reqData, session);
+            throw createServerError("Timed out.", "InternalServer");
+          }
+          return execute(reqData, session);
+        },
+      },
+    });
+    const db = env.dbClient.dbClient;
+    const original = db.updateAndGet.bind(db);
+    let gated = true;
+    db.updateAndGet = (async (command: any) => {
+      // The lock of the first push waits for the gate.
+      if (command.filter != null && gated) {
+        gated = false;
+        await gate;
+      }
+      return original(command);
+    }) as any;
+    env.counter.commit(A);
+    const push = env.counter.push();
+    await flush();
+    const delivered = env.take("push").deliver();
+    await flush();
+    await env.deliverAll("pull");
+    release();
+    await delivered;
+    await flush();
+    await env.deliverAll("pull");
+    await push;
+    const again = env.counter.push();
+    await flush();
+    await env.deliverAll("push");
+    await env.deliverAll("pull");
+    await again;
+    expect((await env.serverEntity()).n).toBe(1);
   });
 });
 
@@ -445,6 +660,57 @@ describe("resolveUnknown", () => {
     await env.take("push").deliver();
     await push;
     expect((await env.serverEntity()).n).toBe(1);
+  });
+});
+
+describe("resolveUnknown: legacy ids, nothing unknown", () => {
+  it('"discard" removes every sent commit when legacy and trusted ids are mixed', async () => {
+    const base = await createSyncServer();
+    const store = createLocalStore<any>({
+      ...createInitialState<any>(),
+      entities: {
+        [ENTITY]: {
+          [base.id]: {
+            origin: base.inserted.entity,
+            versionId: base.inserted.versionId,
+            commits: [A],
+            head: { ...base.inserted.entity, n: 1 },
+          },
+        },
+      },
+    } as any);
+    const client = createClient<any>({
+      transport: base.controllable.client,
+      store,
+      requestTimeoutMs: TIMEOUT,
+    });
+    const counter = client.entity(ENTITY, base.id);
+    // The persisted commit gets a legacy id, the new one a trusted id.
+    counter.commit(B);
+    expect(counter.info()!.commitIds![0]).toMatch(/^legacy-/);
+    const push = counter.push();
+    base.take("push");
+    vi.advanceTimersByTime(TIMEOUT);
+    await flush();
+    await push;
+    expect(isPushResultUnknownError(client.getState().error)).toBe(true);
+    const resolve = client.resolveUnknown({ entityName: ENTITY, id: base.id }, "discard");
+    await flush();
+    await base.take("pull").deliver();
+    await resolve;
+    expect(counter.info()!.commits).toEqual([]);
+  });
+
+  it("with nothing unknown, the lineage is not renewed", async () => {
+    const env = await createEnv();
+    const engine = (env.client as any).engine;
+    const before = engine.lineages.generationOf(ENTITY, env.id);
+    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
+    const discard = env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "discard");
+    await flush();
+    expect(env.pending("pull")).toBe(0);
+    await discard;
+    expect(engine.lineages.generationOf(ENTITY, env.id)).toBe(before);
   });
 });
 

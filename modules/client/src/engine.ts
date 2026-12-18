@@ -63,6 +63,7 @@ import {
   isPushResultUnknownError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
   isServerError,
+  provenNotAppliedError,
   isServerRejection,
   isUnknownServerFailure,
   deleteServerFailureUnknownError,
@@ -1287,8 +1288,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           ...this.clearResolvedUnknownErrors(entityName, id),
         ];
       }
-      this.report(tag, "failed", { error: response.error });
-      return this.deleteResponseOps(response, entityName, id, generation, tag);
+      const failure = provenNotAppliedError(response.error);
+      this.report(tag, "failed", { error: failure });
+      return this.deleteResponseOps(
+        { ok: false, error: failure },
+        entityName,
+        id,
+        generation,
+        tag
+      );
     }
     const error = deleteServerFailureUnknownError(response.error);
     this.report(tag, "unknown", { error });
@@ -1862,14 +1870,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     answered = false
   ): UnknownPush {
     const { ids, operations } = task.sent;
+    const usable =
+      ids !== undefined && ids.length === operations.length ? ids : [];
+    const trusted = usable.filter((opId) => isTrustedOperationId(opId));
     return this.unknownPushes.add(
       entityKey(task.entityName, task.id),
       task.generation,
-      ids !== undefined && ids.length === operations.length
-        ? ids.filter((opId) => isTrustedOperationId(opId))
-        : [],
+      trusted,
       "push",
       {
+        idsCoverSent:
+          operations.length > 0 && trusted.length === operations.length,
         baseVersionId: task.command.versionId,
         answered,
         // A pushAndCommit (`toBase`) also sent its operation, which is not
@@ -1883,8 +1894,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * Verifies an unknown push / delete that the server has answered
    * (`unknown.answered`) by a pull of the entity (ADR-0009). Each operation
    * the server applies adds a version, so:
-   * - `notApplied`: the pull found the request's base versionId (nothing
-   *   was applied since it was sent; a delete: the entity is still there);
+   * - `notApplied`: a push: the pull found the request's base versionId
+   *   (nothing was applied since it was sent; this needs the client to
+   *   have been at the server's version when it pushed); a delete: the pull
+   *   found the entity, whatever its versionId;
    * - `deleted`: a delete, and the pull answered NotFound;
    * - `unknown`: anything else (another versionId, which may also come from
    *   another client's write: conservative; a failed pull; no base).
@@ -1959,7 +1972,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const verdict = await this.verifyAnswered(entityName, id, unknown);
     if (verdict !== "notApplied") return undefined;
     this.unknownPushes.remove(entityKey(entityName, id), unknown);
-    const failure = response.ok ? malformedNotAppliedError() : response.error;
+    const failure = response.ok
+      ? malformedNotAppliedError()
+      : provenNotAppliedError(response.error);
     return this.clearResolvedAfter(
       entityName,
       id,
@@ -1999,7 +2014,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const verdict = await this.verifyAnswered(entityName, id, unknown);
     const discarded = !this.isSameLineage(entityName, id, generation);
     const removeTag = LocalStateUpdater.removeNetworkRequest(this.state, tag);
-    const failure = response.ok ? malformedNotAppliedError() : response.error;
+    const failure = response.ok
+      ? malformedNotAppliedError()
+      : provenNotAppliedError(response.error);
     if (verdict === "notApplied") {
       this.unknownPushes.remove(key, unknown);
       this.report(tag, "failed", { error: failure });
@@ -2447,8 +2464,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    *   and its result-unknown error cleared; the commits stay and may be
    *   pushed again. The application accepts that they may be applied twice.
    * - `"discard"`: the same, and the commits those pushes sent are removed
-   *   (by operation id; without usable ids, the first commits of the
-   *   lineage they were sent in), then the entity is pulled (rejects like
+   *   (by operation id; when the ids do not cover every commit sent, e.g.
+   *   legacy ids mixed with trusted ones, the first commits of the lineage
+   *   they were sent in), then the entity is pulled (rejects like
    *   `pull` when the pull fails; the commits are removed all the same).
    *   The application accepts that they may never be applied.
    *
@@ -2456,7 +2474,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * outstanding is handled as one of an older lineage: a success records
    * its commits as confirmed (they are removed, not sent again, by the
    * next push) and is caught up by a pull. With nothing unknown about the
-   * entity, only the error (if any) is cleared.
+   * entity, only the error (if any) is cleared: the lineage is not renewed
+   * and nothing is pulled.
    */
   async resolveUnknown<EN extends EntityNameOf<TM>>(
     payload: { entityName: EN; id: string },
@@ -2494,16 +2513,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       ops.push(LocalStateUpdater.resolveError());
     }
     const followed = this.isFollowed(entityName, id);
-    if (!followed) return this.assignToState(...ops);
+    // Nothing unknown: no lineage to renew, nothing to discard.
+    if (!followed || entries.length === 0) return this.assignToState(...ops);
     this.lineages.bump(entityName, id);
     if (mode === "discard") {
       const { state, persistIds } = this.readEntity(entityName, id);
       let next = state;
       for (const unknown of entries) {
         if (unknown.kind !== "push") continue;
-        if (unknown.ids.size > 0) {
-          next = removeCommitsByIds(next, unknown.ids);
-        } else if (
+        // Its ids do not cover every commit it sent (legacy ids mixed with
+        // trusted ones): by count in its lineage.
+        if (
+          !unknown.idsCoverSent &&
           unknown.generation === generation &&
           unknown.sentCommitCount > 0
         ) {
@@ -2515,6 +2536,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               (commitIdsOf(next) ?? []).slice(0, unknown.sentCommitCount)
             )
           );
+        } else if (unknown.ids.size > 0) {
+          next = removeCommitsByIds(next, unknown.ids);
         }
       }
       if (next !== state) {
@@ -2713,6 +2736,9 @@ function verdictOf(
       ? "deleted"
       : "unknown";
   }
+  // The entity is still there: a delete was not applied, whatever its
+  // versionId (another client may have written since the delete was based).
+  if (unknown.kind === "delete") return "notApplied";
   const { result } = pulled;
   const versionId =
     result != null && typeof result === "object"
