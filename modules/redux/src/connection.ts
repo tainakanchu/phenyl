@@ -49,16 +49,38 @@ const CONNECTION_BRAND = Symbol.for("phenyl.reduxConnection");
  */
 const REGISTRY_KEY = Symbol.for("phenyl.reduxConnectRegistry");
 
-type Registry = Map<string, PhenylReduxConnectionLike | undefined>;
+/**
+ * The registry entry of a token that two different connections registered
+ * for (e.g. a middleware before phenyl forwarded the probe into another
+ * store with a phenyl middleware of the same storeKey).
+ */
+export const AMBIGUOUS_CONNECTION = Symbol.for(
+  "phenyl.reduxConnectAmbiguous"
+);
 
-function registry(): Registry {
+type RegistryEntry =
+  | PhenylReduxConnectionLike
+  | typeof AMBIGUOUS_CONNECTION
+  | undefined;
+
+type Registry = Map<string, RegistryEntry>;
+
+/**
+ * The registry, or `undefined` when it cannot be kept on `globalThis` (the
+ * slot is not writable, e.g. frozen globals under SES): the client then
+ * relies on the value the dispatch of the probe returned.
+ */
+function registry(): Registry | undefined {
   const holder = globalThis as unknown as { [REGISTRY_KEY]?: Registry };
-  let map = holder[REGISTRY_KEY];
-  if (!map) {
-    map = new Map();
+  try {
+    const existing = holder[REGISTRY_KEY];
+    if (existing instanceof Map) return existing;
+    const map: Registry = new Map();
     holder[REGISTRY_KEY] = map;
+    return holder[REGISTRY_KEY] === map ? map : undefined;
+  } catch {
+    return undefined;
   }
-  return map;
 }
 
 let tokenCount = 0;
@@ -72,24 +94,28 @@ export function openConnectToken(): string {
   const token = `${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2)}-${tokenCount}`;
-  registry().set(token, undefined);
+  registry()?.set(token, undefined);
   return token;
 }
 
-/** Closes the entry of `token` and returns the connection it received. */
-export function closeConnectToken(
-  token: string
-): PhenylReduxConnectionLike | undefined {
+/**
+ * Closes the entry of `token` and returns what it received: the
+ * connection, `AMBIGUOUS_CONNECTION` when different connections registered,
+ * or `undefined`.
+ */
+export function closeConnectToken(token: string): RegistryEntry {
   const map = registry();
-  const connection = map.get(token);
+  if (!map) return undefined;
+  const entry = map.get(token);
   map.delete(token);
-  return connection;
+  return entry;
 }
 
 /**
  * Called by the phenyl middleware with the probe it answers. Ignored when
  * the token is not open (e.g. the probe was passed on late by an async
- * middleware, after the client had given up).
+ * middleware, after the client had given up). A second, different
+ * connection for the same token makes the entry ambiguous.
  */
 export function registerConnection(
   token: string | undefined,
@@ -97,9 +123,10 @@ export function registerConnection(
 ): void {
   if (token === undefined) return;
   const map = registry();
-  if (map.has(token) && map.get(token) === undefined) {
-    map.set(token, connection);
-  }
+  if (!map || !map.has(token)) return;
+  const entry = map.get(token);
+  if (entry === undefined) map.set(token, connection);
+  else if (entry !== connection) map.set(token, AMBIGUOUS_CONNECTION);
 }
 
 /** What the client uses of a connection (of any copy of `@phenyl/redux`). */

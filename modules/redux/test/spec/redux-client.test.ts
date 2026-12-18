@@ -185,6 +185,18 @@ describe("createReduxPhenylClient: connecting through other middleware", () => {
     expect(reducerSeen).toEqual([]);
   });
 
+  it("names deferral in the error when a middleware before phenyl defers next and returns nothing", async () => {
+    const base = await createSyncServer();
+    const deferring: Middleware = () => (next) => (action) => {
+      setTimeout(() => next(action), 0);
+    };
+    const { store } = storeWith(deferring, base.server);
+    expect(() => createReduxPhenylClient<any>(store)).toThrow(
+      /no phenyl middleware with the storeKey "phenyl".*setTimeout\(next\)/
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
   it("recognizes the connection of another copy of @phenyl/redux (no instanceof)", async () => {
     const base = await createSyncServer();
     vi.resetModules();
@@ -224,6 +236,90 @@ describe("createReduxPhenylClient: connecting through other middleware", () => {
       applyMiddleware(answering)
     );
     expect(() => createReduxPhenylClient<any>(store)).not.toThrow();
+  });
+
+  /**
+   * A middleware before phenyl that forwards the actions of store A into
+   * store B (with a phenyl middleware of the same storeKey) before passing
+   * them on: B's middleware answers A's probe first.
+   */
+  function forwardingStores(
+    transportA: any,
+    transportB: any,
+    forward: "returnNext" | "dropNext"
+  ) {
+    const phenylB = createRedux<any>({ client: transportB });
+    const storeB = createStore(
+      combineReducers({ phenyl: phenylB.reducer as any }),
+      applyMiddleware(phenylB.middleware)
+    );
+    const forwarder: Middleware = () => (next) => (action) => {
+      if (action.type === CONNECT_ACTION_TYPE) storeB.dispatch(action);
+      const result = next(action);
+      return forward === "returnNext" ? result : undefined;
+    };
+    const phenylA = createRedux<any>({ client: transportA });
+    const storeA = createStore(
+      combineReducers({ phenyl: phenylA.reducer as any }),
+      applyMiddleware(forwarder, phenylA.middleware)
+    );
+    return { storeA, storeB };
+  }
+
+  it("uses the connection its own store returned when a middleware forwards the probe to another store first", async () => {
+    const a = await createSyncServer();
+    const b = await createSyncServer();
+    const { storeA } = forwardingStores(a.server, b.server, "returnNext");
+    const client = createReduxPhenylClient<any>(storeA);
+    await client.useEntities([ENTITY]);
+    const counter = client.entity(ENTITY, a.id);
+    await counter.follow(a.inserted.entity, a.inserted.versionId);
+    await counter.commit(A);
+    const outcome = await client.pushWithOutcome({
+      entityName: ENTITY,
+      id: a.id,
+    });
+    // With B's connection, the outcome was tracked on B's engine: "nothing".
+    expect(outcome.status).toBe("confirmed");
+  });
+
+  it("throws an ambiguous-connection error when two middleware register for one probe and none is returned", async () => {
+    const a = await createSyncServer();
+    const b = await createSyncServer();
+    const { storeA } = forwardingStores(a.server, b.server, "dropNext");
+    expect(() => createReduxPhenylClient<any>(storeA)).toThrow(
+      /ambiguous connection/
+    );
+  });
+
+  it("degrades to the return value when the registry slot on globalThis is not writable", async () => {
+    const key = Symbol.for("phenyl.reduxConnectRegistry");
+    const holder = globalThis as any;
+    const saved = Object.getOwnPropertyDescriptor(holder, key);
+    Object.defineProperty(holder, key, {
+      value: undefined,
+      writable: false,
+      configurable: true,
+    });
+    try {
+      const base = await createSyncServer();
+      const { store } = createReduxStore(base.server);
+      const client = createReduxPhenylClient<any>(store);
+      await client.useEntities([ENTITY]);
+      expect(client.getState().entities).toEqual({ [ENTITY]: {} });
+
+      // Without the registry, a dropped return value is the usual error.
+      const dropper: Middleware = () => (next) => (action) => {
+        next(action);
+      };
+      const { store: dropping } = storeWith(dropper, base.server);
+      expect(() => createReduxPhenylClient<any>(dropping)).toThrow(
+        /no phenyl middleware with the storeKey "phenyl"/
+      );
+    } finally {
+      if (saved) Object.defineProperty(holder, key, saved);
+      else delete holder[key];
+    }
   });
 
   it("throws at connect when the phenyl reducer is not mounted at the storeKey", async () => {

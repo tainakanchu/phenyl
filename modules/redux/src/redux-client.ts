@@ -26,6 +26,7 @@ import type {
 } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
 import {
+  AMBIGUOUS_CONNECTION,
   closeConnectToken,
   CONNECT_ACTION_TYPE,
   isPhenylReduxConnection,
@@ -346,7 +347,9 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
  * the phenyl middleware of `storeKey`. The middleware hands it over through
  * the registry entry of the probe's token while the probe is dispatched, so
  * a middleware before phenyl may drop the value `next` returned; it must
- * pass the probe on synchronously.
+ * pass the probe on synchronously. The returned connection is preferred to
+ * the registered one (a middleware may forward the probe into another store
+ * first); two different registered connections and none returned throw.
  */
 function connect(
   reduxStore: ReduxStoreLike,
@@ -354,7 +357,7 @@ function connect(
 ): PhenylReduxConnectionLike {
   const token = openConnectToken();
   let returned: unknown;
-  let registered: PhenylReduxConnectionLike | undefined;
+  let registered: ReturnType<typeof closeConnectToken>;
   try {
     const probe: ConnectAction = {
       type: CONNECT_ACTION_TYPE,
@@ -364,13 +367,22 @@ function connect(
   } finally {
     registered = closeConnectToken(token);
   }
-  for (const candidate of [registered, returned]) {
-    if (
-      isPhenylReduxConnection(candidate) &&
-      candidate.storeKey === storeKey
-    ) {
-      return candidate;
-    }
+  // The value the store's own dispatch chain returned comes first: a
+  // middleware before phenyl may forward the probe into another store (whose
+  // phenyl middleware then registers first) before passing it on.
+  if (isPhenylReduxConnection(returned) && returned.storeKey === storeKey) {
+    return returned;
+  }
+  if (registered === AMBIGUOUS_CONNECTION) {
+    throw new Error(
+      `createReduxPhenylClient: ambiguous connection: more than one phenyl middleware with the storeKey "${storeKey}" answered ${CONNECT_ACTION_TYPE} (a middleware before phenyl forwards actions into another store?), and the dispatch returned none of them. Let the middleware before phenyl return what next(action) returned.`
+    );
+  }
+  if (
+    isPhenylReduxConnection(registered) &&
+    registered.storeKey === storeKey
+  ) {
+    return registered;
   }
   if (isThenable(returned)) {
     throw new Error(
@@ -378,7 +390,7 @@ function connect(
     );
   }
   throw new Error(
-    `createReduxPhenylClient: no phenyl middleware with the storeKey "${storeKey}" in this store (apply createRedux(...).middleware with applyMiddleware).`
+    `createReduxPhenylClient: no phenyl middleware with the storeKey "${storeKey}" in this store (apply createRedux(...).middleware with applyMiddleware), or a middleware before it did not pass ${CONNECT_ACTION_TYPE} on synchronously (e.g. a batching enhancer or setTimeout(next) defers it). Middleware before phenyl must call next(action) synchronously for the actions it does not handle.`
   );
 }
 
