@@ -384,6 +384,24 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     }
   }
 
+  /**
+   * Whether the entity exists (`dbClient.get`): false only when `get`
+   * throws NotFound. Any other error of `get` tells nothing, and is taken
+   * as "exists" (contention: retried with backoff, as before NotFound was
+   * rethrown).
+   */
+  private async exists<EN extends Key<M>>(
+    entityName: EN,
+    id: string
+  ): Promise<boolean> {
+    try {
+      await this.dbClient.get({ entityName, id });
+      return true;
+    } catch (e: any) {
+      return !(e != null && e.type === "NotFound");
+    }
+  }
+
   private async acquireLock<EN extends Key<M>>(command: PushCommand<EN>) {
     return await exponentialBackOff<EntityWithMetaInfo<M[EN]>>(
       async () => {
@@ -405,7 +423,17 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
           // at once (no backoff). Any other error is taken as contention
           // (the DbClient's error when the entity does not match the
           // filter, i.e. the lock is held) and retried.
-          if (e != null && e.type === "NotFound") throw e;
+          // Some DbClients (older @phenyl/memory-db / @phenyl/mongodb,
+          // third-party ones) report a filter mismatch as NotFound too, so
+          // a NotFound is rethrown only once `get` confirms that the entity
+          // does not exist; if it exists, it is contention.
+          if (
+            e != null &&
+            e.type === "NotFound" &&
+            !(await this.exists(entityName, id))
+          ) {
+            throw e;
+          }
           return { isSucceeded: false, result: null };
         }
       },

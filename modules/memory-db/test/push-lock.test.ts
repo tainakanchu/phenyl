@@ -134,3 +134,68 @@ describe("PhenylEntityClient#push lock", () => {
     expect((await client.get({ entityName: "user", id: entity.id })).entity.name).toBe("x");
   });
 });
+
+describe("PhenylEntityClient#push lock with a DbClient that reports a filter mismatch as NotFound", () => {
+  // Older @phenyl/memory-db / @phenyl/mongodb (and third-party DbClients)
+  // throw NotFound when the entity exists but does not match the lock
+  // filter. Such a mismatch is contention, not a missing entity.
+  const withNotFoundOnMismatch = (client: ReturnType<typeof createEntityClient<M>>) => {
+    const db = client.dbClient;
+    const original = db.updateAndGet.bind(db);
+    db.updateAndGet = (async (command: any) => {
+      try {
+        return await original(command);
+      } catch (e: any) {
+        if (e != null && e.type !== "NotFound" && command.filter != null) {
+          const notFound: any = new Error("not found (filter mismatch)");
+          notFound.type = "NotFound";
+          notFound.at = "server";
+          throw notFound;
+        }
+        throw e;
+      }
+    }) as any;
+  };
+
+  it("two concurrent pushes are both applied (the second one waits for the lock)", async () => {
+    vi.useRealTimers();
+    const client = createEntityClient<M & { counter: { id: string; n: number } }>({
+      validatePushCommand: () => true,
+    });
+    withNotFoundOnMismatch(client as any);
+    const { entity, versionId } = await client.insertAndGet({
+      entityName: "counter",
+      value: { n: 0 },
+    });
+    const push = () =>
+      client.push({
+        entityName: "counter",
+        id: entity.id,
+        operations: [{ $inc: { n: 1 } }, { $set: { touched: true } } as any],
+        versionId,
+      });
+    await Promise.all([push(), push()]);
+    expect(
+      (await client.get({ entityName: "counter", id: entity.id })).entity.n
+    ).toBe(2);
+  });
+
+  it("a push to a nonexistent id still rejects with NotFound without any backoff", async () => {
+    const client = createEntityClient<M>();
+    withNotFoundOnMismatch(client);
+    const settled = client
+      .push({
+        entityName: "user",
+        id: "missing",
+        operations: [{ $set: { name: "x" } }],
+        versionId: null,
+      } as any)
+      .then(
+        () => "resolved",
+        (e) => e
+      );
+    await flush();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await settled).toMatchObject({ type: "NotFound", at: "server" });
+  });
+});
