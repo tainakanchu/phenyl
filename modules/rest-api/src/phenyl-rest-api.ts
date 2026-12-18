@@ -430,10 +430,8 @@ function withoutOperationIds(resData: GeneralResponseData): GeneralResponseData 
   ) {
     return resData;
   }
-  const {
-    appliedOperationIds: _applied,
-    duplicateOperationIds: _duplicates,
-    ...rest
-  } = payload;
+  const rest = { ...payload };
+  delete rest.appliedOperationIds;
+  delete rest.duplicateOperationIds;
   return { ...resData, payload: rest } as GeneralResponseData;
 }
