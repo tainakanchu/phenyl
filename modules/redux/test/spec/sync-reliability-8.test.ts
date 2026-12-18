@@ -346,3 +346,83 @@ describe("[R2] repush of an entry with ids when the state's ids were relabelled"
     expect((await env.serverEntity()).n).toBe(1);
   });
 });
+
+/**
+ * R7: whether a push result write landed is told by the tag it removes. When
+ * the tag was already gone before the write (the application replaced the
+ * LocalState with `phenyl/replace`, same session), the write's effect cannot
+ * be observed: it is no longer taken as landed, so a write that did not
+ * land is recorded with the tag rather than reported as applied.
+ */
+describe("[R7] push result write when the tag was removed meanwhile by phenyl/replace", () => {
+  itReduxOnly("fixed (was BUG): the write did not land: recorded with the push tag (was: taken as applied, nothing recorded)", async () => {
+    const failure = new Error("middleware failed");
+    const hostile = dropsNextResultWrite(failure);
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    const p = env.push();
+    const [tag] = env.state().network.requests;
+    const call = env.take("push");
+    const s = env.state();
+    env.store.dispatch(env.actions.replace({ ...s, network: { ...s.network, requests: [] } }));
+    hostile.arm();
+    await call.deliver();
+    let rejection: unknown;
+    await p.catch((e: unknown) => (rejection = e));
+    expect(hostile.thrown).toBe(true);
+    expect(rejection).toBeUndefined();
+    expect(env.state().error).toMatchObject({ message: "middleware failed", actionTag: tag });
+    expect(env.info().commits).toEqual([A]);
+    expect(env.state().network.requests).toEqual([]);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
+  itReduxOnly("the write landed and a subscriber threw: recorded with the push tag as well (indistinguishable); the commit is confirmed", async () => {
+    const failure = new Error("subscriber failed");
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p = env.push();
+    const [tag] = env.state().network.requests;
+    const call = env.take("push");
+    const s = env.state();
+    env.store.dispatch(env.actions.replace({ ...s, network: { ...s.network, requests: [] } }));
+    let thrown = false;
+    const unsubscribe = env.store.subscribe(() => {
+      if (thrown || env.info().commits.length !== 0) return;
+      thrown = true;
+      throw failure;
+    });
+    await call.deliver();
+    await p.catch(() => undefined);
+    unsubscribe();
+    expect(thrown).toBe(true);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+    expect(env.state().error).toMatchObject({ message: "subscriber failed", actionTag: tag });
+  });
+});
+
+describe("[R7] push result write after phenyl/reset (session boundary)", () => {
+  itReduxOnly("a subscriber that throws during the final write is not lost: the push rejects with it (nothing is recorded after a reset)", async () => {
+    const failure = new Error("subscriber failed");
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p = env.push();
+    const call = env.take("push");
+    env.store.dispatch(env.actions.reset());
+    let thrown = false;
+    const unsubscribe = env.store.subscribe(() => {
+      if (thrown) return;
+      thrown = true;
+      throw failure;
+    });
+    await call.deliver();
+    let rejection: unknown;
+    await p.catch((e: unknown) => (rejection = e));
+    unsubscribe();
+    expect(thrown).toBe(true);
+    expect(rejection).toBe(failure);
+    expect(env.state().error).toBeUndefined();
+    expect(env.state().network.requests).toEqual([]);
+  });
+});

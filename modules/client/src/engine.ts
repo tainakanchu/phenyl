@@ -420,12 +420,23 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * `runPush`; each removes the push tag): a writer exception thrown after
    * the write was applied is thrown as an `AppliedWriteError`, so that
    * `runPush` does not record it as a failure of the push.
+   *
+   * When the tag was already gone before the write, its effect cannot be
+   * observed. After a logout / reset since the push was sent (`session`),
+   * nothing would be recorded for the push anyway: the write is taken as
+   * applied, so the exception is rethrown rather than lost. Otherwise (the
+   * application replaced the LocalState, e.g. `phenyl/replace`) it is taken
+   * as not applied and recorded with the tag.
    */
   private async assignPushResult(
     tag: string,
+    session: SessionMark,
     ...ops: GeneralUpdateOperation[]
   ): Promise<W> {
-    return this.writeOrWrap(ops, tagRemoved(tag));
+    return this.writeOrWrap(
+      ops,
+      tagRemoved(tag, () => !this.lineages.isSameSession(session))
+    );
   }
 
   get sessionId(): string | undefined | null {
@@ -1267,6 +1278,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (pushed.outcome.type !== "stale") {
       return this.assignPushResult(
         tag,
+        session,
         ...task.onSuccess(),
         entityInfoToOperation(entityName, id, pushed.state),
         removeTag()
@@ -1295,6 +1307,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           case "applied":
             return this.assignPushResult(
               tag,
+              session,
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
@@ -1303,6 +1316,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             // The confirmed commits are still removed (the server has them).
             return this.assignPushResult(
               tag,
+              session,
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
               LocalStateUpdater.error(followUpPullError(outcome.error), tag),
@@ -1338,7 +1352,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       !this.isFollowed(entityName, id)
     ) {
       // Logout / reset, or unfollowed: nothing to catch up.
-      return this.assignPushResult(tag, removeTag());
+      return this.assignPushResult(tag, session, removeTag());
     }
     return this.pullUntilApplied(
       entityName,
@@ -1351,16 +1365,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       (outcome) => {
         switch (outcome.type) {
           case "discarded":
-            return this.assignPushResult(tag, removeTag());
+            return this.assignPushResult(tag, session, removeTag());
           case "applied":
             return this.assignPushResult(
               tag,
+              session,
               originChangeToOperation(entityName, id, outcome.state),
               removeTag()
             );
           case "failed":
             return this.assignPushResult(
               tag,
+              session,
               LocalStateUpdater.error(followUpPullError(outcome.error), tag),
               removeTag()
             );
@@ -1599,14 +1615,15 @@ function tagAdded(tag: string) {
 }
 
 /**
- * A write that removes the network request tag landed: one tag fewer. When
- * the tag was already gone (the LocalState was reset meanwhile, so nothing
- * is recorded for the push anyway), it counts as landed.
+ * A write that removes the network request tag landed: one tag fewer than
+ * before the write. When the tag was already gone before the write, its
+ * effect cannot be observed: `whenGone` decides.
  */
-function tagRemoved(tag: string) {
+function tagRemoved(tag: string, whenGone: () => boolean) {
   return (before: WithRequests, after: WithRequests): boolean => {
-    const count = tagCount(after, tag);
-    return count === 0 || count < tagCount(before, tag);
+    const countBefore = tagCount(before, tag);
+    if (countBefore === 0) return whenGone();
+    return tagCount(after, tag) < countBefore;
   };
 }
 
