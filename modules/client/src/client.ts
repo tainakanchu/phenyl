@@ -25,6 +25,7 @@ import { SyncEngine } from "./engine";
 import { LocalStateFinder } from "./local-state-finder";
 import { createLocalStore, LocalStore, Store } from "./store";
 import { SyncTransport } from "./types";
+import { OperationOutcome } from "./outcome";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
   /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */
@@ -278,6 +279,64 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     payload: PushAndCommitActionPayloadOf<TM, EN>
   ): Promise<void> {
     return this.engine.pushAndCommit(payload, this.createTag());
+  }
+
+  /**
+   * `push`, resolving with the outcome of the push (`OperationOutcome`:
+   * confirmed / failed / unknown / nothing) instead of `undefined`. The
+   * LocalState is written exactly as by `push` (failures are still recorded
+   * in `state.error`); rejects when `push` would.
+   */
+  pushWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: PushActionPayloadOf<TM, EN>
+  ): Promise<OperationOutcome> {
+    return this.withOutcome((tag) => this.engine.push(payload, tag, () => {}));
+  }
+
+  /** `commitAndPush` with the outcome of its push (see `pushWithOutcome`). */
+  commitAndPushWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: CommitAndPushActionPayloadOf<TM, EN>
+  ): Promise<OperationOutcome> {
+    return this.withOutcome((tag) => this.engine.commitAndPush(payload, tag));
+  }
+
+  /**
+   * `pushAndCommit` with the outcome of its push (see `pushWithOutcome`;
+   * the operation is committed only when `confirmed`).
+   */
+  pushAndCommitWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: PushAndCommitActionPayloadOf<TM, EN>
+  ): Promise<OperationOutcome> {
+    return this.withOutcome((tag) => this.engine.pushAndCommit(payload, tag));
+  }
+
+  /** `delete` with its outcome (see `OperationOutcome`). */
+  deleteWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: DeleteActionOf<TM, EN>["payload"]
+  ): Promise<OperationOutcome> {
+    return this.withOutcome((tag) => this.engine.delete(payload, tag));
+  }
+
+  /** `login` with its outcome (`confirmed` or `failed`). */
+  loginWithOutcome<UN extends UserEntityNameOf<TM>>(
+    payload: LoginActionOf<TM, UN>["payload"]
+  ): Promise<OperationOutcome> {
+    return this.withOutcome((tag) => this.engine.login(payload, tag));
+  }
+
+  /** Runs the operation with a new tracked tag, then takes its outcome. */
+  private async withOutcome(
+    run: (tag: string) => Promise<unknown>
+  ): Promise<OperationOutcome> {
+    const tag = this.createTag();
+    this.engine.trackOutcome(tag);
+    try {
+      await run(tag);
+    } catch (e) {
+      this.engine.takeOutcome(tag);
+      throw e;
+    }
+    return this.engine.takeOutcome(tag);
   }
 
   /** Pushes the commits recorded in `unreachedCommits`. */

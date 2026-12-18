@@ -82,6 +82,7 @@ import {
 } from "./settle";
 import { blocksPush, UnknownPush, UnknownPushes } from "./unknown-pushes";
 import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
+import { OperationOutcome } from "./outcome";
 
 /**
  * The sync engine: performs the requests of the sync operations through a
@@ -194,6 +195,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     this.stillBlocks(key, unknown)
   );
 
+  /**
+   * The outcomes of the operations whose tag is tracked (`trackOutcome`);
+   * `undefined` until one is reported.
+   */
+  private outcomes = new Map<
+    string,
+    { outcome: OperationOutcome; final: boolean } | undefined
+  >();
+
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
     this.transport = options.transport;
@@ -207,6 +217,45 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       );
     }
     this.requestTimeoutMs = ms;
+  }
+
+  /**
+   * Records the outcome of the operation of `tag` (push, commitAndPush,
+   * pushAndCommit, delete, login; see `OperationOutcome`), to be read with
+   * `takeOutcome` once the operation's promise has settled. Call it before
+   * the operation. Untracked tags (e.g. those of the Redux adapter) record
+   * nothing.
+   */
+  trackOutcome(tag: string): void {
+    this.outcomes.set(tag, undefined);
+  }
+
+  /**
+   * The outcome of the operation of a tracked `tag` (`nothing` when none
+   * was reported: no request was sent), and stops tracking it: a late
+   * response does not change it.
+   */
+  takeOutcome(tag: string): OperationOutcome {
+    const reported = this.outcomes.get(tag);
+    this.outcomes.delete(tag);
+    return reported?.outcome ?? { status: "nothing", tag };
+  }
+
+  /**
+   * Reports the outcome of the operation of `tag`, if tracked. The last
+   * report wins (e.g. "confirmed", then "confirmed" with a follow-up
+   * error), unless a report was `final` (a timed-out push: its late
+   * response, handled like a timely one, must not change the outcome even
+   * if it arrives before `takeOutcome`).
+   */
+  private report(
+    tag: string,
+    status: OperationOutcome["status"],
+    fields: { error?: unknown; followUpError?: unknown } = {},
+    final = false
+  ): void {
+    if (!this.outcomes.has(tag) || this.outcomes.get(tag)?.final) return;
+    this.outcomes.set(tag, { outcome: { status, tag, ...fields }, final });
   }
 
   /**
@@ -272,7 +321,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string
   ): GeneralUpdateOperation {
     this.unknownPushes.addTag(entityKey(entityName, id), tag);
-    return LocalStateUpdater.error(pushRefusedError(blocker.kind), tag);
+    const error = pushRefusedError(blocker.kind);
+    this.report(tag, "unknown", { error });
+    return LocalStateUpdater.error(error, tag);
   }
 
   /**
@@ -1119,12 +1170,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // A writer exception: nobody awaits the late response.
       });
     const recorded = this.lineages.generationOf(entityName, id) === generation;
+    const timedOut = deleteTimedOutError(ms);
+    this.report(tag, "unknown", { error: timedOut });
     return this.rethrowAfter(
       held,
       this.assignToState(
-        ...(recorded
-          ? [this.unknownResultError(entityName, id, deleteTimedOutError(ms), tag)]
-          : []),
+        ...(recorded ? [this.unknownResultError(entityName, id, timedOut, tag)] : []),
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       )
     );
@@ -1145,18 +1196,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string
   ): GeneralUpdateOperation[] {
     if (response.ok || !isUnknownServerFailure(response.error)) {
+      if (response.ok) this.report(tag, "confirmed");
+      else this.report(tag, "failed", { error: response.error });
       return this.deleteResponseOps(response, entityName, id, generation, tag);
     }
     this.unknownPushes.add(entityKey(entityName, id), generation, [], "delete");
+    const error = deleteServerFailureUnknownError(response.error);
+    this.report(tag, "unknown", { error });
     if (this.lineages.generationOf(entityName, id) !== generation) return [];
-    return [
-      this.unknownResultError(
-        entityName,
-        id,
-        deleteServerFailureUnknownError(response.error),
-        tag
-      ),
-    ];
+    return [this.unknownResultError(entityName, id, error, tag)];
   }
 
   /**
@@ -1248,6 +1296,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         result.user,
         result.versionId
       );
+      this.report(tag, "confirmed");
       ops.push(
         LocalStateUpdater.setSession(
           this.state,
@@ -1262,6 +1311,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
     } catch (e: any) {
+      this.report(tag, "failed", { error: toError(e) });
       ops.push(LocalStateUpdater.error(toError(e), tag));
     } finally {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
@@ -1682,10 +1732,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // awaits the late response (see the class comment).
       });
     const discarded = !this.isSameLineage(entityName, id, generation);
+    const timedOut = pushTimedOutError(ms);
+    this.report(tag, "unknown", { error: timedOut }, true);
     return this.assignToState(
-      ...(discarded
-        ? []
-        : [this.unknownResultError(entityName, id, pushTimedOutError(ms), tag)]),
+      ...(discarded ? [] : [this.unknownResultError(entityName, id, timedOut, tag)]),
       LocalStateUpdater.removeNetworkRequest(this.state, tag)
     );
   }
@@ -1752,22 +1802,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // response will come: the block stays until the entity is followed
       // again. Not reached for a late response (`resolvesUnknownPush`).
       this.addUnknownPush(task);
+      const error = pushServerFailureUnknownError(response.error);
+      this.report(tag, "unknown", { error });
       return this.assignToState(
         ...(discarded
           ? []
-          : [
-              this.unknownResultError(
-                entityName,
-                id,
-                pushServerFailureUnknownError(response.error),
-                tag
-              ),
-            ]),
+          : [this.unknownResultError(entityName, id, error, tag)]),
         removeTag()
       );
     }
     if (!response.ok) {
       // A failed request confirms nothing and needs no catch-up.
+      this.report(tag, "failed", { error: response.error });
       return discarded
         ? this.assignToState(removeTag())
         : this.assignToState(
@@ -1780,18 +1826,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // A response of the wrong shape tells nothing about the push: nothing
       // is recorded as confirmed and the commits are kept. The error is
       // recorded unless the response belongs to an older lineage.
+      const malformed = createError(
+        "The push response is malformed; whether the server applied the push is unknown.",
+        "InvalidData"
+      );
+      this.report(tag, "unknown", { error: malformed });
       return this.assignToState(
-        ...(discarded
-          ? []
-          : [
-              LocalStateUpdater.error(
-                createError(
-                  "The push response is malformed; whether the server applied the push is unknown.",
-                  "InvalidData"
-                ),
-                tag
-              ),
-            ]),
+        ...(discarded ? [] : [LocalStateUpdater.error(malformed, tag)]),
         removeTag()
       );
     }
@@ -1799,6 +1840,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // sent operations (`SyncTransport`), whether or not it can be brought
     // into the LocalState.
     if (discarded) this.recordConfirmed(entityName, id, task.sent);
+    // Overwritten with a `followUpError` where one is recorded below.
+    this.report(tag, "confirmed");
     try {
       return await (discarded
         ? this.catchUpAfterDiscardedPush(
@@ -1822,8 +1865,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       if (e instanceof AppliedWriteError) throw e.error;
       if (e instanceof UnobservableWriteError) {
         // Same session by construction (`assignPushResult`).
+        const followUpError = pushResultWriteUnknownError(e.error);
+        this.report(tag, "confirmed", { followUpError });
         return this.assignToState(
-          LocalStateUpdater.error(pushResultWriteUnknownError(e.error), tag),
+          LocalStateUpdater.error(followUpError, tag),
           removeTag()
         );
       }
@@ -1831,6 +1876,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // recorded like a failed request, but not after a logout / reset (reachable: the
       // catch-up path and the follow-up pulls await, so a boundary may have
       // passed when this throws). The tag is always removed.
+      this.report(tag, "confirmed", { followUpError: toError(e) });
       return this.assignToState(
         ...(this.lineages.isSameSession(session)
           ? [LocalStateUpdater.error(toError(e), tag)]
@@ -1900,16 +1946,19 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
             );
-          case "failed":
+          case "failed": {
             // The confirmed commits are still removed (the server has them).
+            const followUpError = followUpPullError(outcome.error);
+            this.report(tag, "confirmed", { followUpError });
             return this.assignPushResult(
               tag,
               session,
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
-              LocalStateUpdater.error(followUpPullError(outcome.error), tag),
+              LocalStateUpdater.error(followUpError, tag),
               removeTag()
             );
+          }
         }
       }
     );
@@ -1989,13 +2038,16 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               originChangeToOperation(entityName, id, outcome.state),
               removeTag()
             );
-          case "failed":
+          case "failed": {
+            const followUpError = followUpPullError(outcome.error);
+            this.report(tag, "confirmed", { followUpError });
             return this.assignPushResult(
               tag,
               session,
-              LocalStateUpdater.error(followUpPullError(outcome.error), tag),
+              LocalStateUpdater.error(followUpError, tag),
               removeTag()
             );
+          }
         }
       }
     );
