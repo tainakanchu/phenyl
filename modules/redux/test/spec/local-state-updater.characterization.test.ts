@@ -45,7 +45,8 @@ describe("LocalStateUpdater characterization", () => {
       expect(op).toEqual({
         $push: { "entities.counter.e1.commits": B },
         $set: { "entities.counter.e1.head": { id: "e1", n: 11 } },
-        // Added with operation ids (ADR-0007, see docs/migration.md).
+        // Added with operation ids (ADR-0007, see docs/migration.md): no
+        // commitIds here (aligned ids are kept, see below).
         $unset: { "entities.counter.e1.commitIds": "" },
       });
     });
@@ -54,7 +55,8 @@ describe("LocalStateUpdater characterization", () => {
       expect(op).toEqual({
         $push: { "entities.counter.e2.commits": C },
         $set: { "entities.counter.e2.head": { id: "e2", n: 105 } },
-        // Added with operation ids (ADR-0007, see docs/migration.md).
+        // Added with operation ids (ADR-0007, see docs/migration.md): no
+        // commitIds here (aligned ids are kept, see below).
         $unset: { "entities.counter.e2.commitIds": "" },
       });
     });
@@ -75,7 +77,96 @@ describe("LocalStateUpdater characterization", () => {
           "entities.counter.e1.commits": [A, B],
           "entities.counter.e1.head": { id: "e1", n: 11 },
         },
-        // Added with operation ids (ADR-0007, see docs/migration.md).
+        // Added with operation ids (ADR-0007, see docs/migration.md): no
+        // commitIds here (aligned ids are kept, see below).
+        $unset: { "entities.counter.e1.commitIds": "" },
+      });
+    });
+  });
+
+  describe("commit / revert with operation ids (ADR-0007)", () => {
+    const withIds = (commits: any[], commitIds: string[] | undefined): any => {
+      const state = makeState();
+      state.entities.counter.e1.commits = commits;
+      state.entities.counter.e1.head = update(state.entities.counter.e1.origin, ...commits);
+      if (commitIds !== undefined) state.entities.counter.e1.commitIds = commitIds;
+      return state;
+    };
+    const legacyId = expect.stringMatching(/^legacy-./);
+
+    it("commit with aligned ids pushes a fresh legacy id (instead of the $unset)", () => {
+      const state = withIds([A], ["a"]);
+      const op = LocalStateUpdater.commit(state, { entityName: "counter", id: "e1", operation: B });
+      expect(op).toEqual({
+        $push: { "entities.counter.e1.commits": B, "entities.counter.e1.commitIds": legacyId },
+        $set: { "entities.counter.e1.head": { id: "e1", n: 11 } },
+      });
+      const next: any = update(state, op);
+      expect(next.entities.counter.e1.commits).toEqual([A, B]);
+      expect(next.entities.counter.e1.commitIds).toEqual(["a", legacyId]);
+      const again = LocalStateUpdater.commit(state, { entityName: "counter", id: "e1", operation: B });
+      expect(again.$push!["entities.counter.e1.commitIds"]).not.toBe(
+        op.$push!["entities.counter.e1.commitIds"]
+      );
+    });
+    it("commit with empty aligned ids pushes a legacy id", () => {
+      const state = makeState();
+      state.entities.counter.e2.commitIds = [];
+      const op = LocalStateUpdater.commit(state, { entityName: "counter", id: "e2", operation: C });
+      expect((update(state, op) as any).entities.counter.e2.commitIds).toEqual([legacyId]);
+      expect(op.$unset).toBeUndefined();
+    });
+    it("commit with misaligned ids (other length) unsets them", () => {
+      const state = withIds([A, B], ["a"]);
+      const op = LocalStateUpdater.commit(state, { entityName: "counter", id: "e1", operation: C });
+      expect(op).toEqual({
+        $push: { "entities.counter.e1.commits": C },
+        $set: { "entities.counter.e1.head": { id: "e1", n: 111 } },
+        $unset: { "entities.counter.e1.commitIds": "" },
+      });
+    });
+    it("revert with aligned ids removes the ids at the removed positions", () => {
+      const state = withIds([A, B, C], ["a", "b", "c"]);
+      const op = LocalStateUpdater.revert(state, { entityName: "counter", id: "e1", operations: [B] });
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1.commits": [A, C],
+          "entities.counter.e1.head": { id: "e1", n: 101 },
+          "entities.counter.e1.commitIds": ["a", "c"],
+        },
+      });
+    });
+    it("revert of a duplicated operation removes the id of the commit removeOne removes (the last equal one)", () => {
+      const state = withIds([A, B, A], ["a1", "b", "a2"]);
+      const op = LocalStateUpdater.revert(state, { entityName: "counter", id: "e1", operations: [A] });
+      expect(op.$set).toEqual({
+        "entities.counter.e1.commits": [A, B],
+        "entities.counter.e1.head": { id: "e1", n: 11 },
+        "entities.counter.e1.commitIds": ["a1", "b"],
+      });
+      const twice = LocalStateUpdater.revert(state, { entityName: "counter", id: "e1", operations: [A, A] });
+      expect(twice.$set!["entities.counter.e1.commits"]).toEqual([B]);
+      expect(twice.$set!["entities.counter.e1.commitIds"]).toEqual(["b"]);
+    });
+    it("revert of several operations and of an absent one keeps commits and ids aligned", () => {
+      const state = withIds([A, B, C, B], ["a", "b1", "c", "b2"]);
+      const op = LocalStateUpdater.revert(state, {
+        entityName: "counter",
+        id: "e1",
+        operations: [{ $inc: { n: 1000 } }, B, A],
+      });
+      expect(op.$set!["entities.counter.e1.commits"]).toEqual([B, C]);
+      expect(op.$set!["entities.counter.e1.commitIds"]).toEqual(["b1", "c"]);
+      expect(op.$unset).toBeUndefined();
+    });
+    it("revert with misaligned ids unsets them", () => {
+      const state = withIds([A, B], ["a", "b", "x"]);
+      const op = LocalStateUpdater.revert(state, { entityName: "counter", id: "e1", operations: [A] });
+      expect(op).toEqual({
+        $set: {
+          "entities.counter.e1.commits": [B],
+          "entities.counter.e1.head": { id: "e1", n: 10 },
+        },
         $unset: { "entities.counter.e1.commitIds": "" },
       });
     });

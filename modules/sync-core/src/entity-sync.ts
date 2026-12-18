@@ -21,8 +21,8 @@ import deepEqual from "fast-deep-equal";
  *
  * Ids of the right length may still be misaligned when the commits are
  * changed without keeping the ids (the public `LocalStateUpdater.commit` /
- * `revert` of `@phenyl/client` drop `commitIds` for that reason; an
- * application writing the LocalState itself may not). An id equal to a known
+ * `revert` of `@phenyl/client` keep them aligned, or drop missing /
+ * misaligned ones; an application writing the LocalState itself may not). An id equal to a known
  * one (sent or confirmed) on an operation that differs from the known
  * operation (also as a JSON copy) proves it: the ids of that state are then
  * not used at all (`idsContradict`), nothing is confirmed by id, and
@@ -144,7 +144,8 @@ export function commitIdsOf<E>(
  * copy with a fresh legacy id (`LEGACY_OPERATION_ID_PREFIX + makeId()`) per
  * commit. Used for states written by older versions (no `commitIds`) or
  * changed without keeping the ids (e.g. the public `LocalStateUpdater.commit`
- * / `revert`, which unset them). A change that keeps the length but not the
+ * / `revert` on a state whose ids were already missing or misaligned, which
+ * unset them). A change that keeps the length but not the
  * alignment is not detected here; transitions detect it when an id
  * contradicts a known (id, operation) pair (see `EntitySyncState`).
  */

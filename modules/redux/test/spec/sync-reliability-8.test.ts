@@ -6,7 +6,7 @@
  *
  * - R1: public `LocalStateUpdater.revert` + `commit` while a push is in
  *   flight never confirm a commit that was not sent (they made ids of the
- *   right length but misaligned; they now unset `commitIds`, see
+ *   right length but misaligned; they now keep them aligned, see
  *   sync-reliability-9 for misaligned ids written by the application).
  * - R3 / R4: the registry of confirmed ids is per entity and never forgets
  *   the ids of the push it is adding (nor ids still present locally).
@@ -27,6 +27,7 @@ import {
   unreachedEntry,
 } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
+import { LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
 import { PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX } from "../../src/middleware";
 
 const pushes = (env: any) =>
@@ -75,6 +76,7 @@ describe("[R1] misaligned ids of the same length (public LocalStateUpdater.rever
     const env = await createSyncEnv();
     env.commit(A);
     env.commit(B);
+    const [idA, idB] = env.info().commitIds;
     const p1 = env.push(1); // sends [A]
     const call = env.take("push");
     expect(call.payload.operations).toEqual([A]);
@@ -86,10 +88,14 @@ describe("[R1] misaligned ids of the same length (public LocalStateUpdater.rever
       env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: C })])
     );
     // Was: [B, C] with the ids of [A, B] (same length, misaligned). The
-    // public commit / revert now unset the ids (see sync-reliability-9 for
-    // misaligned ids written by the application).
+    // public revert now removes A's id and the public commit adds a legacy
+    // id (see sync-reliability-9 for misaligned ids written by the
+    // application).
     expect(env.info().commits).toEqual([B, C]);
-    expect(env.info().commitIds).toBeUndefined();
+    expect(env.info().commitIds).toHaveLength(2);
+    expect(env.info().commitIds[0]).toBe(idB);
+    expect(env.info().commitIds[1].startsWith(LEGACY_OPERATION_ID_PREFIX)).toBe(true);
+    expect(env.info().commitIds).not.toContain(idA);
     await call.deliver();
     await flush();
     // Nothing is confirmed by id: the entity is pulled (A is on the server).
@@ -117,6 +123,7 @@ describe("[R1] misaligned ids against the confirmed-ids registry", () => {
     const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
     env.commit(A);
     await pushNotLanded(env, hostile); // the server applied A; A stays local
+    const [idA] = env.info().commitIds;
     const target = { entityName: ENTITY, id: env.id };
     env.store.dispatch(
       env.actions.assign([LocalStateUpdater.revert(env.state(), { ...target, operations: [A] })])
@@ -124,9 +131,12 @@ describe("[R1] misaligned ids against the confirmed-ids registry", () => {
     env.store.dispatch(
       env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: C })])
     );
-    // Was: [C] with A's id. The public commit / revert now unset the ids.
+    // Was: [C] with A's id. The public revert now removes A's id and the
+    // public commit adds a legacy id (never confirmed by the registry).
     expect(env.info().commits).toEqual([C]);
-    expect(env.info().commitIds).toBeUndefined();
+    expect(env.info().commitIds).toHaveLength(1);
+    expect(env.info().commitIds).not.toContain(idA);
+    expect(env.info().commitIds[0].startsWith(LEGACY_OPERATION_ID_PREFIX)).toBe(true);
     const p = env.push();
     await flush();
     const c = env.take("push");

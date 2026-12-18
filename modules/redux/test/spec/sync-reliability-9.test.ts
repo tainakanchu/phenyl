@@ -9,16 +9,20 @@
  *   ids of its commits; an operation that JSON does not reproduce exactly
  *   (`undefined` values, Dates) must not make them contradict their own
  *   ids (a confirmed commit would be sent again).
- * - N1 (a): the public `LocalStateUpdater.commit` / `revert` drop
- *   `commitIds`; a misalignment written by the application itself is still
- *   detected (the veto).
+ * - N1 (a): the public `LocalStateUpdater.commit` / `revert` keep aligned
+ *   `commitIds` aligned (and unset missing / misaligned ones); a
+ *   misalignment written by the application itself is still detected (the
+ *   veto).
  * - N2: rewriting commits while a push of the entity is in flight is
- *   unsupported (documented, as before operation ids).
+ *   unsupported (documented); a public revert keeps the ids of the others.
+ * - ID-F1: after a push result write that did not land (F1), the public
+ *   updater keeps the confirmed commit's id, so it is not sent again.
  */
 import { describe, expect } from "vitest";
 import type { Middleware } from "redux";
 import { createSyncEnv, A, B, C, ENTITY, flush, itReduxOnly, networkFailed } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
+import { LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
 
 const pushes = (env: any) =>
   env.controllable.all.filter((c: any) => c.method === "push");
@@ -123,8 +127,8 @@ describe("[N1] a JSON copy of the LocalState after a push result write that did 
   });
 });
 
-describe("[N1 (a)] the public LocalStateUpdater drops the operation ids of the commits it changes", () => {
-  itReduxOnly("commit and revert unset commitIds (the engine relabels the commits with legacy ids)", async () => {
+describe("[N1 (a)] the public LocalStateUpdater does not misalign the operation ids of the commits it changes", () => {
+  itReduxOnly("missing ids stay missing; aligned ids stay aligned (a legacy id for its commit, the reverted commits' ids removed)", async () => {
     const env = await createSyncEnv();
     const target = { entityName: ENTITY, id: env.id };
     // On an entity without commitIds (e.g. written by an older version).
@@ -139,19 +143,23 @@ describe("[N1 (a)] the public LocalStateUpdater drops the operation ids of the c
     expect(env.info().commits).toEqual([]);
     expect(env.info()).not.toHaveProperty("commitIds");
     env.commit(A);
-    expect(env.info().commitIds).toHaveLength(1);
+    const [idA] = env.info().commitIds;
     env.store.dispatch(
       env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: B })])
     );
     expect(env.info().commits).toEqual([A, B]);
-    expect(env.info().commitIds).toBeUndefined();
+    expect(env.info().commitIds).toHaveLength(2);
+    const [, idB] = env.info().commitIds;
+    expect(env.info().commitIds[0]).toBe(idA);
+    expect(idB.startsWith(LEGACY_OPERATION_ID_PREFIX)).toBe(true);
     env.commit(C);
-    expect(env.info().commitIds).toHaveLength(3);
+    const idC = env.info().commitIds[2];
+    expect(env.info().commitIds).toEqual([idA, idB, idC]);
     env.store.dispatch(
       env.actions.assign([LocalStateUpdater.revert(env.state(), { ...target, operations: [B] })])
     );
     expect(env.info().commits).toEqual([A, C]);
-    expect(env.info().commitIds).toBeUndefined();
+    expect(env.info().commitIds).toEqual([idA, idC]);
     await pushAndSettle(env);
     expect((await env.serverEntity()).n).toBe(101);
     expect(env.info().commits).toEqual([]);
@@ -223,10 +231,11 @@ describe("[N1] misaligned ids written by the application against the confirmed-i
 });
 
 describe("[N2] rewriting commits while a push of the entity is in flight (unsupported)", () => {
-  itReduxOnly("documented (DOUBLE-APPLY, as before operation ids): A reverted while [A, B] is in flight: B is sent again", async () => {
+  itReduxOnly("fixed (was DOUBLE-APPLY): A reverted while [A, B] is in flight: B keeps its id and is confirmed by it, not sent again", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     env.commit(B);
+    const idB = env.info().commitIds[1];
     const p = env.push(); // sends [A, B]
     const call = env.take("push");
     env.store.dispatch(
@@ -235,15 +244,17 @@ describe("[N2] rewriting commits while a push of the entity is in flight (unsupp
       ])
     );
     expect(env.info().commits).toEqual([B]);
-    expect(env.info().commitIds).toBeUndefined();
+    expect(env.info().commitIds).toEqual([idB]);
     await call.deliver();
     await deliverAll(env);
     await p;
-    // The response no longer matches the commits: stale, pulled; B is kept.
-    expect(env.info().commits).toEqual([B]);
+    // The response no longer matches the commits (stale, pulled), but B is
+    // removed by its id (was: kept, then sent again).
+    expect(env.info().commits).toEqual([]);
     expect(env.info().origin.n).toBe(11);
     await pushAndSettle(env);
-    expect((await env.serverEntity()).n).toBe(21);
+    expect(pushes(env)).toHaveLength(1);
+    expect((await env.serverEntity()).n).toBe(11);
   });
 });
 
@@ -283,5 +294,81 @@ describe("[N4] the drop-pull failure of a repush is kept until the whole repush 
     expect(env.state().unreachedCommits).toEqual([]);
     // The push of the same tag and entity caught origin up: the error is gone.
     expect(env.state().error).toBeUndefined();
+  });
+});
+
+describe("[ID-F1] the public LocalStateUpdater after a push result write that did not land (F1)", () => {
+  const target = (env: any) => ({ entityName: ENTITY, id: env.id });
+  const publicCommit = (env: any, operation: any) =>
+    env.store.dispatch(
+      env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target(env), operation })])
+    );
+  const publicRevert = (env: any, operations: any[]) =>
+    env.store.dispatch(
+      env.actions.assign([LocalStateUpdater.revert(env.state(), { ...target(env), operations })])
+    );
+  /** Pushes `until` commits; the server applies them, the result write does not land. */
+  async function pushNotLanded(env: any, hostile: ReturnType<typeof dropsNextResultWrite>, until?: number) {
+    const p = env.push(until);
+    hostile.arm();
+    await env.take("push").deliver();
+    await p.catch(() => undefined);
+    expect(hostile.thrown).toBe(true);
+  }
+
+  itReduxOnly("fixed (was BUG, DOUBLE-APPLY): commit(C) + revert([C]) keeps A's confirmed id: A is not sent again", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    await pushNotLanded(env, hostile);
+    expect(env.info().commits).toEqual([A]);
+    const [idA] = env.info().commitIds;
+    publicCommit(env, C);
+    publicRevert(env, [C]);
+    expect(env.info().commits).toEqual([A]);
+    expect(env.info().commitIds).toEqual([idA]);
+
+    await pushAndSettle(env);
+    expect(pushes(env)).toHaveLength(1);
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+  });
+
+  itReduxOnly("fixed (was BUG, DOUBLE-APPLY): after push(1) of [A, B], revert([B]) + commit(C): A is not sent again, C is", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    env.commit(B);
+    await pushNotLanded(env, hostile, 1);
+    expect(env.info().commits).toEqual([A, B]);
+    const [idA] = env.info().commitIds;
+    publicRevert(env, [B]);
+    publicCommit(env, C);
+    expect(env.info().commits).toEqual([A, C]);
+    expect(env.info().commitIds).toHaveLength(2);
+    expect(env.info().commitIds[0]).toBe(idA);
+
+    await pushAndSettle(env);
+    expect(pushes(env).slice(1).map((c: any) => c.payload.operations)).toEqual([[C]]);
+    expect((await env.serverEntity()).n).toBe(101);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+  });
+
+  itReduxOnly("fixed (was BUG, DOUBLE-APPLY): a public commit(C) alone: A is not sent again, C is", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    await pushNotLanded(env, hostile);
+    publicCommit(env, C);
+    expect(env.info().commits).toEqual([A, C]);
+    expect(env.info().commitIds).toHaveLength(2);
+
+    await pushAndSettle(env);
+    expect(pushes(env).slice(1).map((c: any) => c.payload.operations)).toEqual([[C]]);
+    expect((await env.serverEntity()).n).toBe(101);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
   });
 });

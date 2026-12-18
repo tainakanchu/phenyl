@@ -1223,8 +1223,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * state are its own (not `relabelled` by `ensureCommitIds` in this read,
    * and no legacy id among them): otherwise the commits of the entry may
    * be there under legacy ids (e.g. a commit by the public
-   * `LocalStateUpdater`, which unsets `commitIds`, or an older version wrote
-   * the state), so the first `commitCount` commits are sent,
+   * `LocalStateUpdater`, which adds a legacy id or unsets `commitIds`, or an
+   * older version wrote the state), so the first `commitCount` commits are sent,
    * as for an entry without `commitIds` (written by an older version).
    */
   private planRepush<E>(

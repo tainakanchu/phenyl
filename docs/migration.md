@@ -122,9 +122,19 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
   長さを保ったまま整列が崩れる変更（旧バージョンの `LocalStateUpdater.revert` の後に commit した等）は長さでは検出できない。
   送信中の push や確定済み ID と矛盾すれば（同じ ID が別の操作に付いている）その state の ID を信用せず deep equal に戻るが、矛盾が観測されなければ
   ID が別の commit を指したまま残り得る。ダウングレードした状態を新バージョンに戻す場合は、push で commits を空にしてから戻すか、`commitIds` を取り除くこと。
-- **`LocalStateUpdater.commit` / `revert`（公開 API）の出力に `$unset` が加わる**（追加のみの変更）: それぞれ従来の operation に
-  `$unset: { "entities.<entityName>.<id>.commitIds": "" }` を加える（`commit` は `$push` / `$set` に、`revert` は `$set` に並ぶ）。
-  ID を知らずに commits を変えるため、揃わなくなる `commitIds` を残さない（以前は `revert` → `commit` で長さだけが戻り、整列の崩れた ID が残った）。
+- **`LocalStateUpdater.commit` / `revert`（公開 API）の出力に `commitIds` のキーが加わる**（追加のみの変更。従来のキーと値は変わらない）。
+  `P` = `"entities.<entityName>.<id>"` として、その Entity の `commitIds` が揃っている（あり、`commits` と同じ長さ。`[]` を含む）かで次のどちらかになる:
+  - 揃っている場合（engine が commit した Entity など）:
+    - `commit`: `$push` に `"P.commitIds": "legacy-<ランダム>"` が加わる
+      （`{ $push: { "P.commits": op, "P.commitIds": "legacy-…" }, $set: { "P.head": … } }`）。ID は呼び出しごとに新しく生成される。
+    - `revert`: `$set` に `"P.commitIds": [...]`（除いた commit と同じ位置の ID を除いた配列）が加わる
+      （`{ $set: { "P.commits": …, "P.head": …, "P.commitIds": … } }`）。
+  - 無い・長さが違う場合（follow 直後で commit していない Entity、旧バージョンが書いた状態など）: それぞれ
+    `$unset: { "P.commitIds": "" }` が加わる（`commit` は `$push` / `$set` に、`revert` は `$set` に並ぶ）。
+  揃った ID は揃ったまま、揃わない ID は残さない（以前は `revert` → `commit` で長さだけが戻り、整列の崩れた ID が残った。ID レビュー N1(a)）。
+  `commit` の ID は legacy ID（`"legacy-"` で始まる）で、確定にも「別物」の判定にも使わず、従来どおり deep equal で照合される。
+  他の commit の ID は保たれるので、push 応答の書き込みが着地しなかった（F1）後に公開 API で commit / revert しても、確定済みの commit は
+  ID で除かれ再送されない（ID-F1。以前は `$unset` で ID が外れ、再送して二重適用した）。
   ID の外れた commits は上記の legacy ID 補完の対象になり、従来どおり deep equal で照合される。他の関数の出力は変わらない
   （`follow` / `followAll` / `setSession` / `synchronize` は Entity 情報ごと置き換えるので `commitIds` は残らない。`rebase` / `patch` は commits を変えない）。
   operation を完全一致で比較しているテストやコードは、このキーの追加に合わせる必要がある。
@@ -142,7 +152,7 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 |---|---|---|
 | 送信中に re-follow し、同一内容の操作を commit した後に古い応答が sync-core に渡された場合 | 確定済みと誤認し得た（engine は系譜規則で破棄していた） | ID が違うので誤認しない（系譜規則も維持） |
 | `phenyl/reset` → `phenyl/replace(保存済み状態)` を push 送信中に行う（N3） | 復元された commit を次の push で再送し二重適用 | 送らずに除去して pull する（サーバーで 1 回だけ適用） |
-| push 応答の書き込みが着地しなかった後の push（F1） | 残った commit を再送し二重適用 | 送らずに除去して pull する |
+| push 応答の書き込みが着地しなかった後の push（F1） | 残った commit を再送し二重適用 | 送らずに除去して pull する（残った commit がその ID を持っている間。engine の操作・公開 `LocalStateUpdater.commit` / `revert`・JSON コピーは ID を保つ。アプリが commits / `commitIds` を書き換えて ID が外れた場合と、アプリの再起動後は従来どおり再送する） |
 | 再 follow（follow / followAll / setSession・login の user） | unreachedCommits が残り、repush が無関係な commit を送る | その Entity のエントリを除去（ある場合のみ payload に `$pull` が加わる） |
 | 失敗が 2 回続いた後の unreachedCommits | 同じ形のエントリ `[{commitCount: 1}, {commitCount: 1}]`（最初の repush で両方消える） | commit ごとに別のエントリ（`commitIds` が違う）。repush は自分のエントリだけを消す |
 | 部分 push（`until`）の後の repush | 先頭から `commitCount` 件を送る（失敗していない commit も送り得る） | エントリの ID を持つ commit だけを送る（その最後の commit までの prefix） |

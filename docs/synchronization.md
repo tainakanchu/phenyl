@@ -63,8 +63,12 @@ commit の同一性は **Operation ID**（ADR-0007）で判定する: 各 commit
 同一内容の操作が再度 commit されても ID が違うので確定済みとは誤認しない（sync-core のユニットテスト・property test で固定）。
 ID が無い場合（旧バージョンが書いた状態、`commitIds` の長さが `commits` と違う状態）は従来どおり「参照一致 → deep equal」で判定する。
 このとき engine は `"legacy-"` で始まる ID を補完するが、legacy ID は「別物」と判定する根拠にはしない（同じ commit を二度補完すると別の ID になるため）。
-ID を知らずに commits を変える公開 `LocalStateUpdater.commit` / `revert` は、その Entity の `commitIds` を `$unset` する（ID レビュー N1(a)）。
-以前は `revert` → `commit` で長さだけが元に戻り、整列の崩れた ID が残った。`$unset` 後の commits は engine が legacy ID を振り直し、従来どおり deep equal で照合する。
+公開 `LocalStateUpdater.commit` / `revert` は、その Entity の `commitIds` が揃っている（あり、`commits` と同じ長さ）場合は整列を保つ（ID レビュー ID-F1）:
+`commit` は新しい legacy ID を操作と一緒に `$push` し、`revert` は除いた commit と同じ位置の ID を除く（`$set`。どの commit を除くかは従来どおり「deep equal な最後のもの」）。
+他の commit の ID はそのまま残るので、確定済み ID レジストリにある commit は引き続き ID で除かれる。`commit` の ID を legacy にするのは、
+出力（値）が 2 回 dispatch されると同じ ID の commit が 2 つでき、信頼できる ID だと 1 回の確定で両方が除かれ得るため（legacy ID は確定にも「別物」の判定にも使わない）。
+`commitIds` が無い・長さが違う場合は `$unset` する（ID レビュー N1(a)。以前は `revert` → `commit` で長さだけが元に戻り、整列の崩れた ID が残った）。
+`$unset` 後の commits は engine が legacy ID を振り直し、従来どおり deep equal で照合する。
 アプリが LocalState を自分で書き換えた場合（`phenyl/replace` / `phenyl/assign` で commits だけを変える等）は、長さが同じでも整列が崩れ得る。そこで多重防御として、
 送信した ID（または確定済み ID レジストリの ID）と同じ ID が、その操作と別の操作の commit に付いていれば、その state の ID は整列が崩れているとみなし、一切使わない
 （ID では何も確定せず「参照一致 → deep equal」で判定し、遷移結果から `commitIds` を外す）。送っていない commit を ID のずれで確定済みとして捨てることはない
@@ -214,7 +218,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   `@phenyl/client` と `@phenyl/redux/middleware` から export）に writer の例外の message を続けたもの（`type` / `at` は writer の例外のもの）。
   実際に着地していて subscriber が投げた場合も区別できないので同じ error になる（ID レビュー N3。以前は writer の例外の message のままで、push の失敗と区別できなかった）。
   どちらの場合も push 自体はサーバーで適用済み: 着地していれば commit は除かれており、着地していなければ残った commit の ID は確定済み ID レジストリにあり、
-  次の push は送らずに除去して pull する。**アプリはこの error で再 commit してはならない**（二重適用になる。未確定の commit が残っていれば `push` する）。
+  その commit がその ID を持ったままなら（下記の F1 の条件）次の push は送らずに除去して pull する。**アプリはこの error で再 commit してはならない**（二重適用になる。未確定の commit が残っていれば `push` する）。
   以前（edb43d6 まで）は「書き込みの前後で状態の参照が変わったか」で判定していたため、下流の middleware が別の phenyl action を
   dispatch して状態を変えてから、assign を reducer に渡す前に例外を投げると「適用後」と誤判定され、push 応答の場合は tag が
   `network.requests` に残り続け、`state.error` も記録されず、サーバーが適用済みの commit が残った（次の push で二重適用）。
@@ -231,7 +235,10 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。この場合、サーバーは
     push を適用済みだが commit は LocalState に残る。`state.error`（`message` は writer の例外のもの）がそれを知らせる。
     以前は残った commit をそのまま push すると二重適用になった（F1）。Phase 2 からは engine の確定済み ID レジストリ（下記）がその commit の ID を
-    覚えているため、次の push はそれを送らずに除去して pull する。ただしレジストリはメモリのみなので、アプリを再起動した後は
+    覚えているため、次の push はそれを送らずに除去して pull する。これは残った commit がその ID を持ち続けている（`commitIds` が揃っている）間だけ成り立つ:
+    engine の操作、公開 `LocalStateUpdater.commit` / `revert`（ID-F1 以降。他の commit の ID を保つ）、LocalState の JSON コピーは ID を保つ。
+    アプリが `phenyl/assign` / `phenyl/replace` で commits や `commitIds` を書き換えて ID が外れた・整列が崩れた場合は、その commit は deep equal で照合され、
+    再送される（二重適用）。またレジストリはメモリのみなので、アプリを再起動した後は
     以前と同じく二重適用になり得る（§8 の H7 と同じく「結果を LocalState に反映できなかった」状態）。
   - **reject は「適用されなかった」を意味しない**: `commitAndPush` / `push` / `pushAndCommit`（および `repush`・`delete`・`login`）の Promise が
     writer の例外（subscriber / middleware の例外）で reject しても、それは push の結果について何も示さない。次の 3 通りがあり、状態でしか区別できない:
@@ -279,8 +286,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - **unreachedCommits（Operation ID ベース、Phase 2）**: NetworkFailed で失敗した push は、送信した commit の ID を `UnreachedCommit.commitIds` に記録する
   （同じ Entity の既存エントリに無い ID だけ。`commitCount` はその数で、互換性のため残す）。repush は、エントリの ID を持つ commit のうち LocalState に
   残っているものを送る（push は常に先頭からの prefix なので、その最後の commit までを送る）。ID が全て無くなったエントリは、state の ID が揃っていて
-  信用できる（その読み込みで legacy ID を振り直しておらず、legacy ID も含まない）場合だけ送信せずに除去する。そうでなければ（公開 `LocalStateUpdater.commit` / `revert` で
-  `commitIds` が外れた、旧バージョンが書いた状態など）エントリの commit が legacy ID で残っている可能性があるため、`commitCount` 件を先頭から送る（件数ベース）。
+  信用できる（その読み込みで legacy ID を振り直しておらず、legacy ID も含まない）場合だけ送信せずに除去する。そうでなければ（公開 `LocalStateUpdater.commit` で
+  legacy ID が加わった・`commitIds` が外れた、旧バージョンが書いた状態など）エントリの commit が legacy ID で残っている可能性があるため、`commitCount` 件を先頭から送る（件数ベース）。
   `follow` / `followAll` / `setSession`・`login`（user を follow する場合）は、その Entity のエントリを除去する（N4。エントリがある場合のみ payload に `$pull` が加わる）。
   `network.isOnline` は Entity ごとではないため変えない。`commitIds` の無いエントリ（旧バージョンが書いたもの、または永続化されていない legacy ID の commit の失敗）は従来どおり件数で扱う。
 - push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
@@ -291,10 +298,11 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - 失敗した `pull` は従来どおり reject し、`state.error` に記録しない。
 - **push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない**（公開 `LocalStateUpdater.revert` / `commit`、`phenyl/assign` /
   `phenyl/replace` での書き換え等。ID レビュー N2）。応答を受けたとき、送った commit が commits の先頭に並んでいなければ、
-  応答は stale として扱われ（pull する）、ID で確定できない commit は deep equal で照合される（公開 `LocalStateUpdater` は `commitIds` を外すため、
-  ID 導入前と同じ判定になる）。その結果、送った commit が残って次の push で再送される（二重適用）か、送っていない commit が等しい送信済みの操作と
-  誤認されて除かれる（消失）ことがある。例: `[A, B]` の送信中に A を `revert` すると、応答の後も B が残り、次の push で B が二重に適用される
-  （`sync-reliability-9.test.ts` の `[N2]` で固定）。commits を書き換えるのは、その Entity の push が終わってから（`network.requests` に tag が無いとき）にする。
+  応答は stale として扱われ（pull する）、ID で確定できない commit は deep equal で照合される（`commitIds` が外れた・整列が崩れた state、
+  公開 `LocalStateUpdater.commit` の legacy ID の commit）。その結果、送った commit が残って次の push で再送される（二重適用）か、送っていない commit が等しい送信済みの操作と
+  誤認されて除かれる（消失）ことがある。公開 `LocalStateUpdater.revert` は揃った `commitIds` の整列を保つ（ID-F1）ため、送った commit が ID を持ったまま残っていれば ID で除かれる
+  （例: `[A, B]` の送信中に A を `revert` すると、以前は応答の後も B が残り次の push で B が二重に適用されたが、今は B が ID で除かれる。
+  `sync-reliability-9.test.ts` の `[N2]`）。それでもサポート外であることは変わらない。commits を書き換えるのは、その Entity の push が終わってから（`network.requests` に tag が無いとき）にする。
 
 ## 8. 未解決の問題（Phase 2 以降）
 
@@ -324,7 +332,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | N5 | 低 | delete 成功応答には系譜チェックがない（送信中に再 follow しても unfollow される） | 仕様として明文化しテスト追加 |
 | — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | 未解決: 不正な応答はサーバーが適用した証拠にならないためレジストリに記録しない（§7）。Phase 6 の Operation ID（サーバー側重複排除） |
 | F1 | 中 | push 応答の書き込みが着地しない（下流の middleware が例外を投げる等）と、サーバー適用済みの commit が LocalState に残り、次の push で二重適用される（§7） | ✅ 修正（Phase 2）: 応答を適用可能と判定した時点（書き込みの前）で ID を確定済み ID レジストリに記録し、次の push は送らずに除去して pull する。テスト: `sync-reliability-6.test.ts` の `fixed (was BUG, F1 residual)`。アプリ再起動をまたぐ場合は残る |
-| ID-N1 | 中 | （Operation ID の検証レビュー）ID の整列の崩れを検出する「同じ ID・別の操作」判定が deep equal だけだったため、LocalState の JSON コピー（`undefined` 値・Date を含む操作）が自分の ID と矛盾し、確定済みの commit を再送した（push 送信中の `phenyl/replace(JSON コピー)`、F1 の後の JSON コピー。二重適用） | ✅ 修正: (a) 公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` する（整列の崩れの根本原因）。(b) 判定は JSON コピー同士の deep equal でも等しければ一致とする（§3。JSON 化できなければ矛盾のまま）。テスト: `sync-reliability-9.test.ts` の `[N1]`、sync-core `entity-sync.ids.test.ts` |
-| ID-N2 | 中〜低 | （同）push 送信中の revert 等で送った commit が先頭でなくなると、再送され得る | サポート外として明文化（§7）。(a) により公開 `LocalStateUpdater` での書き換えは ID 導入前と同じ判定に戻る。テスト: `sync-reliability-9.test.ts` の `[N2]`（現状の挙動を固定） |
+| ID-N1 | 中 | （Operation ID の検証レビュー）ID の整列の崩れを検出する「同じ ID・別の操作」判定が deep equal だけだったため、LocalState の JSON コピー（`undefined` 値・Date を含む操作）が自分の ID と矛盾し、確定済みの commit を再送した（push 送信中の `phenyl/replace(JSON コピー)`、F1 の後の JSON コピー。二重適用） | ✅ 修正: (a) 公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` する（整列の崩れの根本原因。ID-F1 以降は揃った ID の整列を保ち、揃っていない ID だけを `$unset`）。(b) 判定は JSON コピー同士の deep equal でも等しければ一致とする（§3。JSON 化できなければ矛盾のまま）。テスト: `sync-reliability-9.test.ts` の `[N1]`、sync-core `entity-sync.ids.test.ts` |
+| ID-N2 | 中〜低 | （同）push 送信中の revert 等で送った commit が先頭でなくなると、再送され得る | サポート外として明文化（§7）。(a) により公開 `LocalStateUpdater` での書き換えは ID 導入前と同じ判定に戻る（ID-F1 以降、揃った ID のある state の公開 `revert` は ID を保つため、`[A, B]` の送信中の A の revert では B が ID で除かれる）。テスト: `sync-reliability-9.test.ts` の `[N2]`（現状の挙動を固定） |
 | ID-N3 | 低 | （同）`phenyl/replace` で tag が消えた後の push 応答の書き込みで subscriber が投げると、その例外の message のまま push の tag で記録され、push の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: message に `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` を付ける（§7）。テスト: `sync-reliability-8.test.ts` の `[R7]` |
 | ID-N4 | 低 | （同）engine のメモリ上の記録が増え続ける（drop-pull 失敗の tag 対応、確定済み ID レジストリの Entity 数） | ✅ 修正: tag 対応は操作の終了時（repush は全エントリの終了時）と logout / reset で忘れる。レジストリは Entity 数を 1000 に制限（commits のある Entity は忘れない。§7）。テスト: client `engine.test.ts`・`operation-ids.test.ts`、`sync-reliability-9.test.ts` の `[N4]` |
+| ID-F1 | 低〜中 | （ID-N1 (a) のレビュー）F1（push 応答の書き込みが着地しない）の後、公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` するため、確定済み ID レジストリが残った commit を ID で見つけられず再送した（二重適用）。例: `[A]` で F1 → `commit(C)` + `revert([C])` → push で A を再送、`[A, B]` の push(1) で F1 → `revert([B])` + `commit(C)`、F1 → `commit(C)` のみ | ✅ 修正: `commitIds` が揃っている場合、公開 `commit` は新しい legacy ID を `$push` し、公開 `revert` は除いた commit と同じ位置の ID を除く（他の commit の ID を保つ。§3）。揃っていない・無い場合だけ従来どおり `$unset`。テスト: `sync-reliability-9.test.ts` の `[ID-F1]` `[N1 (a)]` `[N2]`、`local-state-updater.characterization.test.ts`。アプリが commits / `commitIds` を自分で書き換えて ID が外れた場合は残る（§7） |

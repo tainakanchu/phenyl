@@ -25,7 +25,7 @@ import {
   expectResolvedResult,
   unreachedEntry,
 } from "../sync-helper";
-import { commitIdsOf } from "@phenyl/sync-core";
+import { commitIdsOf, LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
 import { LocalStateUpdater } from "../../src";
 
 const pushes = (env: any) =>
@@ -158,9 +158,11 @@ describe("[ID] commits written without an operation id (public LocalStateUpdater
   itReduxOnly("a commit appended with phenyl/assign while a push is in flight is not mistaken for the confirmed one; it is pushed next", async () => {
     const env = await createSyncEnv();
     env.commit(A);
+    const [idA] = env.info().commitIds;
     const p1 = env.push();
     const call = env.take("push");
-    // The application commits B with the public LocalStateUpdater: no id.
+    // The application commits B with the public LocalStateUpdater: a legacy
+    // id (no trusted id).
     env.store.dispatch(
       env.actions.assign([
         LocalStateUpdater.commit(env.state(), { entityName: ENTITY, id: env.id, operation: B }),
@@ -169,7 +171,11 @@ describe("[ID] commits written without an operation id (public LocalStateUpdater
     await call.deliver();
     await p1;
     expect(env.info().commits).toEqual([B]);
-    expect(commitIdsOf(env.info())).toBeUndefined(); // no stale id on B
+    // No stale id on B: only its own legacy id.
+    const idsB = commitIdsOf(env.info());
+    expect(idsB).toHaveLength(1);
+    expect(idsB).not.toContain(idA);
+    expect(idsB![0].startsWith(LEGACY_OPERATION_ID_PREFIX)).toBe(true);
 
     const p2 = env.push();
     await flush();

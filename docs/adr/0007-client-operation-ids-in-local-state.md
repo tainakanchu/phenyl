@@ -46,8 +46,10 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
   どちらかに ID が無い場合は従来どおり参照一致 → deep equal。ID の無い state からは ID の無い state が返る（differential test の分類は不変）。
 - **legacy ID**: `ensureCommitIds(s, makeId)` は、`commitIds` が無い・長さが `commits` と違う場合に `"legacy-"` で始まる ID を振る。
   legacy ID は一意だが「同じ commit を二度補完すると別の ID になる」ため、**別物と判定する根拠にはしない**（legacy が絡む比較は deep equal に戻る）。
-  公開 `LocalStateUpdater.commit` / `revert` は ID を知らずに commits を変えるため、その Entity の `commitIds` を `$unset` する
-  （検証レビュー N1(a)。以前は `revert` → `commit` で長さだけが戻り、整列の崩れた ID が残った）。
+  公開 `LocalStateUpdater.commit` / `revert` は、その Entity の `commitIds` が揃っていれば整列を保ち（`commit` は新しい legacy ID を `$push`、
+  `revert` は除いた commit と同じ位置の ID を除く。ID-F1: 他の commit の ID、特に確定済み ID レジストリにある ID を保つ）、揃っていなければ `$unset` する
+  （検証レビュー N1(a)。以前は `revert` → `commit` で長さだけが戻り、整列の崩れた ID が残った）。`commit` の ID を信頼できる ID にしないのは、
+  出力（値）が 2 回 dispatch されると同じ ID の commit が 2 つでき、1 回の確定で両方が除かれ得るため。
   それでも、長さを保ったまま整列が崩れる変更（旧バージョンが `revert` してから `commit` する、アプリが LocalState を自分で書き換える等）は長さでは検出できない。多重防御として、
   **既知の (ID, 操作) と矛盾する ID**（送信した ID・確定済み ID と同じ ID が、その操作と参照一致・deep equal・JSON コピー同士の deep equal のいずれでも等しくない commit に付いている）を見つけた時点で、
   その state の ID を一切信用しない（ID では何も確定せず deep equal に戻り、遷移結果からは `commitIds` を外す → 次の読み込みで legacy ID が振り直される）。
@@ -61,7 +63,7 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
   `randomStringWithTimeStamp()` は時刻を計算しながら `Math.random()` の文字だけを返すため使わない。action の tag 生成に使われているので変更はしない）。
   Redux の tag は `ActionCreator` が生成するため、`createTag` 相当のオプションは Redux には設けない。
   ID は engine が生成し、Redux の action payload は変えない。`LocalStateUpdater` の公開 API のシグネチャは変えない（engine は内部の builder を使う）。
-  出力は `commit` / `revert` に `$unset: { "entities.<name>.<id>.commitIds": "" }` が加わるだけ（追加のみ。上記）。
+  出力は `commit` / `revert` に `entities.<name>.<id>.commitIds` のキー（`$push` / `$set` / `$unset` のいずれか）が加わるだけ（追加のみ。上記、docs/migration.md）。
   push / repush は network request の書き込みと同じ assign で legacy ID を永続化する。
 - **確定済み ID レジストリ**: engine はサーバーが適用したことが分かっている push の信頼できる ID を、送った操作と組にして Entity ごと（`entityName` + `id`）にメモリに保持する。
   上限は Entity ごとに直近 1000 件だが、**追加中の push の ID と、その Entity の commits に残っている ID は追い出さない**（上限を超えて持つことがある）。
@@ -86,7 +88,7 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
 - **unreachedCommits**: NetworkFailed で失敗した push は送信した commit の ID を記録する（既存エントリに無い ID のみ。`commitCount` はその数）。
   repush は ID で残っている commit を送り（先頭からその最後の commit までの prefix）、ID が全て無くなったエントリは送信せずに除く。
   ただし除くのは state の ID が揃っていて信用できる（この読み込みで legacy に振り直しておらず、legacy ID も含まない）場合だけで、
-  そうでなければ（公開 `LocalStateUpdater.commit` / `revert` で `commitIds` が外れた、旧バージョンが書いた等）エントリの `commitCount` 件を先頭から送る（従来の件数ベース）。
+  そうでなければ（公開 `LocalStateUpdater.commit` で legacy ID が加わった・`commitIds` が外れた、旧バージョンが書いた等）エントリの `commitCount` 件を先頭から送る（従来の件数ベース）。
   `commitIds` の無いエントリ（旧バージョンが書いたもの、永続化されていない legacy ID）は従来どおり件数で扱う。
   follow / followAll / setSession・login（user あり）はその Entity のエントリを除く（N4）。
 

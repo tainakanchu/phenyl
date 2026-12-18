@@ -1,7 +1,7 @@
 import { update, createDocumentPath } from "sp2";
 import { GeneralUpdateOperation } from "sp2";
 import { createError } from "@phenyl/utils";
-import { removeOne } from "./utils";
+import { lastIndexOfEqual, removeAt, removeOne } from "./utils";
 import {
   IdUpdateCommand,
   PhenylError,
@@ -17,7 +17,12 @@ import {
   UserEntityNameOf,
 } from "@phenyl/interfaces";
 import { LocalStateFinder } from "./local-state-finder";
-import { applyVersionDiff } from "@phenyl/sync-core";
+import {
+  applyVersionDiff,
+  commitIdsOf,
+  LEGACY_OPERATION_ID_PREFIX,
+} from "@phenyl/sync-core";
+import { defaultCreateOperationId } from "./operation-id-generator";
 import {
   originChangeToOperation,
   toSyncState,
@@ -35,6 +40,19 @@ function commitIdsUnset(entityName: string, id: string) {
   return {
     [createDocumentPath("entities", entityName, id, "commitIds")]: "",
   };
+}
+
+/**
+ * The operation ids of the entity info when they are present and aligned
+ * with its commits (same length), else `undefined`. Unlike `commitIdsOf` of
+ * `@phenyl/sync-core`, missing ids are `undefined` even with no commits: the
+ * public updater then keeps unsetting them (its v4.2.0-compatible output).
+ */
+function presentAlignedIds(info: {
+  commits: GeneralUpdateOperation[];
+  commitIds?: string[];
+}): string[] | undefined {
+  return info.commitIds == null ? undefined : commitIdsOf(info as any);
 }
 
 /**
@@ -85,10 +103,17 @@ export class LocalStateUpdater {
    * Commit the operation of entity to LocalState.
    * Error is thrown when no entity is registered.
    *
-   * The operation has no operation id, so `commitIds` of the entity is
-   * unset (`$unset`): ids that are no longer aligned with the commits must
-   * not survive (ADR-0007). The sync engine relabels such commits with
-   * legacy ids, which compare by deep equality as before operation ids.
+   * Operation ids (ADR-0007): when `commitIds` of the entity is present and
+   * aligned with its commits, a fresh legacy id
+   * (`LEGACY_OPERATION_ID_PREFIX`) is `$push`ed with the operation, so the
+   * ids of the other commits stay aligned (e.g. a commit the server is known
+   * to have applied keeps its id: it is not sent again). The legacy id never
+   * confirms the commit nor tells it apart from another one: it is compared
+   * by deep equality, as before operation ids. A legacy id rather than a
+   * trusted one because this output may be dispatched more than once (it is
+   * a value): equal trusted ids on two commits would let one confirmation
+   * remove both. Otherwise (`commitIds` missing or not aligned) `commitIds`
+   * is unset (`$unset`), and the engine relabels the commits with legacy ids.
    */
 
   static commit<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
@@ -97,9 +122,18 @@ export class LocalStateUpdater {
   ): GeneralUpdateOperation {
     const { entityName, id } = command;
     // Throws when no entity is registered.
+    const op = commitWithoutIds(state, command);
+    const info = LocalStateFinder.getEntityInfo(state, { entityName, id });
+    if (presentAlignedIds(info) === undefined) {
+      return { ...op, $unset: commitIdsUnset(entityName, id) };
+    }
     return {
-      ...commitWithoutIds(state, command),
-      $unset: commitIdsUnset(entityName, id),
+      ...op,
+      $push: {
+        ...op.$push,
+        [createDocumentPath("entities", entityName, id, "commitIds")]:
+          LEGACY_OPERATION_ID_PREFIX + defaultCreateOperationId(),
+      },
     };
   }
 
@@ -107,9 +141,12 @@ export class LocalStateUpdater {
    * Revert the already applied commit.
    * Error is thrown when no entity is registered.
    *
-   * `commitIds` of the entity is unset, as by `commit`. Reverting a commit
-   * while a push of the entity is in flight is unsupported (see
-   * docs/synchronization.md).
+   * For each operation, the last deep-equal commit is removed. When
+   * `commitIds` of the entity is present and aligned with its commits, the
+   * ids at the removed positions are removed as well (`$set`), so the other
+   * commits keep their ids; otherwise `commitIds` is unset, as by `commit`.
+   * Reverting a commit while a push of the entity is in flight is
+   * unsupported (see docs/synchronization.md).
    */
   static revert<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
     state: LocalStateOf<TM>,
@@ -132,17 +169,28 @@ export class LocalStateUpdater {
       id,
       entityName,
     });
-    const commits = operations.reduce(
-      (restCommits, op) => removeOne(restCommits, op),
-      entityInfo.commits
-    );
+    let commits = entityInfo.commits;
+    let commitIds = presentAlignedIds(entityInfo);
+    for (const op of operations) {
+      // The same choice as `removeOne` (the last deep-equal commit).
+      const idx = lastIndexOfEqual(commits, op);
+      commits = removeAt(commits, idx);
+      if (commitIds !== undefined) commitIds = removeAt(commitIds, idx);
+    }
     const restoredHead = update(entityInfo.origin, ...commits);
+    const $set = {
+      [createDocumentPath("entities", entityName, id, "commits")]: commits,
+      [createDocumentPath("entities", entityName, id, "head")]: restoredHead,
+    };
+    if (commitIds === undefined) {
+      return { $set, $unset: commitIdsUnset(entityName, id) };
+    }
     return {
       $set: {
-        [createDocumentPath("entities", entityName, id, "commits")]: commits,
-        [createDocumentPath("entities", entityName, id, "head")]: restoredHead,
+        ...$set,
+        [createDocumentPath("entities", entityName, id, "commitIds")]:
+          commitIds,
       },
-      $unset: commitIdsUnset(entityName, id),
     };
   }
 

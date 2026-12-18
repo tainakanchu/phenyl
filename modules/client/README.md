@@ -67,7 +67,7 @@ commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.c
   Entity は 1000 個までで、記録の古い Entity から忘れる（commits のある Entity は忘れない）。
   logout / reset でも消さない。アプリの再起動で空になる）、その ID を持ち同じ操作の commit が LocalState に戻ってきても（`phenyl/replace` での復元、
   push 応答の書き込みが着地しなかった等）送らずに除去して pull する。公開の `pull` も応答の適用時にそれらの commit を除く。
-- 公開 `LocalStateUpdater.commit` / `revert` は ID を知らずに commits を変えるため、`commitIds` を `$unset` する（以後は legacy ID・deep equal で照合）。
+- 公開 `LocalStateUpdater.commit` / `revert` は、揃った `commitIds` の整列を保つ（`commit` は legacy ID を加え、`revert` は除いた commit の ID を除く。legacy ID の commit は deep equal で照合）。揃っていない `commitIds` は `$unset` する。
 - 同じ ID が別の操作に付いている（アプリが LocalState を直接書き換えて整列が崩れた）場合、その state の ID は信用せず deep equal で照合する。
   JSON コピー（永続化・復元）で `undefined` の値や Date が変わった操作は、同じ操作として扱う。
 - push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない（二重適用・消失があり得る）。
