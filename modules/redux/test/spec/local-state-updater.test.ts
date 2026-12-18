@@ -20,7 +20,7 @@ const state = {
 };
 
 describe("LocalStateUpdater", () => {
-  describe("initialize", () => {
+  it("initialize", () => {
     const operation = LocalStateUpdater.initialize(initialState, "user");
 
     assert.deepStrictEqual(operation, {
@@ -446,13 +446,13 @@ describe("LocalStateUpdater", () => {
       });
     });
   });
-  describe("unsetSession", () => {
+  it("unsetSession", () => {
     const operation = LocalStateUpdater.unsetSession();
     assert.deepStrictEqual(operation, {
       $unset: { session: "" },
     });
   });
-  describe("error", () => {
+  it("error", () => {
     const operation = LocalStateUpdater.error(
       {
         ok: 0,

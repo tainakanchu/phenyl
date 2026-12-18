@@ -20,7 +20,7 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
     "pretest": "test/scripts/init-mongodb.sh",
-    "test": "jest --runInBand || (pnpm run posttest && exit 1)",
+    "test": "vitest run || (pnpm run posttest && exit 1)",
     "posttest": "test/scripts/close-mongodb.sh",
     "type-check": "tsc --noEmit"
   },

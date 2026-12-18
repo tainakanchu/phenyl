@@ -20,7 +20,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "test": "jest",
+    "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {

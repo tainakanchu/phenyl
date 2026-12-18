@@ -16,7 +16,7 @@
   "scripts": {
     "clean": "rm -rf lib",
     "build": "tsc -p tsconfig.build.json",
-    "test": "jest",
+    "test": "vitest run",
     "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' --fix",
     "type-check": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json --watch"
