@@ -1388,3 +1388,107 @@ describe("random operation sequences: front-ends agree and the invariants hold",
   );
 });
 
+/**
+ * Non-vacuity of the dedup mode, per 100 runs (summed over the three
+ * front-ends): the H7 branches, and resends the server deduplicated.
+ */
+const DEDUP_MINIMUM_PER_100_RUNS: Record<string, number> = {
+  "lost-after-apply push": 3,
+  "unknown-result push": 3,
+  "deduplicated push": 3,
+};
+
+describe("random operation sequences with server-side deduplication (ADR-0012): every token reaches the server at most once", () => {
+  // The same harness with operation ids on the wire ("auto"): the H7
+  // exemption is removed (a push lost after it was applied does not raise
+  // the bound of its tokens), so a token on the server twice fails, and
+  // after draining every token is on the server exactly once (unless
+  // dropped or discarded, as without dedup).
+  it("hand-written sequences: lost after apply, unknown result, resolveUnknown retry", async () => {
+    resetReached();
+    const examples: Command[][] = [
+      // H7: lost after apply, then repush (deduplicated).
+      [
+        { t: "commitAndPush", e: 1 },
+        { t: "lose", e: 1, k: 0, unknown: false },
+        { t: "repush" },
+        { t: "deliver", e: 1, k: 0 },
+      ],
+      // H7 with a commit on top: the resend applies only the new commit.
+      [
+        { t: "commitAndPush", e: 0 },
+        { t: "lose", e: 0, k: 0, unknown: false },
+        { t: "commit", e: 0 },
+        { t: "push", e: 0 },
+        { t: "deliver", e: 0, k: 0 },
+      ],
+      // Dedup proven, then a result-unknown push: the next push resends it.
+      [
+        { t: "commitAndPush", e: 0 },
+        { t: "deliver", e: 0, k: 0 },
+        { t: "commitAndPush", e: 0 },
+        { t: "lose", e: 0, k: 0, unknown: true },
+        { t: "deliver", e: 0, k: 0 },
+        { t: "commitAndPush", e: 0 },
+        { t: "deliver", e: 0, k: 0 },
+      ],
+      // Not proven yet: blocked; resolveUnknown "retry" resends (deduplicated).
+      [
+        { t: "commitAndPush", e: 1 },
+        { t: "lose", e: 1, k: 0, unknown: true },
+        { t: "deliver", e: 1, k: 0 },
+        { t: "resolveUnknown", e: 1, retry: true },
+        { t: "push", e: 1 },
+        { t: "deliver", e: 1, k: 0 },
+      ],
+    ];
+    for (const commands of examples) {
+      await checkSequence(commands, { dedup: true });
+    }
+    for (const branch of [
+      "lost-after-apply push",
+      "unknown-result push",
+      "deduplicated push",
+    ]) {
+      expect(
+        reached[branch] ?? 0,
+        `branch "${branch}" never reached`
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it(
+    `random sequences (${NUM_RUNS} runs)`,
+    async () => {
+      // eslint-disable-next-line no-console
+      console.log(
+        `random-operation-sequences (dedup): seed ${SEED}, ${NUM_RUNS} runs (PHENYL_PROPERTY_SEED / PHENYL_PROPERTY_RUNS)`
+      );
+      resetReached();
+      try {
+        await fc.assert(
+          fc.asyncProperty(sequenceArb(false), (commands) =>
+            checkSequence(commands, { dedup: true })
+          ),
+          { numRuns: NUM_RUNS, seed: SEED }
+        );
+        const minimums =
+          NUM_RUNS >= 100
+            ? { ...MINIMUM_PER_100_RUNS, ...DEDUP_MINIMUM_PER_100_RUNS }
+            : {};
+        for (const [branch, minimum] of Object.entries(minimums)) {
+          expect(
+            reached[branch] ?? 0,
+            `branch "${branch}" reached fewer than ${minimum} times per 100 runs (seed ${SEED}): ${JSON.stringify(
+              reached
+            )}`
+          ).toBeGreaterThanOrEqual(Math.ceil((minimum * NUM_RUNS) / 100));
+        }
+      } finally {
+        // eslint-disable-next-line no-console
+        console.log(`branches reached (dedup): ${JSON.stringify(reached)}`);
+      }
+    },
+    TIMEOUT
+  );
+});
