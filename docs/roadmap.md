@@ -49,7 +49,7 @@
 - ✅ `createClient` / `client.entity()`
 - ✅ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）。118 件中 116 件が両経路、2 件は Redux 固有（`phenyl/replace` と `next(action)` の同一性）
 - ✅ クライアント内部の Operation ID（`commitIds`、ADR-0007）。commit の同一性を ID で判定し、確定済み ID レジストリで N3・F1（push 応答の書き込みが着地しない場合）の再送を防ぎ、unreachedCommits を ID ベースにして H8/N4 を解消。レジストリはメモリのみ（アプリ再起動をまたぐ再送は H7 と同じく Phase 6）
-- ⬜ Transport: 現状は既存 `RestApiClient` の部分集合（`SyncTransport`）。in-memory transport（テスト用）
+- ✅ Transport: 既存 `RestApiClient` の部分集合 `SyncTransport`（`PhenylHttpClient` はそのまま満たす。型テスト）。`createInMemoryTransport`（テスト・オフラインデモ用。HTTP と同じ符号化と JSON 往復、`PhenylHttpClient` + 実 HTTP サーバーとの一致を検証）。opt-in の `requestTimeoutMs` で head-of-line blocking を解消し、タイムアウトした push は「結果不明」として再送しない（ADR-0009）。`subscribeVersionDiffs`（VersionDiff を `patch` に流し、opt-in で pull）
 
 ## Phase 3 — Redux 互換 ⬜
 

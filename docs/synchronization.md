@@ -119,7 +119,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 |---|---|---|
 | 送信前の失敗 | 可能（NetworkFailed かつ未送信） | commits に残し再送してよい |
 | サーバー処理中の失敗（4xx/5xx 応答あり） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
-| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。Phase 6 の Operation ID で解決 |
+| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、遅れた応答を処理するまで（または follow し直すまで）その Entity を push しない（ADR-0009）。確定は Phase 6 の Operation ID で解決 |
 | オフライン復帰 | — | pull してから push（versionId を最新化） |
 | 再起動 | — | LocalState の永続化に依存。commits は保持されるが送信中だったかは不明（結果不明扱い） |
 | セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push |
@@ -149,7 +149,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   - 待機中の request の tag は、実行開始時に `network.requests` に入る（commitAndPush は dispatch 時）。
   - `push` の `until` は実行開始時点の commits に対して数える。
   - **Head-of-line blocking**: 応答が返らない request は、その Entity の後続の通信をすべて止める。
-    middleware はタイムアウトを持たない（Transport の責務。Phase 2 で検討）。
+    既定ではタイムアウトを持たない。Phase 2 で opt-in の `requestTimeoutMs` を追加した（タイムアウトした push は「結果不明」として扱う。ADR-0009）。
   - 待機中に Entity が unfollow / logout で消えた場合、待機中の操作は通信せずに resolve する。
     このとき **resolve 値が操作により異なる**: `push` は元の action（`next(action)` の戻り値）、
     `pushAndCommit` / `pull` は空の `phenyl/assign`、`commitAndPush` は tag を除く `phenyl/assign`。互換性のため現状維持。
@@ -311,7 +311,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）
 - push の送信中にその Entity の commits を書き換える・取り消すと、二重適用・消失があり得る（§7。ID 導入前と同じ。サポート外として明文化）
 - H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る
-- Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める（タイムアウトは Transport 層で Phase 2）
+- Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める。✅ opt-in の `requestTimeoutMs` で解消（ADR-0009。既定はタイムアウト無しで従来どおり）。
+  残るもの: タイムアウトした push の結果は不明のままで、遅れた応答が来なければ follow し直すまでその Entity を push できない。間に pull すると、サーバーが適用済みだった操作が応答の処理まで head に二重に見える
 - stale push の後続 pull、または N2 の追いつき pull が失敗した場合・再 pull の上限（3 回）まで stale だった場合、次の pull 成功まで確定済み操作（N2 ではサーバーの最新状態）が head に現れない（`state.error` に「push 成功・後続 pull 失敗」として記録される）
 - push 送信中に logout / reset があった場合、追いつき pull は行わない（状態は初期化済み。同じ Entity を再 follow した場合は、その時点のデータのまま）
 - サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる

@@ -112,6 +112,52 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   Redux store（subscriber の例外が `dispatch` に伝わる）とは異なる。engine の書き込みは操作の途中で起きるので、
   書き込みが適用済みの操作が listener の例外で reject しないようにするため。
 
+## Transport
+
+`transport` は `SyncTransport<TM>`（既存 `RestApiClient<TM>` の `push` / `pull` / `login` / `logout` / `delete`）。
+`push` の resolve は「サーバーが適用した」、reject は「適用していない」を意味する。
+
+- `new PhenylHttpClient<TM>({ url })`（`@phenyl/http-client`）はそのまま `SyncTransport` を満たす。
+- `createInMemoryTransport<TM>(restApi, { latencyMs })` は同じプロセスの `PhenylRestApi`（`handleRequestData` を持つもの）に届く
+  `RestApiClient` で、テストとオフラインデモ用。request / response は HTTP と同じ符号化（`@phenyl/http-rules`）で JSON を往復するので、
+  Date や `undefined` を含む操作、サーバーエラー（同じ error オブジェクトで reject）は `PhenylHttpClient` と同じ形になる。
+  クライアントとサーバーがオブジェクトを参照で共有することもない。`NetworkFailed` にはならない。`latencyMs` は request と response をそれぞれ遅らせる。
+
+```ts
+const client = createClient<TypeMap>({
+  transport: createInMemoryTransport<TypeMap>(new PhenylRestApi(functionalGroup, { entityClient })),
+});
+```
+
+### タイムアウト（`requestTimeoutMs`、ADR-0009）
+
+`createClient({ requestTimeoutMs })`（`new SyncEngine({ requestTimeoutMs })`、`createRedux({ client, requestTimeoutMs })`）で、
+Entity ごとのキューに入る request（push 系・pull・delete・push 後の追従 pull）にタイムアウトを付ける。既定はタイムアウト無し。
+付けない場合、応答の返らない request はその Entity の後続の通信をすべて止める。login / logout は対象外。
+
+- **push のタイムアウトは「結果不明」**。サーバーは適用したかもしれない。操作は終わる（tag は消え、promise は resolve する）。
+  `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`）を記録し、commits は残す。`unreachedCommits` には入れない。
+  **この error で再 commit しないこと**（二重適用になる）。
+- 遅れた応答を処理するまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
+  遅れた応答は時間内の応答と同じに処理する（成功なら commits が確定して除かれ、失敗なら commits を再び push できる）。
+- 応答が来ない場合は、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる）。
+- pull はできるが、結果不明は解消しない。サーバーが適用済みだった場合、応答の処理までその操作は head に二重に見える。
+- pull のタイムアウトは reject（`type: "NetworkFailed"`、`REQUEST_TIMEOUT_ERROR_PREFIX`）。遅れた応答は無視する。
+  delete のタイムアウトは `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、遅れた成功で unfollow する。
+
+### VersionDiff の購読
+
+```ts
+const stop = subscribeVersionDiffs(webSocketClient, client, { pullOnNeedsPull: true });
+```
+
+`VersionDiffSubscriber`（`PhenylWebSocketClient` など）が受け取る diff を `client.patch`（または `SyncEngine.patch`）に流す。
+サーバーが push / updateById で発行する diff は `operation` を持たないので、そのままでは何も変わらない。
+`pullOnNeedsPull: true` を指定すると、適用できず versionId が遅れたままの Entity を pull する。opt-in で、自分の push の diff が応答より先に届いた場合も 1 回 pull する。
+pull 中に届いた diff は、終了後に高々 1 回の pull にまとめる。pull の失敗は `onError`（省略時は `console.error`）に渡す。
+`VersionDiffSubscriber` には listener を外す口が無いので、戻り値の `stop()` は listener を無効にする
+（`PhenylWebSocketClient` は listener を 1 つしか持たず、後から `subscribeVersionDiff` すると置き換わる）。
+
 ## SyncEngine を直接使う
 
 ```ts
@@ -122,6 +168,7 @@ const engine = new SyncEngine<TypeMap, W>({
   getState, // () => LocalStateOf<TM>
   writer, // { apply(ops): W; reset(): W } — 同期的に状態を更新する
   // createOperationId, // 省略可: commit の Operation ID の生成（ADR-0007）
+  // requestTimeoutMs, // 省略可: リクエストのタイムアウト（ADR-0009）
 });
 
 await engine.follow({ entityName: "user", entity, versionId });

@@ -91,7 +91,8 @@ Core を使って副作用を実行する層。責務:
 - 送信スナップショット（`baseVersionId`, 送信 operations）の保持と応答時の照合。
 - `needsPull` を受けた自動 pull。
 - セッション世代（session epoch）の管理: logout / reset 時に世代を進め、旧世代の応答を破棄する。
-- 🚧 結果不明（タイムアウト・切断）の push の扱い（ADR-0004）。未実装（タイムアウトは Transport の責務）。
+- ✅ タイムアウトした push は「結果不明」として扱う（opt-in の `requestTimeoutMs`、ADR-0009）。commits は残すが、遅れた応答が来るか follow し直すまで再送しない。
+  🚧 結果不明の確定・冪等な再送は Phase 6（ADR-0004）。
 
 実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
 `@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
@@ -158,7 +159,7 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
 - 🚧 Redux 互換期間は「Redux store を唯一の状態保持先とし、それを Store として包む」アダプターを提供する（Phase 3）。
   これにより新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
 
-## 5. Client / Transport（✅ client API。Transport の抽象化は 🚧）
+## 5. Client / Transport（✅ client API・Transport）
 
 ```ts
 const client = createClient<TypeMap>({ transport: phenylHttpClient, store: createLocalStore<TypeMap>() })
@@ -179,10 +180,18 @@ await user.push()
   残り 2 件は Redux 経由のみ（`itReduxOnly`）: `phenyl/replace` を使うもの（client に相当する操作がない）と、
   キュー待ちの空 push が dispatch した action そのもの（`next(action)`）で resolve することを確かめるもの。
   サーバーと制御可能な transport は `modules/client/test/sync-env.ts` にあり、両パッケージのテストが使う。
-- Transport は既存 `RestApiClient<TM>`（`@phenyl/http-client` の `PhenylHttpClient`）の部分集合 `SyncTransport<TM>` を最初の実装とする。
-  既存 REST API サーバーとの互換性を最優先する。
+- ✅ Transport は既存 `RestApiClient<TM>` の部分集合 `SyncTransport<TM>`（push / pull / login / logout / delete）。既存 REST API サーバーとの互換性を最優先する。
+  - `PhenylHttpClient`（`@phenyl/http-client`）はそのまま `SyncTransport` を満たす（`modules/redux/test/integration/transport-equivalence.test.ts` の型テスト）。
+  - ✅ `createInMemoryTransport(restApi, { latencyMs })`（`@phenyl/client`。テスト・オフラインデモ用）: 同じプロセスの `PhenylRestApi` に、HTTP と同じ符号化
+    （`@phenyl/http-rules` の `encodeRequest` → JSON 往復 → `ServerLogic` → `decodeResponse`）で届ける。JSON にならない値・サーバーエラーは HTTP と同じ形になる。
+    同じシナリオを `PhenylHttpClient` + 実 HTTP サーバーと流し、結果・エラー・サーバー状態が一致することを検証している（同テスト）。
+  - ✅ opt-in のリクエストタイムアウト `requestTimeoutMs`（engine / `createClient` / `createRedux`）。応答の返らない request による head-of-line blocking を解消する。
+    push のタイムアウトは「送信失敗」ではなく「結果不明」: commits を残し、`unreachedCommits` に入れず、遅れた応答を処理するまで（または follow し直すまで）
+    その Entity を push しない。遅れた応答は時間内の応答と同じ処理にかける。pull のタイムアウトは単に失敗（ADR-0009）。
 - WebSocket は VersionDiff の受信経路として扱う。現行の VersionDiff は push / id update の場合 `operation` を含まないため、
   受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
+  ✅ `subscribeVersionDiffs(source, client | engine, { pullOnNeedsPull, onError })`: `VersionDiffSubscriber`（`PhenylWebSocketClient` 等）の diff を `patch` に流し、
+  opt-in で、適用できず versionId が遅れたままの Entity を pull する（Entity ごとに合流）。
 
 ## 6. React Integration（✅ Phase 4 `@phenyl/react`。Redux アダプター経由の利用は 🚧 Phase 3）
 
