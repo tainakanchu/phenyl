@@ -6,9 +6,13 @@
  * A sequence mixes, on two entities of one server: commit / push /
  * commitAndPush / pushAndCommit / pull / repush, re-follow with a snapshot
  * the server had, unfollow, patch with a VersionDiff the server produced,
- * foreign updates on the server, and the network: a pending request is
- * delivered, executed on the server with its response kept in the network
- * (delivered later, in any order), or failed with NetworkFailed.
+ * foreign updates on the server, resolveUnknown, and the network: a pending
+ * request is delivered, executed on the server with its response kept in the
+ * network (delivered later, in any order), failed with NetworkFailed before
+ * it reached the server, or (a push) applied on the server and then lost:
+ * failed with NetworkFailed (H7) or with an unmarked InternalServer error
+ * (a result-unknown push, ADR-0009: verified by a pull, then blocked until
+ * resolveUnknown).
  *
  * (a) Front-ends: the sequence runs through Redux, `createClient` and
  *     `createReduxPhenylClient` (with the client's own tags); the LocalState
@@ -17,37 +21,49 @@
  * (b) Invariants against the server, after every step:
  *     - origin is the server's snapshot at versionId;
  *     - head == update(origin, ...commits);
- *     - no double application: a commit's token is at most once on the
- *       server, and at most once in head;
- *     - no lost commit: every committed token is on the server or still in
- *       the local commits (tokens discarded by a re-follow / unfollow, and
- *       commits made while the entity was not followed, are exempt);
- *     and after draining the network, a repush, a push and a pull of each
- *     followed entity: no local commits, origin / versionId equal the
- *     server's, and every non-exempt token is on the server exactly once.
+ *     - every commit's token is on the server at most `max` times, and at
+ *       most once in head; it is on the server or still in the local
+ *       commits while `min` >= 1. The bounds per token: [1, 1]; a commit made
+ *       while the entity was not followed: [0, 0]; a commit discarded by a
+ *       re-follow / unfollow: [n, n] where n is its count on the server then,
+ *       + 1 if a request carrying it had not reached the server (a discarded
+ *       token not in flight never reaches the server); a pushAndCommit whose
+ *       push was failed: [0, 0] (dropped for any other reason fails the test);
+ *       each lost-after-apply push carrying it: max + 1 (H7: it may be sent
+ *       again; its head-duplicate check is skipped);
+ *     - lineage: a push / pull of an older lineage (sent before a re-follow /
+ *       unfollow of its entity) that fails records no error and adds no
+ *       unreachedCommits entry;
+ *     and after draining the network, resolveUnknown (when a push was
+ *     unknown), a repush, a push and a pull of each followed entity: no local
+ *     commits, origin / versionId equal the server's, and every token is on
+ *     the server between `min` and `max` times.
+ *     Non-vacuity: the random run must reach held pushes, applied patches,
+ *     re-follows of an older snapshot, overlapping requests and lost-after-
+ *     apply pushes a minimum number of times.
  *
- * (c) Legacy: the same sequences run through the frozen v4.2.0 middleware
- *     (./legacy/legacy-middleware.ts) in lockstep with the fixed one. A full
- *     behavioural comparison is not meaningful (v4.2.0 has known bugs, and
- *     once two runs differ, everything after differs), so only the first
- *     step where the projections (entities' origin / versionId / commits,
- *     server entities, requests in the network) differ is classified: the
- *     precondition of a known bug class (`LEGACY_BUG_CLASSES`, read from the
- *     run itself) must have been met by then; otherwise the divergence is
+ * (c) Legacy: the same sequences (without result-unknown pushes and
+ *     resolveUnknown, which v4.2.0 does not have) run through the frozen
+ *     v4.2.0 middleware (./legacy/legacy-middleware.ts) in lockstep with the
+ *     fixed one. A full behavioural comparison is not meaningful (v4.2.0 has
+ *     known bugs, and once two runs differ, everything after differs), so
+ *     per entity, only the first step where its projection (origin /
+ *     versionId / commits, unreachedCommits entries, the type of the last
+ *     error of its operations, how its operations settled, its server entity,
+ *     its requests in the network) differs is classified: the precondition of
+ *     a known bug class (`LEGACY_BUG_CLASSES`, read from the run itself) must
+ *     have been met on that entity by then; otherwise the divergence is
  *     "unexpected" and the test fails. Sequences meeting no precondition
- *     must agree at every step (about two thirds of them). The classes are
- *     preconditions, not diagnoses: "H3/H4/H11" is any overlap of requests
- *     on one entity (including the §7 change that a queued push reads the
- *     commits when it starts), and H6 includes the generation rule ([A]).
+ *     must agree at every step. The classes are preconditions, not
+ *     diagnoses: "H3/H4/H11" is any overlap of requests on one entity
+ *     (including the §7 change that a queued push reads the commits when it
+ *     starts), and H6 includes the generation rule ([A]).
  *     H1' / H5 need a full-entity response, which the server sends only for
  *     pushes / pulls this generator does not make (e.g. a null versionId,
  *     `lenientPush`): their preconditions are tracked but not reached here
  *     (see legacy-vs-core.test.ts for them at the pure level).
  *
- * A push is failed only before it reached the server: a push applied on the
- * server whose response is lost is H7 (a protocol limit, docs/
- * synchronization.md §6), which breaks "exactly once" by design. A pull may
- * be executed on the server and then lost.
+ * A pull may be executed on the server and then lost.
  *
  * Runtime: PHENYL_PROPERTY_RUNS (default 100) runs, from the seed
  * PHENYL_PROPERTY_SEED (default: random, logged). A nightly-style run:
@@ -87,78 +103,117 @@ export type Command =
   | { t: "unfollow"; e: E }
   | { t: "patch"; e: E; k: number }
   | { t: "foreign"; e: E }
-  | { t: "deliver"; k: number }
-  | { t: "execute"; k: number }
-  | { t: "fail"; k: number };
+  | { t: "resolveUnknown"; e: E; retry: boolean }
+  /** The network: `k` picks one of the requests of entity `e`. */
+  | { t: "deliver"; e: E; k: number }
+  | { t: "execute"; e: E; k: number }
+  | { t: "fail"; e: E; k: number }
+  /**
+   * A push applied on the server whose response is lost: NetworkFailed
+   * (`unknown: false`, H7) or an unmarked InternalServer error (`unknown:
+   * true`, a result-unknown push).
+   */
+  | { t: "lose"; e: E; k: number; unknown: boolean };
 
 const e = fc.constantFrom<E>(0, 1);
 const k = fc.nat(7);
-const commandArb: fc.Arbitrary<Command> = fc.oneof(
-  { weight: 4, arbitrary: fc.record({ t: fc.constant("commit" as const), e }) },
-  { weight: 3, arbitrary: fc.record({ t: fc.constant("push" as const), e }) },
-  {
-    weight: 2,
-    arbitrary: fc.record({ t: fc.constant("commitAndPush" as const), e }),
-  },
-  {
-    weight: 1,
-    arbitrary: fc.record({ t: fc.constant("pushAndCommit" as const), e }),
-  },
-  { weight: 2, arbitrary: fc.record({ t: fc.constant("pull" as const), e }) },
-  { weight: 1, arbitrary: fc.record({ t: fc.constant("repush" as const) }) },
-  {
-    weight: 1,
-    arbitrary: fc.record({ t: fc.constant("follow" as const), e, k }),
-  },
-  {
-    weight: 1,
-    arbitrary: fc.record({ t: fc.constant("unfollow" as const), e }),
-  },
-  {
-    weight: 3,
-    arbitrary: fc.record({ t: fc.constant("patch" as const), e, k }),
-  },
-  {
-    weight: 2,
-    arbitrary: fc.record({ t: fc.constant("foreign" as const), e }),
-  },
-  {
-    weight: 6,
-    arbitrary: fc.record({ t: fc.constant("deliver" as const), k }),
-  },
-  {
-    weight: 2,
-    arbitrary: fc.record({ t: fc.constant("execute" as const), k }),
-  },
-  { weight: 2, arbitrary: fc.record({ t: fc.constant("fail" as const), k }) }
-);
+/**
+ * `legacy`: without what v4.2.0 does not have (result-unknown pushes,
+ * resolveUnknown).
+ */
+const commandArb = (legacy: boolean): fc.Arbitrary<Command> =>
+  fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.record({ t: fc.constant("commit" as const), e }),
+    },
+    { weight: 3, arbitrary: fc.record({ t: fc.constant("push" as const), e }) },
+    {
+      weight: 2,
+      arbitrary: fc.record({ t: fc.constant("commitAndPush" as const), e }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({ t: fc.constant("pushAndCommit" as const), e }),
+    },
+    { weight: 2, arbitrary: fc.record({ t: fc.constant("pull" as const), e }) },
+    { weight: 1, arbitrary: fc.record({ t: fc.constant("repush" as const) }) },
+    {
+      weight: 1,
+      arbitrary: fc.record({ t: fc.constant("follow" as const), e, k }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({ t: fc.constant("unfollow" as const), e }),
+    },
+    {
+      weight: 3,
+      arbitrary: fc.record({ t: fc.constant("patch" as const), e, k }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({ t: fc.constant("foreign" as const), e }),
+    },
+    {
+      weight: legacy ? 0 : 1,
+      arbitrary: fc.record({
+        t: fc.constant("resolveUnknown" as const),
+        e,
+        retry: fc.boolean(),
+      }),
+    },
+    {
+      weight: 6,
+      arbitrary: fc.record({ t: fc.constant("deliver" as const), e, k }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({ t: fc.constant("execute" as const), e, k }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({ t: fc.constant("fail" as const), e, k }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({
+        t: fc.constant("lose" as const),
+        e,
+        k,
+        unknown: legacy ? fc.constant(false) : fc.boolean(),
+      }),
+    }
+  );
 // size: "max" — without it fast-check caps the length by its default size
 // (measured max 12, mean ~6), leaving most sequences without concurrency.
-const sequenceArb = fc.array(commandArb, {
-  minLength: 1,
-  maxLength: 40,
-  size: "max",
-});
+const sequenceArb = (legacy: boolean) =>
+  fc.array(commandArb(legacy), {
+    minLength: 1,
+    maxLength: 40,
+    size: "max",
+  });
 
 type Doc = { id: string; n: number; tags: string[] };
 type Snapshot = { versionId: string; entity: Doc };
 
-/** What one run of a sequence left behind (compared across front-ends). */
+/** What one run of a sequence left behind. */
 type RunOutcome = {
-  steps: unknown[];
-  settled: string[];
-  final: unknown;
-  server: unknown;
-  requests: unknown;
+  /** Compared across front-ends. */
+  compared: {
+    steps: unknown[];
+    settled: string[];
+    final: unknown;
+    server: unknown;
+    requests: unknown;
+  };
   /**
-   * Per step (and a last entry after draining): the entities' origin /
-   * versionId / commits, the server's entities and the requests in the
-   * network (compared with the legacy middleware).
+   * Per step (and a last entry after draining), per entity: its projection
+   * (compared with the legacy middleware, see `observe`).
    */
-  projections: unknown[];
+  projections: unknown[][];
   /**
    * Per step (and after draining): the preconditions of the known legacy
-   * bug classes met so far (see `LEGACY_BUG_CLASSES`).
+   * bug classes met so far, as `class@entity` (see `LEGACY_BUG_CLASSES`).
    */
   preconditions: string[][];
 };
@@ -169,17 +224,18 @@ type Leg = FrontEnd | "legacy";
 /**
  * The known bug classes of the v4.2.0 middleware (docs/synchronization.md
  * §4), each with the precondition under which the fixed middleware may
- * behave differently, read from the run of the sequence itself.
+ * behave differently on an entity, read from the run of the sequence itself.
  */
 const LEGACY_BUG_CLASSES = {
-  "H1'": "a push answered with the full entity",
-  H2: "a patch of a followed entity",
+  "H1'": "a push of the entity answered with the full entity",
+  H2: "a patch of the entity (of an entity not followed: a no-op instead of a rejection, §7)",
   "H3/H4/H11":
-    "a push / pull of an entity dispatched while a request of that entity is in the network (the fixed middleware serializes them: the later one waits, and reads the commits when it starts)",
+    "a push / pull / repush dispatched while a request of the entity is in the network (the fixed middleware serializes them: the later one waits, and reads the commits when it starts)",
   H5: "a pull answered with the full entity while the entity has local commits",
-  H6: "a re-follow / unfollow while a request of that entity is in the network (generation rule, [A])",
-  H8: "a repush, or a push / pull, while unreachedCommits is not empty",
-  H9: "a commit while a pushAndCommit of that entity has not settled",
+  H6: "a re-follow / unfollow while a request of the entity is in the network (generation rule, [A])",
+  H7: "a push of the entity applied on the server whose response was lost",
+  H8: "a repush, a push / pull, or a re-follow / unfollow (N4) while unreachedCommits has an entry of the entity",
+  H9: "a commit while a pushAndCommit of the entity has not settled",
 } as const;
 type LegacyBugClass = keyof typeof LEGACY_BUG_CLASSES;
 
@@ -188,11 +244,37 @@ const reached: Record<string, number> = {};
 const count = (branch: string) => {
   reached[branch] = (reached[branch] ?? 0) + 1;
 };
+const resetReached = () => {
+  for (const branch of Object.keys(reached)) delete reached[branch];
+};
 
 const tokenOf = (i: number) => `c${i}`;
 const foreignTokenOf = (i: number) => `f${i}`;
 const occurrences = (tags: string[], token: string) =>
   tags.filter((t) => t === token).length;
+
+/** How often a commit's token may be on the server (see the header). */
+type TokenBounds = {
+  e: E;
+  /** False while its pushAndCommit has not settled. */
+  armed: boolean;
+  min: number;
+  max: number;
+  /** Carried by a lost-after-apply push: may be twice in head. */
+  relaxed: boolean;
+  /** Carried by a push the harness failed before it reached the server. */
+  carrierFailed: boolean;
+  /** Carried by a push request at some point. */
+  carried: boolean;
+};
+
+/** A failure of a request of an older lineage, checked after its step. */
+type LineageCheck = {
+  en: E;
+  marker: string;
+  method: string;
+  unreachedBefore: string[];
+};
 
 /**
  * Runs `commands` through `frontEnd` on a fresh server, checking the
@@ -224,9 +306,19 @@ export async function runSequence(
   ];
   /** Per entity: VersionDiffs of the foreign updates (with their operation). */
   const diffs: any[][] = [[], []];
-  /** Per token: its entity, and whether it is exempt from "not lost". */
-  const tokens = new Map<string, { e: E; armed: boolean; exempt: boolean }>();
+  const tokens = new Map<string, TokenBounds>();
   const inflight: PendingCall[] = [];
+  /**
+   * Per entity: its lineage, bumped by each re-follow / unfollow (the
+   * harness's view of the engine's generation; resolveUnknown, which also
+   * renews it, is not tracked: fewer requests count as older then).
+   */
+  const lineage = [0, 0];
+  /** The lineage of each request when it was sent. */
+  const lineageOfCall = new Map<PendingCall, number>();
+  const lineageChecks: LineageCheck[] = [];
+  /** Per entity: a push of it was answered with an unknown result. */
+  const unknownSeen = [false, false];
   /**
    * The checks of the pushAndCommits that have settled (see the
    * "pushAndCommit" step), awaited at the end of each step.
@@ -234,11 +326,17 @@ export async function runSequence(
   const pendingArms: Promise<void>[] = [];
   const settled: string[] = [];
   const steps: unknown[] = [];
-  const projections: unknown[] = [];
+  const projections: unknown[][] = [];
   const preconditions: string[][] = [];
-  const met = new Set<LegacyBugClass>();
+  const met = new Set<string>();
+  const meet = (cls: LegacyBugClass, en: E) => met.add(`${cls}@${en}`);
   /** Entities with a pushAndCommit that has not settled (H9). */
   const pushAndCommitting = new Map<E, number>();
+  /** The entity of each operation's action tag (to attribute errors). */
+  const entityOfTag = new Map<string, E>();
+  /** Per entity: the type of the last error recorded for its operations. */
+  const lastError: (string | null)[] = [null, null];
+  let lastErrorJson = "null";
 
   const state = () => store.getState().phenyl;
   const infoOf = (en: E) => state().entities[ENTITY]?.[ids[en]];
@@ -246,6 +344,8 @@ export async function runSequence(
     en: E
   ): Promise<{ versionId: string; entity: Doc }> =>
     server.get({ entityName: ENTITY, id: ids[en] });
+  const serverCount = async (en: E, token: string) =>
+    occurrences((await serverDoc(en)).entity.tags, token);
   const recordSnapshot = async (en: E) => {
     const { versionId, entity } = await serverDoc(en);
     if (!snapshots[en].some((s) => s.versionId === versionId)) {
@@ -254,6 +354,19 @@ export async function runSequence(
   };
   const entityOfCall = (call: PendingCall): E =>
     call.payload?.id === ids[1] ? 1 : 0;
+  const tokensOfCall = (call: PendingCall): string[] =>
+    call.method === "push"
+      ? (call.payload?.operations ?? [])
+          .map(tokenOfOperation)
+          .filter((t: unknown): t is string => typeof t === "string")
+      : [];
+  const markerOf = (call: PendingCall) => `#${controllable.all.indexOf(call)}`;
+  const unreachedOf = (en: E): string[] =>
+    (state().unreachedCommits ?? [])
+      .filter((c: any) => c.id === ids[en])
+      .map((c: any) => JSON.stringify(c));
+  const isLocal = (en: E, token: string) =>
+    (infoOf(en)?.commits ?? []).some((c: any) => tokenOfOperation(c) === token);
 
   const track = (i: number, run: () => any) => {
     settled[i] = "pending";
@@ -274,44 +387,112 @@ export async function runSequence(
     );
     return returned;
   };
+  /** Dispatches an operation's action, remembering its entity by tag. */
+  const dispatch = (action: any, en?: E) => {
+    if (en !== undefined && typeof action.tag === "string") {
+      entityOfTag.set(action.tag, en);
+    }
+    return store.dispatch(action);
+  };
   const takeRequests = () => {
-    inflight.push(...controllable.pending.splice(0));
+    for (const call of controllable.pending.splice(0)) {
+      inflight.push(call);
+      const en = entityOfCall(call);
+      lineageOfCall.set(call, lineage[en]);
+      for (const token of tokensOfCall(call)) {
+        const t = tokens.get(token);
+        if (t) t.carried = true;
+      }
+    }
   };
   const noteConcurrentRequests = () => {
     for (const en of [0, 1] as E[]) {
       if (inflight.filter((c) => entityOfCall(c) === en).length > 1) {
-        met.add("H3/H4/H11");
+        meet("H3/H4/H11", en);
       }
     }
   };
-  const markDiscarded = (en: E) => {
-    const commits = infoOf(en)?.commits ?? [];
+  /**
+   * Before a re-follow / unfollow of `en`: the bounds of the tokens it
+   * discards (see the header).
+   */
+  const markDiscarded = async (en: E) => {
+    takeRequests();
+    const inFlight = new Set(
+      inflight
+        .filter(
+          (c) => entityOfCall(c) === en && c.method === "push" && !c.executed
+        )
+        .flatMap(tokensOfCall)
+    );
     for (const [token, t] of tokens) {
-      if (
-        t.e === en &&
-        commits.some((c: any) => tokenOfOperation(c) === token)
-      ) {
-        t.exempt = true;
+      if (t.e !== en) continue;
+      // A pushAndCommit not yet settled may commit into the new lineage or
+      // not at all; a local commit is discarded.
+      if (!t.armed || isLocal(en, token)) {
+        const n = await serverCount(en, token);
+        const mayBeSent = inFlight.has(token) || (!t.armed && !t.carried);
+        t.min = n;
+        t.max = n + (mayBeSent ? 1 : 0);
       }
-      // A pushAndCommit not yet committed may commit into the new lineage
-      // or not at all.
-      if (t.e === en && !t.armed) t.exempt = true;
     }
   };
   const settle = async (
     call: PendingCall,
-    how: "deliver" | "execute" | "fail"
+    how: "deliver" | "execute" | "fail" | "lose" | "loseUnknown"
   ) => {
     const en = entityOfCall(call);
-    if (how === "fail") {
-      if (call.method === "push" && call.executed) {
-        throw new Error("a push applied on the server is not failed (H7)");
+    const old = lineageOfCall.get(call) !== lineage[en];
+    if (how === "fail" || how === "lose" || how === "loseUnknown") {
+      if (how === "fail" && call.method === "push" && call.executed) {
+        throw new Error("a push applied on the server is failed by 'lose'");
       }
-      count(
-        call.executed ? `lost ${call.method} response` : `failed ${call.method}`
-      );
+      const marker = markerOf(call);
+      if (how === "fail") {
+        count(
+          call.executed
+            ? `lost ${call.method} response`
+            : `failed ${call.method}`
+        );
+        for (const token of tokensOfCall(call)) {
+          const t = tokens.get(token);
+          if (t) t.carrierFailed = true;
+        }
+      } else {
+        if (!call.executed) {
+          await call.executeOnServer();
+          await recordSnapshot(en);
+        }
+        if (call.serverError === undefined) {
+          count(
+            how === "lose" ? "lost-after-apply push" : "unknown-result push"
+          );
+          meet("H7", en);
+          if (how === "loseUnknown") unknownSeen[en] = true;
+          for (const token of tokensOfCall(call)) {
+            const t = tokens.get(token);
+            if (t) {
+              t.max += 1;
+              t.relaxed = true;
+            }
+          }
+        }
+      }
+      if (old) {
+        count(`failed old-lineage ${call.method}`);
+        lineageChecks.push({
+          en,
+          marker,
+          method: call.method,
+          unreachedBefore: unreachedOf(en),
+        });
+      }
       inflight.splice(inflight.indexOf(call), 1);
-      call.fail(networkFailed());
+      call.fail(
+        how === "loseUnknown"
+          ? internalServerError(`Internal server error ${marker}`)
+          : networkFailed(`Network failed ${marker}`)
+      );
       return;
     }
     if (!call.executed) {
@@ -323,7 +504,7 @@ export async function runSequence(
       const result = call.serverResult;
       if (call.method === "push" && result?.hasEntity) {
         count("full-entity push response");
-        met.add("H1'");
+        meet("H1'", en);
       }
       if (call.method === "pull" && result && !result.pulled) {
         count("full-entity pull response");
@@ -334,7 +515,7 @@ export async function runSequence(
         !result.pulled &&
         (infoOf(en)?.commits.length ?? 0) > 0
       ) {
-        met.add("H5");
+        meet("H5", en);
       }
       inflight.splice(inflight.indexOf(call), 1);
       call.release();
@@ -354,7 +535,15 @@ export async function runSequence(
 
   const commitToken = (i: number, en: E, armed: boolean) => {
     const followed = infoOf(en) !== undefined;
-    tokens.set(tokenOf(i), { e: en, armed, exempt: !followed });
+    tokens.set(tokenOf(i), {
+      e: en,
+      armed,
+      min: followed ? 1 : 0,
+      max: followed ? 1 : 0,
+      relaxed: false,
+      carrierFailed: false,
+      carried: false,
+    });
     return { $push: { tags: tokenOf(i) } };
   };
 
@@ -364,32 +553,37 @@ export async function runSequence(
         command.t
       )
     ) {
-      if (state().unreachedCommits.length > 0) met.add("H8");
-      const busy =
-        "e" in command
-          ? inflight.some((c) => entityOfCall(c) === command.e)
-          : inflight.length > 0;
-      if (busy) met.add("H3/H4/H11");
+      for (const en of ("e" in command ? [command.e] : [0, 1]) as E[]) {
+        if (unreachedOf(en).length > 0) meet("H8", en);
+        if (inflight.some((c) => entityOfCall(c) === en)) {
+          meet("H3/H4/H11", en);
+          count("overlap");
+        }
+      }
     }
     const where = (en: E) => ({ entityName: ENTITY, id: ids[en] });
     switch (command.t) {
       case "commit": {
-        if (pushAndCommitting.get(command.e)) met.add("H9");
+        if (pushAndCommitting.get(command.e)) meet("H9", command.e);
         const operation = commitToken(i, command.e, true);
         track(i, () =>
-          store.dispatch(actions.commit({ ...where(command.e), operation }))
+          dispatch(
+            actions.commit({ ...where(command.e), operation }),
+            command.e
+          )
         );
         break;
       }
       case "push":
-        track(i, () => store.dispatch(actions.push(where(command.e))));
+        track(i, () => dispatch(actions.push(where(command.e)), command.e));
         break;
       case "commitAndPush": {
-        if (pushAndCommitting.get(command.e)) met.add("H9");
+        if (pushAndCommitting.get(command.e)) meet("H9", command.e);
         const operation = commitToken(i, command.e, true);
         track(i, () =>
-          store.dispatch(
-            actions.commitAndPush({ ...where(command.e), operation })
+          dispatch(
+            actions.commitAndPush({ ...where(command.e), operation }),
+            command.e
           )
         );
         break;
@@ -398,23 +592,36 @@ export async function runSequence(
         const operation = commitToken(i, command.e, false);
         const token = tokens.get(tokenOf(i))!;
         const p = track(i, () =>
-          store.dispatch(
-            actions.pushAndCommit({ ...where(command.e), operation })
+          dispatch(
+            actions.pushAndCommit({ ...where(command.e), operation }),
+            command.e
           )
         );
         // The operation is committed only with a successful push ("if push
         // failed, the commit is not applied"): when it has settled, it is on
-        // the server or local, or it was dropped with its push.
+        // the server or local, or it was dropped with a push that failed
+        // before reaching the server, or discarded by a re-follow /
+        // unfollow (min 0), or refused because an earlier push of the entity
+        // has an unknown result.
         const arm = async () => {
-          const { entity: onServer } = await serverDoc(command.e);
-          const local = (infoOf(command.e)?.commits ?? []).some(
-            (c: any) => tokenOfOperation(c) === tokenOf(i)
-          );
-          if (!local && !onServer.tags.includes(tokenOf(i))) {
-            token.exempt = true;
-            count("pushAndCommit dropped with its push");
-          }
           token.armed = true;
+          const n = await serverCount(command.e, tokenOf(i));
+          if (isLocal(command.e, tokenOf(i)) || n > 0) return;
+          if (
+            token.carrierFailed ||
+            token.min === 0 ||
+            (!token.carried && unknownSeen[command.e])
+          ) {
+            token.min = 0;
+            token.max = 0;
+            count("pushAndCommit dropped with its push");
+          } else if (check) {
+            throw new Error(
+              `pushAndCommit ${tokenOf(
+                i
+              )} dropped although its push was neither failed nor discarded`
+            );
+          }
         };
         pushAndCommitting.set(
           command.e,
@@ -431,10 +638,10 @@ export async function runSequence(
         break;
       }
       case "pull":
-        track(i, () => store.dispatch(actions.pull(where(command.e))));
+        track(i, () => dispatch(actions.pull(where(command.e)), command.e));
         break;
       case "repush":
-        track(i, () => store.dispatch(actions.repush()));
+        track(i, () => dispatch(actions.repush()));
         break;
       case "follow": {
         const list = snapshots[command.e];
@@ -442,20 +649,29 @@ export async function runSequence(
         count(
           snapshot === list[list.length - 1] ? "follow latest" : "follow older"
         );
-        if (inflight.some((c) => entityOfCall(c) === command.e)) met.add("H6");
-        markDiscarded(command.e);
+        if (inflight.some((c) => entityOfCall(c) === command.e)) {
+          meet("H6", command.e);
+        }
+        if (unreachedOf(command.e).length > 0) meet("H8", command.e);
+        await markDiscarded(command.e);
+        lineage[command.e] += 1;
         track(i, () =>
-          store.dispatch(
-            actions.follow(ENTITY, snapshot.entity as any, snapshot.versionId)
+          dispatch(
+            actions.follow(ENTITY, snapshot.entity as any, snapshot.versionId),
+            command.e
           )
         );
         break;
       }
       case "unfollow":
-        if (inflight.some((c) => entityOfCall(c) === command.e)) met.add("H6");
-        markDiscarded(command.e);
+        if (inflight.some((c) => entityOfCall(c) === command.e)) {
+          meet("H6", command.e);
+        }
+        if (unreachedOf(command.e).length > 0) meet("H8", command.e);
+        await markDiscarded(command.e);
+        lineage[command.e] += 1;
         track(i, () =>
-          store.dispatch(actions.unfollow(ENTITY, ids[command.e]))
+          dispatch(actions.unfollow(ENTITY, ids[command.e]), command.e)
         );
         break;
       case "patch": {
@@ -465,9 +681,9 @@ export async function runSequence(
           break;
         }
         const diff = list[command.k % list.length];
-        if (infoOf(command.e)) met.add("H2");
+        meet("H2", command.e);
         const before = infoOf(command.e)?.versionId;
-        track(i, () => store.dispatch(actions.patch(diff)));
+        track(i, () => dispatch(actions.patch(diff), command.e));
         await flush();
         if (
           before !== undefined &&
@@ -497,64 +713,148 @@ export async function runSequence(
         count("foreign update");
         break;
       }
+      case "resolveUnknown":
+        if (unknownSeen[command.e]) count("resolveUnknown after unknown");
+        track(i, () =>
+          dispatch(
+            actions.resolveUnknown(
+              where(command.e),
+              command.retry ? "retry" : "discard"
+            ),
+            command.e
+          )
+        );
+        break;
       case "deliver":
       case "execute":
-      case "fail": {
+      case "fail":
+      case "lose": {
+        // Per entity, so that one entity's requests do not shift the choice
+        // among the other's (the legacy comparison is per entity).
+        const mine = (c: PendingCall) => entityOfCall(c) === command.e;
         const call =
           command.t === "fail"
-            ? pick(command.k, (c) => !(c.method === "push" && c.executed))
+            ? pick(
+                command.k,
+                (c) => mine(c) && !(c.method === "push" && c.executed)
+              )
             : command.t === "execute"
-            ? pick(command.k, (c) => !c.executed)
-            : pick(command.k);
+            ? pick(command.k, (c) => mine(c) && !c.executed)
+            : command.t === "lose"
+            ? pick(command.k, (c) => mine(c) && c.method === "push")
+            : pick(command.k, mine);
         if (!call) {
           settled[i] = "skipped";
           break;
         }
         settled[i] = call.method;
-        await settle(call, command.t);
+        await settle(
+          call,
+          command.t === "lose"
+            ? command.unknown
+              ? "loseUnknown"
+              : "lose"
+            : command.t
+        );
         break;
       }
     }
+    await afterStep();
+  };
+
+  const afterStep = async () => {
     await flush();
     await Promise.all(pendingArms.splice(0));
     takeRequests();
     noteConcurrentRequests();
+    const error = state().error;
+    const json = JSON.stringify(error ?? null);
+    if (json !== lastErrorJson) {
+      lastErrorJson = json;
+      const en = error ? entityOfTag.get(error.actionTag) : undefined;
+      if (en !== undefined) lastError[en] = String(error.type ?? "error");
+    }
   };
 
-  const observe = async () => {
-    const entityProjection = (en: E) => {
+  /** The step kinds whose settling is projected (per entity). */
+  const SETTLED_PROJECTED = new Set([
+    "commit",
+    "push",
+    "commitAndPush",
+    "pushAndCommit",
+    "pull",
+    "follow",
+    "unfollow",
+    "patch",
+  ]);
+  /** `upTo`: the steps run so far. */
+  const observe = async (upTo: number) => {
+    const projection = async (en: E) => {
       const info = infoOf(en);
-      return info
-        ? {
-            origin: info.origin,
-            versionId: info.versionId,
-            commits: info.commits,
-          }
-        : null;
+      return {
+        entity: info
+          ? {
+              origin: info.origin,
+              versionId: info.versionId,
+              commits: info.commits,
+            }
+          : null,
+        unreached: (state().unreachedCommits ?? [])
+          .filter((c: any) => c.id === ids[en])
+          .map((c: any) => ({
+            entityName: c.entityName,
+            id: c.id,
+            commitCount: c.commitCount,
+          })),
+        error: lastError[en],
+        settled: commands
+          .map((c, i) =>
+            i < upTo && "e" in c && c.e === en && SETTLED_PROJECTED.has(c.t)
+              ? `${i}:${(settled[i] ?? "").split(":")[0]}`
+              : undefined
+          )
+          .filter((s) => s !== undefined),
+        server: (await serverDoc(en)).entity,
+        network: inflight
+          .filter((c) => entityOfCall(c) === en)
+          .map((c) => ({
+            method: c.method,
+            payload: c.payload,
+            executed: c.executed,
+          })),
+      };
     };
-    projections.push({
-      entities: [entityProjection(0), entityProjection(1)],
-      server: [(await serverDoc(0)).entity, (await serverDoc(1)).entity],
-      network: inflight.map((c) => ({
-        method: c.method,
-        payload: c.payload,
-        executed: c.executed,
-      })),
-    });
+    projections.push(
+      structuredClone([await projection(0), await projection(1)])
+    );
     preconditions.push([...met].sort());
   };
 
   const checkInvariants = async (label: string) => {
     if (!check) return;
     const local = state();
+    for (const { en, marker, method, unreachedBefore } of lineageChecks.splice(
+      0
+    )) {
+      expect(
+        String(local.error?.message ?? ""),
+        `${label}: the failure of an older-lineage ${method} of entity ${en} (${marker}) was recorded as the error`
+      ).not.toContain(marker);
+      const added = unreachedOf(en).filter((u) => !unreachedBefore.includes(u));
+      expect(
+        added,
+        `${label}: the failure of an older-lineage ${method} of entity ${en} (${marker}) added unreachedCommits`
+      ).toEqual([]);
+    }
     for (const en of [0, 1] as E[]) {
       const info = infoOf(en);
       const { entity: onServer } = await serverDoc(en);
       for (const token of new Set(onServer.tags)) {
+        const t = tokens.get(token);
         expect(
           occurrences(onServer.tags, token),
-          `${label}: ${token} applied twice on the server`
-        ).toBe(1);
+          `${label}: ${token} on the server more often than allowed`
+        ).toBeLessThanOrEqual(t ? t.max : 1);
       }
       if (!info) continue;
       const snapshot = snapshots[en].find(
@@ -581,6 +881,7 @@ export async function runSequence(
         `${label}: entity ${en} head != update(origin, ...commits)`
       ).toEqual(expectedHead);
       for (const token of new Set(head.tags)) {
+        if (tokens.get(token)?.relaxed) continue;
         expect(
           occurrences(head.tags, token),
           `${label}: ${token} twice in head of entity ${en}`
@@ -588,13 +889,9 @@ export async function runSequence(
       }
     }
     for (const [token, t] of tokens) {
-      if (t.exempt || !t.armed) continue;
-      const { entity: onServer } = await serverDoc(t.e);
-      const local = (infoOf(t.e)?.commits ?? []).some(
-        (c: any) => tokenOfOperation(c) === token
-      );
+      if (t.min === 0 || !t.armed) continue;
       expect(
-        local || onServer.tags.includes(token),
+        isLocal(t.e, token) || (await serverCount(t.e, token)) > 0,
         `${label}: commit ${token} lost (neither on the server nor local)`
       ).toBe(true);
     }
@@ -611,37 +908,49 @@ export async function runSequence(
     await step(i, commands[i]);
     await checkInvariants(`after step ${i} (${JSON.stringify(commands[i])})`);
     steps.push(structuredClone(state()));
-    await observe();
+    await observe(i + 1);
   }
 
-  // Drain: answer everything, then repush, push and pull each entity.
+  // Drain: answer everything, resolve unknown pushes, then repush, push and
+  // pull each entity.
   const drain = async () => {
     for (let round = 0; round < 50; round++) {
-      await flush();
-      takeRequests();
-      noteConcurrentRequests();
+      await afterStep();
       if (inflight.length === 0) return;
       await settle(inflight[0], "deliver");
     }
     throw new Error("the network did not drain");
   };
   await drain();
-  if (state().unreachedCommits.length > 0) met.add("H8");
-  track(commands.length, () => store.dispatch(actions.repush()));
+  await checkInvariants("after draining the network");
+  for (const en of [0, 1] as E[]) {
+    if (!unknownSeen[en] || !infoOf(en)) continue;
+    track(commands.length + 5 + en, () =>
+      dispatch(
+        actions.resolveUnknown({ entityName: ENTITY, id: ids[en] }, "discard"),
+        en
+      )
+    );
+    await drain();
+  }
+  for (const en of [0, 1] as E[]) {
+    if (unreachedOf(en).length > 0) meet("H8", en);
+  }
+  track(commands.length, () => dispatch(actions.repush()));
   await drain();
   for (const en of [0, 1] as E[]) {
     if (!infoOf(en)) continue;
     track(commands.length + 1 + en * 2, () =>
-      store.dispatch(actions.push({ entityName: ENTITY, id: ids[en] }))
+      dispatch(actions.push({ entityName: ENTITY, id: ids[en] }), en)
     );
     await drain();
     track(commands.length + 2 + en * 2, () =>
-      store.dispatch(actions.pull({ entityName: ENTITY, id: ids[en] }))
+      dispatch(actions.pull({ entityName: ENTITY, id: ids[en] }), en)
     );
     await drain();
   }
   await flush();
-  await observe();
+  await observe(commands.length);
   await checkInvariants("after draining");
   if (check) {
     for (const en of [0, 1] as E[]) {
@@ -659,27 +968,28 @@ export async function runSequence(
       );
     }
     for (const [token, t] of tokens) {
-      if (t.exempt) continue;
-      const { entity: onServer } = await serverDoc(t.e);
+      const n = await serverCount(t.e, token);
       expect(
-        occurrences(onServer.tags, token),
-        `commit ${token} not on the server exactly once after draining`
-      ).toBe(1);
+        n >= t.min && n <= t.max,
+        `commit ${token} on the server ${n} times after draining, expected [${t.min}, ${t.max}]`
+      ).toBe(true);
     }
   }
 
-  const outcome: RunOutcome = {
+  const compared = {
     steps,
     settled: [...settled],
     final: structuredClone(state()),
     server: structuredClone(base.dbClient.entityState),
     requests: controllable.all.map((c) => ({ method: c.method, args: c.args })),
-    projections: structuredClone(projections),
+  };
+  return {
+    compared: built.translateOutcome
+      ? (built.translateOutcome(compared as any) as any)
+      : compared,
+    projections,
     preconditions,
   };
-  return built.translateOutcome
-    ? (built.translateOutcome(outcome as any) as any)
-    : outcome;
 }
 
 /**
@@ -696,6 +1006,14 @@ function createLegacyStore(transport: any): {
     applyMiddleware(createLegacyMiddleware<any>({ client: transport }))
   );
   return { store };
+}
+
+/** An unmarked InternalServer error: the server may have applied the push. */
+function internalServerError(message: string) {
+  const e: any = new Error(message);
+  e.type = "InternalServer";
+  e.at = "server";
+  return e;
 }
 
 /** The token of a commit (`{ $push: { tags: token } }`). */
@@ -721,10 +1039,10 @@ async function checkSequence(commands: Command[]) {
       throw error;
     }
   }
-  const reference = normalizeForComparison(outcomes.slice(0, 1) as any);
+  const reference = normalizeForComparison([outcomes[0].compared] as any);
   outcomes.slice(1).forEach((outcome, i) => {
     expect(
-      normalizeForComparison([outcome] as any),
+      normalizeForComparison([outcome.compared] as any),
       `${DIFFERENTIAL_FRONT_ENDS[i + 1]} front-end vs redux front-end`
     ).toEqual(reference);
   });
@@ -733,9 +1051,9 @@ async function checkSequence(commands: Command[]) {
 /**
  * Runs `commands` through the fixed middleware (Redux) and the frozen v4.2.0
  * middleware in lockstep, and returns the bug classes whose precondition was
- * met when their projections (entities, server, network) first differed;
- * `[]` when they never differ. Throws ("unexpected") when they differ with
- * no precondition met.
+ * met on an entity when its projections first differed; `[]` when they never
+ * differ. Throws ("unexpected") when an entity's projections differ with no
+ * precondition met on that entity.
  */
 async function classifyAgainstLegacy(
   commands: Command[],
@@ -743,8 +1061,6 @@ async function classifyAgainstLegacy(
 ): Promise<string[]> {
   const fixed = await runSequence("redux", commands);
   const legacy = await runSequence("legacy", commands, false);
-  const a = normalizeForComparison(fixed.projections as any) as unknown[];
-  const b = normalizeForComparison(legacy.projections as any) as unknown[];
   const last = fixed.preconditions.length - 1;
   if (
     fixed.preconditions[last].length === 0 &&
@@ -753,21 +1069,48 @@ async function classifyAgainstLegacy(
     // No precondition met at all: must agree at every step (checked below).
     onPreconditionFree?.();
   }
-  const first = a.findIndex(
-    (p, i) => JSON.stringify(p) !== JSON.stringify(b[i])
-  );
-  if (first < 0) return [];
-  const classes = [
-    ...new Set([...fixed.preconditions[first], ...legacy.preconditions[first]]),
-  ].sort();
-  if (classes.length === 0) {
-    const at = first < commands.length ? `step ${first}` : "draining";
-    expect(
-      b[first],
-      `unexpected divergence from the v4.2.0 middleware at ${at} (no known bug class's precondition met): legacy vs fixed`
-    ).toEqual(a[first]);
+  const classes = new Set<string>();
+  for (const en of [0, 1]) {
+    // Normalized per entity: the placeholders of one entity's values do not
+    // depend on the other entity's.
+    const a = normalizeForComparison(
+      fixed.projections.map((p) => p[en]) as any
+    ) as unknown[];
+    const b = normalizeForComparison(
+      legacy.projections.map((p) => p[en]) as any
+    ) as unknown[];
+    const first = a.findIndex(
+      (p, i) => JSON.stringify(p) !== JSON.stringify(b[i])
+    );
+    if (first < 0) continue;
+    const met = [
+      ...new Set(
+        [...fixed.preconditions[first], ...legacy.preconditions[first]]
+          .filter((c) => c.endsWith(`@${en}`))
+          .map((c) => c.slice(0, c.lastIndexOf("@")))
+      ),
+    ];
+    if (met.length === 0) {
+      const at = first < commands.length ? `step ${first}` : "draining";
+      const [fx, lg] = [a[first], b[first]] as Record<string, unknown>[];
+      const differing = Object.keys(fx)
+        .filter((key) => JSON.stringify(fx[key]) !== JSON.stringify(lg[key]))
+        .map(
+          (key) =>
+            `${key}: legacy ${JSON.stringify(lg[key])}, fixed ${JSON.stringify(
+              fx[key]
+            )}`
+        );
+      expect(
+        lg,
+        `unexpected divergence of entity ${en} from the v4.2.0 middleware at ${at} (no known bug class's precondition met on it): ${differing.join(
+          "; "
+        )}`
+      ).toEqual(fx);
+    }
+    for (const c of met) classes.add(c);
   }
-  return classes;
+  return [...classes].sort();
 }
 
 describe("random operation sequences: the v4.2.0 middleware differs only in known bug classes", () => {
@@ -777,12 +1120,12 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
       await classifyAgainstLegacy([
         { t: "commit", e: 0 },
         { t: "push", e: 0 },
-        { t: "deliver", k: 0 },
+        { t: "deliver", e: 0, k: 0 },
         { t: "foreign", e: 1 },
         { t: "pull", e: 1 },
-        { t: "deliver", k: 0 },
+        { t: "deliver", e: 1, k: 0 },
         { t: "commitAndPush", e: 1 },
-        { t: "fail", k: 0 },
+        { t: "fail", e: 1, k: 0 },
       ])
     ).toEqual([]);
     // A push queued behind a pull reads the commits made meanwhile.
@@ -791,7 +1134,7 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
         { t: "pull", e: 0 },
         { t: "push", e: 0 },
         { t: "commit", e: 0 },
-        { t: "deliver", k: 0 },
+        { t: "deliver", e: 0, k: 0 },
       ])
     ).toEqual(["H3/H4/H11"]);
     // H2: legacy patch moves the versionId only.
@@ -801,6 +1144,24 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
         { t: "patch", e: 0, k: 0 },
       ])
     ).toEqual(["H2"]);
+    // Per entity: entity 1 diverges (H2) while entity 0 meets no
+    // precondition and must agree.
+    expect(
+      await classifyAgainstLegacy([
+        { t: "foreign", e: 1 },
+        { t: "patch", e: 1, k: 0 },
+        { t: "commitAndPush", e: 0 },
+        { t: "deliver", e: 0, k: 0 },
+      ])
+    ).toEqual(["H2"]);
+    // N4: a re-follow drops the entity's unreachedCommits entry.
+    expect(
+      await classifyAgainstLegacy([
+        { t: "commitAndPush", e: 0 },
+        { t: "fail", e: 0, k: 0 },
+        { t: "follow", e: 0, k: 0 },
+      ])
+    ).toEqual(["H8"]);
   });
 
   it(
@@ -809,7 +1170,7 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
       const histogram: Record<string, number> = {};
       let preconditionFree = 0;
       await fc.assert(
-        fc.asyncProperty(sequenceArb, async (commands) => {
+        fc.asyncProperty(sequenceArb(true), async (commands) => {
           const classes = await classifyAgainstLegacy(commands, () => {
             preconditionFree += 1;
           });
@@ -830,31 +1191,48 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
   );
 });
 
+/**
+ * The minimum number of times the random run must reach each branch
+ * (non-vacuity), per 100 runs, summed over the three front-ends. Measured
+ * over 20 seeds at 100 runs (lowest: held push 39, patch applied 36, follow
+ * older 33, overlap 486, lost-after-apply 9, unknown-result 6, failed
+ * old-lineage push 6), these are about half of that.
+ */
+const MINIMUM_PER_100_RUNS: Record<string, number> = {
+  "held push": 15,
+  "patch applied": 15,
+  "follow older": 12,
+  overlap: 200,
+  "lost-after-apply push": 3,
+  "unknown-result push": 3,
+  "failed old-lineage push": 3,
+};
+
 describe("random operation sequences: front-ends agree and the invariants hold", () => {
   it("hand-written sequences reach every branch", async () => {
-    for (const branch of Object.keys(reached)) delete reached[branch];
+    resetReached();
     const examples: Command[][] = [
       // A commit while its push is held on the server; a foreign update; then answers.
       [
         { t: "commit", e: 0 },
         { t: "push", e: 0 },
-        { t: "execute", k: 0 },
+        { t: "execute", e: 0, k: 0 },
         { t: "commit", e: 0 },
         { t: "foreign", e: 0 },
         { t: "pull", e: 0 },
-        { t: "deliver", k: 0 },
-        { t: "deliver", k: 0 },
+        { t: "deliver", e: 0, k: 0 },
+        { t: "deliver", e: 0, k: 0 },
         { t: "follow", e: 1, k: 0 },
       ],
       // A failed push, repush; a pull executed on the server, then lost.
       [
         { t: "commitAndPush", e: 1 },
-        { t: "fail", k: 0 },
+        { t: "fail", e: 1, k: 0 },
         { t: "repush" },
         { t: "pull", e: 0 },
-        { t: "execute", k: 1 },
-        { t: "fail", k: 1 },
-        { t: "deliver", k: 0 },
+        { t: "execute", e: 0, k: 0 },
+        { t: "fail", e: 0, k: 0 },
+        { t: "deliver", e: 1, k: 0 },
       ],
       // Patch with the server's VersionDiff; re-follow older; unfollow.
       [
@@ -863,7 +1241,7 @@ describe("random operation sequences: front-ends agree and the invariants hold",
         { t: "commit", e: 0 },
         { t: "pushAndCommit", e: 0 },
         { t: "follow", e: 0, k: 0 },
-        { t: "deliver", k: 0 },
+        { t: "deliver", e: 0, k: 0 },
         { t: "unfollow", e: 1 },
         { t: "commit", e: 1 },
       ],
@@ -873,7 +1251,7 @@ describe("random operation sequences: front-ends agree and the invariants hold",
         { t: "foreign", e: 0 },
         { t: "commitAndPush", e: 0 },
         { t: "patch", e: 0, k: 0 },
-        { t: "deliver", k: 0 },
+        { t: "deliver", e: 0, k: 0 },
       ],
       // A pull made stale by a patch while in flight (found by mutating
       // sync-core's stale-pull check).
@@ -882,6 +1260,35 @@ describe("random operation sequences: front-ends agree and the invariants hold",
         { t: "pull", e: 1 },
         { t: "patch", e: 1, k: 0 },
         { t: "commit", e: 0 },
+      ],
+      // A push failed after a re-follow (older lineage): no error, no
+      // unreachedCommits entry (found by making isSameLineage ignore the
+      // generation).
+      [
+        { t: "commitAndPush", e: 0 },
+        { t: "follow", e: 0, k: 0 },
+        { t: "commit", e: 0 },
+        { t: "fail", e: 0, k: 0 },
+      ],
+      // H7: a push applied on the server whose response is lost; repush
+      // sends it again.
+      [
+        { t: "commitAndPush", e: 1 },
+        { t: "lose", e: 1, k: 0, unknown: false },
+        { t: "repush" },
+        { t: "deliver", e: 1, k: 0 },
+      ],
+      // A result-unknown push: verified by a pull (applied: still unknown),
+      // pushes refused, then resolveUnknown.
+      [
+        { t: "commitAndPush", e: 0 },
+        { t: "execute", e: 0, k: 0 },
+        { t: "lose", e: 0, k: 0, unknown: true },
+        { t: "deliver", e: 0, k: 0 },
+        { t: "commitAndPush", e: 0 },
+        { t: "resolveUnknown", e: 0, retry: false },
+        { t: "deliver", e: 0, k: 0 },
+        { t: "pushAndCommit", e: 0 },
       ],
     ];
     for (const commands of examples) await checkSequence(commands);
@@ -895,6 +1302,10 @@ describe("random operation sequences: front-ends agree and the invariants hold",
       "patch applied",
       "follow older",
       "follow latest",
+      "failed old-lineage push",
+      "lost-after-apply push",
+      "unknown-result push",
+      "resolveUnknown after unknown",
     ]) {
       expect(
         reached[branch] ?? 0,
@@ -910,12 +1321,24 @@ describe("random operation sequences: front-ends agree and the invariants hold",
       console.log(
         `random-operation-sequences: seed ${SEED}, ${NUM_RUNS} runs (PHENYL_PROPERTY_SEED / PHENYL_PROPERTY_RUNS)`
       );
-      await fc.assert(fc.asyncProperty(sequenceArb, checkSequence), {
-        numRuns: NUM_RUNS,
-        seed: SEED,
-      });
-      // eslint-disable-next-line no-console
-      console.log(`branches reached: ${JSON.stringify(reached)}`);
+      resetReached();
+      try {
+        await fc.assert(fc.asyncProperty(sequenceArb(false), checkSequence), {
+          numRuns: NUM_RUNS,
+          seed: SEED,
+        });
+        for (const [branch, minimum] of Object.entries(MINIMUM_PER_100_RUNS)) {
+          expect(
+            reached[branch] ?? 0,
+            `branch "${branch}" reached fewer than ${minimum} times per 100 runs (seed ${SEED}): ${JSON.stringify(
+              reached
+            )}`
+          ).toBeGreaterThanOrEqual(Math.ceil((minimum * NUM_RUNS) / 100));
+        }
+      } finally {
+        // eslint-disable-next-line no-console
+        console.log(`branches reached: ${JSON.stringify(reached)}`);
+      }
     },
     TIMEOUT
   );
