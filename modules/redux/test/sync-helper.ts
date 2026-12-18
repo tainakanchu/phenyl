@@ -71,7 +71,7 @@ export type FrontEnd = "redux" | "client" | "reduxClient" | "reduxClientOwnTags"
 let currentFrontEnd: FrontEnd = "redux";
 let createdEnvs: { outcome(): SyncOutcome }[] = [];
 /** The mapping of the front-end being built (see `createReduxClientFrontEnd`). */
-type FrontEndBuilt = {
+export type FrontEndBuilt = {
   store: any;
   translateOutcome?: (outcome: SyncOutcome) => SyncOutcome;
 };
@@ -414,7 +414,29 @@ function createReduxClientFrontEnd(
   return { store, translateOutcome };
 }
 
-const FRONT_ENDS: FrontEnd[] = [
+/**
+ * The Redux-store-like facade of `frontEnd` over `transport` (without the
+ * scenario env of `createSyncEnv`; e.g. for property tests that drive the
+ * transport themselves). `translateOutcome` (reduxClientOwnTags) maps the
+ * client's tags in an outcome to the dispatched actions' tags.
+ */
+export function createFrontEnd(
+  frontEnd: FrontEnd,
+  transport: any
+): FrontEndBuilt {
+  switch (frontEnd) {
+    case "redux":
+      return createReduxFrontEnd(transport);
+    case "client":
+      return createClientFrontEnd(transport);
+    case "reduxClient":
+      return createReduxClientFrontEnd(transport, false);
+    case "reduxClientOwnTags":
+      return createReduxClientFrontEnd(transport, true);
+  }
+}
+
+export const FRONT_ENDS: FrontEnd[] = [
   "redux",
   "client",
   "reduxClient",
