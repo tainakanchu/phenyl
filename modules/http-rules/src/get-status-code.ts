@@ -1,10 +1,19 @@
 import { GeneralResponseData, ServerError } from "@phenyl/interfaces";
+const CREATED_TYPES: string[] = [
+  "insertOne",
+  "insertMulti",
+  "insertAndGet",
+  "insertAndGetMulti",
+];
+
 export default function getStatusCode(resData: GeneralResponseData): number {
   if (resData.type === "error") {
     return getErrorStatusCode(resData.payload);
-  } // insert
+  }
 
-  if (["insert", "insertAndGet", "insertAndGetMulti"].includes(resData.type)) {
+  // Every insert method creates entities: 201 Created. ("insert" is not a
+  // response type: before the D35 fix, insertOne / insertMulti got 200.)
+  if (CREATED_TYPES.includes(resData.type)) {
     return 201;
   }
 

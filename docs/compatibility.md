@@ -255,10 +255,10 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > **Phase 5 以降、この節の取り決めはゴールデンテストで固定している**: `modules/express/test/wire-protocol.golden.test.ts`
 > （ケースは `wire-protocol/cases.ts`、期待値は `wire-protocol/expected.ts`）。全メソッドと代表的なエラーについて、
 > `PhenylHttpClient` が送る request と、express の 2 つの middleware・`@phenyl/http-server` が返すステータス・JSON 本文を固定する（3 フロントで一致）。
-> 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D9・D36 の 3 点（`migration.md`「Phase 5」）。
+> 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D9・D35・D36 の 4 点（`migration.md`「Phase 5」）。
 > テストで確認した事実（この節の推測を置き換える）:
 >
-> - insertOne / insertMulti は **200**、insertAndGet / insertAndGetMulti は 201（D35。実行確認。互換性のため変更しない）。
+> - insert 系 4 メソッド（insertOne / insertMulti / insertAndGet / insertAndGetMulti）はすべて **201**。Phase 5 までは insertOne / insertMulti が 200 だった（D35。Phase 5 で修正、ワイヤの破壊的変更。`migration.md`「Phase 5」）。
 > - エラー本文は `{type:"error", payload:{ok:0, at:"server", type, message, stack, detail}}`。`PhenylRestApi` を通った失敗は
 >   `detail.writeResult`（`"notApplied"` / `"unknown"`、ADR-0009）を持つ。デコード失敗（パス深さ超過など）は持たない。
 >   型を持たない `Error` は `BadRequest`（400）、それ以外のクラスは `InternalServer`（500）に推定される（既定の push 検証の失敗は 400）。
@@ -274,7 +274,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 
 - セッション: クライアントは **`authorization: <sessionId>`** ヘッダ (`Bearer ` などのスキーム無し)。サーバーは `?sessionId=` クエリ優先、次にヘッダ (`decodeSessionId` `:340-349`)。
 - GET/DELETE のペイロードは **クエリ文字列 `d=<JSON>`** (`createQsParams` `encode-request.ts:227-231`。`undefined` は `null` にシリアライズ)。`PhenylHttpClient` が `encodeURIComponent` する。POST/PUT のペイロードは JSON ボディ (`Content-Type: application/json`)。
-- 成功 JSON: `{type: <method>, payload: <Result>}`。エラー JSON: `{type: "error", payload: ServerError}` (`ErrorResponseData`)。ステータス: insert 系 (`insert`/`insertAndGet`/`insertAndGetMulti`) 201、エラーは BadRequest 400 / Unauthorized 401 / Forbidden 403 / NotFound 404 / その他 500、それ以外 200 (`get-status-code.ts:2-32`)。**注意**: 201 の判定は `resData.type` が `"insert"` 等の文字列かで行うが、実際の type は `insertOne`/`insertMulti` (`definition-executor.ts:131-140`) なので **`insertOne`/`insertMulti` は 200 になる** (推測: コード上の不一致。未実行)。
+- 成功 JSON: `{type: <method>, payload: <Result>}`。エラー JSON: `{type: "error", payload: ServerError}` (`ErrorResponseData`)。ステータス: insert 系 (`insertOne`/`insertMulti`/`insertAndGet`/`insertAndGetMulti`) 201、エラーは BadRequest 400 / Unauthorized 401 / Forbidden 403 / NotFound 404 / その他 500、それ以外 200 (`get-status-code.ts`)。Phase 5 までは 201 の判定が存在しない type `"insert"` を見ていたため、`insertOne`/`insertMulti` は 200 だった (D35)。`PhenylHttpClient` はステータスを見ない (`decodeResponse` は本文だけを読む)。
 - レスポンスは `content-type: application/json` + `content-length` (`encode-response.ts`)。
 
 | 操作 | メソッド / パス | ペイロードの運び方 | 要否 |
@@ -324,4 +324,4 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 8. `websocket-client` の `package.json` `types` は存在しないパス (`lib/esm/index.d.ts`) を指しているので、TypeScript 利用者は現状型を得られない可能性が高い (確認済み: ファイル不在。TS の解決結果は未実行のため 推測)。
 9. サーバーは単一 op の push で、マージ済み op (ロック解除の `$unset: {"_PhenylMeta.locked": ""}` を含む) をそのまま `_PhenylMeta.versions[].op` に保存する (`central-state/src/entity-client.ts:293-304`)。以後の `pull`/`push` の `hasEntity: 0` / `pulled: 1` 応答で、その op が `operations` としてクライアントへ返る (実行確認: `{"$set":{"name":"y"},"$unset":{"_PhenylMeta.locked":""}}`)。つまり内部メタデータ操作がワイヤに漏れる。クライアントは origin に適用するため `_PhenylMeta.locked` の `$unset` が走るが、origin に `_PhenylMeta` が無ければ実質無害 (推測)。新規クライアント/サーバー実装は、この op を受け取っても壊れないこと (または送らないこと) を取り決める必要がある。 **Phase 5 で修正 (D36)**: 新しい version には push された op だけを保存し、修正前に保存された version も読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す。
 10. 複数 op の push では結果の `prevVersionId` が「push 前のバージョン」ではなく中間バージョンになる (実行確認)。`VersionDiff.prevVersionId` も同様のため、`phenyl/patch` の `prevVersionId` 一致判定が外れ得る。 **Phase 5 では変更せず、ゴールデンテストで固定した**: 現行の `@phenyl/client` は push の `prevVersionId` を使わず、push の VersionDiff は operation を持たないため `patch` で適用されない。一方 v4.2.0 の `@phenyl/redux` は `prevVersionId` が一致すると versionId だけを進める (D4) ため、push 前の version に直すと旧クライアントで origin と versionId の乖離が複数 op の push でも起きるようになる。変えるかは未決定。
-11. `getStatusCode` は `type` が `"insert"` / `"insertAndGet"` / `"insertAndGetMulti"` のときだけ 201 を返す。実際の type は `insertOne`/`insertMulti` なので 200 (実行確認: `getStatusCode({type:"insertOne"})` → 200、`insertAndGet` → 201)。 ゴールデンテストで 200 のまま固定 (ステータスコードは must keep)。
+11. `getStatusCode` は `type` が `"insert"` / `"insertAndGet"` / `"insertAndGetMulti"` のときだけ 201 を返していた。実際の type は `insertOne`/`insertMulti` なので 200 (実行確認: `getStatusCode({type:"insertOne"})` → 200、`insertAndGet` → 201)。 **Phase 5 で 4 つの insert メソッドすべてを 201 に修正 (D35)**。ワイヤの破壊的変更なのでメジャーバージョンでリリースする (`migration.md`「Phase 5」)。

@@ -242,9 +242,9 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY (D35): getStatusCode answers 201 only for the types "insert",
-  // "insertAndGet" and "insertAndGetMulti"; insertOne / insertMulti get 200.
-  "insertOne (200, not 201)": [
+  // Before the D35 fix, insertOne / insertMulti answered 200 (getStatusCode
+  // answered 201 to a type "insert", which does not exist).
+  "insertOne (201)": [
     {
       request: {
         method: "POST",
@@ -255,7 +255,7 @@ export const expected: { [name: string]: Exchange[] } = {
         body: '{"entityName":"diary","value":{"id":"d9","title":"new"}}',
       },
       response: {
-        status: 200,
+        status: 201,
         body: {
           type: "insertOne",
           payload: {
@@ -266,8 +266,8 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY (D35): 200, see insertOne.
-  "insertMulti (200, not 201)": [
+  // Before the D35 fix: 200, see insertOne.
+  "insertMulti (201)": [
     {
       request: {
         method: "POST",
@@ -278,7 +278,7 @@ export const expected: { [name: string]: Exchange[] } = {
         body: '{"entityName":"diary","values":[{"id":"d8","title":"a"},{"id":"d9","title":"b"}]}',
       },
       response: {
-        status: 200,
+        status: 201,
         body: {
           type: "insertMulti",
           payload: {

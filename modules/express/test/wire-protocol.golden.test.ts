@@ -172,3 +172,33 @@ describe("response headers by front-end", () => {
     });
   }
 });
+
+// decodeResponse reads only the body: PhenylHttpClient resolves the 201 of
+// every insert method (D35) like a 200.
+describe("PhenylHttpClient on a 201 response", () => {
+  for (const front of FRONTS) {
+    it(front, async () => {
+      const server = await startFront(front);
+      try {
+        const client = new PhenylHttpClient<any>({ url: server.url });
+        const one = await client.insertOne({
+          entityName: "diary",
+          value: { id: "c1", title: "a" },
+        });
+        expect(one.n).toBe(1);
+        const multi = await client.insertMulti({
+          entityName: "diary",
+          values: [{ id: "c2", title: "b" }],
+        });
+        expect(multi.n).toBe(1);
+        const got = await client.insertAndGet({
+          entityName: "diary",
+          value: { id: "c3", title: "c" },
+        });
+        expect(got.entity).toEqual({ id: "c3", title: "c" });
+      } finally {
+        await server.close();
+      }
+    });
+  }
+});

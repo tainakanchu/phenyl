@@ -118,7 +118,7 @@ export const cases: Case[] = [
   },
   // ---- inserts
   {
-    name: "insertOne (200, not 201)",
+    name: "insertOne (201)",
     steps: [
       {
         reqData: {
@@ -129,7 +129,7 @@ export const cases: Case[] = [
     ],
   },
   {
-    name: "insertMulti (200, not 201)",
+    name: "insertMulti (201)",
     steps: [
       {
         reqData: {

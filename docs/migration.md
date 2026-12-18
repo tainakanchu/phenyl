@@ -325,11 +325,19 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 ## Phase 5: サーバー（HTTP 応答が変わるバグ修正）
 
 サーバー（`@phenyl/rest-api` / `@phenyl/central-state`）のバグ修正のうち、HTTP 応答の内容が変わるもの。
-成功応答の形（キー）は変わらない。ステータスコードとエラーの `type` は、D7 の object 以外を throw した場合（500 → 400）を除き変わらない。現行の HTTP 応答は
+成功応答の形（キー）は変わらない。ステータスコードは **insertOne / insertMulti の成功（200 → 201、D35）** と、D7 の object 以外を throw した場合（500 → 400）が変わる。
+エラーの `type` は D7 の後者を除き変わらない。現行の HTTP 応答は
 `modules/express/test/wire-protocol.golden.test.ts`（`compatibility.md` §4）で固定しており、下表の変化はそのテストの期待値の変更として現れる。
+
+> **ワイヤの破壊的変更（D35）: メジャーバージョンとしてリリースする。** `POST /api/<entity>/insertOne` と `/insertMulti` の成功応答が
+> **201 Created** になる（insertAndGet / insertAndGetMulti は従来から 201）。`PhenylHttpClient`（`decodeResponse` は本文だけを読む）・
+> `@phenyl/redux`・`@phenyl/client` はステータスを見ないので影響を受けない。`PhenylHttpClient` を使わずに HTTP で直接呼び出し、
+> `status === 200`（`fetch` の `ok` や `2xx` 判定なら問題ない）で成功を判定している第三者のコード・プロキシ・監視は壊れるため、
+> `201` も成功として扱うよう直す。
 
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
+| **insertOne / insertMulti の成功ステータス（D35）** | 200（`getStatusCode` が存在しない type `"insert"` を見ていたため） | **201**。4 つの insert メソッドすべてが 201 で揃う。express の 2 つの middleware・`@phenyl/http-server`・`@phenyl/lambda-adapter` のいずれも `getStatusCode` を使うので同じ | 本文は変わらない。HTTP を直接呼び `status === 200` で判定している場合は 201 も成功として扱う（上の注意） |
 | `validate` が throw したリクエストのエラーメッセージ（D7） | 常に `"Validation Failed. undefined"`（`mesage` の typo）。throw した Error の `message` を書き換えていた。文字列など object 以外を throw すると `TypeError` になり、`InternalServer`（500）で応答 | `"Validation Failed. " + 投げた値の message`（object 以外は `String(値)`）。投げた Error は書き換えない（同じ instance を再度投げても接頭辞は重ならない）。object 以外を投げた場合も `BadRequest`（400） | メッセージ文字列 `"Validation Failed. undefined"` で分岐していた場合は見直す。`type`・ステータス・`detail`（`writeResult` を含む）・`stack` は従来どおり。応答は新しい error から作るため、投げた error が独自の `toJSON` で出していたその他のフィールドは応答に含まれない |
 | push 応答 `hasEntity: 1` の `entity`（D9。既定の `validatePushCommand` では到達せず、独自の検証関数を渡した場合のみ） | サーバー内部の `_PhenylMeta`（versions・op の JSON 文字列）を含む | 他の応答と同じく `_PhenylMeta` を除く | クライアントはこの `entity` を origin にするため、以前は LocalState に `_PhenylMeta` が入っていた。それを読んでいたコードは無くなる前提で直す |
 | 単一 operation の push が保存する version の op と、それを返す pull / push 応答の `operations`（D36） | push のロック解除 `$unset: {"_PhenylMeta.locked": ""}` を合成した op を保存し、以後の `pull`（`pulled: 1`）/ push（`hasEntity: 0`）がその op をそのまま返す | push された operation だけを保存する（ロック解除は同じ書き込みで行う）。修正前のサーバーが保存した version（Entity ごとに直近 100 件まで残る）も、読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す（`$unset` が空になれば `$unset` ごと除く） | クライアントは origin に `_PhenylMeta` を持たないため、従来も実害はなかった（推測）。DB に保存済みの op 文字列は書き換えない（保存形式は変わらない）。独自の `validatePushCommand` に渡る `masterOperations` も同じく除かれる |
