@@ -22,17 +22,21 @@
 - ✅ stale push の後続 pull を先に行い、commit 除去と pull 結果を 1 回の assign で反映（中間状態の巻き戻り表示なし）
 - ✅ repush: Entity 不在のエントリは破棄、送るものが無いエントリは送信せず除去。unfollow / delete 成功で該当エントリを除去
 
-## Phase 1.5 — ツールチェーン刷新（独立 PR 群）⬜
+## Phase 1.5 — ツールチェーン刷新（独立 PR 群）🟡
 
 変更理由: 同期アルゴリズムの変更と分離するため（ADR-0005）。Phase 1 の回帰テストが揃った後に行う。
+バージョンと順序は ADR-0006 で確定（Node 26 / TS 7 / pnpm / Vitest / oxlint）。各ステップでテスト名・結果の集合をベースラインと比較済み。
 
-1. Node 20+ / TypeScript 5.x
-2. pnpm workspace
-3. Vitest
-4. ESLint 9 / Prettier 3
-5. Changesets
-6. ESM + CJS デュアル出力
-7. CI（GitHub Actions）: build / type-check / test / mongodb は service container で実行
+1. ✅ テストサーバーのポート固定（8080）解消（`listen(0)`。redux の `--runInBand` 不要に）
+2. ✅ pnpm workspace（pnpm 12、`workspace:^`、`pnpm import` で解決バージョン維持、api-explorer-client は除外・凍結）
+3. ✅ Vitest 5.1（`isolatedModules` 有効化、`"vitest"` から明示 import）
+4. ✅ Node 26（開発）/ 公開パッケージは `engines.node >=20`
+5. ✅ TypeScript 6.0（target ES2022、node16、CJS 出力維持、型のみの修正）→ ✅ TypeScript 7.0
+6. ✅ ESLint → oxlint（`lint` は検査のみ、`lint:fix` を追加）。🟡 Prettier 3 は未着手（2.3.1 のまま。ツリーが未整形のため一括整形は別 PR）
+7. 🟡 CI（GitHub Actions）: pnpm + `.node-version`、lint / type-check / test（Node 26 + 22）、mongodb は service container と `MONGODB_URL`。Actions 上では未検証
+8. ⬜ Changesets
+9. ⬜ ESM + CJS デュアル出力
+10. ⬜ api-explorer-client の扱い（Vite 移行するか、凍結のままか）
 
 ## Phase 2 — Client 刷新 ⬜
 

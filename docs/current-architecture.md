@@ -20,7 +20,7 @@
 
 | モジュール | 責務 | 主な export | 実行時 deps (外部) | 内部 deps (@phenyl/*, dependencies) | src LOC / test LOC | テスト状態 |
 |---|---|---|---|---|---|---|
-| interfaces | 全パッケージ共有の型定義のみ (実行時コードなし)。`GeneralTypeMap` 系、Request/Response、LocalState、Action、Definition、VersionDiff 等 | `modules/interfaces/src/index.ts` の `export *` 39 行 (自己 re-export `./index` を含む) | sp2 | なし | 4443 / 0 (type-test 3 ファイル) | `tsc --noEmit type-test/**/*.ts` で型テスト。baseline pass |
+| interfaces | 全パッケージ共有の型定義のみ (実行時コードなし)。`GeneralTypeMap` 系、Request/Response、LocalState、Action、Definition、VersionDiff 等 | `modules/interfaces/src/index.ts` の `export *` 39 行 (自己 re-export `./index` を含む) | sp2 | なし | 4443 / 0 (type-test 3 ファイル) | `tsc --noEmit type-test/**/*.ts` で型テスト。baseline pass（ただし実際に検査されるのは helpers のみ。D37） |
 | utils | エラー生成、`PhenylRestApiClient` 抽象基底、`PhenylRestApiDirectClient`、request 検証、ランダム ID | `createError/createServerError/createLocalError`, `PhenylRestApiClient`, `createDirectClient`, `PhenylRestApiDirectClient`, `switchByRequestMethod`, `randomString*`, `timeStampWithRandomString`, `visitEntitiesInResponseData`, `assert*` (request-assertion) (`utils/src/index.ts`) | sp2 | interfaces | 1372 / 205 | 14 tests pass |
 | state | メモリ上の entity プール (`PhenylState`) と検索/更新ヘルパ | `PhenylState`, `PhenylStateFinder`, `PhenylStateUpdater` (`state/src/index.ts`) | sp2 | interfaces | 482 / 286 | 12 tests pass |
 | central-state | サーバー側の `EntityClient` 実装 (バージョニング, push/pull, ロック) と `SessionClient` 実装 | `PhenylEntityClient`, `PhenylEntityClientOptions`, `PhenylSessionClient` (`central-state/src/index.ts:1-3`)。`Versioning` は index から export されない | sp2 | interfaces, utils | 804 / 267 | 22 tests pass |
@@ -269,53 +269,55 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 
 ## 5. ツールチェーン
 
+> **2026-12-18 更新**: ADR-0006 に従い Node 26 / pnpm 12 / Vitest 5.1 / TypeScript 7.0 / oxlint へ移行済み。以下は移行後の状態。移行前（yarn v1 / Jest 27 / TS 4.3 / ESLint 7、ES5 出力）の記述は git 履歴（ADR-0006 のコミット以前）を参照。
+
 ### 5.1 バージョン
 
-| 項目 | 宣言 | インストール済み | 出典 |
-|---|---|---|---|
-| Node.js | `.tool-versions`: nodejs 16.20.2 (CI は matrix `['16']`) | 実行環境は v22.23.5 | `.tool-versions`, `.github/workflows/ci.yml` |
-| yarn | `packageManager: yarn@1.22.19`、`.tool-versions`: 1.22.22、engines `>=1.21.1` | - | `package.json:64-67` |
-| TypeScript | `4.3.2` (固定) | 4.3.2 | `package.json:58` |
-| jest | `^27.0.4` | 27.0.4 | `:50` |
-| ts-jest | `^27.0.3` | 27.0.3 | `:55` |
-| @types/jest | `^26.0.23` (jest 27 と不一致) | - | `:44` |
-| eslint | `7.29.0` (固定) | 7.29.0 | `:48` |
-| @typescript-eslint/* | `4.28.0` | - | `:46-47` |
-| prettier | `2.3.1` | 2.3.1 | `:53` |
-| turbo | `^2.2.3` | 2.2.3 | `:57` |
-| lerna-lite | `@lerna-lite/{cli,publish,run} ^1.17.0` | cli 1.17.0 | `:40-42` |
-| ts-node | `8.10.2` | - | `:56` |
-| upbin | `^0.9.2` (各モジュール devDependency) | 0.9.2 | 各 package.json |
-| sp2 | **`^1.6.3`** (interfaces, utils, state, central-state, memory-db, mongodb, redux, standards の dependencies) | 1.6.3 (yarn.lock 単一解決) | 各 package.json, `yarn.lock` |
-| redux (devDep のみ) | `^4.1.0` | 4.1.0 | `redux/package.json:39` |
-| ws | `^7.5.0` | 7.5.0 (lock に 6.2.1 / 7.4.0 も混在) | `yarn.lock` |
-| mongodb | `^4.0.0` | 4.17.2 | `yarn.lock` |
+| 項目 | 宣言 | 出典 |
+|---|---|---|
+| Node.js（開発） | `.node-version` / `.tool-versions`: 26.15.1、ルート `engines.node` `>=26` | `.node-version`, `package.json` |
+| Node.js（公開パッケージ） | 各パッケージの `engines.node` `>=20`。`@types/node` は `^20.19.0`（サポート下限の型） | 各 `package.json` |
+| pnpm | `packageManager: pnpm@12.29.0`、`engines.pnpm >=12.29.0`。Node 25+ は corepack を同梱しないため `npm i -g pnpm@12.29.0` で導入 | `package.json`, `pnpm-workspace.yaml` |
+| TypeScript | `7.0.2`（ネイティブ `tsc`）。TS 6.0.3 を経由して移行 | `package.json` |
+| Vitest | `5.1.2`（Node `^22.12 \|\| ^24 \|\| >=26` が必要。テストは Node 20 では動かない） | `package.json` |
+| oxlint | `^1.98.0` | `package.json`, `.oxlintrc.json` |
+| prettier | `2.3.1`（Prettier 3 は既定の整形が変わるため据え置き。ツリーは Prettier 2.3.1 で未整形のファイルが 75 個ある） | `package.json` |
+| turbo | `^2.2.3` | `package.json` |
+| lerna-lite | `@lerna-lite/{cli,publish,run} ^1.17.0`、`npmClient: pnpm` | `lerna.json` |
+| tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |
+| sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^4.0.0`（4.17.2）。`pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
 
-`lerna.json`: `"lerna": "3.8.0"` (旧 lerna 時代のフィールド。実際は lerna-lite 1.17.0 が使われる), `"version": "4.2.0"` (fixed モード), `"npmClient": "yarn"`。
-`nyc 15.1.0`, `npm-run-all 4.1.5` はルート devDependency だがどの script/CI からも使われていない (確認済み: `grep` で参照なし)。`.nycrc` は残存。
+- `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenyl/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
+- 内部依存は `workspace:^`（`modules/*/node_modules/@phenyl/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
+- `allowBuilds`: `core-js`（バナー表示のみ）と `esbuild`（バイナリ検査のみ）の install script を拒否し、install は非対話。
+- `lerna.json` の `packages` は明示列挙（lerna-lite 1.17 は `pnpm-workspace.yaml` も否定 glob も読まない）。`workspace:^` は publish 時に lerna-lite が置換する（publish は未実行）。
+- `nyc` / `npm-run-all` / `.nycrc` は引き続き未使用のまま残存。
 
-### 5.2 build / test / type-check の起動
+### 5.2 build / test / type-check / lint の起動
 
-- ルート (`package.json:22-31`): `build` = `turbo build`, `test` = `turbo test`, `type-check` = `turbo type-check`, `lint` = `turbo lint`, `prepare` = `yarn clean && yarn build`, `publish` = `lerna publish`。
-- `turbo.json`: `build` は `^build` 依存、`test` は `build` 依存、`lint` は `build` 依存、`type-check` は **依存指定なし** (空)。`build.outputs` は `./build/**`, `./lib/**`。
-- 各モジュールの script は `upbin <bin> ...` を介する。`upbin` (node_modules/upbin/src/upbin.js) は `find-up` で **カレントから上方向に `node_modules/.bin/<bin>` を探して spawn** するだけのラッパー。ホイスト済みのルート `node_modules/.bin` の tsc/jest/eslint をモジュールディレクトリから実行するために使う。
-  - build: `upbin tsc -p tsconfig.build.json`
-  - test: `upbin jest` (redux は `--runInBand`, mongodb は `pretest`/`posttest` で mongod 起動/停止)
-  - type-check: `upbin tsc --noEmit` (`tsconfig.json` = `src` + `test` を含む)
-  - lint: `upbin eslint 'src/**/*.ts' --fix` (**`--fix` 付きなので lint がソースを書き換える**)
-- 推奨の確認コマンド: `npx turbo test --filter='!@phenyl/api-explorer-client' --filter='!@phenyl/api-explorer'`。
-- 個別 jest 設定 `jest.config.js`: `{ preset: 'ts-jest', testEnvironment: 'node' }` が 13 モジュール。`central-state` と `mongodb` のみ `setupFilesAfterEnv: ["./jest.setup.js"]` (timeout 10 秒)。
+- ルート: `build` = `turbo build`, `test` = `turbo test`, `type-check` = `turbo type-check`, `lint` = `turbo lint`, `lint:fix` = `turbo lint:fix`, `format` / `format:check` = Prettier, `publish` = `lerna publish`。**`prepare` は削除**（install 時に全モジュールを再ビルドしていた）。clone 後は `pnpm install && pnpm build`。
+- `turbo.json`: `globalDependencies` = `tsconfig.base.json`, `vitest.shared.mts`, `.oxlintrc.json`（以前はルート設定の変更でもキャッシュが再利用されていた）。`build` は `^build` 依存、`test` は `build` 依存、`type-check` は `^build` 依存（ワークスペースの型は `lib/*.d.ts` から解決）、`lint` は依存なし。
+- 各モジュールの script は素のバイナリ（`upbin` は削除。pnpm がパッケージとルートの `node_modules/.bin` を PATH に入れる）。
+  - build: `tsc -p tsconfig.build.json`
+  - test: `vitest run`（mongodb は `pretest` / `posttest` で mongod 起動/停止。`MONGODB_URL` か `CI` があれば外部 MongoDB を使い mongod を起動しない）
+  - type-check: `tsc --noEmit`（`tsconfig.json` = `src` + `test`）
+  - lint: `oxlint src [test|type-test]`（**`--fix` なし**。修正は `lint:fix`）。対象は ESLint 時代と同じ 10 モジュール・同じ範囲
+  - interfaces の test: `tsc --noEmit --ignoreConfig --skipLibCheck type-test/**/*.ts`（TS 6+ は tsconfig.json がある場所でのファイル指定を拒否するため `--ignoreConfig`）
+- Vitest: ルート `vitest.shared.mts`（node 環境、`**/*.test.ts`、`modules/*/lib` を externalize して Node にそのまま読ませる）＋ 各モジュール `vitest.config.mts`。ルート `vitest.config.mts` の `projects` で `pnpm exec vitest run` が全モジュールを 1 プールで並列実行する。テストは `describe`/`it`/`expect` 等を `"vitest"` から明示 import（globals なし）。central-state / mongodb は testTimeout 10 秒、mongodb は `fileParallelism: false`。
+- テストサーバーは全て OS 割り当てポート（`listen(0)`）。redux の `--runInBand` は不要になった。
+- oxlint（`.oxlintrc.json`）: ESLint 7 の `eslint:recommended` のうち oxlint にある 52/57 ルール + `no-unused-vars`（typescript-eslint 4 と同じ `caughtErrors: "none"`）+ `prefer-arrow-callback`。他カテゴリは無効。
 
 ### 5.3 tsconfig / 出力形式
 
-`tsconfig.base.json` (全文): `target: es5`, `module: commonjs`, `moduleResolution: Node`, `lib: [esnext, dom, es5]`, `strict: true`, `noUnusedLocals: true`, `declaration: true`, `esModuleInterop`, `allowSyntheticDefaultImports`, `experimentalDecorators`, `rootDir: "."`。
-各モジュール `tsconfig.build.json`: `rootDir: src`, `outDir: lib`, `include: src/**/*`。`tsconfig.json`: `include: src, test` (type-check 用)。
+`tsconfig.base.json`: `target: ES2022`, `lib: [ES2022]`（グローバル DOM なし）, `module` / `moduleResolution: node16`, `strict`, `noUnusedLocals`, `declaration`, `isolatedModules`, `skipLibCheck`（sp2 1.6.3 の .d.ts が TS 6+ の検査に通らないため）, `types: ["node"]`, `useDefineForClassFields: false`（ES5 出力時と同じクラスフィールド挙動を維持）, `rootDir: "."`。
+例外: `interfaces`（Fetch の `Headers` 型のため `lib` に `DOM`、`types: []`）、`sync-core` / `lambda-adapter`（Node API を使わないため `types: []`）。
 
-- **出力は CJS (ES5) のみ。ESM ビルドは存在しない**。`package.json` の `module: lib/index.js` は CJS ファイルを指しており名前だけ (確認済み)。
-- `websocket-client/package.json:18` の `types: "lib/esm/index.d.ts"` は存在しないパス (実際の出力は `lib/index.d.ts`)。型解決が壊れている (確認済み: `ls modules/websocket-client/lib`)。`:15-17` の `browser: {"./src/websocket.js": ...}` は `files` に含まれない `src` を指す (推測: ブラウザバンドラーでの置換は機能しない)。
+- **出力は CommonJS（ES2022）のみ**。どのパッケージにも `"type": "module"` は無い。ESM 対応は別 PR（ADR-0006）。
+- `.d.ts` は TS 4.3 時点と比べて表記のみ変化（`declare type` → `type`、`/// <reference types="node" />` / `"ws"` の自動付与なし、central-state の `export type { PhenylEntityClientOptions }`）。TS 6 と TS 7 の `.d.ts` はバイト単位で同一。
+- `websocket-client/package.json` の `types: "lib/esm/index.d.ts"` は引き続き存在しないパス（D15、未修正）。
 - `http-client`/`rest-api`/`http-server` 等は default export、`express`/`central-state` 等は named export と混在 (§1 参照)。
 
-CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ (Node 16, `yarn` → `yarn lint|type-check|test`)。`test` ジョブは `mongo:latest` を service として起動。
+CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix、`mongo:latest` service と `MONGODB_URL`。**GitHub Actions 上では未検証**。
 `renovate.json` は `config:base` のみ。
 
 ---
@@ -346,7 +348,7 @@ CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ (N
 | D10 | 既定の `validatePushCommand` は `masterOperations == null` を拒否するため、`versionId: null` や 100 超古い versionId の push は既定設定では常にエラー。結果として `hasEntity: 1` 経路は custom validator 設定時のみ到達可能 (memory-db で再現確認: 既定では `Too many diffs from master (over 100)`、バリデータ差替で `hasEntity:1`) | `central-state/src/entity-client.ts:373-383` | 確認済み (実行) |
 | D11 | push のロックに期限切れ処理が無い (`timestamp` は書くだけ)。クラッシュ時に entity が永久ロックされる。`acquireLock` の `catch {}` は全例外を握りつぶすので、entity 不在も「ロック取得失敗」としてリトライ後 "timed out" になる | `entity-client.ts:385-408`, `versioning.ts:191-195` | 確認済み (期限機構なし) / entity 不在時の挙動は 推測 |
 | D12 | 複数 operation の push では各 op が別バージョンとなり、結果の `prevVersionId` は最後から 2 番目 (= push 前ではない中間バージョン) になる。VersionDiff の `prevVersionId` も同様に中間値のため、サブスクライバー側の `patch` が `prevVersionId` 不一致で無視され得る | `versioning.ts:270-279`, `entity-client.ts:315-324`, `create-version-diff.ts:66` | 確認済み (memory-db 実行: 2 op push の `prevVersionId` は push 前でも最終でもない中間版) |
-| D13 | 古い依存: TypeScript 4.3.2 (2021), eslint 7.29.0, @typescript-eslint 4.28.0, prettier 2.3.1, ts-node 8.10.2, jest 27 + `@types/jest ^26`, `@types/node` 12.12.17 (ルート解決), express 4.17.1, cross-fetch 3.1.4, ws 7.x (lock に 6.2.1 も), `babel-register ^6.26.0` (websocket-*), power-assert 1.6.1, nodemon 2.0.7, react-scripts 4.0.3, `@types/mongodb ^4.0.0` (mongodb 4 は自前型を同梱) | ルート `package.json:40-58`, 各 `package.json`, `yarn.lock` | 確認済み |
+| D13 | 古い依存: TypeScript 4.3.2 (2021), eslint 7.29.0, @typescript-eslint 4.28.0, prettier 2.3.1, ts-node 8.10.2, jest 27 + `@types/jest ^26`, `@types/node` 12.12.17 (ルート解決), express 4.17.1, cross-fetch 3.1.4, ws 7.x (lock に 6.2.1 も), `babel-register ^6.26.0` (websocket-*), power-assert 1.6.1, nodemon 2.0.7, react-scripts 4.0.3, `@types/mongodb ^4.0.0` (mongodb 4 は自前型を同梱) | ルート `package.json:40-58`, 各 `package.json`, `yarn.lock` | 確認済み（2026-12-18: TypeScript / eslint / @typescript-eslint / jest / ts-node / nodemon / @types/node は ADR-0006 で更新・削除済み。prettier 2.3.1 ほかは残存） |
 | D14 | `lerna.json` に `"lerna": "3.8.0"` が残存 (実体は lerna-lite 1.17)。`nyc`, `npm-run-all`, `.nycrc` が未使用 | `lerna.json:2`, `package.json:51-52` | 確認済み |
 | D15 | `websocket-client` の `types: "lib/esm/index.d.ts"` が存在しない。`browser` マップが `src` を指し配布物 (`files: ["lib",...]`) に含まれない | `websocket-client/package.json:15-18` | 確認済み (types) / 推測 (browser) |
 | D16 | `websocket-server` の `onMessage` で `let tag = null` (`:69`) を内側 `const { tag }` (`:73`) がシャドウするため、catch 内の `tag` は常に null。パース失敗等のエラー応答が相関できない | `websocket-server/src/websocket-server.ts:69,73,119` | 確認済み |
@@ -370,3 +372,5 @@ CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ (N
 | D34 | `HttpClientParams.sessionId` は型にあるが `PhenylHttpClient` コンストラクタは `url`/`modifyPath` しか読まない | `interfaces/src/http-client.ts:1-11`, `http-client/src/index.ts:61-65` | 確認済み |
 | D35 | `getStatusCode` の 201 判定が `"insert"` を見るが、実際の type は `insertOne`/`insertMulti` なので 200 になる | `http-rules/src/get-status-code.ts:7`, `rest-api/src/definition-executor.ts:131-140` | 確認済み (実行: `getStatusCode({type:"insertOne"})`=200, `insertAndGet`=201) |
 | D36 | 単一 op push は、ロック解除 `$unset: {"_PhenylMeta.locked": ""}` をマージした op をそのまま `versions[].op` に保存するため、後続の pull/push 応答の `operations` にこの内部 op がワイヤ経由で漏れる (memory-db 実行で確認) | `central-state/src/entity-client.ts:293-304`, `versioning.ts:167-180,203-209` | 確認済み (実行) |
+| D37 | interfaces の型テスト `tsc --noEmit type-test/**/*.ts` は sh の glob（globstar なし）で `type-test/*/*.ts` = `helpers/*.ts` しか渡さず、`type-test/*.test.ts` 3 ファイルは一度も検査されていない。素直に検査すると既存のエラーが出る（ES5 既定 target での async 戻り値型 TS1055、strict での implicit any） | `interfaces/package.json` の `test`、`tsc --listFiles` で確認 | 確認済み |
+| D38 | standards の `test/encrypt-password-in-request-data.ts` 等 3 ファイルは `.test.ts` で終わらず、Jest でも Vitest でも実行されていない（`describe`/`it` を含むテストファイル） | `modules/standards/test/` | 確認済み |

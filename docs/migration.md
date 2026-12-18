@@ -1,13 +1,26 @@
 # 移行ガイド
 
 現行 Phenyl（v4.x, `@phenyl/redux` 利用）から段階的に移行するための方針。
-**現時点で利用者が対応すべき破壊的変更はない。**
+**現時点で API・データ形式の破壊的変更はない。** ただし配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
 
 ## 方針
 
 1. データ形式（LocalState、HTTP プロトコル、MongoDB の `_PhenylMeta`）は Phase 5 まで変えない。
 2. 公開 API は追加のみ。削除・改名は deprecation 期間を設ける。
 3. 挙動の変更は「バグ修正」として `synchronization.md` とリリースノート（Changesets 導入後）に明記する。
+
+## ツールチェーン刷新で変わる配布物（ADR-0006）
+
+コードの挙動・公開 API・型の意味は変わらない。変わるのは配布される JavaScript と動作要件。
+
+| 項目 | 旧 | 新 | 利用者への影響 |
+|---|---|---|---|
+| 出力 JS | ES5 + CommonJS | **ES2022** + CommonJS（ESM 出力はまだ無い） | ES2022 を実行できない環境（古いブラウザ、古い React Native / Hermes の構成など）ではアプリ側でトランスパイルが必要。Babel / Metro で `node_modules/@phenyl/*` を変換対象に含める |
+| `engines.node` | 未指定 | **`>=20`** | Node 18 以前はサポート外 |
+| 型定義 (`.d.ts`) | TS 4.3 で生成 | TS 7 で生成 | 内容は同じ（`declare type` → `type` などの表記のみ）。`/// <reference types="node" />` が付かなくなったため、`http-server` 等の型を使う場合は利用側に `@types/node` が必要（以前も実質必要だった） |
+| `@phenyl/api-explorer-client` | ソースからビルド | **凍結**（ビルド不能な CRA のため。公開済み 4.2.0 をそのまま利用） | `@phenyl/api-explorer` は従来どおり動作（4.2.0 の `build/index.html` を配信） |
+
+クラスフィールドは `useDefineForClassFields: false` で出力しており、ES5 出力時と同じ初期化順序を保つ。
 
 ## Phase 1 で変わる挙動（バグ修正）
 

@@ -40,3 +40,19 @@
 
 - 公開 JS が ES5 から ES2022 に変わる（利用者向けの変更。`migration.md` に記載）。
 - 型を利用する外部ツールが TS 7 の JS API 非対応の間は、TS 6 を個別に併用する必要が出る可能性がある。
+
+## 実施メモ（2026-12-18）
+
+Decision どおり実施した。計画からのずれ:
+
+- **Vitest への移行時（ステップ 3、TS 4.3）**: TS 4.3 は Vitest 5 の `.d.ts` を構文解析できない。そのため型検査を落とさずに、テストは一時的にグローバル API（`globals: true`）と `@types/jest` で型付けした。`"vitest"` からの明示 import と `@types/jest` の削除は TS 6 の直後に別コミットで行った。
+- **`@types/node` 20**: TS 4.3 では解析できないので、ステップ 4（Node 26）から 5（TS 6）に移した。
+- **Node 20**: Vitest 5 は Node `>=22.12` を要求するため、テストを Node 20 で実行できない。CI の下限 matrix は Node 22。公開パッケージの `engines.node >=20` は宣言のみで、Node 20 での動作は未検証。
+- **`skipLibCheck: true`** を追加した。sp2 1.6.3 の `.d.ts` が TS 6+ の検査に通らないため。
+- **TS 7 のコミットと oxlint のコミットの間**では typescript-eslint が読み込めず、`lint` が壊れている。
+- **lerna-lite 1.17** は `pnpm-workspace.yaml` も否定 glob も読めない。`lerna.json` の `packages` を明示的に列挙した。
+- **redux のテスト**: テストを持たずアサーションだけを含む `describe` が 3 つあった。Vitest はこれをエラーにするので `it` に変更した。そのぶんテスト数が 3 増えている（アサーションは同一）。
+- **テストのポート**: redux に加えて http-client と standards のテストも 8080 を使っていたので、同じく `listen(0)` に変更した。
+- **Prettier 3 は見送り**: ツリーが Prettier 2.3.1 でも未整形なので、一括整形と合わせて別 PR で行う。
+- **@phenyl/mongodb のテスト**: この環境では mongod を用意できず未実行。
+- **CI**: GitHub Actions 上では未検証。
