@@ -26,6 +26,19 @@
  *     followed entity: no local commits, origin / versionId equal the
  *     server's, and every non-exempt token is on the server exactly once.
  *
+ * (c) Legacy: the same sequences run through the frozen v4.2.0 middleware
+ *     (./legacy/legacy-middleware.ts) in lockstep with the fixed one. A full
+ *     behavioural comparison is not meaningful (v4.2.0 has known bugs, and
+ *     once two runs differ, everything after differs), so only the first
+ *     step where the projections (entities' origin / versionId / commits,
+ *     server entities, requests in the network) differ is classified: the
+ *     precondition of a known bug class (`LEGACY_BUG_CLASSES`, read from the
+ *     run itself) must have been met by then; otherwise the divergence is
+ *     "unexpected" and the test fails. Sequences meeting no precondition
+ *     must agree at every step (most do). H1' / H5 need a full-entity
+ *     response, which the in-memory server does not send for these
+ *     sequences: their preconditions are tracked but not reached.
+ *
  * A push is failed only before it reached the server: a push applied on the
  * server whose response is lost is H7 (a protocol limit, docs/
  * synchronization.md §6), which breaks "exactly once" by design. A pull may
@@ -46,8 +59,10 @@ import {
   networkFailed,
   normalizeForComparison,
 } from "../../../client/test/sync-env";
-import { ActionCreator, LocalStateFinder } from "../../src";
+import { applyMiddleware, combineReducers, createStore } from "redux";
+import { ActionCreator, createRedux, LocalStateFinder } from "../../src";
 import { createFrontEnd, FrontEnd } from "../sync-helper";
+import { createMiddleware as createLegacyMiddleware } from "./legacy/legacy-middleware";
 
 const NUM_RUNS = Number(process.env.PHENYL_PROPERTY_RUNS ?? 100);
 const SEED = Number(
@@ -124,7 +139,38 @@ type RunOutcome = {
   final: unknown;
   server: unknown;
   requests: unknown;
+  /**
+   * Per step (and a last entry after draining): the entities' origin /
+   * versionId / commits, the server's entities and the requests in the
+   * network (compared with the legacy middleware).
+   */
+  projections: unknown[];
+  /**
+   * Per step (and after draining): the preconditions of the known legacy
+   * bug classes met so far (see `LEGACY_BUG_CLASSES`).
+   */
+  preconditions: string[][];
 };
+
+/** A front-end, or the frozen v4.2.0 middleware ("legacy"). */
+type Leg = FrontEnd | "legacy";
+
+/**
+ * The known bug classes of the v4.2.0 middleware (docs/synchronization.md
+ * §4), each with the precondition under which the fixed middleware may
+ * behave differently, read from the run of the sequence itself.
+ */
+const LEGACY_BUG_CLASSES = {
+  "H1'": "a push answered with the full entity",
+  H2: "a patch of a followed entity",
+  "H3/H4/H11":
+    "a push / pull of an entity dispatched while a request of that entity is in the network (the fixed middleware serializes them: the later one waits, and reads the commits when it starts)",
+  H5: "a pull answered with the full entity while the entity has local commits",
+  H6: "a re-follow / unfollow while a request of that entity is in the network (generation rule, [A])",
+  H8: "a repush, or a push / pull, while unreachedCommits is not empty",
+  H9: "a commit while a pushAndCommit of that entity has not settled",
+} as const;
+type LegacyBugClass = keyof typeof LEGACY_BUG_CLASSES;
 
 /** Branches reached, summed over the runs (non-vacuity). */
 const reached: Record<string, number> = {};
@@ -142,7 +188,7 @@ const occurrences = (tags: string[], token: string) =>
  * invariants after every step (`check: true`), and returns its outcome.
  */
 export async function runSequence(
-  frontEnd: FrontEnd,
+  frontEnd: Leg,
   commands: Command[],
   check = true
 ): Promise<RunOutcome> {
@@ -153,7 +199,10 @@ export async function runSequence(
     value: { n: 0, tags: [] },
   });
   const ids = [base.id, second.entity.id as string];
-  const built = createFrontEnd(frontEnd, controllable.client);
+  const built =
+    frontEnd === "legacy"
+      ? createLegacyStore(controllable.client)
+      : createFrontEnd(frontEnd, controllable.client);
   const { store } = built;
   const actions = new ActionCreator<any>();
 
@@ -174,6 +223,11 @@ export async function runSequence(
   const pendingArms: Promise<void>[] = [];
   const settled: string[] = [];
   const steps: unknown[] = [];
+  const projections: unknown[] = [];
+  const preconditions: string[][] = [];
+  const met = new Set<LegacyBugClass>();
+  /** Entities with a pushAndCommit that has not settled (H9). */
+  const pushAndCommitting = new Map<E, number>();
 
   const state = () => store.getState().phenyl;
   const infoOf = (en: E) => state().entities[ENTITY]?.[ids[en]];
@@ -212,6 +266,13 @@ export async function runSequence(
   const takeRequests = () => {
     inflight.push(...controllable.pending.splice(0));
   };
+  const noteConcurrentRequests = () => {
+    for (const en of [0, 1] as E[]) {
+      if (inflight.filter((c) => entityOfCall(c) === en).length > 1) {
+        met.add("H3/H4/H11");
+      }
+    }
+  };
   const markDiscarded = (en: E) => {
     const commits = infoOf(en)?.commits ?? [];
     for (const [token, t] of tokens) {
@@ -248,6 +309,16 @@ export async function runSequence(
     }
     if (how === "deliver") {
       count(`delivered ${call.method}`);
+      const result = call.serverResult;
+      if (call.method === "push" && result?.hasEntity) met.add("H1'");
+      if (
+        call.method === "pull" &&
+        result &&
+        !result.pulled &&
+        (infoOf(en)?.commits.length ?? 0) > 0
+      ) {
+        met.add("H5");
+      }
       inflight.splice(inflight.indexOf(call), 1);
       call.release();
     } else {
@@ -271,9 +342,22 @@ export async function runSequence(
   };
 
   const step = async (i: number, command: Command) => {
+    if (
+      ["repush", "push", "pull", "commitAndPush", "pushAndCommit"].includes(
+        command.t
+      )
+    ) {
+      if (state().unreachedCommits.length > 0) met.add("H8");
+      const busy =
+        "e" in command
+          ? inflight.some((c) => entityOfCall(c) === command.e)
+          : inflight.length > 0;
+      if (busy) met.add("H3/H4/H11");
+    }
     const where = (en: E) => ({ entityName: ENTITY, id: ids[en] });
     switch (command.t) {
       case "commit": {
+        if (pushAndCommitting.get(command.e)) met.add("H9");
         const operation = commitToken(i, command.e, true);
         track(i, () =>
           store.dispatch(actions.commit({ ...where(command.e), operation }))
@@ -284,6 +368,7 @@ export async function runSequence(
         track(i, () => store.dispatch(actions.push(where(command.e))));
         break;
       case "commitAndPush": {
+        if (pushAndCommitting.get(command.e)) met.add("H9");
         const operation = commitToken(i, command.e, true);
         track(i, () =>
           store.dispatch(
@@ -314,7 +399,15 @@ export async function runSequence(
           }
           token.armed = true;
         };
+        pushAndCommitting.set(
+          command.e,
+          (pushAndCommitting.get(command.e) ?? 0) + 1
+        );
         const onSettled = () => {
+          pushAndCommitting.set(
+            command.e,
+            pushAndCommitting.get(command.e)! - 1
+          );
           pendingArms.push(arm());
         };
         Promise.resolve(p).then(onSettled, onSettled);
@@ -332,6 +425,7 @@ export async function runSequence(
         count(
           snapshot === list[list.length - 1] ? "follow latest" : "follow older"
         );
+        if (inflight.some((c) => entityOfCall(c) === command.e)) met.add("H6");
         markDiscarded(command.e);
         track(i, () =>
           store.dispatch(
@@ -341,6 +435,7 @@ export async function runSequence(
         break;
       }
       case "unfollow":
+        if (inflight.some((c) => entityOfCall(c) === command.e)) met.add("H6");
         markDiscarded(command.e);
         track(i, () =>
           store.dispatch(actions.unfollow(ENTITY, ids[command.e]))
@@ -353,6 +448,7 @@ export async function runSequence(
           break;
         }
         const diff = list[command.k % list.length];
+        if (infoOf(command.e)) met.add("H2");
         const before = infoOf(command.e)?.versionId;
         track(i, () => store.dispatch(actions.patch(diff)));
         await flush();
@@ -405,6 +501,30 @@ export async function runSequence(
     await flush();
     await Promise.all(pendingArms.splice(0));
     takeRequests();
+    noteConcurrentRequests();
+  };
+
+  const observe = async () => {
+    const entityProjection = (en: E) => {
+      const info = infoOf(en);
+      return info
+        ? {
+            origin: info.origin,
+            versionId: info.versionId,
+            commits: info.commits,
+          }
+        : null;
+    };
+    projections.push({
+      entities: [entityProjection(0), entityProjection(1)],
+      server: [(await serverDoc(0)).entity, (await serverDoc(1)).entity],
+      network: inflight.map((c) => ({
+        method: c.method,
+        payload: c.payload,
+        executed: c.executed,
+      })),
+    });
+    preconditions.push([...met].sort());
   };
 
   const checkInvariants = async (label: string) => {
@@ -463,7 +583,7 @@ export async function runSequence(
     }
   };
 
-  await track(-1, () => store.dispatch(actions.useEntities([ENTITY])));
+  await store.dispatch(actions.useEntities([ENTITY]));
   for (const en of [0, 1] as E[]) {
     const { versionId, entity } = snapshots[en][0];
     await store.dispatch(actions.follow(ENTITY, entity as any, versionId));
@@ -474,6 +594,7 @@ export async function runSequence(
     await step(i, commands[i]);
     await checkInvariants(`after step ${i} (${JSON.stringify(commands[i])})`);
     steps.push(structuredClone(state()));
+    await observe();
   }
 
   // Drain: answer everything, then repush, push and pull each entity.
@@ -481,12 +602,14 @@ export async function runSequence(
     for (let round = 0; round < 50; round++) {
       await flush();
       takeRequests();
+      noteConcurrentRequests();
       if (inflight.length === 0) return;
       await settle(inflight[0], "deliver");
     }
     throw new Error("the network did not drain");
   };
   await drain();
+  if (state().unreachedCommits.length > 0) met.add("H8");
   track(commands.length, () => store.dispatch(actions.repush()));
   await drain();
   for (const en of [0, 1] as E[]) {
@@ -501,6 +624,7 @@ export async function runSequence(
     await drain();
   }
   await flush();
+  await observe();
   await checkInvariants("after draining");
   if (check) {
     for (const en of [0, 1] as E[]) {
@@ -533,10 +657,28 @@ export async function runSequence(
     final: structuredClone(state()),
     server: structuredClone(base.dbClient.entityState),
     requests: controllable.all.map((c) => ({ method: c.method, args: c.args })),
+    projections: structuredClone(projections),
+    preconditions,
   };
   return built.translateOutcome
     ? (built.translateOutcome(outcome as any) as any)
     : outcome;
+}
+
+/**
+ * A Redux store with the frozen v4.2.0 middleware (and the current reducer,
+ * which handles the same `phenyl/assign` / `phenyl/reset` actions).
+ */
+function createLegacyStore(transport: any): {
+  store: any;
+  translateOutcome?: undefined;
+} {
+  const { reducer } = createRedux<any>({ client: transport });
+  const store = createStore(
+    combineReducers({ phenyl: reducer as any }),
+    applyMiddleware(createLegacyMiddleware<any>({ client: transport }))
+  );
+  return { store };
 }
 
 /** The token of a commit (`{ $push: { tags: token } }`). */
@@ -570,6 +712,90 @@ async function checkSequence(commands: Command[]) {
     ).toEqual(reference);
   });
 }
+
+/**
+ * Runs `commands` through the fixed middleware (Redux) and the frozen v4.2.0
+ * middleware in lockstep, and returns the bug classes whose precondition was
+ * met when their projections (entities, server, network) first differed;
+ * `[]` when they never differ. Throws ("unexpected") when they differ with
+ * no precondition met.
+ */
+async function classifyAgainstLegacy(commands: Command[]): Promise<string[]> {
+  const fixed = await runSequence("redux", commands);
+  const legacy = await runSequence("legacy", commands, false);
+  const a = normalizeForComparison(fixed.projections as any) as unknown[];
+  const b = normalizeForComparison(legacy.projections as any) as unknown[];
+  const first = a.findIndex(
+    (p, i) => JSON.stringify(p) !== JSON.stringify(b[i])
+  );
+  if (first < 0) return [];
+  const classes = [
+    ...new Set([...fixed.preconditions[first], ...legacy.preconditions[first]]),
+  ].sort();
+  if (classes.length === 0) {
+    const at = first < commands.length ? `step ${first}` : "draining";
+    expect(
+      b[first],
+      `unexpected divergence from the v4.2.0 middleware at ${at} (no known bug class's precondition met): legacy vs fixed`
+    ).toEqual(a[first]);
+  }
+  return classes;
+}
+
+describe("random operation sequences: the v4.2.0 middleware differs only in known bug classes", () => {
+  it("hand-written sequences: agreement, and divergences with their class", async () => {
+    // No precondition: the same entities, server and network at every step.
+    expect(
+      await classifyAgainstLegacy([
+        { t: "commit", e: 0 },
+        { t: "push", e: 0 },
+        { t: "deliver", k: 0 },
+        { t: "foreign", e: 1 },
+        { t: "pull", e: 1 },
+        { t: "deliver", k: 0 },
+        { t: "commitAndPush", e: 1 },
+        { t: "fail", k: 0 },
+      ])
+    ).toEqual([]);
+    // A push queued behind a pull reads the commits made meanwhile.
+    expect(
+      await classifyAgainstLegacy([
+        { t: "pull", e: 0 },
+        { t: "push", e: 0 },
+        { t: "commit", e: 0 },
+        { t: "deliver", k: 0 },
+      ])
+    ).toEqual(["H3/H4/H11"]);
+    // H2: legacy patch moves the versionId only.
+    expect(
+      await classifyAgainstLegacy([
+        { t: "foreign", e: 0 },
+        { t: "patch", e: 0, k: 0 },
+      ])
+    ).toEqual(["H2"]);
+  });
+
+  it(
+    `random sequences (seed ${SEED}, ${NUM_RUNS} runs)`,
+    async () => {
+      const histogram: Record<string, number> = {};
+      await fc.assert(
+        fc.asyncProperty(sequenceArb, async (commands) => {
+          const classes = await classifyAgainstLegacy(commands);
+          const key = classes.length === 0 ? "agree" : classes.join("+");
+          histogram[key] = (histogram[key] ?? 0) + 1;
+        }),
+        { numRuns: NUM_RUNS, seed: SEED }
+      );
+      // eslint-disable-next-line no-console
+      console.log(
+        `legacy divergences (seed ${SEED}): ${JSON.stringify(histogram)}`
+      );
+      expect(histogram.agree ?? 0).toBeGreaterThan(0);
+    },
+    TIMEOUT
+  );
+});
 
 describe("random operation sequences: front-ends agree and the invariants hold", () => {
   it("hand-written sequences reach every branch", async () => {
