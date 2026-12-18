@@ -28,19 +28,22 @@
  *       re-follow / unfollow: [n, n] where n is its count on the server then,
  *       + 1 if a request carrying it had not reached the server (a discarded
  *       token not in flight never reaches the server); a pushAndCommit whose
- *       push was failed: [0, 0] (dropped for any other reason fails the test);
+ *       push was failed, or that was refused (not sent) with a result-unknown
+ *       error of its own tag: [0, 0] (dropped otherwise fails the test);
  *       each lost-after-apply push carrying it: max + 1 (H7: it may be sent
  *       again; its head-duplicate check is skipped);
  *     - lineage: a push / pull of an older lineage (sent before a re-follow /
  *       unfollow of its entity) that fails records no error and adds no
- *       unreachedCommits entry;
+ *       unreachedCommits entry; a re-follow / unfollow leaves no
+ *       unreachedCommits entry of the entity (N4);
  *     and after draining the network, resolveUnknown (when a push was
  *     unknown), a repush, a push and a pull of each followed entity: no local
  *     commits, origin / versionId equal the server's, and every token is on
  *     the server between `min` and `max` times.
- *     Non-vacuity: the random run must reach held pushes, applied patches,
- *     re-follows of an older snapshot, overlapping requests and lost-after-
- *     apply pushes a minimum number of times.
+ *     Non-vacuity: the random run (100 runs or more) must reach held
+ *     pushes, applied patches, re-follows of an older snapshot, overlapping
+ *     requests, lost-after-apply / result-unknown pushes and failures of
+ *     older-lineage requests a minimum number of times.
  *
  * (c) Legacy: the same sequences (without result-unknown pushes and
  *     resolveUnknown, which v4.2.0 does not have) run through the frozen
@@ -54,10 +57,13 @@
  *     a known bug class (`LEGACY_BUG_CLASSES`, read from the run itself) must
  *     have been met on that entity by then; otherwise the divergence is
  *     "unexpected" and the test fails. Sequences meeting no precondition
- *     must agree at every step. The classes are preconditions, not
- *     diagnoses: "H3/H4/H11" is any overlap of requests on one entity
- *     (including the §7 change that a queued push reads the commits when it
- *     starts), and H6 includes the generation rule ([A]).
+ *     must agree at every step. A push lost after it was applied (H7) is
+ *     no class: v4.2.0 does the same (both send it again). The classes are
+ *     preconditions, not diagnoses: "H3/H4/H11" is any overlap of requests
+ *     on one entity (including the §7 change that a queued push reads the
+ *     commits when it starts), H6 includes the generation rule ([A]), H2 a
+ *     patch of an entity not followed (§7: a no-op, not a rejection) and H8
+ *     the N4 removal of the entries by a re-follow / unfollow.
  *     H1' / H5 need a full-entity response, which the server sends only for
  *     pushes / pulls this generator does not make (e.g. a null versionId,
  *     `lenientPush`): their preconditions are tracked but not reached here
@@ -81,6 +87,7 @@ import {
   normalizeForComparison,
 } from "../../../client/test/sync-env";
 import { applyMiddleware, combineReducers, createStore } from "redux";
+import { isPushResultUnknownError } from "@phenyl/client";
 import { ActionCreator, createRedux, LocalStateFinder } from "../../src";
 import { createFrontEnd, FrontEnd } from "../sync-helper";
 import { createMiddleware as createLegacyMiddleware } from "./legacy/legacy-middleware";
@@ -175,7 +182,7 @@ const commandArb = (legacy: boolean): fc.Arbitrary<Command> =>
       arbitrary: fc.record({ t: fc.constant("fail" as const), e, k }),
     },
     {
-      weight: 1,
+      weight: legacy ? 1 : 2,
       arbitrary: fc.record({
         t: fc.constant("lose" as const),
         e,
@@ -233,7 +240,6 @@ const LEGACY_BUG_CLASSES = {
     "a push / pull / repush dispatched while a request of the entity is in the network (the fixed middleware serializes them: the later one waits, and reads the commits when it starts)",
   H5: "a pull answered with the full entity while the entity has local commits",
   H6: "a re-follow / unfollow while a request of the entity is in the network (generation rule, [A])",
-  H7: "a push of the entity applied on the server whose response was lost",
   H8: "a repush, a push / pull, or a re-follow / unfollow (N4) while unreachedCommits has an entry of the entity",
   H9: "a commit while a pushAndCommit of the entity has not settled",
 } as const;
@@ -317,6 +323,8 @@ export async function runSequence(
   /** The lineage of each request when it was sent. */
   const lineageOfCall = new Map<PendingCall, number>();
   const lineageChecks: LineageCheck[] = [];
+  /** Entities re-followed / unfollowed in the step (N4, checked after it). */
+  const replaced: E[] = [];
   /** Per entity: a push of it was answered with an unknown result. */
   const unknownSeen = [false, false];
   /**
@@ -337,6 +345,11 @@ export async function runSequence(
   /** Per entity: the type of the last error recorded for its operations. */
   const lastError: (string | null)[] = [null, null];
   let lastErrorJson = "null";
+  /**
+   * The tags of the operations a result-unknown error was recorded for
+   * (e.g. a push refused because an earlier push's result is unknown).
+   */
+  const refusedTags = new Set<string>();
 
   const state = () => store.getState().phenyl;
   const infoOf = (en: E) => state().entities[ENTITY]?.[ids[en]];
@@ -360,7 +373,7 @@ export async function runSequence(
           .map(tokenOfOperation)
           .filter((t: unknown): t is string => typeof t === "string")
       : [];
-  const markerOf = (call: PendingCall) => `#${controllable.all.indexOf(call)}`;
+  const markerOf = (call: PendingCall) => `#${controllable.all.indexOf(call)}#`;
   const unreachedOf = (en: E): string[] =>
     (state().unreachedCommits ?? [])
       .filter((c: any) => c.id === ids[en])
@@ -467,7 +480,6 @@ export async function runSequence(
           count(
             how === "lose" ? "lost-after-apply push" : "unknown-result push"
           );
-          meet("H7", en);
           if (how === "loseUnknown") unknownSeen[en] = true;
           for (const token of tokensOfCall(call)) {
             const t = tokens.get(token);
@@ -480,6 +492,7 @@ export async function runSequence(
       }
       if (old) {
         count(`failed old-lineage ${call.method}`);
+        count("failed old-lineage request");
         lineageChecks.push({
           en,
           marker,
@@ -591,12 +604,13 @@ export async function runSequence(
       case "pushAndCommit": {
         const operation = commitToken(i, command.e, false);
         const token = tokens.get(tokenOf(i))!;
-        const p = track(i, () =>
-          dispatch(
-            actions.pushAndCommit({ ...where(command.e), operation }),
-            command.e
-          )
-        );
+        const action = actions.pushAndCommit({
+          ...where(command.e),
+          operation,
+        });
+        const p = track(i, () => dispatch(action, command.e));
+        /** Refused (not sent) because an earlier push's result is unknown. */
+        let refused = false;
         // The operation is committed only with a successful push ("if push
         // failed, the commit is not applied"): when it has settled, it is on
         // the server or local, or it was dropped with a push that failed
@@ -607,11 +621,7 @@ export async function runSequence(
           token.armed = true;
           const n = await serverCount(command.e, tokenOf(i));
           if (isLocal(command.e, tokenOf(i)) || n > 0) return;
-          if (
-            token.carrierFailed ||
-            token.min === 0 ||
-            (!token.carried && unknownSeen[command.e])
-          ) {
+          if (token.carrierFailed || token.min === 0 || refused) {
             token.min = 0;
             token.max = 0;
             count("pushAndCommit dropped with its push");
@@ -628,6 +638,8 @@ export async function runSequence(
           (pushAndCommitting.get(command.e) ?? 0) + 1
         );
         const onSettled = () => {
+          refused = !token.carried && refusedTags.has(action.tag);
+          if (refused) count("pushAndCommit refused (unknown push)");
           pushAndCommitting.set(
             command.e,
             pushAndCommitting.get(command.e)! - 1
@@ -655,6 +667,7 @@ export async function runSequence(
         if (unreachedOf(command.e).length > 0) meet("H8", command.e);
         await markDiscarded(command.e);
         lineage[command.e] += 1;
+        replaced.push(command.e);
         track(i, () =>
           dispatch(
             actions.follow(ENTITY, snapshot.entity as any, snapshot.versionId),
@@ -670,6 +683,7 @@ export async function runSequence(
         if (unreachedOf(command.e).length > 0) meet("H8", command.e);
         await markDiscarded(command.e);
         lineage[command.e] += 1;
+        replaced.push(command.e);
         track(i, () =>
           dispatch(actions.unfollow(ENTITY, ids[command.e]), command.e)
         );
@@ -846,6 +860,12 @@ export async function runSequence(
         `${label}: the failure of an older-lineage ${method} of entity ${en} (${marker}) added unreachedCommits`
       ).toEqual([]);
     }
+    for (const en of replaced.splice(0)) {
+      expect(
+        unreachedOf(en),
+        `${label}: unreachedCommits entries of entity ${en} kept after it was followed again / unfollowed (N4)`
+      ).toEqual([]);
+    }
     for (const en of [0, 1] as E[]) {
       const info = infoOf(en);
       const { entity: onServer } = await serverDoc(en);
@@ -897,6 +917,10 @@ export async function runSequence(
     }
   };
 
+  store.subscribe(() => {
+    const error = state().error;
+    if (isPushResultUnknownError(error)) refusedTags.add(error.actionTag);
+  });
   await store.dispatch(actions.useEntities([ENTITY]));
   for (const en of [0, 1] as E[]) {
     const { versionId, entity } = snapshots[en][0];
@@ -1193,19 +1217,21 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
 
 /**
  * The minimum number of times the random run must reach each branch
- * (non-vacuity), per 100 runs, summed over the three front-ends. Measured
- * over 20 seeds at 100 runs (lowest: held push 39, patch applied 36, follow
- * older 33, overlap 486, lost-after-apply 9, unknown-result 6, failed
- * old-lineage push 6), these are about half of that.
+ * (non-vacuity), per 100 runs, summed over the three front-ends (so 3 is
+ * one sequence). Measured over 40 seeds at 100 runs (lowest: held push 36,
+ * patch applied 39, follow older 21, overlap 438, lost-after-apply 12,
+ * unknown-result 15; means: 58, 58, 45, 565, 34, 32, and 14 failed
+ * old-lineage pushes, about as many pulls), these are about half of the
+ * lowest, or one sequence.
  */
 const MINIMUM_PER_100_RUNS: Record<string, number> = {
   "held push": 15,
   "patch applied": 15,
-  "follow older": 12,
+  "follow older": 9,
   overlap: 200,
   "lost-after-apply push": 3,
   "unknown-result push": 3,
-  "failed old-lineage push": 3,
+  "failed old-lineage request": 3,
 };
 
 describe("random operation sequences: front-ends agree and the invariants hold", () => {
@@ -1327,7 +1353,9 @@ describe("random operation sequences: front-ends agree and the invariants hold",
           numRuns: NUM_RUNS,
           seed: SEED,
         });
-        for (const [branch, minimum] of Object.entries(MINIMUM_PER_100_RUNS)) {
+        // Below 100 runs the counts are too small for minimums.
+        const minimums = NUM_RUNS >= 100 ? MINIMUM_PER_100_RUNS : {};
+        for (const [branch, minimum] of Object.entries(minimums)) {
           expect(
             reached[branch] ?? 0,
             `branch "${branch}" reached fewer than ${minimum} times per 100 runs (seed ${SEED}): ${JSON.stringify(
