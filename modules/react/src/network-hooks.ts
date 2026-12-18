@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DependencyList } from "react";
 import { usePhenylClient } from "./context";
 import type { AnyPhenylReactClient } from "./types";
+import type { OperationOutcome, OperationStatus } from "@phenyl/client";
 
 const IDLE = Object.freeze({
   status: "idle" as const,
@@ -184,6 +185,9 @@ export type CommandResult<T> =
  *   push / commitAndPush / repush / delete / login do not reject on a
  *   network failure: it is recorded in `state.error` (read it with
  *   `useSyncStatus`), so wrapping them gives `ok: true` for a failed push.
+ *   For a push or a delete, use `usePush` / `useDelete` instead (they tell
+ *   confirmed / failed / unknown / nothing), or wrap the client's
+ *   `pushWithOutcome` etc. and read `data.status`.
  */
 export function useCommand<
   A extends unknown[],
@@ -239,4 +243,124 @@ export function useCommand<
     [state, reset]
   );
   return [run, commandState];
+}
+
+export type OutcomeCommandStatus =
+  | "idle"
+  | "running"
+  | OperationStatus
+  | "error";
+
+/** The state of `usePush` / `useDelete`. */
+export type OutcomeCommandState = {
+  /**
+   * `idle` / `running`; once the latest call has finished, the outcome's
+   * status (`confirmed` / `failed` / `unknown` / `nothing`, see
+   * `OperationOutcome` of `@phenyl/client`), or `error` when the call
+   * rejected (e.g. an entity that was never followed, a client without the
+   * outcome methods).
+   */
+  status: OutcomeCommandStatus;
+  /** The outcome of the latest finished call (kept while a call runs). */
+  outcome: OperationOutcome | undefined;
+  /**
+   * `failed` / `unknown`: the outcome's error; `error`: the rejection;
+   * otherwise undefined (for `confirmed`, see `outcome.followUpError`).
+   */
+  error: unknown;
+  isRunning: boolean;
+  /** Back to `idle` (ignores the result of a running call). */
+  reset(): void;
+};
+
+/** The client methods `usePush` / `useDelete` call (`PhenylClient` has them). */
+type OutcomeClient = AnyPhenylReactClient & {
+  pushWithOutcome?(payload: {
+    entityName: string;
+    id: string;
+  }): Promise<OperationOutcome>;
+  deleteWithOutcome?(payload: {
+    entityName: string;
+    id: string;
+  }): Promise<OperationOutcome>;
+};
+
+/**
+ * `useCommand` over an outcome method of the client: the state carries the
+ * outcome's status (`OutcomeCommandState`).
+ */
+function useOutcomeCommand(
+  method: "pushWithOutcome" | "deleteWithOutcome",
+  entityName: string,
+  id: string
+): [() => Promise<CommandResult<OperationOutcome>>, OutcomeCommandState] {
+  const [run, state] = useCommand((client: OutcomeClient) => {
+    const call = client[method];
+    if (typeof call !== "function") {
+      return Promise.reject(
+        new TypeError(
+          `The client has no ${method} (a PhenylClient of @phenyl/client has it).`
+        )
+      );
+    }
+    return call.call(client, { entityName, id });
+  });
+  const { status, data, error, isRunning, reset } = state;
+  const outcomeState = useMemo((): OutcomeCommandState => {
+    if (status === "success" && data !== undefined) {
+      return {
+        status: data.status,
+        outcome: data,
+        error: data.error,
+        isRunning,
+        reset,
+      };
+    }
+    return {
+      status: status === "success" ? "idle" : status,
+      outcome: data,
+      error,
+      isRunning,
+      reset,
+    };
+  }, [status, data, error, isRunning, reset]);
+  return [run, outcomeState];
+}
+
+/**
+ * Pushes the commits of one entity from an event handler and tells what
+ * happened: `const [push, state] = usePush("memo", id)`.
+ *
+ * - `push()` calls the client's `pushWithOutcome` and resolves with
+ *   `{ ok: true, data: outcome }` (or `{ ok: false, error }` when it
+ *   rejected); it never rejects. `state.status` is the outcome's status:
+ *   `confirmed`, `failed` (the server did not apply it: the commits are kept
+ *   and can be pushed again), `unknown` (it may have been applied: do not
+ *   commit again; ADR-0009) or `nothing` (nothing to push).
+ * - As `useCommand`: `state` follows the latest call; calls made before
+ *   `reset()` or finished after unmount do not update it. `push` is stable
+ *   for a given client and pushes the entity of the latest render.
+ * - The failure is also recorded in the LocalState's `state.error`, as for
+ *   `push` (`useSyncStatus`).
+ * - Needs a client with `pushWithOutcome` (`PhenylClient` of
+ *   `@phenyl/client`); with another client, a call ends in `error`.
+ */
+export function usePush(
+  entityName: string,
+  id: string
+): [() => Promise<CommandResult<OperationOutcome>>, OutcomeCommandState] {
+  return useOutcomeCommand("pushWithOutcome", entityName, id);
+}
+
+/**
+ * Deletes one entity from an event handler and tells what happened
+ * (`deleteWithOutcome`; see `usePush`): `confirmed` (deleted and
+ * unfollowed), `failed`, or `unknown` (it may have been deleted; its pushes
+ * are refused until it is followed again).
+ */
+export function useDelete(
+  entityName: string,
+  id: string
+): [() => Promise<CommandResult<OperationOutcome>>, OutcomeCommandState] {
+  return useOutcomeCommand("deleteWithOutcome", entityName, id);
 }

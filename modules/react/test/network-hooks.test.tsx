@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { act, render, renderHook } from "@testing-library/react";
-import { alice, createTestClient, hooks, strict, wrapper } from "./helpers";
+import { createClient, isPushResultUnknownError } from "@phenyl/client";
+import {
+  alice,
+  createTestClient,
+  createTransport,
+  hooks,
+  strict,
+  wrapper,
+} from "./helpers";
+import type { TestTypeMap } from "./helpers";
 
 const { useQuery, useCommand, useEntity } = hooks;
 
@@ -434,5 +443,140 @@ describe("useCommand", () => {
     expect(result.current.status.pendingCommits).toBe(1);
     expect(result.current.status.error).toBeDefined();
     expect(result.current.status.errorKind).toBe("other");
+  });
+});
+
+describe("useCommand reset", () => {
+  it("a call running at reset() does not update the state", async () => {
+    const { client } = await createTestClient();
+    const d = deferred<string>();
+    const { result } = renderHook(() => useCommand(() => d.promise), {
+      wrapper: wrapper(client),
+    });
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = result.current[0]();
+    });
+    expect(result.current[1].status).toBe("running");
+    act(() => result.current[1].reset());
+    expect(result.current[1].status).toBe("idle");
+    await act(async () => d.resolve("late"));
+    expect(await pending).toEqual({ ok: true, data: "late" });
+    expect(result.current[1].status).toBe("idle");
+    expect(result.current[1].data).toBeUndefined();
+  });
+});
+
+describe("usePush / useDelete", () => {
+  const { usePush, useDelete } = hooks;
+
+  it("usePush: confirmed", async () => {
+    const { client } = await createTestClient();
+    await client.entity("user", "u1").follow(alice, "v1");
+    await client.entity("user", "u1").commit({ $set: { name: "A2" } });
+    const { result } = renderHook(() => usePush("user", "u1"), {
+      wrapper: wrapper(client),
+    });
+    expect(result.current[1].status).toBe("idle");
+    let r: any;
+    await act(async () => {
+      r = await result.current[0]();
+    });
+    expect(r).toMatchObject({ ok: true, data: { status: "confirmed" } });
+    expect(result.current[1].status).toBe("confirmed");
+    expect(result.current[1].outcome).toMatchObject({ status: "confirmed" });
+    expect(result.current[1].error).toBeUndefined();
+  });
+
+  it("usePush: a failed push is reported as failed (not success)", async () => {
+    const { client, pending } = await createTestClient({ manual: true });
+    await client.entity("user", "u1").follow(alice, "v1");
+    await client.entity("user", "u1").commit({ $set: { name: "A2" } });
+    const { result } = renderHook(() => usePush("user", "u1"), {
+      wrapper: wrapper(client),
+    });
+    let r: any;
+    await act(async () => {
+      const running = result.current[0]();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      pending.find((p) => p.method === "push")!.reject(new Error("rejected"));
+      r = await running;
+    });
+    expect(r.data.status).toBe("failed");
+    expect(result.current[1].status).toBe("failed");
+    expect((result.current[1].error as Error).message).toBe("rejected");
+  });
+
+  it("usePush: a push that times out is unknown", async () => {
+    const { transport } = createTransport({ manual: true });
+    const client = createClient<TestTypeMap>({ transport, requestTimeoutMs: 5 });
+    await client.useEntities(["user", "memo"]);
+    await client.entity("user", "u1").follow(alice, "v1");
+    await client.entity("user", "u1").commit({ $set: { name: "A2" } });
+    const { result } = renderHook(() => usePush("user", "u1"), {
+      wrapper: wrapper(client),
+    });
+    await act(async () => {
+      await result.current[0]();
+    });
+    expect(result.current[1].status).toBe("unknown");
+    expect(isPushResultUnknownError(result.current[1].error)).toBe(true);
+  });
+
+  it("usePush: nothing to push", async () => {
+    const { client } = await createTestClient();
+    await client.entity("user", "u1").follow(alice, "v1");
+    const { result } = renderHook(() => usePush("user", "u1"), {
+      wrapper: wrapper(client),
+    });
+    await act(async () => {
+      await result.current[0]();
+    });
+    expect(result.current[1].status).toBe("nothing");
+  });
+
+  it("usePush: an entity that was never followed is an error (the call rejected)", async () => {
+    const { client } = await createTestClient();
+    const { result } = renderHook(() => usePush("user", "nobody"), {
+      wrapper: wrapper(client),
+    });
+    let r: any;
+    await act(async () => {
+      r = await result.current[0]();
+    });
+    expect(r.ok).toBe(false);
+    expect(result.current[1].status).toBe("error");
+    expect(result.current[1].outcome).toBeUndefined();
+  });
+
+  it("usePush: a client without pushWithOutcome is an error", async () => {
+    const { client } = await createTestClient();
+    const minimal = {
+      getState: client.getState,
+      subscribe: client.subscribe,
+      entity: client.entity.bind(client),
+    };
+    const { result } = renderHook(() => usePush("user", "u1"), {
+      wrapper: wrapper(minimal as any),
+    });
+    let r: any;
+    await act(async () => {
+      r = await result.current[0]();
+    });
+    expect(r.ok).toBe(false);
+    expect(String(r.error)).toMatch(/pushWithOutcome/);
+  });
+
+  it("useDelete: confirmed", async () => {
+    const { client } = await createTestClient();
+    await client.entity("user", "u1").follow(alice, "v1");
+    const { result } = renderHook(() => useDelete("user", "u1"), {
+      wrapper: wrapper(client),
+    });
+    await act(async () => {
+      await result.current[0]();
+    });
+    expect(result.current[1].status).toBe("confirmed");
+    expect(client.entity("user", "u1").info()).toBeUndefined();
   });
 });
