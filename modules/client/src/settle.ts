@@ -82,3 +82,82 @@ export function settleSync<T>(fn: () => T): Settled<T> {
     return { ok: false, error: toError(error) };
   }
 }
+
+/**
+ * The message prefix of the errors about a push (or delete) whose result is
+ * unknown (ADR-0009): the request timed out (`requestTimeoutMs`) before its
+ * response arrived, so the server may or may not have applied it; or a push
+ * of the entity was refused because such a push has not been resolved yet.
+ * `type` is `InvalidData` (not `NetworkFailed`: this is not a send failure
+ * to retry). The commits are kept and are not sent again until the late
+ * response arrives (or the entity is followed again): an application must
+ * not re-commit on this error (that may apply the operations twice).
+ */
+export const PUSH_RESULT_UNKNOWN_ERROR_PREFIX =
+  "The result of the push is unknown: ";
+
+/** `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` for a delete. */
+export const DELETE_RESULT_UNKNOWN_ERROR_PREFIX =
+  "The result of the delete is unknown: ";
+
+/**
+ * The message prefix of the error a pull rejects with (or a follow-up pull
+ * fails with) when it timed out (`requestTimeoutMs`). `type` is
+ * `NetworkFailed`: a pull changes nothing on the server and may be retried.
+ */
+export const REQUEST_TIMEOUT_ERROR_PREFIX = "The request timed out: ";
+
+export function requestTimeoutError(method: string, ms: number): Error {
+  return createError({
+    type: "NetworkFailed",
+    at: "local",
+    message: `${REQUEST_TIMEOUT_ERROR_PREFIX}no response to the ${method} request within ${ms} ms.`,
+  } as any);
+}
+
+export function pushTimedOutError(ms: number): Error {
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}no response within ${ms} ms; the server may have applied it. The commits are kept and are not pushed again until its response arrives (or the entity is followed again). Do not commit them again.`,
+  } as any);
+}
+
+export function pushRefusedError(): Error {
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out and its response has not arrived; nothing was sent. Push again once it has arrived (or follow the entity again).`,
+  } as any);
+}
+
+export function deleteTimedOutError(ms: number): Error {
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}no response within ${ms} ms; the server may have deleted the entity. It stays followed until the response arrives.`,
+  } as any);
+}
+
+/** What `raceTimeout` resolves with when the timer fires first. */
+export const TIMED_OUT: unique symbol = Symbol("timed out");
+
+/**
+ * Resolves with the settled `request`, or with `TIMED_OUT` when it has not
+ * settled within `ms` (the request goes on; the caller keeps `request` for
+ * its late result). The timer is cleared when the request wins.
+ */
+export async function raceTimeout<T>(
+  request: Promise<Settled<T>>,
+  ms: number
+): Promise<Settled<T> | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

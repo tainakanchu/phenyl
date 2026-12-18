@@ -62,4 +62,15 @@ export type SyncEngineOptions<TM extends GeneralTypeMap, W> = {
    * else time + counter + `Math.random()` (see `defaultCreateOperationId`).
    */
   createOperationId?: () => string;
+  /**
+   * Per-request timeout in milliseconds of the requests the engine queues
+   * per entity (push, pull, delete, and the pulls that follow a push).
+   * Opt-in: by default there is none, and a request that never settles
+   * blocks every later network operation on its entity. A timed-out push or
+   * delete has an *unknown* result (ADR-0009): its commits are kept but not
+   * sent again until the late response arrives or the entity is followed
+   * again. A timed-out pull fails. login / logout are not queued and have no
+   * timeout. Must be a positive finite number.
+   */
+  requestTimeoutMs?: number;
 };

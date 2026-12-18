@@ -49,6 +49,12 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
    * `crypto.getRandomValues()`, else time + counter + `Math.random()`.
    */
   createOperationId?: () => string;
+  /**
+   * Per-request timeout (ms) of push / pull / delete (opt-in; none by
+   * default). A timed-out push has an unknown result: see
+   * `SyncEngineOptions.requestTimeoutMs` and ADR-0009.
+   */
+  requestTimeoutMs?: number;
 };
 
 /**
@@ -132,6 +138,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     this.engine = new SyncEngine<TM, void>({
       transport: options.transport,
       createOperationId: options.createOperationId,
+      requestTimeoutMs: options.requestTimeoutMs,
       getState: () => store.getState(),
       writer: {
         apply: (ops) => {

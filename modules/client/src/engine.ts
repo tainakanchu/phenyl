@@ -57,14 +57,22 @@ import {
   withPushedOperation,
 } from "./push-task";
 import {
+  deleteTimedOutError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  pushRefusedError,
   pushResultWriteUnknownError,
+  pushTimedOutError,
   followUpPullError,
   MAX_STALE_PUSH_PULL_ATTEMPTS,
+  raceTimeout,
+  requestTimeoutError,
   settle,
+  Settled,
   settleSync,
+  TIMED_OUT,
   toError,
 } from "./settle";
+import { UnknownPushes } from "./unknown-pushes";
 import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
 
 /**
@@ -164,6 +172,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * reset.
    */
   private dropPullFailures = new Map<string, string>();
+  /**
+   * Per-request timeout of the queued requests (`requestTimeoutMs`); none
+   * when undefined.
+   */
+  readonly requestTimeoutMs: number | undefined;
+  /**
+   * Pushes that timed out and whose response has not arrived yet: their
+   * result is unknown, and the entity is not pushed meanwhile
+   * (`isPushBlocked`, ADR-0009).
+   */
+  private unknownPushes = new UnknownPushes();
 
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
@@ -171,6 +190,49 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     this.writer = options.writer;
     this.createOperationId =
       options.createOperationId ?? defaultCreateOperationId;
+    const ms = options.requestTimeoutMs;
+    if (ms !== undefined && !(Number.isFinite(ms) && ms > 0)) {
+      throw new RangeError(
+        `requestTimeoutMs must be a positive finite number, got ${ms}`
+      );
+    }
+    this.requestTimeoutMs = ms;
+  }
+
+  /**
+   * Sends a queued pull with the request timeout, if any: a pull that times
+   * out rejects with a `requestTimeoutError` (its late response is
+   * ignored). Without a timeout, the transport is called exactly as before.
+   */
+  private sendPull<EN extends EntityNameOf<TM>>(
+    query: { id: string; entityName: EN; versionId: string | null | undefined }
+  ): Promise<unknown> {
+    const ms = this.requestTimeoutMs;
+    const send = () => this.transport.pull(query as any, this.sessionId);
+    if (ms === undefined) return send();
+    return raceTimeout(settle(send), ms).then((raced) => {
+      if (raced === TIMED_OUT) throw requestTimeoutError("pull", ms);
+      if (!raced.ok) throw raced.error;
+      return raced.result;
+    });
+  }
+
+  /**
+   * Whether a push of the entity must not be sent because an earlier push
+   * timed out and its response has not arrived (ADR-0009): in the same
+   * lineage (a push always sends the commits from the first one, and a
+   * pushAndCommit's operation is not in the commits), or when the commits
+   * still carry the operation ids it sent (e.g. restored after a reset).
+   */
+  private isPushBlocked(entityName: EntityNameOf<TM>, id: string): boolean {
+    if (!this.isFollowed(entityName, id)) return false;
+    return this.unknownPushes.blocks(
+      entityKey(entityName, id),
+      this.lineages.generationOf(entityName, id),
+      commitIdsOf(
+        LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      ) ?? []
+    );
   }
 
   /**
@@ -583,6 +645,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
+    if (this.isPushBlocked(entityName, id)) {
+      // An earlier push's result is unknown (ADR-0009): nothing is sent.
+      return this.assignToState(
+        LocalStateUpdater.error(pushRefusedError(), tag),
+        LocalStateUpdater.removeNetworkRequest(this.state, tag)
+      );
+    }
     const generation = this.lineages.generationOf(entityName, id);
     // The ids are not persisted here (no write before the request): legacy
     // ids only arise when the LocalState was replaced since the commit.
@@ -694,6 +763,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
     if (plan == null) {
       return notPushed();
+    }
+    if (this.isPushBlocked(entityName, id)) {
+      // An earlier push's result is unknown (ADR-0009): nothing is sent.
+      return this.assignToState(
+        LocalStateUpdater.error(pushRefusedError(), tag)
+      );
     }
 
     const held = this.writeAhead(
@@ -812,6 +887,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
     }
+    if (this.isPushBlocked(entityName, id)) {
+      // An earlier push's result is unknown (ADR-0009): the entry is kept
+      // and nothing is sent.
+      return this.assignToState(
+        LocalStateUpdater.error(pushRefusedError(), tag)
+      );
+    }
     const { operations } = plan;
     const held = this.writeAhead(
       tag,
@@ -863,6 +945,51 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     const generation = this.lineages.generationOf(entityName, id);
+    const ms = this.requestTimeoutMs;
+    if (ms !== undefined) {
+      const late = settle(() =>
+        this.transport.delete(payload, this.sessionId)
+      );
+      const raced = await raceTimeout(late, ms);
+      if (raced === TIMED_OUT) {
+        // Result unknown (ADR-0009). The late response is processed in the
+        // entity's queue: a success unfollows the entity if its lineage is
+        // unchanged; a failure is recorded (with the tag).
+        void late
+          .then((response) =>
+            this.entityQueue.run(entityKey(entityName, id), async () =>
+              this.isSameLineage(entityName, id, generation)
+                ? this.assignToState(
+                    ...this.deleteResponseOps(response, entityName, id, tag)
+                  )
+                : undefined
+            )
+          )
+          .catch(() => {
+            // A writer exception: nobody awaits the late response.
+          });
+        return this.rethrowAfter(
+          held,
+          this.assignToState(
+            ...(this.lineages.generationOf(entityName, id) === generation
+              ? [LocalStateUpdater.error(deleteTimedOutError(ms), tag)]
+              : []),
+            LocalStateUpdater.removeNetworkRequest(this.state, tag)
+          )
+        );
+      }
+      const ops =
+        raced.ok || this.lineages.generationOf(entityName, id) === generation
+          ? this.deleteResponseOps(raced, entityName, id, tag)
+          : [];
+      return this.rethrowAfter(
+        held,
+        this.assignToState(
+          ...ops,
+          LocalStateUpdater.removeNetworkRequest(this.state, tag)
+        )
+      );
+    }
     const ops = [];
 
     try {
@@ -880,6 +1007,25 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
 
     return this.rethrowAfter(held, this.assignToState(...ops));
+  }
+
+  /**
+   * The writes for a settled delete request (with a timeout configured):
+   * success unfollows the entity (bumping its lineage), failure records
+   * the error with the tag. The caller checks the lineage for failures.
+   */
+  private deleteResponseOps(
+    response: Settled<unknown>,
+    entityName: EntityNameOf<TM>,
+    id: string,
+    tag: string
+  ): GeneralUpdateOperation[] {
+    if (!response.ok) return [LocalStateUpdater.error(response.error, tag)];
+    this.lineages.bump(entityName, id);
+    return [
+      LocalStateUpdater.unfollow(this.state, entityName, id),
+      ...this.clearUnreachedOpsIfAny(entityName, id),
+    ];
   }
 
   /**
@@ -1063,6 +1209,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return this.rethrowAfter(
         held,
         this.assignToState(
+          LocalStateUpdater.removeNetworkRequest(this.state, tag)
+        )
+      );
+    }
+    if (this.isPushBlocked(entityName, id)) {
+      // An earlier push's result is unknown (ADR-0009): the operation is
+      // neither sent nor committed.
+      return this.rethrowAfter(
+        held,
+        this.assignToState(
+          LocalStateUpdater.error(pushRefusedError(), tag),
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
@@ -1270,17 +1427,90 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * (logout / reset; see `Lineages.isSameSession`).
    * Everything derived from the state is computed right before the assign.
    */
-  private async runPush<EN extends EntityNameOf<TM>>(task: PushTask<TM, EN>) {
-    const { entityName, id, tag, generation } = task;
-    const removeTag = () =>
-      LocalStateUpdater.removeNetworkRequest(this.state, tag);
+  private async runPush<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>
+  ): Promise<W> {
+    const { generation } = task;
 
     // The epoch the lineage was captured in, so a matching lineage implies
     // that no logout / reset happened since.
     const session = this.lineages.sessionOf(generation);
-    const response = await settle(() =>
+    const ms = this.requestTimeoutMs;
+    if (ms === undefined) {
+      // Without a timeout, exactly as before (no extra promise hop).
+      const response = await settle(() =>
+        this.transport.push(task.command, this.sessionId)
+      );
+      return this.handlePushResponse(task, session, response);
+    }
+    const late = settle(() =>
       this.transport.push(task.command, this.sessionId)
     );
+    const raced = await raceTimeout(late, ms);
+    if (raced === TIMED_OUT) return this.pushTimedOut(task, session, late, ms);
+    return this.handlePushResponse(task, session, raced);
+  }
+
+  /**
+   * A push request that did not settle within `requestTimeoutMs` (ADR-0009).
+   * Its result is unknown: the server may have applied it. The operation
+   * finishes now (the entity's queue is released): the tag is removed and a
+   * `pushTimedOutError` is recorded (unless the lineage changed), the
+   * commits are kept, and nothing is added to unreachedCommits (repush must
+   * not re-send them). Until the late response is processed, the entity is
+   * not pushed (`isPushBlocked`). The late response is processed in the
+   * entity's queue exactly as a timely one would be (`handlePushResponse`):
+   * success confirms the sent commits (by id; stale path / N2 catch-up
+   * included), failure records the error (by the `SyncTransport` contract,
+   * the server did not apply it) and the commits become pushable again.
+   */
+  private async pushTimedOut<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>,
+    session: SessionMark,
+    late: Promise<Settled<unknown>>,
+    ms: number
+  ): Promise<W> {
+    const { entityName, id, tag, generation } = task;
+    const key = entityKey(entityName, id);
+    const { ids, operations } = task.sent;
+    const unknown = this.unknownPushes.add(
+      key,
+      generation,
+      ids !== undefined && ids.length === operations.length
+        ? ids.filter((opId) => isTrustedOperationId(opId))
+        : []
+    );
+    void late
+      .then((response) =>
+        this.entityQueue.run(key, () => {
+          this.unknownPushes.remove(key, unknown);
+          return this.handlePushResponse(task, session, response);
+        })
+      )
+      .catch(() => {
+        // A writer exception thrown after the write was applied: nobody
+        // awaits the late response (see the class comment).
+      });
+    const discarded = !this.isSameLineage(entityName, id, generation);
+    return this.assignToState(
+      ...(discarded ? [] : [LocalStateUpdater.error(pushTimedOutError(ms), tag)]),
+      LocalStateUpdater.removeNetworkRequest(this.state, tag)
+    );
+  }
+
+  /**
+   * The part of `runPush` after the push request settled (also used for a
+   * response that arrives after the timeout, `pushTimedOut`; the tag is
+   * then already gone).
+   */
+  private async handlePushResponse<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>,
+    session: SessionMark,
+    response: Settled<unknown>
+  ): Promise<W> {
+    const { entityName, id, tag, generation } = task;
+    const removeTag = () =>
+      LocalStateUpdater.removeNetworkRequest(this.state, tag);
     // Re-followed, unfollowed or reset while the request was in flight.
     const discarded = !this.isSameLineage(entityName, id, generation);
     if (!response.ok) {
@@ -1546,11 +1776,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         this.state,
         { entityName, id }
       );
+      const query = { id, entityName, versionId: pullBaseVersionId };
       const pulled = await settle(() =>
-        this.transport.pull(
-          { id, entityName, versionId: pullBaseVersionId },
-          this.sessionId
-        )
+        this.requestTimeoutMs === undefined
+          ? this.transport.pull(query, this.sessionId)
+          : this.sendPull(query)
       );
       if (!this.isSameLineage(entityName, id, generation)) {
         return finish({ type: "discarded" });
@@ -1610,7 +1840,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       entityName,
       versionId,
     };
-    const result = await this.transport.pull(pullQuery, this.sessionId);
+    const result =
+      this.requestTimeoutMs === undefined
+        ? await this.transport.pull(pullQuery, this.sessionId)
+        : await this.sendPull(pullQuery);
 
     // Computed and assigned in the same synchronous stretch, so that nothing
     // written meanwhile is overwritten.
