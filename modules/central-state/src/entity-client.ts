@@ -58,6 +58,8 @@ async function exponentialBackOff<R>(
     if (isSucceeded) {
       return { isSucceeded, result };
     }
+    // No wait after the last trial: it would only delay the failure.
+    if (trial === trialLimit) break;
     await wait(durationUnitMsec * (Math.pow(2, trial - 1) + Math.random()));
   }
   return { isSucceeded: false, result };
@@ -398,7 +400,12 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
             filter: { "_PhenylMeta.locked": { $exists: false } },
           })) as EntityWithMetaInfo<M[EN]>;
           return { isSucceeded: true, result: lockedEntity };
-        } catch {
+        } catch (e: any) {
+          // A missing entity is not a lock held by another push: rethrown
+          // at once (no backoff). Any other error is taken as contention
+          // (the DbClient's error when the entity does not match the
+          // filter, i.e. the lock is held) and retried.
+          if (e != null && e.type === "NotFound") throw e;
           return { isSucceeded: false, result: null };
         }
       },

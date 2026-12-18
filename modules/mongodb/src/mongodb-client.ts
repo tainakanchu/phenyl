@@ -275,6 +275,34 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     );
   }
 
+  /**
+   * The error of an update by id that matched nothing: NotFound when the
+   * entity does not exist; when it exists but does not match the additional
+   * filter (e.g. the lock of `PhenylEntityClient#push` is held), a
+   * BadRequest, so that a caller can tell the two apart.
+   */
+  private async throwUnmatched(
+    coll: mongodb.Collection,
+    method: string,
+    entityName: string,
+    id: string,
+    hasFilter: boolean
+  ): Promise<never> {
+    if (
+      hasFilter &&
+      (await coll.countDocuments({ _id: createObjectId(id) })) > 0
+    ) {
+      throw createServerError(
+        `"PhenylMongodbClient#${method}()" failed. The entity does not match the filter (e.g. it has been locked). entityName: ${entityName}, id: ${id}`,
+        "BadRequest"
+      );
+    }
+    throw createServerError(
+      `"PhenylMongodbClient#${method}()" failed. Could not find any entity with the given query.`,
+      "NotFound"
+    );
+  }
+
   async updateById<N extends Key<M>>(
     command: IdUpdateCommand<N>
   ): Promise<void> {
@@ -284,7 +312,8 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
       operation,
       filter: additionalFilter = {},
     } = command;
-    const filter: Object = Object.assign(additionalFilter, {
+    const hasFilter = Object.keys(additionalFilter).length > 0;
+    const filter: Object = Object.assign({}, additionalFilter, {
       _id: createObjectId(id),
     });
     const coll = this.conn.collection(entityName);
@@ -294,10 +323,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     );
     const { matchedCount } = result;
     if (matchedCount === 0) {
-      throw createServerError(
-        '"PhenylMongodbClient#updateById()" failed. Could not find any entity with the given query.',
-        "NotFound"
-      );
+      await this.throwUnmatched(coll, "updateById", entityName, id, hasFilter);
     }
   }
 
@@ -310,7 +336,8 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
       operation,
       filter: additionalFilter = {},
     } = command;
-    const filter: Object = Object.assign(additionalFilter, {
+    const hasFilter = Object.keys(additionalFilter).length > 0;
+    const filter: Object = Object.assign({}, additionalFilter, {
       _id: createObjectId(id),
     });
     const coll = this.conn.collection(entityName);
@@ -320,10 +347,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     );
     const { matchedCount } = result;
     if (matchedCount === 0) {
-      throw createServerError(
-        '"PhenylMongodbClient#updateAndGet()" failed. Could not find any entity with the given query.',
-        "NotFound"
-      );
+      await this.throwUnmatched(coll, "updateAndGet", entityName, id, hasFilter);
     }
     // TODO: transactional operation needed
     return this.get({ entityName, id });

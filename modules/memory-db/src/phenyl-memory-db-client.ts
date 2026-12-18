@@ -214,18 +214,25 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
     command: IdUpdateCommand<N>
   ): Promise<M[N]> {
     const { entityName, id, filter } = command;
+    let entity: M[N];
     try {
-      const entity = PhenylStateFinder.get(this.entityState, {
-        entityName,
-        id
-      });
-      const matched = filter ? retrieve([entity], filter).length === 1 : true;
-
-      if (!matched) {
-        throw createServerError(
-          `Entity has been locked. entityName:${entityName}, id: ${id}`
-        );
-      }
+      entity = PhenylStateFinder.get(this.entityState, { entityName, id });
+    } catch (error) {
+      throw createServerError(
+        '"PhenylMemoryClient#updateAndGet()" failed. Could not find any entity with the given query.',
+        "NotFound"
+      );
+    }
+    if (filter && retrieve([entity], filter).length !== 1) {
+      // The entity exists but does not match the filter (e.g. the lock of
+      // `PhenylEntityClient#push` is held): not NotFound, so that a caller
+      // can tell the two apart.
+      throw createServerError(
+        `"PhenylMemoryClient#updateAndGet()" failed. The entity does not match the filter (e.g. it has been locked). entityName: ${entityName}, id: ${id}`,
+        "BadRequest"
+      );
+    }
+    try {
       const operation = PhenylStateUpdater.updateById(
         this.entityState,
         command
