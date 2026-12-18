@@ -371,4 +371,20 @@ describe("[ID-F1] the public LocalStateUpdater after a push result write that di
     expect(env.info().commits).toEqual([]);
     expect(env.info().origin).toEqual(await env.serverEntity());
   });
+
+  itReduxOnly("documented (DOUBLE-APPLY, as before operation ids): a public commit's legacy id is not in the registry: after F1 it is sent again", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    publicCommit(env, C);
+    await pushNotLanded(env, hostile); // the server applied [A, C]
+    expect((await env.serverEntity()).n).toBe(101);
+    expect(env.info().commits).toEqual([A, C]);
+
+    await pushAndSettle(env);
+    // A (trusted id) is dropped by the registry; C (legacy id) is compared
+    // by deep equality and sent again.
+    expect(pushes(env).slice(1).map((c: any) => c.payload.operations)).toEqual([[C]]);
+    expect((await env.serverEntity()).n).toBe(201);
+  });
 });

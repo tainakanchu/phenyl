@@ -218,7 +218,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   `@phenyl/client` と `@phenyl/redux/middleware` から export）に writer の例外の message を続けたもの（`type` / `at` は writer の例外のもの）。
   実際に着地していて subscriber が投げた場合も区別できないので同じ error になる（ID レビュー N3。以前は writer の例外の message のままで、push の失敗と区別できなかった）。
   どちらの場合も push 自体はサーバーで適用済み: 着地していれば commit は除かれており、着地していなければ残った commit の ID は確定済み ID レジストリにあり、
-  その commit がその ID を持ったままなら（下記の F1 の条件）次の push は送らずに除去して pull する。**アプリはこの error で再 commit してはならない**（二重適用になる。未確定の commit が残っていれば `push` する）。
+  その commit が信頼できる（engine が生成した）ID を持ったままなら（下記の F1 の条件）次の push は送らずに除去して pull する。**アプリはこの error で再 commit してはならない**（二重適用になる。未確定の commit が残っていれば `push` する）。
   以前（edb43d6 まで）は「書き込みの前後で状態の参照が変わったか」で判定していたため、下流の middleware が別の phenyl action を
   dispatch して状態を変えてから、assign を reducer に渡す前に例外を投げると「適用後」と誤判定され、push 応答の場合は tag が
   `network.requests` に残り続け、`state.error` も記録されず、サーバーが適用済みの commit が残った（次の push で二重適用）。
@@ -235,10 +235,12 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。この場合、サーバーは
     push を適用済みだが commit は LocalState に残る。`state.error`（`message` は writer の例外のもの）がそれを知らせる。
     以前は残った commit をそのまま push すると二重適用になった（F1）。Phase 2 からは engine の確定済み ID レジストリ（下記）がその commit の ID を
-    覚えているため、次の push はそれを送らずに除去して pull する。これは残った commit がその ID を持ち続けている（`commitIds` が揃っている）間だけ成り立つ:
+    覚えているため、次の push はそれを送らずに除去して pull する。これは残った commit が信頼できる ID（engine の commit / commitAndPush / pushAndCommit が
+    生成したもの。legacy ID はレジストリに入らない）を持ち、それを持ち続けている（`commitIds` が揃っている）間だけ成り立つ:
     engine の操作、公開 `LocalStateUpdater.commit` / `revert`（ID-F1 以降。他の commit の ID を保つ）、LocalState の JSON コピーは ID を保つ。
     アプリが `phenyl/assign` / `phenyl/replace` で commits や `commitIds` を書き換えて ID が外れた・整列が崩れた場合は、その commit は deep equal で照合され、
-    再送される（二重適用）。またレジストリはメモリのみなので、アプリを再起動した後は
+    再送される（二重適用）。legacy ID の commit（公開 `LocalStateUpdater.commit` で加えた commit、旧バージョンが書いた状態の commit）も同じく
+    deep equal で照合され、F1 の後に再送される（ID 導入前と同じ。`sync-reliability-9.test.ts` の `[ID-F1]` の documented）。またレジストリはメモリのみなので、アプリを再起動した後は
     以前と同じく二重適用になり得る（§8 の H7 と同じく「結果を LocalState に反映できなかった」状態）。
   - **reject は「適用されなかった」を意味しない**: `commitAndPush` / `push` / `pushAndCommit`（および `repush`・`delete`・`login`）の Promise が
     writer の例外（subscriber / middleware の例外）で reject しても、それは push の結果について何も示さない。次の 3 通りがあり、状態でしか区別できない:
@@ -336,4 +338,4 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | ID-N2 | 中〜低 | （同）push 送信中の revert 等で送った commit が先頭でなくなると、再送され得る | サポート外として明文化（§7）。(a) により公開 `LocalStateUpdater` での書き換えは ID 導入前と同じ判定に戻る（ID-F1 以降、揃った ID のある state の公開 `revert` は ID を保つため、`[A, B]` の送信中の A の revert では B が ID で除かれる）。テスト: `sync-reliability-9.test.ts` の `[N2]`（現状の挙動を固定） |
 | ID-N3 | 低 | （同）`phenyl/replace` で tag が消えた後の push 応答の書き込みで subscriber が投げると、その例外の message のまま push の tag で記録され、push の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: message に `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` を付ける（§7）。テスト: `sync-reliability-8.test.ts` の `[R7]` |
 | ID-N4 | 低 | （同）engine のメモリ上の記録が増え続ける（drop-pull 失敗の tag 対応、確定済み ID レジストリの Entity 数） | ✅ 修正: tag 対応は操作の終了時（repush は全エントリの終了時）と logout / reset で忘れる。レジストリは Entity 数を 1000 に制限（commits のある Entity は忘れない。§7）。テスト: client `engine.test.ts`・`operation-ids.test.ts`、`sync-reliability-9.test.ts` の `[N4]` |
-| ID-F1 | 低〜中 | （ID-N1 (a) のレビュー）F1（push 応答の書き込みが着地しない）の後、公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` するため、確定済み ID レジストリが残った commit を ID で見つけられず再送した（二重適用）。例: `[A]` で F1 → `commit(C)` + `revert([C])` → push で A を再送、`[A, B]` の push(1) で F1 → `revert([B])` + `commit(C)`、F1 → `commit(C)` のみ | ✅ 修正: `commitIds` が揃っている場合、公開 `commit` は新しい legacy ID を `$push` し、公開 `revert` は除いた commit と同じ位置の ID を除く（他の commit の ID を保つ。§3）。揃っていない・無い場合だけ従来どおり `$unset`。テスト: `sync-reliability-9.test.ts` の `[ID-F1]` `[N1 (a)]` `[N2]`、`local-state-updater.characterization.test.ts`。アプリが commits / `commitIds` を自分で書き換えて ID が外れた場合は残る（§7） |
+| ID-F1 | 低〜中 | （ID-N1 (a) のレビュー）F1（push 応答の書き込みが着地しない）の後、公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` するため、確定済み ID レジストリが残った commit を ID で見つけられず再送した（二重適用）。例: `[A]` で F1 → `commit(C)` + `revert([C])` → push で A を再送、`[A, B]` の push(1) で F1 → `revert([B])` + `commit(C)`、F1 → `commit(C)` のみ | ✅ 修正: `commitIds` が揃っている場合、公開 `commit` は新しい legacy ID を `$push` し、公開 `revert` は除いた commit と同じ位置の ID を除く（他の commit の ID を保つ。§3）。揃っていない・無い場合だけ従来どおり `$unset`。テスト: `sync-reliability-9.test.ts` の `[ID-F1]` `[N1 (a)]` `[N2]`、`local-state-updater.characterization.test.ts`。残るもの: アプリが commits / `commitIds` を自分で書き換えて ID が外れた場合と、legacy ID の commit（公開 `commit` で加えた commit 自身など）の F1 は従来どおり再送する（§7。`[ID-F1]` の documented） |
