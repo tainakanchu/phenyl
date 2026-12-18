@@ -38,6 +38,18 @@ The published packages themselves support Node.js 20 and later (`engines.node` i
 > [!NOTE]
 > If you cannot install asdf to your environment, please ensure you use the same versions specified in `.tool-versions`.
 
+### Using Nix (alternative to asdf)
+If you use [Nix](https://nixos.org/) with flakes enabled, `flake.nix` provides a development shell with Node.js 26, pnpm and MongoDB (`mongod` and `mongosh`, needed by the `@phenyl/mongodb` tests):
+
+```bash
+nix develop            # or `direnv allow` once, with nix-direnv (see .envrc)
+pnpm install && pnpm build
+pnpm test              # includes @phenyl/mongodb
+```
+
+MongoDB Community Server is SSPL-licensed, so it is unfree in nixpkgs; the flake allows only that package. It is not in the public binary cache, so the first `nix develop` downloads the official binaries from fastdl.mongodb.org.
+Supported systems: x86_64-linux, aarch64-linux, aarch64-darwin (nixpkgs 26.11 dropped x86_64-darwin).
+
 ### Install the dependencies
 ```bash
 cd phenyl
@@ -57,10 +69,10 @@ After preparing monorepo settings, run the test to make sure your environment is
 ```bash
 pnpm test
 ```
-`@phenyl/mongodb` starts a local `mongod` for its tests. To use an already running MongoDB instead (as CI does), set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`.
+`@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead (as CI does), set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`.
 
 When your test failed, in most cases it's because you don't have `mongod` command.
-Install it like the following way and retry the test.
+Use the Nix development shell above, or install it like the following way and retry the test.
 
 ```bash
 # This example is for Mac users
