@@ -1,0 +1,10 @@
+packages:
+  - "modules/*"
+  # Frozen (CRA / react-scripts 4 cannot build on current Node). Kept in the
+  # repository for reference; @phenyl/api-explorer uses the published 4.2.0.
+  - "!modules/api-explorer-client"
+
+# Dependency lifecycle scripts. Both only print a banner/donation message.
+allowBuilds:
+  core-js: false
+  nodemon: false

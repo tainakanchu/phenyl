@@ -18,18 +18,18 @@
   "module": "lib/index.js",
   "types": "lib/index.d.ts",
   "scripts": {
-    "build": "upbin tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "lint": "upbin eslint 'src/**/*.ts' --fix",
-    "type-check": "upbin tsc --noEmit"
+    "lint": "eslint 'src/**/*.ts' --fix",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/http-rules": "^4.2.0",
-    "@phenyl/interfaces": "^4.1.0"
+    "@phenyl/http-rules": "workspace:^",
+    "@phenyl/interfaces": "workspace:^"
   },
   "devDependencies": {
     "@babel/register": "^7.14.5",
-    "upbin": "^0.9.2"
+    "@types/node": "12.12.47"
   },
   "publishConfig": {
     "access": "public"

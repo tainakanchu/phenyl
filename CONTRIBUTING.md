@@ -27,9 +27,11 @@ To install asdf, please refer to the [asdf installation guide](https://asdf-vm.c
 After installing asdf, please install the following plugins.
 ```bash
 asdf plugin-add nodejs
-asdf plugin-add yarn
+asdf plugin-add pnpm
 asdf install
 ```
+
+Alternatively, install [pnpm](https://pnpm.io/installation) (the version is pinned by `packageManager` in `package.json`).
 
 > [!NOTE]
 > If you cannot install asdf to your environment, please ensure you use the same versions specified in `.tool-versions`.
@@ -37,17 +39,21 @@ asdf install
 ### Install the dependencies
 ```bash
 cd phenyl
-yarn
+pnpm install
+pnpm build
 ```
 
-After the command, all the external/interal dependencies are resolved at every module.
+`pnpm install` resolves all the external/internal dependencies of every module (internal ones are linked with the `workspace:` protocol).
+It no longer builds the modules; run `pnpm build` once afterwards, because modules import each other's compiled `lib/`.
+
+`modules/api-explorer-client` is frozen and excluded from the workspace; `@phenyl/api-explorer` uses the published `@phenyl/api-explorer-client@4.2.0`.
 
 ## Testing
 
 After preparing monorepo settings, run the test to make sure your environment is normally built.
 
 ```bash
-npm test
+pnpm test
 ```
 When your test failed, in most cases it's because you don't have `mongod` command.
 Install it like the following way and retry the test.
@@ -62,13 +68,13 @@ brew install mongodb-community
 To run linting using ESLint:
 
 ```bash
-yarn lint
+pnpm lint
 ```
 
 ## Compilation
 
 ```
-yarn build
+pnpm build
 ```
 
 This command generates `lib/**/*.js` and `lib/**/*.d.ts` from `src/**/*.ts`.
@@ -80,6 +86,6 @@ This command generates `lib/**/*.js` and `lib/**/*.d.ts` from `src/**/*.ts`.
 ```
 npm whoami # Print your npm account that has already joined organization
 git checkout master
-yarn build
-yarn run publish
+pnpm build
+pnpm run publish
 ```

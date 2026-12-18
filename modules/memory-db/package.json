@@ -14,21 +14,21 @@
   "module": "lib/index.js",
   "types": "lib/index.d.ts",
   "scripts": {
-    "build": "upbin tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "test": "upbin jest",
-    "type-check": "upbin tsc --noEmit"
+    "test": "jest",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/central-state": "^4.2.0",
-    "@phenyl/interfaces": "^4.1.0",
-    "@phenyl/state": "^4.2.0",
-    "@phenyl/utils": "^4.1.0",
+    "@phenyl/central-state": "workspace:^",
+    "@phenyl/interfaces": "workspace:^",
+    "@phenyl/state": "workspace:^",
+    "@phenyl/utils": "workspace:^",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/rest-api": "^4.1.0",
-    "upbin": "^0.9.2"
+    "@phenyl/rest-api": "workspace:^",
+    "@types/node": "12.12.47"
   },
   "publishConfig": {
     "access": "public"

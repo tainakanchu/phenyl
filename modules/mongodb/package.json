@@ -17,25 +17,25 @@
   "module": "lib/index.js",
   "types": "lib/index.d.ts",
   "scripts": {
-    "build": "upbin tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
     "pretest": "test/scripts/init-mongodb.sh",
-    "test": "upbin jest --runInBand || (npm run posttest && exit 1)",
+    "test": "jest --runInBand || (pnpm run posttest && exit 1)",
     "posttest": "test/scripts/close-mongodb.sh",
-    "type-check": "upbin tsc --noEmit"
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/central-state": "^4.2.0",
-    "@phenyl/interfaces": "^4.1.0",
-    "@phenyl/utils": "^4.1.0",
+    "@phenyl/central-state": "workspace:^",
+    "@phenyl/interfaces": "workspace:^",
+    "@phenyl/utils": "workspace:^",
     "bson": "^4.4.0",
     "mongodb": "^4.0.0",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/rest-api": "^4.1.0",
+    "@phenyl/rest-api": "workspace:^",
     "@types/mongodb": "^4.0.0",
-    "upbin": "^0.9.2"
+    "@types/node": "12.12.47"
   },
   "publishConfig": {
     "access": "public"

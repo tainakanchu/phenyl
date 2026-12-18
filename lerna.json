@@ -1,13 +1,30 @@
 {
   "lerna": "3.8.0",
   "packages": [
-    "modules/*"
+    "modules/api-explorer",
+    "modules/central-state",
+    "modules/express",
+    "modules/http-client",
+    "modules/http-rules",
+    "modules/http-server",
+    "modules/interfaces",
+    "modules/lambda-adapter",
+    "modules/memory-db",
+    "modules/mongodb",
+    "modules/redux",
+    "modules/rest-api",
+    "modules/standards",
+    "modules/state",
+    "modules/sync-core",
+    "modules/utils",
+    "modules/websocket-client",
+    "modules/websocket-server"
   ],
   "command": {
     "version": {
       "message": "[skip ci] chore(release): publish %s"
     }
   },
-  "npmClient": "yarn",
+  "npmClient": "pnpm",
   "version": "4.2.0"
 }

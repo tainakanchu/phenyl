@@ -18,29 +18,29 @@
   "module": "lib/index.js",
   "types": "lib/index.d.ts",
   "scripts": {
-    "build": "upbin tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "test": "upbin jest",
-    "type-check": "upbin tsc --noEmit"
+    "test": "jest",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/interfaces": "^4.1.0",
-    "@phenyl/sync-core": "^4.2.0",
-    "@phenyl/utils": "^4.1.0",
+    "@phenyl/interfaces": "workspace:^",
+    "@phenyl/sync-core": "workspace:^",
+    "@phenyl/utils": "workspace:^",
     "fast-deep-equal": "^3.1.1",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/http-client": "^4.2.0",
-    "@phenyl/http-server": "^4.2.0",
-    "@phenyl/memory-db": "^4.2.0",
-    "@phenyl/rest-api": "^4.1.0",
-    "@phenyl/standards": "^4.2.0",
+    "@phenyl/http-client": "workspace:^",
+    "@phenyl/http-server": "workspace:^",
+    "@phenyl/memory-db": "workspace:^",
+    "@phenyl/rest-api": "workspace:^",
+    "@phenyl/standards": "workspace:^",
+    "@types/node": "12.12.47",
     "@types/sinon": "^10.0.2",
     "fast-check": "^3.23.2",
     "redux": "^4.1.0",
-    "sinon": "^11.1.1",
-    "upbin": "^0.9.2"
+    "sinon": "^11.1.1"
   },
   "publishConfig": {
     "access": "public"
