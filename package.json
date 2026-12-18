@@ -47,9 +47,8 @@
     "nyc": "15.1.0",
     "prettier": "2.3.1",
     "rimraf": "3.0.2",
-    "ts-node": "8.10.2",
     "turbo": "^2.2.3",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
   "engines": {

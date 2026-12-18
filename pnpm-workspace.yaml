@@ -4,7 +4,10 @@ packages:
   # repository for reference; @phenyl/api-explorer uses the published 4.2.0.
   - "!modules/api-explorer-client"
 
-# Dependency lifecycle scripts. Both only print a banner/donation message.
+# Dependency lifecycle scripts.
 allowBuilds:
+  # only prints a banner/donation message
   core-js: false
-  nodemon: false
+  # postinstall only verifies/optimizes the platform binary; esbuild
+  # (via tsx) works without it
+  esbuild: false

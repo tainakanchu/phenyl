@@ -23,7 +23,7 @@
     "clean": "rm -rf lib",
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint 'src/**/*.ts' --fix",
-    "start": "nodemon --exec ts-node examples/index.ts --watch src --watch examples --extensions '.ts'",
+    "start": "tsx watch examples/index.ts",
     "test": "echo no test specified in phenyl-api-explorer",
     "type-check": "tsc --noEmit"
   },
@@ -41,8 +41,8 @@
     "@phenyl/standards": "workspace:^",
     "@types/ejs": "^3.0.5",
     "@types/node": "^20.19.0",
-    "nodemon": "^2.0.7",
-    "power-crypt": "^0.2.2"
+    "power-crypt": "^0.2.2",
+    "tsx": "4.23.16"
   },
   "publishConfig": {
     "access": "public"

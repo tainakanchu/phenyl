@@ -1,5 +1,5 @@
 /**
- * Compile-time checks (verified by `yarn type-check` and ts-jest).
+ * Compile-time checks (verified by `pnpm type-check`; Vitest only runs the runtime assertions).
  */
 import { describe, it, expect } from "vitest";
 import {
