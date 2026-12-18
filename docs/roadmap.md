@@ -47,7 +47,7 @@
 - ✅ `@phenyl/client` に `SyncEngine` を抽出（既存テスト無変更で全件 pass、テスト名・結果集合も一致）。Redux middleware は薄いアダプター
 - ✅ Store インターフェース（`getState` / `subscribe`）と単体 Store `createLocalStore`（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）。書き込み口は `apply(ops)`（ADR-0008）
 - ✅ `createClient` / `client.entity()`
-- ✅ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）。118 件中 116 件が両経路、2 件は Redux 固有（`phenyl/replace` と `next(action)` の同一性）
+- ✅ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）。118 件中 116 件が両経路、2 件は Redux 固有（`phenyl/replace` と `next(action)` の同一性）（Phase 2 完了時点。現在は 169 件中 129 件が全経路、40 件が Redux 固有。Phase 3 で Redux-backed client を 3 経路目に追加）
 - ✅ クライアント内部の Operation ID（`commitIds`、ADR-0007）。commit の同一性を ID で判定し、確定済み ID レジストリで N3・F1（push 応答の書き込みが着地しない場合）の再送を防ぎ、unreachedCommits を ID ベースにして H8/N4 を解消。レジストリはメモリのみ（アプリ再起動をまたぐ再送は H7 と同じく Phase 6）
 - ✅ Transport: 既存 `RestApiClient` の部分集合 `SyncTransport`（`PhenylHttpClient` はそのまま満たす。型テスト）。`createInMemoryTransport`（テスト・オフラインデモ用。HTTP と同じ符号化と JSON 往復、`PhenylHttpClient` + 実 HTTP サーバーとの一致を検証）。opt-in の `requestTimeoutMs` で head-of-line blocking を解消し、タイムアウトした push は「結果不明」として再送しない（ADR-0009）。`subscribeVersionDiffs`（VersionDiff を `patch` に流し、opt-in で pull）
 
@@ -62,7 +62,7 @@
 - ✅ 既存の action 形式・dispatch 戻り値・LocalState は変更なし（API は追加のみ）
 - ✅ 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納。`compatibility-golden.test.ts`）
 - ✅ 同期シナリオを 3 経路目（Redux-backed client 経由）でも実行し、Redux 経由の結果（最終 LocalState・サーバー状態・リクエスト列）と一致を検証。
-  Redux 固有でないシナリオ 116 件すべてが 3 経路で一致（Redux 固有の `itReduxOnly` 40 件は Redux 経由のみ）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
+  Redux 固有でないシナリオ 129 件すべてが 3 経路で一致（Redux 固有の `itReduxOnly` 40 件は Redux 経由のみ）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
 - ✅ 接続の頑健化: phenyl より前の middleware が `next` の戻り値を捨てる・async でも接続できる（`next` を遅らせる場合は原因を示して throw）、
   reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenyl/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし
 - 新旧 differential test の拡充（シナリオ・ランダム操作列）

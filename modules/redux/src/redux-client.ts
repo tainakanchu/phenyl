@@ -364,9 +364,13 @@ function connect(
   } finally {
     registered = closeConnectToken(token);
   }
-  if (registered) return registered;
-  if (isPhenylReduxConnection(returned) && returned.storeKey === storeKey) {
-    return returned;
+  for (const candidate of [registered, returned]) {
+    if (
+      isPhenylReduxConnection(candidate) &&
+      candidate.storeKey === storeKey
+    ) {
+      return candidate;
+    }
   }
   if (isThenable(returned)) {
     throw new Error(

@@ -82,7 +82,7 @@ outcome の `tag` は dispatch した action の tag、`state.error.actionTag` �
 
 - 同期ロジックは middleware の engine 一つだけ。client は action を作り、slice を読むだけ。
 - 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加: `createReduxPhenylClient` / `ReduxPhenylClient` /
-  `createRedux(...).connect` / `CONNECT_ACTION_TYPE` / `ActionCreator.patch` / `MiddlewareHandler.trackOutcome` / `takeOutcome`、
+  `createRedux(...).connect` / `CONNECT_ACTION_TYPE` / `ActionCreator.patch` / `ActionCreator.setSession` の第 3 引数 `versionId` / `MiddlewareHandler.trackOutcome` / `takeOutcome`、
   `@phenyl/client` の `createEntityHandles` / `EntityHandleTarget`）。`redux` は実行時依存にしない（store の型は構造的な `ReduxStoreLike`）。
 - 操作（`commit` / `push` / ... とその `*WithOutcome`）は、phenyl middleware より前の middleware が action を tag ごと `next` に渡し、
   `next` の戻り値（操作の Promise）を返すことを前提とする（redux-thunk / redux-saga / redux-logger はそう）。戻り値を捨てる middleware があると、
