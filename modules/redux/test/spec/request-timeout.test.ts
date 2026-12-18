@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { createStore, combineReducers, applyMiddleware } from "redux";
-import { createSyncServer, ENTITY, flush } from "@phenyl/client/test/sync-env";
+import { createSyncServer, ENTITY, flush } from "../../../client/test/sync-env";
 import { PUSH_RESULT_UNKNOWN_ERROR_PREFIX } from "@phenyl/client";
 import { createRedux, createReducer, ActionCreator } from "../../src";
 

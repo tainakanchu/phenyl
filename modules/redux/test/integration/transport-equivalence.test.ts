@@ -21,7 +21,7 @@ import {
   createInMemoryTransport,
   PhenylInMemoryTransport,
 } from "@phenyl/client/in-memory";
-import { normalizeForComparison } from "@phenyl/client/test/sync-env";
+import { normalizeForComparison } from "../../../client/test/sync-env";
 import { listenOnEphemeralPort } from "../helper";
 
 describe("SyncTransport implementations (types)", () => {

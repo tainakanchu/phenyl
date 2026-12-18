@@ -2,7 +2,7 @@
  * Helpers for sync-reliability tests.
  *
  * The server and the controllable transport come from
- * `@phenyl/client/test/sync-env` (see there). This module adds the two
+ * `../../client/test/sync-env` (see there). This module adds the two
  * front-ends a scenario can run through:
  *
  * - "redux": `createRedux` (the middleware adapter over `SyncEngine`) in a
@@ -39,7 +39,7 @@ import {
   SyncOutcome,
   Counter,
   ENTITY,
-} from "@phenyl/client/test/sync-env";
+} from "../../client/test/sync-env";
 import { createRedux, LocalStateFinder, ActionCreator } from "../src";
 
 export {
@@ -48,8 +48,8 @@ export {
   networkFailed,
   flush,
   ENTITY,
-} from "@phenyl/client/test/sync-env";
-export type { Counter, SyncEnvOptions } from "@phenyl/client/test/sync-env";
+} from "../../client/test/sync-env";
+export type { Counter, SyncEnvOptions } from "../../client/test/sync-env";
 
 export type FrontEnd = "redux" | "client";
 

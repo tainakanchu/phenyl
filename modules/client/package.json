@@ -10,6 +10,8 @@
   "author": "Shin Suzuki <shinout310@gmail.com>",
   "files": [
     "lib",
+    "in-memory.js",
+    "in-memory.d.ts",
     "LICENSE",
     "README.md"
   ],
@@ -25,11 +27,7 @@
       "types": "./lib/in-memory.d.ts",
       "default": "./lib/in-memory.js"
     },
-    "./package.json": "./package.json",
-    "./test/*": {
-      "types": "./test/*.ts",
-      "default": "./test/*.ts"
-    }
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

@@ -8,8 +8,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createClient } from "@phenyl/client";
 import type { PhenylClient } from "@phenyl/client";
 import type { GeneralTypeMap } from "@phenyl/interfaces";
-import { createSyncServer, ENTITY, flush } from "@phenyl/client/test/sync-env";
-import type { Counter } from "@phenyl/client/test/sync-env";
+import { createSyncServer, ENTITY, flush } from "../../client/test/sync-env";
+import type { Counter } from "../../client/test/sync-env";
 import { createPhenylHooks } from "../src";
 import { createRenderCounter } from "./helpers";
 

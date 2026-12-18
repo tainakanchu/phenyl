@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createStore, combineReducers, applyMiddleware } from "redux";
-import { createSyncServer, ENTITY } from "@phenyl/client/test/sync-env";
+import { createSyncServer, ENTITY } from "../../../client/test/sync-env";
 import { createRedux, createMiddleware, createReducer, ActionCreator } from "../../src";
 
 async function storeWith(middleware: (client: any) => any) {

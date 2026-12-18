@@ -1,9 +1,10 @@
 /// <reference types="node" />
 /**
  * Front-end independent parts of the sync-reliability test environment,
- * shared by `@phenyl/client` and `@phenyl/redux` (imported there as
- * `@phenyl/client/test/sync-env`; a devDependency-free path, so no package
- * cycle).
+ * shared by `@phenyl/client`, `@phenyl/redux` and `@phenyl/react` (imported
+ * there by a relative path, `../../client/test/sync-env`, which is why their
+ * tsconfig.json has `rootDir: ".."`: not a package export, so it is not in
+ * the published manifest, and no package cycle).
  *
  * - A real in-memory server (memory-db + PhenylRestApi), accessed through
  *   PhenylRestApiDirectClient (no HTTP).
