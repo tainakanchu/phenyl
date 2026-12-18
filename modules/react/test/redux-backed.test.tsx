@@ -70,7 +70,12 @@ describe.skipIf(FRONT_END !== "redux")("hooks over a Redux store", () => {
     expect(client.getState()).toBe(state);
   });
 
-  it("actions of other reducers do not re-render subscribed components", async () => {
+  // useSyncExternalStore does not re-render when the snapshot is the same,
+  // so this test holds whether or not `client.subscribe` filters by the
+  // slice reference: it shows that the slice (and the entity info) keep
+  // their references. The filter itself is tested in
+  // modules/redux/test/spec/redux-client.test.ts.
+  it("actions of other reducers do not re-render subscribed components (the phenyl slice keeps its reference)", async () => {
     const env = await createSyncServer();
     const { store, client } = createReduxApp(env.server);
     await client.useEntities([ENTITY]);

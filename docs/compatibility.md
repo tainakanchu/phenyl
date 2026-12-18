@@ -40,7 +40,7 @@
 - `modules/redux/README.md` は `createRedux`/`createPhenylRedux` のどちらにも言及せず、`createMiddleware` + `reducer` の手動結線のみを示す。`examples/redux/src/index.ts` も `createMiddleware`/`reducer`/`actions` を個別に import している。
 - deprecated クラス `PhenylRedux` (`phenyl-redux.ts:20`) は `index.ts` から export されない。
 - Phase 3（ADR-0011）で戻り値に `connect(store)`（`createReduxPhenylClient(store, { storeKey })`）を追加した（キーは `middleware, reducer, actions, connect`）。
-  `ActionCreator` には `patch(versionDiff)` を追加。middleware は内部 action `phenyl/@@connect` に応答する（`next` に渡さない）。
+  `ActionCreator` には `patch(versionDiff)` を追加。middleware は内部 action `phenyl/@@connect`（payload `{ storeKey, token }`）に応答する（`next` に渡さない）。
 
 ### 1.3 README の使用例は動作しない (実行確認)
 

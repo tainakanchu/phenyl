@@ -27,10 +27,22 @@ middleware が受け取る `store` は Redux の `middlewareAPI`（`{ getState, 
 
 ### engine への到達: probe action
 
-client は生成時に内部 action `{ type: "phenyl/@@connect", payload: { storeKey } }`（`CONNECT_ACTION_TYPE`）を `reduxStore.dispatch` する。
+client は生成時に内部 action `{ type: "phenyl/@@connect", payload: { storeKey, token } }`（`CONNECT_ACTION_TYPE`）を `reduxStore.dispatch` する。
 同じ `storeKey` の phenyl middleware はこれを `next` に渡さず、`PhenylReduxConnection`（`storeKey` と、その store の engine の
-`trackOutcome` / `takeOutcome`）を dispatch の戻り値として返す。storeKey の違う phenyl middleware は `next` に渡す。
-戻り値が `PhenylReduxConnection` でなければ（phenyl middleware がない・storeKey が違う）client の生成は throw する。
+`trackOutcome` / `takeOutcome`）を `token` の登録簿に同期的に登録し、dispatch の戻り値としても返す。storeKey の違う phenyl middleware は `next` に渡す。
+
+- 登録簿は `globalThis[Symbol.for("phenyl.reduxConnectRegistry")]`（`token` → connection）。client は dispatch の前に `token` を開き、
+  dispatch から戻った時点で閉じる。登録簿を使うので、phenyl middleware より前の middleware が `next` の戻り値を捨てても（`a => { next(a) }`）、
+  `async` で戻り値が Promise になっても（`next => async a => next(a)`）、`next` を同期的に呼んでいれば接続できる。
+- payload は文字列だけ（関数を載せない）なので、Redux Toolkit の `serializableCheck` は警告しない（テスト）。
+- `next` を非同期に遅らせる middleware（`await` の後で `next` を呼ぶ）では、dispatch が戻った時点で登録がない。このとき client の生成は、
+  「phenyl middleware より前の middleware が `phenyl/@@connect` を同期的に渡さなかった」と原因を示して throw する（非同期の `connect` は
+  用意しない。`PhenylProvider` に渡す client は同期的に作れる必要があるため）。遅れて届いた probe は、閉じた `token` には登録せず、`next` にも渡さない。
+- 登録も戻り値もなければ（phenyl middleware がない・storeKey が違う）throw する。接続できても `state[storeKey]` に phenyl の状態
+  （`entities` を持つ object）がなければ（reducer を別の key に置いた等）、最初の読み取りではなく生成時に throw する。
+- connection の判定は `instanceof` ではなく `Symbol.for("phenyl.reduxConnection")` の brand で行う（`@phenyl/redux` が二重に読み込まれても、
+  登録簿と brand は共有される）。
+- `storeKey` の `""` は middleware と同じく `"phenyl"` とみなす（`options.storeKey || "phenyl"`）。
 
 検討した代替:
 
@@ -72,12 +84,14 @@ outcome の `tag` は dispatch した action の tag、`state.error.actionTag` �
 - 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加: `createReduxPhenylClient` / `ReduxPhenylClient` /
   `createRedux(...).connect` / `CONNECT_ACTION_TYPE` / `ActionCreator.patch` / `MiddlewareHandler.trackOutcome` / `takeOutcome`、
   `@phenyl/client` の `createEntityHandles` / `EntityHandleTarget`）。`redux` は実行時依存にしない（store の型は構造的な `ReduxStoreLike`）。
-- `*WithOutcome` は、phenyl middleware より前の middleware が action を tag ごと `next` に渡し、`next` の戻り値を返すことを前提とする
-  （redux-thunk / redux-saga / redux-logger はそう）。action を捨てる・差し替える・戻り値を返さない middleware があると、outcome は `nothing`
-  （または操作の完了前に resolve）になる。
+- 操作（`commit` / `push` / ... とその `*WithOutcome`）は、phenyl middleware より前の middleware が action を tag ごと `next` に渡し、
+  `next` の戻り値（操作の Promise）を返すことを前提とする（redux-thunk / redux-saga / redux-logger はそう）。戻り値を捨てる middleware があると、
+  接続はできるが、操作は完了前に resolve し、`*WithOutcome` の outcome は `nothing` になる。action を捨てる・差し替える middleware でも同様。
+  `applyMiddleware` の外側で `dispatch` を包む enhancer も、内側の `dispatch` の戻り値を返す必要がある。
 - phenyl middleware より前の middleware には `phenyl/@@connect` が client の生成ごとに一度見える（ログに出る）。reducer には届かない。
 - `@phenyl/react` のテスト（`modules/react/test`）は `createClient` と Redux-backed client の両方で実行する
-  （`vitest.redux.config.mts`、React 18 でも）。Redux 固有の性質（他の reducer の action で再 render しない、Redux を直接読むコンポーネントと
+  （`vitest.redux.config.mts`、React 18 でも）。Redux 固有の性質（他の reducer の action で再 render しない（slice と Entity の info の参照が保たれるため。`client.subscribe` が listener を
+  呼ばないことは Hooks からは観測できないので adapter 単体のテストで確認）、Redux を直接読むコンポーネントと
   同じ状態を見る、`usePush` が dispatch する action と outcome の tag）は `redux-backed.test.tsx`、adapter 単体は
   `modules/redux/test/spec/redux-client.test.ts`。
 - 一つの store に同じ storeKey の phenyl middleware を二つ適用した場合は、前にある方に接続する（そのような構成は想定しない）。

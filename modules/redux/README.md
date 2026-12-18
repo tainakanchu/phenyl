@@ -43,7 +43,11 @@ const outcome = await client.pushWithOutcome({ entityName: "memo", id }); // phe
   後ろの middleware・reducer・DevTools には engine の書き込み `phenyl/assign` が届く）。同期ロジックは middleware の中の engine だけ。
 - `connect` / `createReduxPhenylClient` は phenyl middleware を適用した store が必要（無ければ throw）。client は生成時に内部 action
   `phenyl/@@connect`（`CONNECT_ACTION_TYPE`）を dispatch し、phenyl middleware がそれに答える（reducer には届かない。前に置いた middleware には見える）。
-- `*WithOutcome` は phenyl middleware より前の middleware が action をそのまま `next` に渡し、その戻り値を返すことを前提とする（redux-thunk / redux-saga / redux-logger はそう）。
+  phenyl middleware より前の middleware は `phenyl/@@connect` を同期的に `next` に渡す必要がある（`await` の後で `next` を呼ぶ middleware では、原因を示して throw する）。
+  `next` の戻り値を捨てる middleware があっても接続はできる。reducer を `storeKey` に置いていなければ生成時に throw する。
+- 操作（`*WithOutcome` を含む）は、phenyl middleware より前の middleware が action をそのまま `next` に渡し、その戻り値を返すことを前提とする
+  （redux-thunk / redux-saga / redux-logger はそう）。戻り値を捨てる middleware があると、操作は完了前に resolve し、outcome は `nothing` になる。
+  `applyMiddleware` の外側で `dispatch` を包む enhancer も、内側の `dispatch` の戻り値を返すこと。
 - 設計: `docs/adr/0011-redux-backed-client.md`。画面単位の移行手順: `docs/migration.md`「Redux からの段階的移行」。
 
 ## 例外と reject（注意）

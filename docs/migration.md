@@ -274,8 +274,11 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
    - phenyl 以外の reducer の action では Hooks のコンポーネントは再 render しない。
    - `connect` する前に phenyl middleware が適用されている必要がある（無ければ throw）。middleware の前に置いた middleware には
      内部 action `phenyl/@@connect`（`CONNECT_ACTION_TYPE`）が client の生成時に一度見える。logger で除外したければこの type で除く。
-   - `usePush` / `useDelete` の outcome は、phenyl middleware より前の middleware が action をそのまま `next` に渡し、その戻り値を返すことを前提とする
-     （redux-thunk / redux-saga / redux-logger はそう）。
+   - phenyl middleware より前の middleware は `phenyl/@@connect` を同期的に `next` に渡すこと（`await` の後で `next` を呼ぶ middleware があると
+     `connect` が原因を示して throw する）。`next` の戻り値を捨てる middleware があっても `connect` はできる。
+   - Hooks の操作の完了と `usePush` / `useDelete` の outcome は、phenyl middleware より前の middleware が action をそのまま `next` に渡し、
+     その戻り値を返すことを前提とする（redux-thunk / redux-saga / redux-logger はそう）。戻り値を捨てる middleware があると、操作は完了前に
+     resolve し、outcome は `nothing` になる。`applyMiddleware` の外側で `dispatch` を包む enhancer も、内側の `dispatch` の戻り値を返すこと。
 
 2. **画面単位で `connect` / react-redux の `useSelector` を Hooks に置き換える。**
 
