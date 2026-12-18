@@ -3,6 +3,7 @@ import {
   createInitialState,
   createLocalStore,
   LocalStore,
+  reportListenerErrorToHost,
   rethrowListenerError,
 } from "../src";
 import { preserveReferences } from "../src/store";
@@ -211,9 +212,12 @@ describe("createLocalStore", () => {
     ]);
   });
 
-  it("by default, a listener error is reported with globalThis.reportError (non-fatal), not to the writer", () => {
+  it("by default, a listener error goes to console.error (non-fatal), not to globalThis.reportError nor to the writer", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const reported: unknown[] = [];
     const tasks: (() => void)[] = [];
+    // Present but unused: some hosts (jsdom / happy-dom under vitest) treat
+    // reportError as an uncaught error.
     vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
     vi.stubGlobal("queueMicrotask", (task: () => void) => tasks.push(task));
     try {
@@ -226,22 +230,27 @@ describe("createLocalStore", () => {
         store.apply([{ $set: { "network.isOnline": false } }])
       ).not.toThrow();
       expect(store.getState().network.isOnline).toBe(false);
-      expect(reported).toEqual([failure]);
-      expect(reported[0]).toBe(failure);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0]).toContain(failure);
+      expect(reported).toEqual([]);
       // Nothing is rethrown asynchronously (which would crash Node / React Native).
       expect(tasks).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
+      errorSpy.mockRestore();
     }
   });
 
-  it("by default, without reportError, a listener error goes to console.error", () => {
+  it("reportListenerErrorToHost (opt-in) reports the listener error with globalThis.reportError, not to the console nor to the writer", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reported: unknown[] = [];
     const tasks: (() => void)[] = [];
-    vi.stubGlobal("reportError", undefined);
+    vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
     vi.stubGlobal("queueMicrotask", (task: () => void) => tasks.push(task));
     try {
-      const store = createLocalStore<any>();
+      const store = createLocalStore<any>(undefined, {
+        onListenerError: reportListenerErrorToHost,
+      });
       const failure = new Error("listener failed");
       store.subscribe(() => {
         throw failure;
@@ -249,9 +258,25 @@ describe("createLocalStore", () => {
       expect(() =>
         store.apply([{ $set: { "network.isOnline": false } }])
       ).not.toThrow();
+      expect(store.getState().network.isOnline).toBe(false);
+      expect(reported).toHaveLength(1);
+      expect(reported[0]).toBe(failure);
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(tasks).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("reportListenerErrorToHost without reportError falls back to console.error, never throwing", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("reportError", undefined);
+    try {
+      const failure = new Error("listener failed");
+      expect(() => reportListenerErrorToHost(failure)).not.toThrow();
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(errorSpy.mock.calls[0]).toContain(failure);
-      expect(tasks).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
       errorSpy.mockRestore();
@@ -295,8 +320,9 @@ describe("createLocalStore", () => {
   });
 
   it("an exception of onListenerError itself does not reach the writer: both errors go to the default reporter, later errors are still reported", () => {
-    const reported: unknown[] = [];
-    vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const hostReported: unknown[] = [];
+    vi.stubGlobal("reportError", (e: unknown) => hostReported.push(e));
     try {
       const handled: unknown[] = [];
       const handlerFailure = new Error("onListenerError failed");
@@ -323,10 +349,14 @@ describe("createLocalStore", () => {
       expect(store.getState().network.isOnline).toBe(false);
       // Every listener error still reaches onListenerError, in order.
       expect(handled).toEqual([first, second]);
-      // Each listener error, and each failure of the handler, is reported.
+      // Each listener error, and each failure of the handler, is reported
+      // with console.error (the default reporter), not reportError.
+      const reported = errorSpy.mock.calls.map((call) => call[call.length - 1]);
       expect(reported).toEqual([first, handlerFailure, second, handlerFailure]);
+      expect(hostReported).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
+      errorSpy.mockRestore();
     }
   });
 

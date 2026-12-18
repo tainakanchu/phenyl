@@ -24,7 +24,12 @@
  * Redux action on the Redux leg and `undefined` on the client leg.
  */
 import { it as vitestIt, expect } from "vitest";
-import { createStore, combineReducers, applyMiddleware } from "redux";
+import {
+  createStore,
+  combineReducers,
+  applyMiddleware,
+  Middleware,
+} from "redux";
 import { createClient } from "@phenyl/client";
 import {
   captureOutcome,
@@ -51,13 +56,24 @@ export type FrontEnd = "redux" | "client";
 let currentFrontEnd: FrontEnd = "redux";
 let createdEnvs: { outcome(): SyncOutcome }[] = [];
 
-export async function createSyncEnv(options: SyncEnvOptions = {}) {
+export type ReduxSyncEnvOptions = SyncEnvOptions & {
+  /**
+   * Redux only: a middleware placed after the phenyl middleware, so the
+   * engine's writes (`phenyl/assign`) pass through it before the reducer.
+   */
+  downstreamMiddleware?: Middleware;
+};
+
+export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
   const base = await createSyncServer(options);
   const { id, inserted, controllable } = base;
+  if (options.downstreamMiddleware && currentFrontEnd !== "redux") {
+    throw new Error("downstreamMiddleware needs the Redux front-end (itReduxOnly)");
+  }
   const actions = new ActionCreator<any>();
   const frontEnd =
     currentFrontEnd === "redux"
-      ? createReduxFrontEnd(controllable.client)
+      ? createReduxFrontEnd(controllable.client, options.downstreamMiddleware)
       : createClientFrontEnd(controllable.client);
   const { store } = frontEnd;
 
@@ -112,14 +128,16 @@ export async function createSyncEnv(options: SyncEnvOptions = {}) {
   return env;
 }
 
-function createReduxFrontEnd(client: any) {
+function createReduxFrontEnd(client: any, downstream?: Middleware) {
   const { reducer, middleware } = createRedux<any>({
     client,
     storeKey: "phenyl",
   });
   const store: any = createStore(
     combineReducers({ phenyl: reducer as any }),
-    applyMiddleware(middleware)
+    downstream
+      ? applyMiddleware(middleware, downstream)
+      : applyMiddleware(middleware)
   );
   return { store };
 }

@@ -93,7 +93,12 @@ export interface EntityHandle<
  * them separately (see `createLocalStore`; an `onListenerError` that throws
  * is reported too, never thrown to the operation). A custom writer that
  * throws after applying a write (as a Redux store does with a throwing
- * subscriber) does not stop the operation either; see `SyncEngine`.
+ * subscriber) does not stop the operation either, but the operation then
+ * rejects with that exception once finished: such a rejection of push /
+ * commitAndPush / pushAndCommit / repush does not mean "not applied" and
+ * tells nothing about the push (it may have been confirmed: retrying by
+ * re-committing then applies it twice). Decide from the LocalState; see
+ * `SyncEngine`.
  */
 export class PhenylClient<TM extends GeneralTypeMap> {
   /**

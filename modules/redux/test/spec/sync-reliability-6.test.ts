@@ -11,11 +11,20 @@
  *   re-commit, i.e. a double apply), and the dispatched operation rejects
  *   with the subscriber's exception once it has finished. No unhandled
  *   rejection.
+ * - M: a Redux middleware downstream of the phenyl middleware dispatches
+ *   another (state-changing) phenyl action while an engine write passes
+ *   through it, then throws before passing the write on: the write did not
+ *   land although the state changed. It is handled as not applied: a tag
+ *   write fails the operation before anything is sent; a push result write
+ *   is recorded in `state.error` with the push tag and the tag is removed
+ *   (no tag left in `network.requests` forever, and the kept commits are
+ *   flagged by the error rather than silently pushed again).
  * - F: offline / online, setSession / unsetSession and patch through both
  *   front-ends (a facade that routes them to the wrong engine method fails).
  * - P: a hand-built `phenyl/push` action without `until` pushes all commits.
  */
 import { describe, expect } from "vitest";
+import type { Middleware } from "redux";
 import {
   createSyncEnv,
   A,
@@ -184,6 +193,130 @@ describe("[W] a Redux store subscriber throws during an engine write", () => {
     expect(env.info().commits).toEqual([]);
     expect(env.info().origin.n).toBe(1);
     expect(env.state().network.requests).toEqual([]);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+});
+
+const addsTag = (ops: any[]) =>
+  ops.some((op) => op.$push && "network.requests" in op.$push);
+const removesTag = (ops: any[]) =>
+  ops.some((op) => op.$set && "network.requests" in op.$set);
+
+/**
+ * A middleware placed after the phenyl middleware. Once armed, on the first
+ * `phenyl/assign` whose ops match, it dispatches `phenyl/offline` (another
+ * phenyl action, which changes the state) and then throws `failure` without
+ * passing the assign on.
+ */
+function hostileDownstream(match: (ops: any[]) => boolean, failure: unknown) {
+  let armed = false;
+  let thrown = false;
+  const middleware: Middleware = (api) => (next) => (action: any) => {
+    if (armed && !thrown && action.type === "phenyl/assign" && match(action.payload)) {
+      // Set before the nested dispatch, which passes through here again.
+      thrown = true;
+      api.dispatch({ type: "phenyl/offline", tag: "offline-tag" } as any);
+      throw failure;
+    }
+    return next(action);
+  };
+  return {
+    middleware,
+    arm: () => {
+      armed = true;
+    },
+    get thrown() {
+      return thrown;
+    },
+  };
+}
+
+describe("[M] a downstream Redux middleware changes the state, then throws before the engine write reaches the reducer", () => {
+  itReduxOnly("push result write: not applied; recorded with the push tag and the tag is removed (no leaked tag); the push was applied once on the server", async () => {
+    const failure = new Error("middleware failed");
+    const hostile = hostileDownstream(removesTag, failure);
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    const p = env.push();
+    const [tag] = env.state().network.requests;
+    expect(tag).toBeDefined();
+    hostile.arm();
+    const call = env.take("push");
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await call.deliver();
+      await p;
+    });
+    expect(hostile.thrown).toBe(true);
+    expect(unhandled).toEqual([]);
+    // The nested action landed; the push result did not.
+    expect(env.state().network.isOnline).toBe(false);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.state().error).toMatchObject({ message: "middleware failed", actionTag: tag });
+    // Not applied: the commit is still local, flagged by the error.
+    expect(env.info().commits).toEqual([A]);
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.controllable.pending).toEqual([]);
+  });
+
+  itReduxOnly("push tag write: not applied; the push rejects with the middleware's error and sends nothing (no leaked tag); a later push applies the commit once", async () => {
+    const failure = new Error("middleware failed");
+    const hostile = hostileDownstream(addsTag, failure);
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    hostile.arm();
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      const p = env.push().catch((e: unknown) => (rejection = e));
+      await flush();
+      // Fails fast (instead of waiting for a response) if a request was sent.
+      expect(env.controllable.pending).toEqual([]);
+      await p;
+    });
+    expect(hostile.thrown).toBe(true);
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.state().network.isOnline).toBe(false);
+    expect(env.controllable.pending).toEqual([]);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.state().error).toBeUndefined();
+    expect(env.info().commits).toEqual([A]);
+    expect((await env.serverEntity()).n).toBe(0);
+
+    const p2 = env.push();
+    await env.take("push").deliver();
+    await p2;
+    expect(env.state().error).toBeUndefined();
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().network.requests).toEqual([]);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
+  itReduxOnly("commitAndPush commit write: not applied; rejects with the middleware's error, nothing committed or sent; a later push applies the earlier commit once", async () => {
+    const failure = new Error("middleware failed");
+    const hostile = hostileDownstream(addsTag, failure);
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    hostile.arm();
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      const p = env.commitAndPush(B).catch((e: unknown) => (rejection = e));
+      await flush();
+      // Fails fast (instead of waiting for a response) if a request was sent.
+      expect(env.controllable.pending).toEqual([]);
+      await p;
+    });
+    expect(hostile.thrown).toBe(true);
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.controllable.pending).toEqual([]);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().commits).toEqual([A]);
+    expect((await env.serverEntity()).n).toBe(0);
+
+    const p2 = env.push();
+    await env.take("push").deliver();
+    await p2;
+    expect(env.info().commits).toEqual([]);
     expect((await env.serverEntity()).n).toBe(1);
   });
 });

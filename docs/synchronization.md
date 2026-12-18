@@ -177,19 +177,43 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - `unfollow` と `delete` 成功は、その Entity の unreachedCommits エントリを除去する（エントリがある場合のみ payload に `$pull` が加わる）。
 - logout / unfollow / 再 follow 後に失敗した push は、error・offline・unreachedCommits を記録しない（tag のみ除去）。delete の失敗も同様に error を記録しない。
 - 応答の適用中に例外が出た場合（不正な形式の応答など）は、push の tag で `state.error` に記録し tag を除去する（dispatch は reject しない）。後続 pull の応答が適用できない場合は pull の失敗と同じ扱い。
-- **store の subscriber が例外を投げた場合**（Redux の `dispatch` は reducer の実行後に subscriber の例外を投げる）: engine は書き込み（writer）の例外を、
-  書き込みの前後で LocalState の参照が変わったかで区別する。
-  - **適用後の例外**（参照が変わった = reducer は実行済み）: 操作の失敗とはしない。push 応答の書き込みで起きた場合も `state.error` に記録しない
+- **書き込み（writer）が例外を投げた場合**（Redux の `dispatch` は reducer の実行後に subscriber の例外を投げる。`next` より下流の middleware や
+  store enhancer が投げることもある）: engine は、その書き込みが**自分の効果**を LocalState に残したか（landed）で区別する。
+  engine が途中で行う書き込みはどれも、1 つの `phenyl/assign`（reducer は全 operation を適用するか、例外で何も適用しないか）で、
+  network request の tag を増減させる。そこで判定は tag の個数で行う:
+  tag の登録（push / commitAndPush（commit と同じ assign）/ pushAndCommit / repush / delete / login）は「書き込み後に tag が 1 つ増えた」、
+  push 応答の書き込みは「書き込み後に tag が 1 つ減った、または tag が無い」（reset 済みで tag がもう無い場合を含む）を適用済みとする。
+  以前（edb43d6 まで）は「書き込みの前後で状態の参照が変わったか」で判定していたため、下流の middleware が別の phenyl action を
+  dispatch して状態を変えてから、assign を reducer に渡す前に例外を投げると「適用後」と誤判定され、push 応答の場合は tag が
+  `network.requests` に残り続け、`state.error` も記録されず、サーバーが適用済みの commit が残った（次の push で二重適用）。
+  （参照はどちらの向きにも当てにならない: 参照が変わっても、その書き込みが適用されたとは限らない（上記の下流 middleware）。
+  参照が変わらなくても、適用されなかったとは限らない（等しい値の `$set` や、存在しない tag の除去は空でない assign でも新しい参照を返さないことがある）。）
+  - **適用後の例外**（subscriber が reducer の実行後に投げた等）: 操作の失敗とはしない。push 応答の書き込みで起きた場合も `state.error` に記録しない
     （サーバーは適用済みで、LocalState でも commit の確定・tag の除去が済んでいる。以前は push の tag で `InvalidData` として記録され、
     アプリが再 commit すると二重適用になり得た）。通信前の書き込み（tag の登録、commitAndPush の commit）で起きた場合も操作は続行する
     （以前は未処理の rejection になり、Node ではプロセスが終了し得た）。いずれも、操作が終わった後に dispatch の Promise がその例外
-    （同じオブジェクト）で reject する（複数あれば最初のもの）。
-  - **適用前の例外**（参照が変わらない = reducer が例外を投げた等）: 通信前の書き込みなら操作は通信せずにその例外で reject する。
-    push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。
-  - 判定は「書き込みで状態の参照が変わる」ことに依存する（空でない operation の `phenyl/assign` は reducer が必ず新しい参照を返す）。
-    subscriber 自身が別の書き込みを dispatch してから例外を投げた場合も「適用後」になる。
-    既知の制限: `next` より下流（後続の middleware や store enhancer）が、reducer に assign が届く前に状態を変えてから例外を投げた場合も
-    「適用後」と判定される（engine からは区別できない）。
+    （同じオブジェクト）で reject する（複数あれば最初のもの）。subscriber 自身が別の書き込みを dispatch してから例外を投げた場合も、
+    engine の書き込み自体は reducer に届いているので「適用後」になる。
+  - **適用前の例外**（reducer が例外を投げた、下流の middleware が assign を渡す前に投げた等。その間に別の action で状態が変わっていてもよい）:
+    通信前の書き込みなら操作は通信せずにその例外で reject する（tag は残らない）。
+    push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。この場合、サーバーは
+    push を適用済みだが commit は LocalState に残る（engine はこれを自動では解消しない）。`state.error`（`message` は writer の例外のもの）が
+    それを知らせる。残った commit をそのまま push すると二重適用になる（§8 の H7 と同じく「結果を LocalState に反映できなかった」状態）。
+  - **reject は「適用されなかった」を意味しない**: `commitAndPush` / `push` / `pushAndCommit`（および `repush`・`delete`・`login`）の Promise が
+    writer の例外（subscriber / middleware の例外）で reject しても、それは push の結果について何も示さない。次の 3 通りがあり、状態でしか区別できない:
+    （1）送信していない（tag の登録が適用されなかった。commitAndPush の commit も適用されていない）、
+    （2）送信して確定した（その tag の `state.error` が無く、送った commit は `commits` から除かれている）、
+    （3）送信して失敗した（`state.error.actionTag` がその tag で、commit は残る）。
+    特に (2) では commit は適用済みで push もサーバーに適用・確定済みなので、
+    `.catch(() => 再試行)` のように reject を「未適用」とみなして同じ operation を commit / push し直すと二重適用になる。
+    一方、push 自体の失敗（通信障害・サーバーの拒否）は reject せず、push の tag で `state.error` に記録して resolve する。
+    見分け方:
+    - reject の値が自分の subscriber（または middleware）が投げた例外と同一（`===`）なら、それは writer の例外であり push の失敗ではない。
+      その操作の結果は LocalState で判断する。
+    - LocalState での判断: 再試行の要否は reject ではなく状態で決める。未確定の commit は Entity の `commits` に残り、確定済みのものは除かれている
+      （`push` は残っている commit だけを送るので、再 commit ではなく `push` を使う）。push の失敗は `state.error.actionTag` が
+      その操作の tag であることで分かる（その場合、残った commit がサーバーで適用済みかどうかは `error` の内容による: 通信障害なら不明、
+      writer の例外（上記の「適用前の例外」）なら適用済み）。`pushAndCommit` の operation が適用されたかは、Entity の `versionId`（サーバーが適用すれば進む）で分かる。
   - `repush` では、あるエントリが reject（上記の例外）しても残りのエントリを続行し、最後の書き込みの後で最初の例外で reject する
     （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
   - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。

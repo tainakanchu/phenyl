@@ -86,16 +86,30 @@ import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
  * deep equality, which is only sound within one lineage.
  *
  * Writer exceptions (e.g. a Redux store subscriber that throws: `dispatch`
- * throws it after the reducer has run). A write whose exception comes after
- * the state was changed (the state reference differs) was applied: the
- * operation goes on, nothing is recorded in `state.error` (in particular not
- * for a push response the server applied, which an application could
+ * throws it after the reducer has run). Whether the write was applied is
+ * decided by the write's own effect (the network request tag it adds or
+ * removes; see `writeOrWrap`), not by any state change: a Redux middleware
+ * downstream of the engine may change the state with another action and
+ * then throw before the write reaches the reducer. A write that was applied:
+ * the operation goes on, nothing is recorded in `state.error` (in particular
+ * not for a push response the server applied, which an application could
  * otherwise re-commit), and the operation's promise rejects with that
  * exception, as is, once the operation has finished (the first one if
- * several). A write that threw without changing the state was not applied:
- * before the request, the operation fails with the exception (nothing is
- * sent); for a push response, it is recorded with the push tag as before.
+ * several). A write that was not applied: before the request, the operation
+ * fails with the exception (nothing is sent); for a push response, it is
+ * recorded with the push tag as before (the commits stay local although the
+ * server applied them; the error tells the application).
  * No writer exception becomes an unhandled rejection.
+ *
+ * So a rejection of push / commitAndPush / pushAndCommit / repush with a
+ * writer exception does not mean "not applied": it tells nothing about the
+ * push. The request may not have been sent (the tag write did not land), or
+ * it was sent and confirmed (no `state.error` for the tag, commits removed),
+ * or sent and failed (`state.error.actionTag` is the tag, commits kept); a
+ * push failure itself never rejects. Applications recognize such a
+ * rejection by the error's identity (their own subscriber's / middleware's
+ * exception) and decide on retries from the LocalState (unconfirmed commits
+ * stay in `commits`: push them, never re-commit).
  */
 export class SyncEngine<TM extends GeneralTypeMap, W> {
   readonly getState: () => LocalStateOf<TM>;
@@ -131,18 +145,27 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * Calls the writer. When it throws after the state was changed (e.g. a
-   * Redux store subscriber: `dispatch` throws it after the reducer has run),
-   * the write is applied: an `AppliedWriteError` wrapping the exception is
-   * thrown. When the state is unchanged, the write was not applied and the
+   * Calls the writer. When it throws, whether the write was applied is
+   * decided by the write's own effect on the network request tag, as read
+   * from the state afterwards (`landed`, see `tagAdded` / `tagRemoved`).
+   * Every write classified here changes the tag's occurrences in
+   * `network.requests`, and a write is a single assign (all its operations
+   * land or none do). A reference change alone does not tell: a Redux
+   * middleware downstream of the engine may dispatch another action, which
+   * changes the state, and then throw before the write reaches the reducer.
+   * Applied (e.g. a Redux store subscriber threw after the reducer ran): an
+   * `AppliedWriteError` wrapping the exception is thrown. Not applied: the
    * exception is thrown as is.
    */
-  private writeOrWrap(ops: GeneralUpdateOperation[]): W {
+  private writeOrWrap(
+    ops: GeneralUpdateOperation[],
+    landed: (before: LocalStateOf<TM>, after: LocalStateOf<TM>) => boolean
+  ): W {
     const before = this.getState();
     try {
       return this.writer.apply(ops);
     } catch (error) {
-      if (this.getState() !== before) throw new AppliedWriteError(error);
+      if (landed(before, this.getState())) throw new AppliedWriteError(error);
       throw error;
     }
   }
@@ -155,9 +178,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * it as is once it has finished (`rethrowAfter`). An exception thrown
    * before applying is thrown (the operation fails).
    */
-  private writeAhead(...ops: GeneralUpdateOperation[]): HeldWriteError {
+  private writeAhead(
+    tag: string,
+    ...ops: GeneralUpdateOperation[]
+  ): HeldWriteError {
     try {
-      this.writeOrWrap(ops);
+      this.writeOrWrap(ops, tagAdded(tag));
       return undefined;
     } catch (e) {
       if (e instanceof AppliedWriteError) return { error: e.error };
@@ -167,9 +193,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
   /** `writeAhead`, awaited where the operation awaited `assignToState`. */
   private async writeAheadAsync(
+    tag: string,
     ...ops: GeneralUpdateOperation[]
   ): Promise<HeldWriteError> {
-    return this.writeAhead(...ops);
+    return this.writeAhead(tag, ...ops);
   }
 
   /**
@@ -189,12 +216,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
   /**
    * `assignToState` for the writes that apply a push response (in
-   * `runPush`): a writer exception thrown after the write was applied is
-   * thrown as an `AppliedWriteError`, so that `runPush` does not record it
-   * as a failure of the push.
+   * `runPush`; each removes the push tag): a writer exception thrown after
+   * the write was applied is thrown as an `AppliedWriteError`, so that
+   * `runPush` does not record it as a failure of the push.
    */
-  private async assignPushResult(...ops: GeneralUpdateOperation[]): Promise<W> {
-    return this.writeOrWrap(ops);
+  private async assignPushResult(
+    tag: string,
+    ...ops: GeneralUpdateOperation[]
+  ): Promise<W> {
+    return this.writeOrWrap(ops, tagRemoved(tag));
   }
 
   get sessionId(): string | undefined | null {
@@ -232,6 +262,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // The local commit is applied immediately, even when a network operation
     // on the entity is in progress; only the push waits for it.
     const held = this.writeAhead(
+      tag,
       LocalStateUpdater.commit(this.state, payload),
       LocalStateUpdater.networkRequest(this.state, tag)
     );
@@ -353,6 +384,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
 
     const held = this.writeAhead(
+      tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     const pushesAll = commitsToPush.length === commits.length;
@@ -440,6 +472,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       );
     }
     const held = this.writeAhead(
+      tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     return this.rethrowAfter(
@@ -478,6 +511,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ) {
     const { entityName, id } = payload;
     const held = this.writeAhead(
+      tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     const generation = this.lineages.generationOf(entityName, id);
@@ -541,6 +575,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string
   ) {
     const held = await this.writeAheadAsync(
+      tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     let ops = [];
@@ -641,6 +676,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // Throws for an entity that is not followed or an inapplicable operation.
     LocalStateUpdater.commit(this.state, payload);
     const held = await this.writeAheadAsync(
+      tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     if (!this.isFollowed(entityName, id)) {
@@ -847,6 +883,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const pushed = applyToCurrent();
     if (pushed.outcome.type !== "stale") {
       return this.assignPushResult(
+        tag,
         ...task.onSuccess(),
         entityInfoToOperation(entityName, id, pushed.state),
         removeTag()
@@ -874,6 +911,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             );
           case "applied":
             return this.assignPushResult(
+              tag,
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
@@ -881,6 +919,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           case "failed":
             // The confirmed commits are still removed (the server has them).
             return this.assignPushResult(
+              tag,
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
               LocalStateUpdater.error(followUpPullError(outcome.error), tag),
@@ -916,7 +955,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       !this.isFollowed(entityName, id)
     ) {
       // Logout / reset, or unfollowed: nothing to catch up.
-      return this.assignPushResult(removeTag());
+      return this.assignPushResult(tag, removeTag());
     }
     return this.pullUntilApplied(
       entityName,
@@ -929,14 +968,16 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       (outcome) => {
         switch (outcome.type) {
           case "discarded":
-            return this.assignPushResult(removeTag());
+            return this.assignPushResult(tag, removeTag());
           case "applied":
             return this.assignPushResult(
+              tag,
               originChangeToOperation(entityName, id, outcome.state),
               removeTag()
             );
           case "failed":
             return this.assignPushResult(
+              tag,
               LocalStateUpdater.error(followUpPullError(outcome.error), tag),
               removeTag()
             );
@@ -1147,6 +1188,31 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
  */
 class AppliedWriteError {
   constructor(readonly error: unknown) {}
+}
+
+type WithRequests = { network: { requests: string[] } };
+
+/** Occurrences of `tag` in `network.requests`. */
+function tagCount(state: WithRequests, tag: string) {
+  return state.network.requests.filter((t) => t === tag).length;
+}
+
+/** A write that registers the network request tag landed: one more tag. */
+function tagAdded(tag: string) {
+  return (before: WithRequests, after: WithRequests): boolean =>
+    tagCount(after, tag) > tagCount(before, tag);
+}
+
+/**
+ * A write that removes the network request tag landed: one tag fewer. When
+ * the tag was already gone (the LocalState was reset meanwhile, so nothing
+ * is recorded for the push anyway), it counts as landed.
+ */
+function tagRemoved(tag: string) {
+  return (before: WithRequests, after: WithRequests): boolean => {
+    const count = tagCount(after, tag);
+    return count === 0 || count < tagCount(before, tag);
+  };
 }
 
 /** A writer exception held until the operation has finished. */

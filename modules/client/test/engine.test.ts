@@ -122,7 +122,14 @@ describe("SyncEngine (without Redux)", () => {
  */
 describe("SyncEngine: writer exceptions", () => {
   type Arm = {
-    mode: "after" | "before";
+    /**
+     * after: applies the ops, then throws (a Redux subscriber).
+     * before: throws without changing the state (a reducer).
+     * other: changes the state with another write, then throws without
+     * applying the ops (a Redux middleware downstream of the engine that
+     * dispatches another action, then throws before passing the write on).
+     */
+    mode: "after" | "before" | "other";
     when: (ops: GeneralUpdateOperation[]) => boolean;
     error: unknown;
   };
@@ -140,6 +147,10 @@ describe("SyncEngine: writer exceptions", () => {
         const i = armed.findIndex((a) => a.when(ops));
         const arm = i >= 0 ? armed.splice(i, 1)[0] : undefined;
         if (arm?.mode === "before") throw arm.error;
+        if (arm?.mode === "other") {
+          state = update(state, { $set: { "network.isOnline": false } });
+          throw arm.error;
+        }
         state = update(state, ...ops);
         if (arm?.mode === "after") throw arm.error;
       },
@@ -463,6 +474,69 @@ describe("SyncEngine: writer exceptions", () => {
     expect(info.commits).toEqual([]);
     expect(env.getState().network.requests).toEqual([]);
     expect(env.getState().error).toBeUndefined();
+  });
+
+  it("push: the tag write is replaced by another write, then throws: not applied; the push rejects with that error and sends nothing", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    const failure = new Error("middleware failed");
+    env.arm({ mode: "other", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .push({ entityName: "item", id: "e1", until: -1 }, "t1", () => {})
+        .catch((e) => (rejection = e));
+    });
+    expect(env.armed).toEqual([]);
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent).toEqual([]);
+    expect(env.getState().entities.item.e1.commits).toHaveLength(1);
+    expect(env.getState().network.requests).toEqual([]);
+  });
+
+  it("commitAndPush: the commit write is replaced by another write, then throws: not applied; rejects, nothing committed or sent", async () => {
+    const env = createThrowingEnv();
+    // An earlier local commit, which a push would send.
+    await followAndCommit(env.engine);
+    const failure = new Error("middleware failed");
+    env.arm({ mode: "other", when: addsTag, error: failure });
+    let rejection: unknown;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine
+        .commitAndPush({ entityName: "item", id: "e1", operation: op }, "t1")
+        .catch((e) => (rejection = e));
+    });
+    expect(env.armed).toEqual([]);
+    expect(unhandled).toEqual([]);
+    expect(rejection).toBe(failure);
+    expect(env.sent).toEqual([]);
+    expect(env.getState().entities.item.e1.commits).toEqual([op]);
+    expect(env.getState().network.requests).toEqual([]);
+  });
+
+  it("push: the result write is replaced by another write, then throws: not applied; recorded with the push tag, tag removed (no leaked tag)", async () => {
+    const env = createThrowingEnv();
+    await followAndCommit(env.engine);
+    const failure = new Error("middleware failed");
+    env.arm({ mode: "other", when: removesTag, error: failure });
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await env.engine.push(
+        { entityName: "item", id: "e1", until: -1 },
+        "t1",
+        () => {}
+      );
+    });
+    expect(env.armed).toEqual([]);
+    expect(unhandled).toEqual([]);
+    expect(env.sent.map((s) => s.method)).toEqual(["push"]);
+    expect(env.getState().error).toMatchObject({
+      message: "middleware failed",
+      actionTag: "t1",
+    });
+    expect(env.getState().network.requests).toEqual([]);
+    // Not applied: the commit is still local (and the error says so).
+    expect(env.getState().entities.item.e1.commits).toHaveLength(1);
   });
 
   it("push: the result write throws before applying: recorded as before (error with the push tag, tag removed)", async () => {

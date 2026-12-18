@@ -239,8 +239,9 @@ describe("createClient", () => {
 
   it("an onListenerError that throws does not make the operations reject or record an error", async () => {
     const { transport, calls } = createTransport();
-    const reported: unknown[] = [];
-    vi.stubGlobal("reportError", (e: unknown) => reported.push(e));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const hostReported: unknown[] = [];
+    vi.stubGlobal("reportError", (e: unknown) => hostReported.push(e));
     try {
       const handlerFailure = new Error("onListenerError failed");
       const store = createLocalStore<TestTypeMap>(undefined, {
@@ -263,7 +264,10 @@ describe("createClient", () => {
       expect(client.getState().network.requests).toEqual([]);
       expect(client.getState().error).toBeUndefined();
       // One listener error per write (commit, network request, push
-      // response), each followed by the handler's own failure.
+      // response), each followed by the handler's own failure, reported
+      // with console.error (the default reporter).
+      const reported = errorSpy.mock.calls.map((call) => call[call.length - 1]);
+      expect(hostReported).toEqual([]);
       expect(reported).toEqual([
         failure,
         handlerFailure,
@@ -274,6 +278,7 @@ describe("createClient", () => {
       ]);
     } finally {
       vi.unstubAllGlobals();
+      errorSpy.mockRestore();
     }
   });
 

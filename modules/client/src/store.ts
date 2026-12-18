@@ -40,11 +40,14 @@ export interface LocalStore<TM extends GeneralTypeMap>
 export type LocalStoreOptions = {
   /**
    * Receives each exception thrown by a listener, once the notification has
-   * finished (see `createLocalStore`). Defaults to `reportListenerError`: a
-   * non-fatal report (`globalThis.reportError` when the runtime has it,
-   * otherwise `console.error`). Pass `rethrowListenerError` to rethrow it
-   * asynchronously instead, so that it reaches the host's unhandled-error
-   * handling (fatal on Node and in React Native release builds).
+   * finished (see `createLocalStore`). Defaults to `reportListenerError`
+   * (`console.error`, non-fatal in every runtime). Opt-ins:
+   * `reportListenerErrorToHost` (`globalThis.reportError`: in browsers an
+   * `error` event, the page keeps running; some test environments, e.g.
+   * jsdom / happy-dom under vitest, treat it as a test failure) and
+   * `rethrowListenerError` (rethrown asynchronously, so that it reaches the
+   * host's unhandled-error handling: fatal on Node and in React Native
+   * release builds).
    * An exception thrown by `onListenerError` itself never reaches the
    * writer: it is reported with `reportListenerError`, together with the
    * listener error it was handling.
@@ -53,22 +56,12 @@ export type LocalStoreOptions = {
 };
 
 /**
- * The default `onListenerError`: reports the error without throwing, with
- * `globalThis.reportError` when the runtime provides it (e.g. browsers: an
- * `error` event, the page keeps running) or otherwise (e.g. Node)
- * `console.error`. Never throws.
+ * The default `onListenerError`: reports the error with `console.error`.
+ * Non-fatal in every runtime (unlike `globalThis.reportError`, which some
+ * runtimes and test environments treat as an uncaught error; see
+ * `reportListenerErrorToHost`). Never throws.
  */
 export function reportListenerError(error: unknown): void {
-  try {
-    const report = (globalThis as { reportError?: (e: unknown) => void })
-      .reportError;
-    if (typeof report === "function") {
-      report(error);
-      return;
-    }
-  } catch {
-    // Fall back to the console.
-  }
   try {
     const { console } = globalThis as {
       console?: { error?: (...args: unknown[]) => void };
@@ -79,6 +72,28 @@ export function reportListenerError(error: unknown): void {
   } catch {
     // Nowhere left to report it.
   }
+}
+
+/**
+ * Opt-in `onListenerError`: reports the error with `globalThis.reportError`
+ * when the runtime provides it (browsers: an `error` event on the global,
+ * seen by `window.onerror` and error monitoring, the page keeps running),
+ * otherwise with `reportListenerError`. Whether `reportError` is fatal
+ * depends on the host: jsdom / happy-dom under vitest, for example, fail
+ * the test run. Never throws.
+ */
+export function reportListenerErrorToHost(error: unknown): void {
+  try {
+    const report = (globalThis as { reportError?: (e: unknown) => void })
+      .reportError;
+    if (typeof report === "function") {
+      report(error);
+      return;
+    }
+  } catch {
+    // Fall back to the console.
+  }
+  reportListenerError(error);
 }
 
 /**
@@ -137,7 +152,10 @@ export function rethrowListenerError(error: unknown): void {
  *   Redux store, whose `dispatch` throws a subscriber's exception: the sync
  *   engine writes from inside its operations, and an operation whose write
  *   was applied must not fail because of a listener.
- *   An exception thrown by `onListenerError` itself propagates to the writer.
+ *   An exception thrown by `onListenerError` itself does not reach the
+ *   writer either: it is reported with `reportListenerError`, after the
+ *   listener error it was handling, and the remaining errors are still
+ *   passed to `onListenerError`.
  */
 export function createLocalStore<TM extends GeneralTypeMap>(
   initial: LocalStateOf<TM> = createInitialState<TM>(),

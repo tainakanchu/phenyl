@@ -10,6 +10,7 @@ export { createInitialState } from "./initial-state";
 export {
   createLocalStore,
   reportListenerError,
+  reportListenerErrorToHost,
   rethrowListenerError,
 } from "./store";
 export type { Store, LocalStore, LocalStoreOptions } from "./store";

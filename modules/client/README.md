@@ -45,6 +45,10 @@ const unsubscribe = user.subscribe(() => {
 - listener（`subscribe`）の例外で操作が reject することはない（Store の項を参照）。
   独自の `SyncWriter`（Redux など）が書き込みを適用した後に例外を投げた場合は、操作は続行し、`state.error` に記録せず、
   操作の終了後にその例外で reject する。適用前に投げた場合は操作が失敗する（docs/synchronization.md §7）。
+  **この reject は「適用されなかった」を意味せず、push の結果について何も示さない**: `commitAndPush` / `push` / `pushAndCommit` がその例外で reject しても、
+  commit は適用済みで push はサーバーに適用・確定済みのことがある（未送信・送信して失敗、もあり得る）。`.catch(() => 再試行)` で同じ operation を commit / push し直すと二重適用になる。
+  push 自体の失敗は reject せず `state.error`（`actionTag` がその操作の tag）に記録される。reject の値が自分の writer / subscriber の例外と
+  同一（`===`）かで区別し、再試行の要否は LocalState（未確定の commit は `commits` に残る。再 commit ではなく `push` を使う）で判断する。
 - `client.entity(name, id)` は同じ Entity に対して同じ handle を返す（`handle.subscribe` などは参照として安定し、`useSyncExternalStore` にそのまま渡せる）。
   `handle.follow(entity, versionId)` は `entity.id` が handle の id と違えば reject する（同期的には throw しない。何も書き込まない）。
   handle は client の寿命の間キャッシュされ、unfollow / delete / reset 後も破棄しない（問い合わせた Entity の種類数だけ増える。
@@ -76,8 +80,9 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   すべての listener が最終状態を見る。通知中の unsubscribe も安全。
   ただし毎回変化を書き込む listener は通知を終わらせない（無限ループ）。条件が満たされたら書き込まないこと。
 - listener の例外は書き込み側に伝えない。例外を投げた listener があっても残りの listener と後続の巡回は続き、`apply` / `reset` は正常に戻る。
-  例外は通知が終わってから投げられた順に `onListenerError` に渡す。既定は `reportListenerError`（致命的でない報告:
-  `globalThis.reportError` があればそれ、なければ `console.error`）。
+  例外は通知が終わってから投げられた順に `onListenerError` に渡す。既定は `reportListenerError`（`console.error`。どの実行環境でも致命的でない）。
+  ブラウザの `error` イベント（`window.onerror` やエラー監視）に流したい場合は `onListenerError: reportListenerErrorToHost` を渡す
+  （`globalThis.reportError` を使い、無ければ `console.error`。vitest 上の jsdom / happy-dom などでは `reportError` がテスト失敗になることがある）。
   非同期に再 throw してホストの未処理例外として扱わせたい場合は `onListenerError: rethrowListenerError` を渡す
   （`queueMicrotask`、無ければ `setTimeout` で再 throw。Node では `uncaughtException` でプロセスが終了し、React Native の release build でも致命的）。
   `onListenerError` 自体が投げた例外も書き込み側には伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。

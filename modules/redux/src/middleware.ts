@@ -138,6 +138,14 @@ export function createMiddleware<TM extends GeneralTypeMap>(
  *
  * Methods return the engine's promise as is (no extra `async` wrapper), so
  * the timing of the returned promises is unchanged.
+ *
+ * A store subscriber (or a middleware after this one) that throws during an
+ * engine write makes the dispatched push / commitAndPush / pushAndCommit /
+ * repush reject with that exception once the operation has finished. Such a
+ * rejection does not mean "not applied" and tells nothing about the push
+ * (it may have been confirmed: re-committing then applies it twice); a push
+ * failure itself resolves and is recorded in `state.error`. Decide retries
+ * from the LocalState (see `SyncEngine` and docs/synchronization.md §7).
  */
 export class MiddlewareHandler<TM extends GeneralTypeMap> {
   getState: () => LocalStateOf<TM>;

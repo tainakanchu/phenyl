@@ -17,6 +17,16 @@ const enhancer = applyMiddleware(middleware);
 const store = createStore(reducer, enhancer);
 ```
 
+## 例外と reject（注意）
+
+store の subscriber（またはこの middleware より後ろの middleware）が engine の書き込み中に例外を投げると、
+dispatch した `phenyl/push` / `phenyl/commitAndPush` / `phenyl/pushAndCommit` / `phenyl/repush` の Promise は、操作の終了後にその例外で reject する。
+**この reject は「適用されなかった」を意味せず、push の結果について何も示さない**（commit が適用済みで push もサーバーで確定済みのことがある）。
+`.catch(() => 再試行)` で同じ operation を commit し直すと二重適用になる。push 自体の失敗は reject せず `state.error`
+（`actionTag` がその action の tag）に記録される。reject の値が自分の subscriber / middleware の例外と同一（`===`）かで区別し、
+再試行の要否は LocalState（未確定の commit は Entity の `commits` に残る。再 commit ではなく push を使う）で判断すること。
+詳細は `docs/synchronization.md` §7。
+
 ## Installation
 
 ```sh
