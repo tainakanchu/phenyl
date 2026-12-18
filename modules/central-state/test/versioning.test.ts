@@ -244,6 +244,29 @@ describe("Versioning", () => {
       );
       assert.deepStrictEqual(result, null);
     });
+    it("leaves out the lock release stored by older servers (D36)", () => {
+      const legacy = {
+        id: "user1",
+        _PhenylMeta: {
+          versions: [
+            { id: "version1", op: "" },
+            {
+              id: "version2",
+              op: '{"$set":{"name":"a"},"$unset":{"_PhenylMeta.locked":""}}',
+            },
+            {
+              id: "version3",
+              op: '{"$unset":{"nickname":"","_PhenylMeta.locked":""}}',
+            },
+          ],
+        },
+      };
+      const result = Versioning.getOperationDiffsByVersion(legacy, "version1");
+      assert.deepStrictEqual(result, [
+        { $set: { name: "a" } },
+        { $unset: { nickname: "" } },
+      ]);
+    });
     it("returns null if entity doesn't have _PhenylMeta property", () => {
       const entityWithoutMetaInfo = { id: "user1" };
       const result = Versioning.getOperationDiffsByVersion(

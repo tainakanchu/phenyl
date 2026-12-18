@@ -503,8 +503,8 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY (D36): the stored version of a one-operation push includes the
-  // lock release ($unset "_PhenylMeta.locked"), and a pull returns it.
+  // Before the D36 fix, the stored version of a one-operation push included
+  // the lock release ($unset "_PhenylMeta.locked"), and the pull returned it.
   "push (one operation), then pull": [
     {
       request: {
@@ -551,9 +551,6 @@ export const expected: { [name: string]: Exchange[] } = {
               {
                 $set: {
                   title: "pushed",
-                },
-                $unset: {
-                  "_PhenylMeta.locked": "",
                 },
               },
             ],
@@ -614,6 +611,33 @@ export const expected: { [name: string]: Exchange[] } = {
               },
             ],
             versionId: "<id2>",
+          },
+        },
+      },
+    },
+  ],
+  // A version stored before the D36 fix: the lock release is left out.
+  "pull (a version stored by an older server)": [
+    {
+      request: {
+        method: "GET",
+        url: "/api/legacy/pull?d=%7B%22entityName%22%3A%22legacy%22%2C%22id%22%3A%22l1%22%2C%22versionId%22%3A%22v-l1-1%22%7D",
+        headers: {},
+      },
+      response: {
+        status: 200,
+        body: {
+          type: "pull",
+          payload: {
+            pulled: 1,
+            operations: [
+              {
+                $set: {
+                  title: "b",
+                },
+              },
+            ],
+            versionId: "v-l1-2",
           },
         },
       },

@@ -18,6 +18,36 @@ import {
 
 import { timeStampWithRandomString } from "@phenyl/utils";
 
+const LOCK_PATH = "_PhenylMeta.locked";
+
+/**
+ * `operation` without the release of the push lock (`$unset` of
+ * "_PhenylMeta.locked"), which servers before the D36 fix stored in the
+ * version of a one-operation push. Such versions are kept (up to 100 per
+ * entity), so the release is left out when they are read.
+ */
+function withoutLockRelease(
+  operation: GeneralUpdateOperation
+): GeneralUpdateOperation {
+  const $unset = (operation as { $unset?: unknown } | null)?.$unset;
+  if (
+    $unset == null ||
+    typeof $unset !== "object" ||
+    !Object.prototype.hasOwnProperty.call($unset, LOCK_PATH)
+  ) {
+    return operation;
+  }
+  const unset: Record<string, unknown> = { ...($unset as object) };
+  delete unset[LOCK_PATH];
+  const result: Record<string, unknown> = { ...operation };
+  if (Object.keys(unset).length > 0) {
+    result.$unset = unset;
+  } else {
+    delete result.$unset;
+  }
+  return result as GeneralUpdateOperation;
+}
+
 /**
  * Utility classes containing static methods to attach versioning system to EntityClients.
  */
@@ -162,15 +192,20 @@ export class Versioning {
   }
 
   /**
-   * Attach meta info to the given update command.
+   * Attach meta info to the given update command: a new version, whose
+   * operation (returned to clients by pull / push) is `recordedOperation`,
+   * by default the operation of the command.
    */
   public static attachMetaInfoToUpdateCommand<
     T extends { operation: GeneralUpdateOperation }
-  >(command: T): T {
+  >(
+    command: T,
+    recordedOperation: GeneralUpdateOperation = command.operation
+  ): T {
     const normalizedOperation = normalizeUpdateOperation(command.operation);
     const version = {
       id: timeStampWithRandomString(),
-      op: JSON.stringify(command.operation),
+      op: JSON.stringify(recordedOperation),
     };
     const $push = Object.assign({}, normalizedOperation.$push, {
       "_PhenylMeta.versions": { $each: [version], $slice: -100 },
@@ -232,7 +267,7 @@ export class Versioning {
 
       return metaInfo.versions
         .slice(idx + 1)
-        .map((version: any) => JSON.parse(version.op));
+        .map((version: any) => withoutLockRelease(JSON.parse(version.op)));
     } catch (e) {
       // Error while parsing metaInfo? It's OK
       return null;

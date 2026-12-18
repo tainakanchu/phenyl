@@ -325,6 +325,8 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
 
       if (operations.length === 1) {
         const transactionEndOperation = Versioning.createEndTransactionOperation();
+        // The lock is released by the same write, but the version records
+        // the pushed operation only (D36).
         const metaInfoAttachedCommand = Versioning.attachMetaInfoToUpdateCommand(
           {
             entityName,
@@ -333,7 +335,8 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
               operations[0],
               transactionEndOperation
             ),
-          }
+          },
+          operations[0]
         );
         const updatedEntity = (await this.dbClient.updateAndGet(
           metaInfoAttachedCommand

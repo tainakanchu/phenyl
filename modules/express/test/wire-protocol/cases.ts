@@ -292,6 +292,17 @@ export const cases: Case[] = [
     ],
   },
   {
+    name: "pull (a version stored by an older server)",
+    steps: [
+      {
+        reqData: {
+          method: "pull",
+          payload: { entityName: "legacy", id: "l1", versionId: "v-l1-1" },
+        },
+      },
+    ],
+  },
+  {
     name: "push (unknown versionId: BadRequest, notApplied)",
     steps: [
       {

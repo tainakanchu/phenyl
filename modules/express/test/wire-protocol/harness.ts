@@ -51,7 +51,7 @@ export type WireResponse = {
 /**
  * The functional group shared by every case:
  * - member (users): login / logout; authenticate always succeeds.
- * - diary: no hooks (allow-all).
+ * - diary, legacy: no hooks (allow-all).
  * - secret: authorize requires a session (Unauthorized otherwise).
  * - strict: validate always throws a plain Error (BadRequest).
  * - wrapped: wrapExecution fails after the own execution (InternalServer,
@@ -81,6 +81,7 @@ export function createFunctionalGroup(): GeneralFunctionalGroup {
     },
     nonUsers: {
       diary: {},
+      legacy: {},
       secret: {
         async authorize(_reqData: unknown, session: unknown) {
           return session != null;
@@ -162,6 +163,20 @@ export function createSeed(): EntityState<any> {
       },
       strict: {
         t1: { id: "t1", title: "t", _PhenylMeta: meta(["v-t1-1", ""]) },
+      },
+      legacy: {
+        // A version stored by a server before the D36 fix.
+        l1: {
+          id: "l1",
+          title: "b",
+          _PhenylMeta: meta(
+            ["v-l1-1", ""],
+            [
+              "v-l1-2",
+              { $set: { title: "b" }, $unset: { "_PhenylMeta.locked": "" } },
+            ]
+          ),
+        },
       },
       wrapped: {
         w1: { id: "w1", n: 1, _PhenylMeta: meta(["v-w1-1", ""]) },
