@@ -95,11 +95,12 @@ head-of-line blocking を起こさないため、対象外とする。
   `wrapExecution` に渡す実行のコールバック（`executeOwn`）の呼び出しを追跡して判定する:
   - 一度も呼ばれなかった（`wrapExecution` が実行前に `Forbidden` などを投げた）: `"notApplied"`。
   - 呼ばれた: 呼び出しがすべて終わるのを待ってから（まだ書き込み中の実行がある間に答えると、確認の pull がその書き込みより先に届き、
-    「適用していない」と誤って判定して二重適用になるため）、どの呼び出しも `"notApplied"` の印付きで失敗していれば `"notApplied"`
-    （ロールバックされた push を `wrapExecution` が別の `Error` に包んで投げ直した場合など）。それ以外は `"unknown"`（実行後の素の `Error` が
+    「適用していない」と誤って判定して二重適用になるため）、push / delete で、どの呼び出しも `"notApplied"` の印付きで失敗していれば `"notApplied"`
+    （ロールバックされた push を `wrapExecution` が別の `Error` に包んで投げ直した場合など。push / delete は `PhenylEntityClient` が失敗のたびに
+    印を付け直すので、共有された error のインスタンスに残った古い印を信用せずに済む。他の method の印は信用しない）。それ以外は `"unknown"`（実行後の素の `Error` が
     「適用していない」`BadRequest` に読まれないため）。
   - 投げられた error 自体が `"unknown"` の印を持っていれば `"unknown"`。判定の後のコールバックの呼び出し（`wrapExecution` が遅らせた実行）は
-    実行せず、`"notApplied"` の error で reject する。
+    実行せず、`"notApplied"` の error で reject する（成功を答えた後の呼び出しは拒否しない）。
   - 印は投げられた error ではなく応答の payload（`markedServerErrorJSON` が作る wire 形式の複製）に付ける。独自の `toJSON` を持つ error や、
     `detail` が plain object でない error でも JSON を経て印が残り（`detail` が object にならない場合は `detail.value` に入れる）、
     複数の request が同じ error のインスタンスを投げても、前の request の印は残らない。
