@@ -3,8 +3,11 @@ import { act, render, renderHook, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import {
   createClient,
+  DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
+  REQUEST_TIMEOUT_ERROR_PREFIX,
 } from "@phenyl/client";
 import { shallowEqual, syncErrorKind, usePhenylClient } from "../src";
 import {
@@ -18,6 +21,7 @@ import {
   strict,
   wrapper,
 } from "./helpers";
+import type { TestTypeMap } from "./helpers";
 import { consoleMessages } from "./setup";
 
 const { useEntity, useEntities, useSelector, useSession, useSyncStatus } =
@@ -294,6 +298,7 @@ describe("useSyncStatus", () => {
       error: undefined,
       errorKind: undefined,
       pushSucceeded: false,
+      mustNotRecommit: false,
     });
     const memos = result.current.memos;
 
@@ -329,15 +334,44 @@ describe("useSyncStatus", () => {
     expect(result.current.all.error?.message).toMatch(/offline/);
   });
 
-  it("classifies the errors that say the push succeeded", () => {
+  it("classifies the errors by the prefixes of @phenyl/client", () => {
     expect(syncErrorKind(undefined)).toBeUndefined();
-    expect(syncErrorKind({ message: `${FOLLOW_UP_PULL_ERROR_PREFIX}x` })).toBe(
-      "followUpPull"
-    );
+    const kind = (prefix: string) => syncErrorKind({ message: `${prefix}x` });
+    expect(kind(FOLLOW_UP_PULL_ERROR_PREFIX)).toBe("followUpPull");
+    // A follow-up pull that timed out is still a follow-up pull error.
     expect(
-      syncErrorKind({ message: `${PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX}x` })
-    ).toBe("pushResultUnknown");
+      kind(FOLLOW_UP_PULL_ERROR_PREFIX + REQUEST_TIMEOUT_ERROR_PREFIX)
+    ).toBe("followUpPull");
+    expect(kind(PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX)).toBe(
+      "pushResultWriteUnknown"
+    );
+    expect(kind(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe("pushResultUnknown");
+    expect(kind(DELETE_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(
+      "deleteResultUnknown"
+    );
+    expect(kind(REQUEST_TIMEOUT_ERROR_PREFIX)).toBe("timeout");
     expect(syncErrorKind({ message: "Network failed" })).toBe("other");
+  });
+
+  it("reports a timed-out push as must-not-recommit", async () => {
+    const { transport } = createTransport({ manual: true });
+    const client = createClient<TestTypeMap>({
+      transport,
+      requestTimeoutMs: 10,
+    });
+    await client.useEntities(["user"]);
+    await client.entity("user", "u1").follow(alice, "v1");
+    const { result } = renderHook(() => useSyncStatus("user", "u1"), {
+      wrapper: wrapper(client),
+    });
+    await act(async () => {
+      void client.entity("user", "u1").commit({ $set: { name: "A2" } });
+      await client.entity("user", "u1").push();
+    });
+    expect(result.current.errorKind).toBe("pushResultUnknown");
+    expect(result.current.pushSucceeded).toBe(false);
+    expect(result.current.mustNotRecommit).toBe(true);
+    expect(result.current.pendingCommits).toBe(1);
   });
 });
 

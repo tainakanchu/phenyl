@@ -2,8 +2,11 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { GeneralUpdateOperation } from "sp2";
 import type { EntityHandle } from "@phenyl/client";
 import {
+  DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
+  REQUEST_TIMEOUT_ERROR_PREFIX,
 } from "@phenyl/client";
 import type {
   EntityNameOf,
@@ -207,16 +210,39 @@ function selectSession(state: LocalStateOf<any>) {
 }
 
 /**
- * The kind of `state.error`:
+ * The kind of `state.error` (by the message prefixes `@phenyl/client`
+ * exports):
  * - `"followUpPull"`: the push succeeded but the pull after it failed
  *   (`FOLLOW_UP_PULL_ERROR_PREFIX`). Pull; do not re-commit.
- * - `"pushResultUnknown"`: the push succeeded but whether its result was
- *   written is unknown (`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`). Do not
- *   re-commit.
+ * - `"pushResultWriteUnknown"`: the push succeeded but whether its result
+ *   was written is unknown (`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`). Do
+ *   not re-commit.
+ * - `"pushResultUnknown"`: the push timed out (or was refused because an
+ *   earlier one did) and the server may have applied it
+ *   (`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`). The commits are kept and are not
+ *   pushed until its response arrives. Do not re-commit.
+ * - `"deleteResultUnknown"`: the same for a delete
+ *   (`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`).
+ * - `"timeout"`: a request (e.g. a pull) timed out
+ *   (`REQUEST_TIMEOUT_ERROR_PREFIX`); it may be retried.
  * - `"other"`: any other error (e.g. a failed push: its commits are kept,
  *   push again).
  */
-export type SyncErrorKind = "followUpPull" | "pushResultUnknown" | "other";
+export type SyncErrorKind =
+  | "followUpPull"
+  | "pushResultWriteUnknown"
+  | "pushResultUnknown"
+  | "deleteResultUnknown"
+  | "timeout"
+  | "other";
+
+const ERROR_KINDS: [string, SyncErrorKind][] = [
+  [FOLLOW_UP_PULL_ERROR_PREFIX, "followUpPull"],
+  [PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX, "pushResultWriteUnknown"],
+  [PUSH_RESULT_UNKNOWN_ERROR_PREFIX, "pushResultUnknown"],
+  [DELETE_RESULT_UNKNOWN_ERROR_PREFIX, "deleteResultUnknown"],
+  [REQUEST_TIMEOUT_ERROR_PREFIX, "timeout"],
+];
 
 export type SyncStatus = {
   /**
@@ -238,19 +264,23 @@ export type SyncStatus = {
   errorKind: SyncErrorKind | undefined;
   /**
    * True when the error says that the push itself succeeded
-   * (`followUpPull` / `pushResultUnknown`): re-committing would apply the
-   * operations twice.
+   * (`followUpPull` / `pushResultWriteUnknown`).
    */
   pushSucceeded: boolean;
+  /**
+   * True when the operations must not be committed again because the
+   * server applied, or may have applied, them (`pushSucceeded`, or
+   * `pushResultUnknown`): re-committing could apply them twice.
+   */
+  mustNotRecommit: boolean;
 };
 
 export function syncErrorKind(error: unknown): SyncErrorKind | undefined {
   if (error == null) return undefined;
   const message = (error as { message?: unknown }).message;
   if (typeof message === "string") {
-    if (message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)) return "followUpPull";
-    if (message.startsWith(PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX)) {
-      return "pushResultUnknown";
+    for (const [prefix, kind] of ERROR_KINDS) {
+      if (message.startsWith(prefix)) return kind;
     }
   }
   return "other";
@@ -292,6 +322,8 @@ export function useSyncStatus<
       ).length;
       const requests = state.network.requests.length;
       const errorKind = syncErrorKind(state.error);
+      const pushSucceeded =
+        errorKind === "followUpPull" || errorKind === "pushResultWriteUnknown";
       return {
         pendingCommits,
         unreachedCommits,
@@ -300,8 +332,8 @@ export function useSyncStatus<
         isOnline: state.network.isOnline,
         error: state.error,
         errorKind,
-        pushSucceeded:
-          errorKind === "followUpPull" || errorKind === "pushResultUnknown",
+        pushSucceeded,
+        mustNotRecommit: pushSucceeded || errorKind === "pushResultUnknown",
       };
     },
     [entityName, id]

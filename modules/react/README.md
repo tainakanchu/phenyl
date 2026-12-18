@@ -70,19 +70,24 @@ function UserEditor({ userId }: { userId: string }) {
 | `useEntities(name)` / `useEntities(name, ids)` | follow 済みの全 Entity / `ids` の順の Entity（未 follow は `undefined`）。中身が変わらなければ同じ配列参照を返す（`ids` はインライン配列でよい） |
 | `useSelector(selector, isEqual?)` | LocalState の一部を購読。`isEqual`（既定 `Object.is`）で等しければ再 render しない。新しいオブジェクトを返す selector には `shallowEqual` を渡す |
 | `useSession()` | `state.session`（無ければ `null`） |
-| `useSyncStatus(name?, id?)` | `{ pendingCommits, unreachedCommits, requests, isSyncing, isOnline, error, errorKind, pushSucceeded }`。`pendingCommits` / `unreachedCommits` は指定の範囲（Entity / Entity 名 / 全体）。`requests` と `error` は client 全体（LocalState が Entity ごとに持たないため） |
+| `useSyncStatus(name?, id?)` | `{ pendingCommits, unreachedCommits, requests, isSyncing, isOnline, error, errorKind, pushSucceeded, mustNotRecommit }`。`pendingCommits` / `unreachedCommits` は指定の範囲（Entity / Entity 名 / 全体）。`requests` と `error` は client 全体（LocalState が Entity ごとに持たないため） |
 | `useQuery(fn, deps, { enabled? })` | `fn(client)` をマウント後と `deps` の変化時に実行。`{ status, data, error, isLoading, refetch }` |
 | `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }` |
 
-### `errorKind` / `pushSucceeded`
+### `errorKind` / `pushSucceeded` / `mustNotRecommit`
 
-`state.error` の種類（`syncErrorKind(error)` でも判定できる）:
+`state.error` の種類（`@phenyl/client` が export するメッセージの接頭辞で判定。`syncErrorKind(error)` でも判定できる）:
 
 - `"followUpPull"`: push は成功し、その後の pull が失敗した（`FOLLOW_UP_PULL_ERROR_PREFIX`）。pull すればよく、再 commit してはならない。
-- `"pushResultUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。
+- `"pushResultWriteUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。
+- `"pushResultUnknown"`: push が timeout し（`requestTimeoutMs`）、サーバーが適用したか不明（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`、ADR-0009）。
+  commit は残り、遅れた応答が届くまで push されない。再 commit してはならない。
+- `"deleteResultUnknown"`: delete の同様の状態（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）。
+- `"timeout"`: pull などの request が timeout した（`REQUEST_TIMEOUT_ERROR_PREFIX`）。再試行してよい。
 - `"other"`: それ以外（例: push の失敗。commit は残っているので `push` し直す）。
 
-`pushSucceeded` は前二者のとき `true`。
+`pushSucceeded` は `followUpPull` / `pushResultWriteUnknown` のとき `true`。
+`mustNotRecommit` はそれに `pushResultUnknown` を加えたとき `true`（再 commit すると二重適用になり得る）。
 
 ## 再 render と snapshot の性質
 

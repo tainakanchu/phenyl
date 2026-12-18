@@ -208,8 +208,8 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 
 - 一つの LocalState に書き込む engine は一つにする（Redux の middleware と `createClient` を同じ状態に対して同時に使わない）。
 - `useQuery` は StrictMode（開発時）ではマウント時に 2 回実行される。取得処理は繰り返してよいもの（pull / follow）にする。
-- `useSyncStatus` の `requests` / `error` は client 全体の値（Entity ごとではない）。`errorKind` が `"followUpPull"` / `"pushResultUnknown"`
-  （`pushSucceeded: true`）のときは push 自体は成功しているので、再 commit しない。
+- `useSyncStatus` の `requests` / `error` は client 全体の値（Entity ごとではない）。`mustNotRecommit` が `true`
+  （`errorKind` が `"followUpPull"` / `"pushResultWriteUnknown"` / `"pushResultUnknown"`）のときは push がサーバーで適用済み（または適用されたか不明）なので、再 commit しない。
 
 ## 将来の移行（構想）
 
