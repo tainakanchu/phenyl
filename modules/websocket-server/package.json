@@ -4,6 +4,9 @@
   "description": "",
   "repository": "https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-websocket-server",
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
   "author": "Shin Suzuki <shinout310@gmail.com>",
   "contributors": [
     "imoans <naomins0101@gmail.com>",

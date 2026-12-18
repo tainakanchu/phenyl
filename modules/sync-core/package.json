@@ -4,6 +4,9 @@
   "description": "Framework-independent, pure state transitions for syncing entities with a Phenyl server.",
   "repository": "phenyl-js/phenyl",
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
   "author": "Shin Suzuki <shinout310@gmail.com>",
   "files": [
     "lib",

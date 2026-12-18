@@ -4,6 +4,9 @@
   "description": "Automatically renders API explorer pages like swagger",
   "repository": "https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-api-explorer",
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
   "author": "Leko <leko.noor@gmail.com>",
   "contributors": [
     "imoans <naomins0101@gmail.com>",

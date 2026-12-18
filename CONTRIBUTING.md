@@ -31,7 +31,9 @@ asdf plugin-add pnpm
 asdf install
 ```
 
-Alternatively, install [pnpm](https://pnpm.io/installation) (the version is pinned by `packageManager` in `package.json`).
+Development uses the Node.js version in `.node-version` / `.tool-versions` (Node.js 26). Node.js 25+ no longer ships corepack, so if you don't use asdf, install pnpm (the version pinned by `packageManager` in `package.json`) with `npm install -g pnpm@12.29.0`.
+
+The published packages themselves support Node.js 20 and later (`engines.node` is `>=20`).
 
 > [!NOTE]
 > If you cannot install asdf to your environment, please ensure you use the same versions specified in `.tool-versions`.

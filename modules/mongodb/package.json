@@ -4,6 +4,9 @@
   "description": "",
   "repository": "phenyl-js/phenyl",
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
   "author": "Shin Suzuki <shinout310@gmail.com>",
   "contributors": [
     "Nicholas Lee <nicholaslee119@gmail.com>"

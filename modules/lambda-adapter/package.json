@@ -4,6 +4,9 @@
   "description": "Adapter for AWS lambda",
   "repository": "phenyl-js/phenyl",
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
   "author": "Shin Suzuki <shinout310@gmail.com>",
   "contributors": [
     "Jesse Katsumata <jesse.katsumata@gmail.com>"
