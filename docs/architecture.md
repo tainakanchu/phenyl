@@ -18,7 +18,7 @@ graph TD
   end
   subgraph Client side
     core["✅ @phenyl/sync-core<br/>pure transitions"]
-    engine["🚧 sync engine<br/>per-entity queue / side effects"]
+    engine["✅ @phenyl/client SyncEngine<br/>per-entity queue / side effects"]
     store["🚧 Store interface"]
     client["🚧 createClient / entity()"]
     react["🚧 @phenyl/react hooks"]
@@ -37,8 +37,7 @@ graph TD
   engine --> transport
   client --> engine
   react --> client
-  redux --> core
-  redux -. "Phase 3" .-> engine
+  redux --> engine
   transport --> interfaces
   restapi --> central --> db
   central --> sp2
@@ -82,7 +81,7 @@ type EntitySyncState<E> = {
 Phase 1 では関数を分けておく方がテストと読解が容易であり、event union は engine 側で
 これらの関数に振り分けるだけの薄い層になる想定。
 
-## 3. Sync Engine（🚧 Phase 2）
+## 3. Sync Engine（✅ Phase 2 で抽出）
 
 Core を使って副作用を実行する層。責務:
 
@@ -90,8 +89,31 @@ Core を使って副作用を実行する層。責務:
   ローカル commit はキューと無関係に即時反映される。
 - 送信スナップショット（`baseVersionId`, 送信 operations）の保持と応答時の照合。
 - `needsPull` を受けた自動 pull。
-- セッション世代（session epoch）の管理: logout / setSession 時に世代を進め、旧世代の応答を破棄する。
+- セッション世代（session epoch）の管理: logout / reset 時に世代を進め、旧世代の応答を破棄する。
 - 結果不明（タイムアウト・切断）の push の扱い（ADR-0004）。
+
+実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
+`@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
+同期ロジックは二重に持たない。
+
+```ts
+type SyncTransport<TM> = Pick<RestApiClient<TM>, "push" | "pull" | "login" | "logout" | "delete">
+interface SyncWriter<W> {
+  apply(ops: GeneralUpdateOperation[]): W // 同期的に状態を更新する（空配列でも書き込む）
+  reset(): W
+}
+new SyncEngine<TM, W>({ transport, getState, writer })
+```
+
+- engine の各操作は action ではなく payload（と network request の tag）を受け取り、`writer` の戻り値
+  `W` をそのまま返す（Redux では `phenyl/assign` / `phenyl/reset` action）。
+- 送るものがない push は `push(payload, tag, notPushed)` の `notPushed()` の戻り値を返す
+  （Redux アダプターは元の `phenyl/push` action を `next` に流す）。アプリケーション自身の
+  reset は `reset(write)` で、lineage を破棄してから `write()` を呼ぶ。
+- 状態の読み取りから書き込みまでの間に await を挟まない規則、per-entity キュー、lineage / epoch の規則は
+  移動前と同一（`synchronization.md` §3, §7）。
+- セッション境界は logout / reset のみ（setSession / login は境界ではない。`synchronization.md` 参照）。
+- `LocalStateUpdater` / `LocalStateFinder` も `@phenyl/client` に移り、`@phenyl/redux` は同じ API で再 export する。
 
 ## 4. Store（🚧 Phase 2）
 
@@ -137,7 +159,7 @@ await user.push()
 
 - 公開 API 名は `createRedux`（内部実装 `createPhenylRedux` の別名 export。`modules/redux/src/index.ts:10`、`compatibility.md` 参照）。
 - Phase 1: middleware が計算に `sync-core` を使うよう置き換え（✅）。action の形式・dispatch の戻り値・LocalState 形式は維持。
-- Phase 3: middleware を sync engine の上の薄いアダプターにする。
+- Phase 3: middleware を sync engine の上の薄いアダプターにする（Phase 2 で `SyncEngine` を抽出し、middleware は action の振り分けのみになった）。
 
 ## 8. Server（Phase 5）
 

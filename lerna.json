@@ -3,6 +3,7 @@
   "packages": [
     "modules/api-explorer",
     "modules/central-state",
+    "modules/client",
     "modules/express",
     "modules/http-client",
     "modules/http-rules",

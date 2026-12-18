@@ -27,6 +27,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@phenyl/client": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/sync-core": "workspace:^",
     "@phenyl/utils": "workspace:^",

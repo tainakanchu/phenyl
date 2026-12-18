@@ -1,0 +1,8 @@
+export { SyncEngine } from "./engine";
+export type { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
+export {
+  FOLLOW_UP_PULL_ERROR_PREFIX,
+  MAX_STALE_PUSH_PULL_ATTEMPTS,
+} from "./settle";
+export { LocalStateFinder } from "./local-state-finder";
+export { LocalStateUpdater } from "./local-state-updater";

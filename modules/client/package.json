@@ -1,0 +1,36 @@
+{
+  "name": "@phenyl/client",
+  "version": "4.2.0",
+  "description": "Framework-independent sync engine that keeps a local state in sync with a Phenyl server.",
+  "repository": "phenyl-js/phenyl",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "author": "Shin Suzuki <shinout310@gmail.com>",
+  "files": [
+    "lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "main": "lib/index.js",
+  "module": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf lib",
+    "lint": "oxlint src test",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@phenyl/interfaces": "workspace:^",
+    "@phenyl/sync-core": "workspace:^",
+    "@phenyl/utils": "workspace:^",
+    "fast-deep-equal": "^3.1.1",
+    "sp2": "^1.6.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
