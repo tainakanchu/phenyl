@@ -99,14 +99,17 @@
     代表的なエラー（BadRequest / Unauthorized / Forbidden / NotFound / InternalServer、`detail.writeResult` の notApplied / unknown、デコード失敗）を 41 ケース
   - 3 つのフロント（express の `createPhenylApiMiddleware` / `createPhenylMiddleware`、`@phenyl/http-server`）+ memory-db で実 HTTP サーバーを立て、
     ステータスと JSON 本文が全フロントで一致し、固定した期待値（`wire-protocol/expected.ts`）と一致することを検査。サーバーが生成する id と stack のみ正規化
-  - `PhenylHttpClient` が送る request（method・URL・クエリ・`authorization` / `Content-Type`・本文）が期待値と一致することを記録サーバーで検査
-  - 既存の奇妙な挙動は現状のまま固定し `ODDITY` と注記（insertOne / insertMulti が 200、DELETE 単一に Content-Type、updateMulti の全 Entity が同じ versionId、
-    複数 op push の中間 prevVersionId（D12）、未知 session の logout が 200、フロントごとの content-type の charset 差）
-- ✅ wire 応答が変わるバグ修正（`migration.md`「Phase 5」）: 検証エラーのメッセージ（D7）、`hasEntity: 1` の `_PhenylMeta` 漏れ（D9）、
+  - `PhenylHttpClient` が送る request（method・URL・クエリ・全ヘッダ（fetch 実装の既定を除く）・本文）が期待値と一致することを記録サーバーで検査
+  - 応答ヘッダ名（server / express 自身のものを除く）を POST・PUT・エラーで、いくつかの応答の本文を生のバイト列で固定。不正 JSON 本文・`/api` 以外のパスも固定
+  - 既存の奇妙な挙動は現状のまま固定し `ODDITY` と注記（DELETE 単一に Content-Type、updateMulti の全 Entity が同じ versionId、
+    複数 op push の中間 prevVersionId（D12）、不正 JSON 本文が 500、フロントごとの content-type の charset 差）
+- ✅ wire 応答が変わるバグ修正（`migration.md`「Phase 5」）: 検証エラーのメッセージ（D7。投げた error のクラス・プロパティ・`toJSON` を保つ）、
+  `hasEntity: 1` の `_PhenylMeta` 漏れ（D9）、insertOne / insertMulti を 201 に（D35。**ステータスが変わる破壊的変更: メジャーバージョンでリリース**）、
   単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
 - 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
 - ✅ MongoDB adapter のテストを CI で実行（service container `mongo:8`、`MONGODB_URL`。standalone で通ることを確認）。ローカルは Nix shell（`CONTRIBUTING.md`）
-- ⬜ 未決定（ユーザー判断）: 複数 op push の `prevVersionId`（D12）、insertOne / insertMulti の 201（D35）、未知 session の logout（400 の文書と食い違い）
+- ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で扱う）、
+  未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
 
 ## Phase 6 — 次世代同期プロトコル ⬜
 

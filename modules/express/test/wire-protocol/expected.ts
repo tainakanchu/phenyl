@@ -560,8 +560,10 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY (D12): with several operations, prevVersionId is the version
-  // before the last operation (an intermediate one), not v-d2-1.
+  // ODDITY (D12, kept on purpose): with several operations, prevVersionId is
+  // the version before the last operation (an intermediate one), not v-d2-1.
+  // Fixing it would trigger the patch bug of v4.2.0 clients (D4); push
+  // VersionDiffs carry no operation anyway. Deferred to Phase 6.
   "push (two operations), then pull": [
     {
       request: {
@@ -870,9 +872,10 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY: PhenylSessionClient#delete does not check that the session
-  // exists, so the documented BadRequest ("sessionId not found") is not
-  // answered (with memory-db).
+  // Intended (decided in Phase 5): logout is idempotent. An unknown session
+  // id answers 200 {ok: 1}; PhenylSessionClient#delete does not check that
+  // the session exists. BadRequest ("sessionId not found") is only for a
+  // null sessionId.
   "logout (unknown sessionId)": [
     {
       request: {

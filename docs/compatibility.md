@@ -262,8 +262,9 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > - エラー本文は `{type:"error", payload:{ok:0, at:"server", type, message, stack, detail}}`。`PhenylRestApi` を通った失敗は
 >   `detail.writeResult`（`"notApplied"` / `"unknown"`、ADR-0009）を持つ。デコード失敗（パス深さ超過など）は持たない。
 >   型を持たない `Error` は `BadRequest`（400）、それ以外のクラスは `InternalServer`（500）に推定される（既定の push 検証の失敗は 400）。
-> - logout: 未知の sessionId でも `{ok:1}`（200。memory-db で実行確認、mongodb も削除件数を見ないため同じ）。`PhenylSessionClient#delete` が存在を確認しないため、下表の「sessionId 不在は 400」には到達しない。
-> - 複数 op の push の `prevVersionId` は push 前ではなく最後の op の直前の version（D12。現状のまま固定。下記 §5-10）。
+> - logout: 未知の sessionId でも `{ok:1}`（200。memory-db で実行確認、mongodb も削除件数を見ないため同じ）。`PhenylSessionClient#delete` は存在を確認しない。
+>   **これを意図した挙動とする（冪等。Phase 5 で決定）**: 期限切れ・削除済みの session での logout も成功する。400（`"sessionId not found"`）は `sessionId` が無い（null）場合だけ。
+> - 複数 op の push の `prevVersionId` は push 前ではなく最後の op の直前の version（D12。**変更しないと決定**。理由は下記 §5-10）。
 > - updateMulti / updateAndFetch では、更新された全 Entity が同じ新 versionId を持つ。
 > - 単一 DELETE（本文なし）にも `Content-Type: application/json` が付く。`?sessionId=` は `authorization` ヘッダより優先される。
 > - content-type: express の 2 つの middleware は `application/json; charset=utf-8`、`@phenyl/http-server` は `application/json`。
@@ -298,7 +299,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 | `runCustomQuery` | GET `/api/<queryName>` | `d` = `{name?, params, extra?}` (`name` は URL と不一致なら throw) | must keep |
 | `runCustomCommand` | POST `/api/<commandName>` | ボディ `{name?, params, extra?}` | must keep |
 | **`login`** | POST `/api/<userEntityName>/login` | ボディ `LoginCommand` `{entityName, credentials, extra?}`。応答 `{type:"login", payload:{session, user, versionId}}` | must keep |
-| **`logout`** | POST `/api/<userEntityName>/logout` | ボディ `LogoutCommand` `{sessionId, userId, entityName, extra?}`。応答 `{type:"logout", payload:{ok:1}}`。sessionId 不在は 400 | must keep |
+| **`logout`** | POST `/api/<userEntityName>/logout` | ボディ `LogoutCommand` `{sessionId, userId, entityName, extra?}`。応答 `{type:"logout", payload:{ok:1}}`。未知・削除済みの sessionId でも 200 `{ok:1}`（冪等。ゴールデンテストで固定）。`sessionId` が無い（null）場合だけ 400 | must keep |
 
 その他の取り決め:
 
@@ -326,6 +327,6 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 6. `HttpClientParams.sessionId` は型にあるが実装は無視する。
 7. 永続データ形式 (`_PhenylMeta.versions` 100 件・`op` の JSON 文字列・`_PhenylMeta.locked`・`_PhenylSession` entity) とワイヤ形式 (§4) は、型定義よりも変更コストが高い。
 8. `websocket-client` の `package.json` `types` は存在しないパス (`lib/esm/index.d.ts`) を指しているので、TypeScript 利用者は現状型を得られない可能性が高い (確認済み: ファイル不在。TS の解決結果は未実行のため 推測)。
-9. サーバーは単一 op の push で、マージ済み op (ロック解除の `$unset: {"_PhenylMeta.locked": ""}` を含む) をそのまま `_PhenylMeta.versions[].op` に保存する (`central-state/src/entity-client.ts:293-304`)。以後の `pull`/`push` の `hasEntity: 0` / `pulled: 1` 応答で、その op が `operations` としてクライアントへ返る (実行確認: `{"$set":{"name":"y"},"$unset":{"_PhenylMeta.locked":""}}`)。つまり内部メタデータ操作がワイヤに漏れる。クライアントは origin に適用するため `_PhenylMeta.locked` の `$unset` が走るが、origin に `_PhenylMeta` が無ければ実質無害 (推測)。新規クライアント/サーバー実装は、この op を受け取っても壊れないこと (または送らないこと) を取り決める必要がある。 **Phase 5 で修正 (D36)**: 新しい version には push された op だけを保存し、修正前に保存された version も読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す。
-10. 複数 op の push では結果の `prevVersionId` が「push 前のバージョン」ではなく中間バージョンになる (実行確認)。`VersionDiff.prevVersionId` も同様のため、`phenyl/patch` の `prevVersionId` 一致判定が外れ得る。 **Phase 5 では変更せず、ゴールデンテストで固定した**: 現行の `@phenyl/client` は push の `prevVersionId` を使わず、push の VersionDiff は operation を持たないため `patch` で適用されない。一方 v4.2.0 の `@phenyl/redux` は `prevVersionId` が一致すると versionId だけを進める (D4) ため、push 前の version に直すと旧クライアントで origin と versionId の乖離が複数 op の push でも起きるようになる。変えるかは未決定。
+9. サーバーは単一 op の push で、マージ済み op (ロック解除の `$unset: {"_PhenylMeta.locked": ""}` を含む) をそのまま `_PhenylMeta.versions[].op` に保存する (`central-state/src/entity-client.ts:293-304`)。以後の `pull`/`push` の `hasEntity: 0` / `pulled: 1` 応答で、その op が `operations` としてクライアントへ返る (実行確認: `{"$set":{"name":"y"},"$unset":{"_PhenylMeta.locked":""}}`)。つまり内部メタデータ操作がワイヤに漏れる。クライアントは origin に適用するため `_PhenylMeta.locked` の `$unset` が走るが、origin に `_PhenylMeta` が無ければ実質無害 (確認済み: sp2 の `$unset` は存在しないパスに対して何もしない。`_PhenylMeta` を持つ origin (D9 の経路) でも `locked` は既に無いので変化しない)。新規クライアント/サーバー実装は、この op を受け取っても壊れないこと (または送らないこと) を取り決める必要がある。 **Phase 5 で修正 (D36)**: 新しい version には push された op だけを保存し、修正前に保存された version も読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す。
+10. 複数 op の push では結果の `prevVersionId` が「push 前のバージョン」ではなく中間バージョンになる (実行確認)。`VersionDiff.prevVersionId` も同様のため、`phenyl/patch` の `prevVersionId` 一致判定が外れ得る。 **Phase 5 では変更せず、ゴールデンテストで固定した**: 現行の `@phenyl/client` は push の `prevVersionId` を使わず、push の VersionDiff は operation を持たないため `patch` で適用されない。一方 v4.2.0 の `@phenyl/redux` は `prevVersionId` が一致すると versionId だけを進める (D4) ため、push 前の version に直すと旧クライアントで origin と versionId の乖離が複数 op の push でも起きるようになる。 **変更しないと決定 (Phase 5)**: (1) v4.2.0 クライアントの D4 が発動して状態がずれる、(2) push の VersionDiff は operation を持たないため、正しい `prevVersionId` を受け取っても新旧どちらのクライアントも差分を適用できない（versionId を進めるだけでは正しくならない）、(3) 1 push = 1 version にするかを含め Phase 6 の新プロトコル（operation ID）で扱う。
 11. `getStatusCode` は `type` が `"insert"` / `"insertAndGet"` / `"insertAndGetMulti"` のときだけ 201 を返していた。実際の type は `insertOne`/`insertMulti` なので 200 (実行確認: `getStatusCode({type:"insertOne"})` → 200、`insertAndGet` → 201)。 **Phase 5 で 4 つの insert メソッドすべてを 201 に修正 (D35)**。ワイヤの破壊的変更なのでメジャーバージョンでリリースする (`migration.md`「Phase 5」)。
