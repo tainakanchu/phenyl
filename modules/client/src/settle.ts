@@ -139,6 +139,16 @@ export function deleteTimedOutError(ms: number): Error {
   } as any);
 }
 
+/**
+ * The host's timer functions (every supported runtime has them; the
+ * package is compiled without DOM / Node typings).
+ */
+type TimerHandle = unknown;
+export const timers = globalThis as unknown as {
+  setTimeout(callback: () => void, ms: number): TimerHandle;
+  clearTimeout(handle: TimerHandle): void;
+};
+
 /** What `raceTimeout` resolves with when the timer fires first. */
 export const TIMED_OUT: unique symbol = Symbol("timed out");
 
@@ -151,13 +161,13 @@ export async function raceTimeout<T>(
   request: Promise<Settled<T>>,
   ms: number
 ): Promise<Settled<T> | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: TimerHandle;
   const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+    timer = timers.setTimeout(() => resolve(TIMED_OUT), ms);
   });
   try {
     return await Promise.race([request, timeout]);
   } finally {
-    clearTimeout(timer);
+    timers.clearTimeout(timer);
   }
 }

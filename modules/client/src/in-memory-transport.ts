@@ -10,6 +10,7 @@ import {
 } from "@phenyl/interfaces";
 import { PhenylRestApiClient } from "@phenyl/utils";
 import { decodeResponse, encodeRequest, ServerLogic } from "@phenyl/http-rules";
+import { timers } from "./settle";
 
 export type InMemoryTransportOptions = {
   /**
@@ -74,7 +75,7 @@ export class PhenylInMemoryTransport<
   private wait(): Promise<void> {
     const ms = this.latencyMs;
     return ms > 0
-      ? new Promise((resolve) => setTimeout(resolve, ms))
+      ? new Promise((resolve) => timers.setTimeout(resolve, ms))
       : Promise.resolve();
   }
 }
