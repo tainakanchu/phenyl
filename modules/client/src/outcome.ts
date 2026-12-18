@@ -22,8 +22,11 @@
  *   error). A server error that proves it (`isNotAppliedError(error)`: marked
  *   `detail.writeResult: "notApplied"`, or unmarked and not
  *   `InternalServer`), or a result-unknown answer that a pull proved not
- *   applied (the push's base versionId was found; `error` is the server
- *   error, or for a malformed response an `InvalidData` error). A failure
+ *   applied (a push: its base versionId was found, which needs the client
+ *   to have been at the server's version when it pushed; a delete: the
+ *   entity was found). `error` is then a copy of the server error marked
+ *   "notApplied" (`isNotAppliedError` is true), or for a malformed
+ *   response an `InvalidData` error. A failure
  *   made on the client (e.g. `NetworkFailed`) is a send failure as before
  *   (a `NetworkFailed` push goes to `unreachedCommits`), but the server may
  *   still have applied it (H7, ADR-0009): pushing again then applies it

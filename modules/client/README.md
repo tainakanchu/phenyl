@@ -178,13 +178,15 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
   `"notApplied"` は型が `InternalServer` でも失敗（再び push できる）。
 - **`"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な応答は `requestTimeoutMs` が無くても結果不明**。結果不明の error を記録して
   その Entity の push を拒否し、**すぐに pull で確かめる**。サーバーは適用した操作ごとに version を進めるので、送信時の versionId が返れば適用していない:
-  ブロックを外し、失敗（`failed`）として扱う（再び push できる）。別の versionId（他のクライアントの書き込みでも動く）や pull の失敗なら結果不明のまま。
+  ブロックを外し、失敗（`failed`）として扱う（再び push できる。outcome の error には `"notApplied"` の印が付き、`isNotAppliedError` が true）。
+  別の versionId（他のクライアントの書き込みでも動く）や pull の失敗なら結果不明のまま。この確認はクライアントが送信時にサーバーの最新にいたことを前提にし、
+  遅れていた（他のクライアントが先に書き込んでいた）場合は `resolveUnknown` か follow し直しでしか解けない。
   その後にアプリが呼んだその Entity の pull でも同じ確認をする（応答がまだ来ていないタイムアウトした request は、まだ適用され得るので pull では解除しない）。
-  delete の確認では、`NotFound` なら削除済みとして unfollow する。
+  delete の確認では、`NotFound` なら削除済みとして unfollow し、Entity があれば versionId によらず削除されていない（失敗）。
 - Transport 自身のタイムアウト（`NetworkFailed` で reject）は通常の送信失敗として repush の対象になるため、タイムアウトは `requestTimeoutMs` で設定する。
 - 結果が分からないままの場合は、`client.resolveUnknown({ entityName, id }, mode)` で明示的に解く（Redux: `actions.resolveUnknown(...)`、React: `useResolveUnknown`）。
   `"retry"` はブロックと結果不明の error を消す（commits は残り、再び push できる。二重適用の危険を受け入れる）。`"discard"` は加えて、その push が送った commits を除いてから pull する
-  （適用されなかった可能性を受け入れる）。どちらも系譜を新しくするので、まだ届いていない遅れた成功応答はその commits を確定済みとして記録する（再送しない）。
+  （適用されなかった可能性を受け入れる）。結果不明の記録があれば、どちらも系譜を新しくするので（記録が無ければ error を消すだけ）、まだ届いていない遅れた成功応答はその commits を確定済みとして記録する（再送しない）。
   または、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる。結果不明の error も消える）。
 - ブロックの記録はプロセス内のメモリだけにある。アプリを再起動すると失われ、ブロックも外れる。
 - pull はできるが、サーバーが適用済みだった場合、結果が分かるまでその操作は head に二重に見える。

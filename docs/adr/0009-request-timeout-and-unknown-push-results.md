@@ -87,12 +87,26 @@ head-of-line blocking を起こさないため、対象外とする。
 そこで、知っている側（サーバー）が error に印を付け、クライアントはそれを読む。印は error の `detail.writeResult` に入れる（`"notApplied" | "unknown"`）。
 `detail` に追加するだけで type も message も変えないので、印を知らない旧クライアントには従来どおりに見える。`detail` は `toJSON` → JSON → `createServerError` を経ても残る。
 
-サーバー側（`@phenyl/utils` の `markWriteResult` / `writeResultOf`）:
+サーバー側（`@phenyl/utils` の `markWriteResult` / `markedServerErrorJSON` / `writeResultOf`）:
 
-- `PhenylRestApi#handleRequestData`: `executor.execute` の前に投げられたもの（request の検証、session、名前の解決、authorize、normalize、validate）は
+- `PhenylRestApi#handleRequestData`: 実行の前に投げられたもの（request の検証、session、名前の解決、authorize、normalize、validate）は
   すべて `"notApplied"`。読み取り専用の method（find / findOne / get / getByIds / pull / runCustomQuery）の失敗も `"notApplied"`。
-  それ以外の method の execute（`wrapExecution` の実行後の throw を含む）が印の無い error を投げた場合は `"unknown"`（実行後の素の `Error` が
-  「適用していない」`BadRequest` に読まれないため）。既に印のある error はそのまま。
+  それ以外の method の実行の失敗（throw、または `wrapExecution` が返した `type: "error"` の応答）は、`DefinitionExecutor#run` が
+  `wrapExecution` に渡す実行のコールバック（`executeOwn`）の呼び出しを追跡して判定する:
+  - 一度も呼ばれなかった（`wrapExecution` が実行前に `Forbidden` などを投げた）: `"notApplied"`。
+  - 呼ばれた: 呼び出しがすべて終わるのを待ってから（まだ書き込み中の実行がある間に答えると、確認の pull がその書き込みより先に届き、
+    「適用していない」と誤って判定して二重適用になるため）、どの呼び出しも `"notApplied"` の印付きで失敗していれば `"notApplied"`
+    （ロールバックされた push を `wrapExecution` が別の `Error` に包んで投げ直した場合など）。それ以外は `"unknown"`（実行後の素の `Error` が
+    「適用していない」`BadRequest` に読まれないため）。
+  - 投げられた error 自体が `"unknown"` の印を持っていれば `"unknown"`。判定の後のコールバックの呼び出し（`wrapExecution` が遅らせた実行）は
+    実行せず、`"notApplied"` の error で reject する。
+  - 印は投げられた error ではなく応答の payload（`markedServerErrorJSON` が作る wire 形式の複製）に付ける。独自の `toJSON` を持つ error や、
+    `detail` が plain object でない error でも JSON を経て印が残り（`detail` が object にならない場合は `detail.value` に入れる）、
+    複数の request が同じ error のインスタンスを投げても、前の request の印は残らない。
+  - `wrapExecution` が実行を待たずに失敗した場合、応答は実行が終わるまで返らない（タイムアウトを実装する wrapper は、そのタイムアウトでは
+    応答を早められない）。
+- `markWriteResult` は `"unknown"` の印を保ち、`"notApplied"` の印は `"unknown"` で上書きする（共有された error のインスタンスが、書き込み後の
+  失敗で「適用していない」と読まれないため）。
 - `PhenylEntityClient#push`: ロック取得までの失敗（`NotFound`、`Cannot acquire lock`）とロールバックに成功した失敗（検証の失敗を含む）は `"notApplied"`
   （error の型は変えない。DB のドライバの error なら `InternalServer` のまま）。ロールバックの失敗とトランザクション終了の失敗は、`InternalServer` にして `"unknown"`。
 - `PhenylEntityClient#delete`: DbClient の失敗は `"unknown"`、`NotFound` は `"notApplied"`。
@@ -119,8 +133,13 @@ head-of-line blocking を起こさないため、対象外とする。
   - 送信時の versionId が返った: ブロックを外し、失敗として扱う（outcome は `failed`、`state.error` にはサーバーの error、形の不正な応答なら
     「pull で適用されていないと分かった」error を tag で記録する）。commits は再び push できる。
   - 別の versionId: 結果不明のまま（outcome は `unknown`）。**他のクライアントの書き込みでも versionId は変わるため、その場合も結果不明のままになる**（安全側）。
+    確認は、クライアントが push の基にした versionId がサーバーの最新だったことを前提にする。クライアントが遅れていた（送信前に他のクライアントが
+    書き込んでいた）場合は、後の pull でも送信時の versionId は返らないため、`resolveUnknown` か follow し直しでしか解けない。
   - pull が失敗した: 結果不明のまま。
   - delete で pull が `NotFound`: 削除された（自分の delete とは限らないが、どちらでも Entity は無い）。unfollow し、outcome は `confirmed`。
+  - delete で pull が成功した: versionId によらず削除されていない（クライアントが遅れていても確認できる）。解除し、失敗として扱う。
+  - 失敗として扱う場合、outcome の error はサーバーの error の複製に `"notApplied"` の印を付けたもの（`isNotAppliedError` が true。
+    形の不正な応答の場合はクライアントの `InvalidData` の error で、`isNotAppliedError` は false）。
 - その後にアプリが呼んだその Entity の pull でも同じ判定をする（pull を送った時点で「応答済み」だった記録だけ。送信時の versionId が返れば記録を外し、
   delete の記録で `NotFound` なら unfollow して pull は resolve する）。解除したら、その Entity について記録した結果不明の error も消す。
 - **応答がまだ来ていない（タイムアウトしただけの）request は pull では解除しない**。その後にサーバーに届いて適用され得るため。
@@ -133,23 +152,26 @@ Entity のキューで実行する。
 
 - `"retry"`: その Entity の結果不明の記録をすべて外し、その Entity についての結果不明の error を消す。commits は残り、再び push できる
   （アプリは二重適用の危険を受け入れる）。
-- `"discard"`: 同じく外した上で、それらの push が送った commits を除き（Operation ID で。使える ID が無い場合は、同じ系譜なら先頭から送った数だけ）、Entity を pull する
+- `"discard"`: 同じく外した上で、それらの push が送った commits を除き（Operation ID で。送ったすべての操作の ID が信頼できる ID でない場合（legacy ID が混ざる場合を含む）は、同じ系譜なら先頭から送った数だけ）、Entity を pull する
   （pull が失敗すれば `pull` と同じく reject する。commits は除いたまま）。アプリはそれらが適用されない可能性を受け入れる。
-- どちらも系譜を新しくする。応答がまだ来ていない request の遅れた成功は古い系譜の応答として扱われ、送った ID を確定済みとして記録し追いつきの pull をする
+- 結果不明の記録があれば、どちらも系譜を新しくする（記録が無ければ error を消すだけで、系譜は変えず pull もしない）。応答がまだ来ていない request の遅れた成功は古い系譜の応答として扱われ、送った ID を確定済みとして記録し追いつきの pull をする
   （`"retry"` の後に commits が残っていても、次の push はそれを ID で除いて pull する。再送しない）。
 - ブロックの記録はプロセス内のメモリにだけある。アプリを再起動すると失われ、ブロックも外れる（H7 と同じく Phase 6 で扱う）。
 
 ### delete の結果不明
 
 delete は冪等なので、結果不明の delete で push を無期限に止める必要はない。結果不明の間はその系譜の push を拒否するが、
-pull による確認（`NotFound` → 削除された → unfollow。送信時と同じ versionId で Entity がある → 削除されていない → 解除）、`resolveUnknown`、follow し直しのいずれかで解ける。
+pull による確認（`NotFound` → 削除された → unfollow。Entity がある → versionId によらず削除されていない → 解除して失敗）、`resolveUnknown`、follow し直しのいずれかで解ける。
 
 ### 限界
 
 - 独自の DbClient・独自の定義が、適用後に印を付けずに、execute の外（authorize / validate など）で投げた場合は「適用していない」と扱われる。
   execute の中で投げた印の無い error は `"unknown"` になる。
-- 逆に、execute の中の適用していない失敗（`wrapExecution` が execution を呼ぶ前に投げた `Forbidden` など）も `"unknown"` になる。pull による確認で、
-  他の書き込みが無ければ解除される。
+- `wrapExecution` が実行を呼んだ後の、適用していない失敗（実行の結果を見てから `Forbidden` を投げたなど）は `"unknown"` になる。
+  pull による確認は、**クライアントが push の基にした versionId がサーバーの最新だった場合にだけ**解除できる。クライアントが遅れていた
+  （他のクライアントが先に書き込んでいた）場合、pull は送信時の versionId を返せないため確認できず、`resolveUnknown` か follow し直しでしか解けない。
+- 確認の pull は読み取りなので、DbClient が読み取りをセカンダリに送る設定（mongodb の `readPreference` が `secondary` など）では、
+  pull が古いデータ（送信時の versionId）を返し、適用済みの push を「適用していない」と判定し得る（二重適用）。確認にはプライマリから読む設定で使うこと。
 - 形の不正な（`PushResult` でない）成功応答を「サーバーが応答し終えた」とみなして pull で確認するのは、その本文をサーバー（の request 処理）が返した場合にだけ正しい。
   途中の proxy 等が、サーバーの処理中に成功ステータスで別の本文を返した場合は、確認の pull の後に適用され得る（まれ。HTML などの読めない本文はクライアント側の失敗として扱い、確認しない）。
 - `isNotAppliedError` / `writeResultOf` は outcome の error に使う。`state.error` は `{ type, at, message, actionTag }` だけを持つため印は残らない
@@ -196,7 +218,8 @@ filter に合わないだけの場合にも `NotFound` を投げる `DbClient`�
 - head-of-line blocking を opt-in で解消できる。既定の挙動は、delete の系譜規則（送信後に follow し直した Entity を成功応答で unfollow しない）と、
   結果を示さないサーバーの error（`"unknown"` の印、印の無い `InternalServer`）と形の不正な応答で失敗した push / delete を結果不明として扱うこと
   （pull で確認する。上記「サーバーの印と InternalServer」）を除いて変わらない。新しいサーバーと組み合わせれば、既定の経路でブロックするのは
-  サーバーが `"unknown"` と印を付けた場合（と、その pull で versionId が動いていた場合）に限られる。
+  サーバーが `"unknown"` と印を付けた場合（実行の後の失敗）に限られ、その pull で送信時の versionId が返れば解ける。クライアントが遅れていた場合は
+  `resolveUnknown` か follow し直しが必要になる。
 - 「結果不明」がアプリから見える（error の prefix）。アプリはこの error を受けて再 commit してはいけない（二重適用になる）。
 - 結果不明の間、その Entity は push できない。結果を示す応答も pull による確認も無ければ、`resolveUnknown` か follow し直しで解く（クライアント側の遅れた失敗でも解除しない。安全側に倒す）。pull はできるが、サーバーが適用済みだった場合は head に二重に見える。
 - 根本解決は ADR-0004（Operation ID の wire 対応とサーバー側の重複排除）である。これが実現すれば、タイムアウトした push を同じ ID で安全に再送でき、ブロックは不要になる。
