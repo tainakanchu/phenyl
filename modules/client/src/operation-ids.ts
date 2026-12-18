@@ -98,6 +98,40 @@ export function commitWithId<
 }
 
 /**
+ * Records the commits of a failed push (`ids`) in `unreachedCommits`: an
+ * entry with the ids not yet in an entry of the entity (`commitCount` is
+ * their number, kept for compatibility). `{}` when every id is already
+ * recorded. The id-based counterpart of `LocalStateUpdater.addUnreachedCommits`.
+ */
+export function addUnreachedCommitIds<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>,
+>(
+  state: LocalStateOf<TM>,
+  entityName: EN,
+  id: string,
+  ids: string[]
+): GeneralUpdateOperation {
+  const recorded = new Set(
+    state.unreachedCommits
+      .filter((c) => c.entityName === entityName && c.id === id)
+      .flatMap((c) => c.commitIds ?? [])
+  );
+  const commitIds = ids.filter((commitId) => !recorded.has(commitId));
+  if (commitIds.length === 0) return {};
+  return {
+    $push: {
+      [createDocumentPath("unreachedCommits")]: {
+        entityName,
+        id,
+        commitCount: commitIds.length,
+        commitIds,
+      },
+    },
+  };
+}
+
+/**
  * Operation ids the server is known to have applied (a successful push
  * response, whether or not it could be applied to the LocalState). Kept in
  * memory, bounded (the oldest ids are forgotten first): after a restart of the

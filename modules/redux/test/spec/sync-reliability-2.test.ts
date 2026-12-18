@@ -15,6 +15,7 @@ import {
   it,
   expectAssignResult,
   expectResolvedResult,
+  unreachedEntry,
 } from "../sync-helper";
 
 const badRequest = () => {
@@ -99,7 +100,7 @@ describe("[H7] NetworkFailed on a push that the server actually saved", () => {
     push.fail(networkFailed()); // ...but the response is lost
     await p;
     expect(env.info().commits).toEqual([A]);
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
     expect(env.state().network.isOnline).toBe(false);
     expect(env.state().error.type).toBe("NetworkFailed");
     expect((await env.serverEntity()).n).toBe(1);
@@ -119,14 +120,14 @@ describe("[H7] NetworkFailed on a push that the server actually saved", () => {
   });
 });
 
-describe("[H8] unreachedCommits bookkeeping (count based)", () => {
+describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; count based before)", () => {
   it("current behavior (OK): failed [A], then successful push of [A,B] clears unreachedCommits", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
     env.take("push").fail(networkFailed());
     await p1;
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
     env.commit(B);
     const p2 = env.push();
     const c2 = env.take("push");
@@ -138,7 +139,12 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     expect((await env.serverEntity()).n).toBe(11);
   });
 
-  it("current behavior (OK): two failures produce [{1},{1}]; first repush $pull removes both (deep-equal) but the loop still pushes B", async () => {
+  // Changed with operation ids (was "current behavior (OK)": two equal
+  // count-only entries [{1},{1}], and the first repush's $pull removed both
+  // by deep equality while the loop still pushed B). Now each failure
+  // records the ids it did not record yet: [A] then [B], and each repush
+  // removes only its own entry.
+  it("changed with operation ids: two failures produce one entry per commit (by id); each repush removes only its own entry", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
@@ -148,8 +154,11 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     const p2 = env.push();
     env.take("push").fail(networkFailed());
     await p2;
-    const entry = { entityName: ENTITY, id: env.id, commitCount: 1 };
-    expect(env.state().unreachedCommits).toEqual([entry, entry]);
+    const [idA, idB] = env.info().commitIds;
+    expect(env.state().unreachedCommits).toEqual([
+      unreachedEntry(env, [idA]),
+      unreachedEntry(env, [idB]),
+    ]);
 
     const r = env.repush();
     await flush();
@@ -157,7 +166,7 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     expect(c1.payload.operations).toEqual([A]);
     await c1.deliver();
     await flush();
-    expect(env.state().unreachedCommits).toEqual([]); // both removed at once
+    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, [idB])]);
     const c2 = env.take("push");
     expect(c2.payload.operations).toEqual([B]);
     await c2.deliver();
@@ -188,7 +197,7 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     expect(c2.payload.operations).toEqual([B]);
     c2.fail(networkFailed());
     await p2;
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
     const r = env.repush();
     await flush();
     const re = env.take("push");
@@ -218,7 +227,7 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     await env.take("pull").deliver();
     await pp;
     expect(env.info().commits).toEqual([A]);
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
 
     env.commit(B); // never attempted
     const r = env.repush();
@@ -235,27 +244,27 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
 
   // CORRECT: when local commits are discarded/replaced, the unreached entry
   // for them should be removed (unreachedCommits === []).
-  // A full-entity pull no longer discards commits (see the test above), but a
-  // "phenyl/follow" action still replaces them without touching
-  // unreachedCommits.
-  it("current behavior (BUG): re-follow discards commits but leaves a stale unreached entry; repush then pushes an unrelated later commit", async () => {
+  // Fixed (N4): follow / followAll / setSession / login remove the entries of
+  // the entity they follow again (and, by id, an entry whose commits are gone
+  // sends nothing; see sync-reliability-7).
+  it("fixed (was BUG, N4): re-follow removes the unreached entry; repush sends nothing (B, never attempted, stays local)", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
     env.take("push").fail(networkFailed());
     await p1;
+    expect(env.state().unreachedCommits).toHaveLength(1);
     env.follow(); // commits discarded
     expect(env.info().commits).toEqual([]);
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([]);
 
     env.commit(B); // never attempted
     const r = env.repush();
     await flush();
-    const re = env.take("push");
-    expect(re.payload.operations).toEqual([B]);
-    await re.deliver();
-    await r;
-    expect((await env.serverEntity()).n).toBe(10);
+    expect(env.controllable.pending).toEqual([]);
+    expectAssignResult(env, await r);
+    expect(env.info().commits).toEqual([B]);
+    expect((await env.serverEntity()).n).toBe(0);
   });
 
   // CORRECT (NEW issue): repush should skip/drop entries for entities that are
@@ -280,15 +289,19 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
   });
 
   // NOTE: push with `until` that does not cover all commits never clears the
-  // unreached entry; it is consumed by a later repush with count-based slicing.
-  it("current behavior (OK/NOTE): partial push (until) keeps the unreached entry; repush pushes the next N commits", async () => {
+  // unreached entry; it is consumed by a later repush.
+  // Changed with operation ids (was "current behavior (OK/NOTE)": count-based
+  // slicing made repush send the next 2 commits, [B, C], although C was never
+  // unreached). Now repush sends the entry's commits still present by id: [B].
+  it("changed with operation ids: partial push (until) keeps the unreached entry; repush sends only its remaining commit B (C stays local)", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     env.commit(B);
     const p1 = env.push();
     env.take("push").fail(networkFailed());
     await p1;
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 2 }]);
+    const [idA, idB] = env.info().commitIds;
+    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, [idA, idB])]);
     env.commit(C);
     const p2 = env.push(1);
     const c2 = env.take("push");
@@ -296,15 +309,17 @@ describe("[H8] unreachedCommits bookkeeping (count based)", () => {
     await c2.deliver();
     await p2;
     expect(env.info().commits).toEqual([B, C]);
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 2 }]);
+    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, [idA, idB])]);
     const r = env.repush();
     await flush();
     const re = env.take("push");
-    expect(re.payload.operations).toEqual([B, C]); // C was never "unreached"
+    expect(re.payload.operations).toEqual([B]);
     await re.deliver();
     await r;
-    expect((await env.serverEntity()).n).toBe(111);
-    expect(env.info().origin.n).toBe(111);
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().origin.n).toBe(11);
+    expect(env.info().commits).toEqual([C]);
   });
 });
 

@@ -318,6 +318,14 @@ export const it: ItFunction & { skip: ItFunction } = Object.assign(
 export const itReduxOnly: ItFunction = (name, fn, timeout) =>
   vitestIt(name, fn, timeout);
 
+/**
+ * The unreachedCommits entry recorded for the commits with the operation ids
+ * `commitIds` of the env's entity (ADR-0007).
+ */
+export function unreachedEntry(env: { id: string }, commitIds: string[]) {
+  return { entityName: ENTITY, id: env.id, commitCount: commitIds.length, commitIds };
+}
+
 /** Operations used throughout: $inc is non-idempotent, so double application is visible. */
 export const A = { $inc: { n: 1 } };
 export const B = { $inc: { n: 10 } };

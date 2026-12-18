@@ -32,6 +32,7 @@ import {
   PullResult,
   PushResult,
   removeCommitsByIds,
+  SentPush,
 } from "@phenyl/sync-core";
 import { LocalStateUpdater } from "./local-state-updater";
 import { LocalStateFinder } from "./local-state-finder";
@@ -43,6 +44,7 @@ import {
 } from "./sync-core-adapter";
 import { Lineages, SessionMark } from "./lineage";
 import {
+  addUnreachedCommitIds,
   commitWithId,
   ConfirmedOperationIds,
   defaultCreateOperationId,
@@ -495,8 +497,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           id
         ),
       ],
-      onFailure: (e) =>
-        this.networkFailureOps(e, entityName, id, commits.length),
+      onFailure: (e) => this.networkFailureOps(e, entityName, id, plan),
     });
   }
 
@@ -606,8 +607,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
                 ),
               ]
             : [],
-        onFailure: (e) =>
-          this.networkFailureOps(e, entityName, id, commitsToPush.length),
+        onFailure: (e) => this.networkFailureOps(e, entityName, id, plan),
       })
     );
   }
@@ -649,7 +649,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string,
     afterDrop = false
   ): Promise<W> {
-    const { entityName, id, commitCount } = unreachedCommit;
+    const { entityName, id } = unreachedCommit;
     if (!this.isFollowed(entityName, id)) {
       // The commits of an entity that is not in the LocalState cannot be
       // pushed (e.g. an entry restored without its entity): drop the entry.
@@ -667,9 +667,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     const generation = this.lineages.generationOf(entityName, id);
     const { state, persistIds } = this.readEntity(entityName, id);
-    const plan = planPush(state, commitCount);
+    const plan = this.planRepush(state, unreachedCommit);
     if (plan == null) {
-      // Already pushed meanwhile (e.g. by a commitAndPush queued before).
+      // Already pushed meanwhile (e.g. by a commitAndPush queued before), or
+      // (by id) none of its commits is left.
       return this.assignToState(
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
@@ -753,7 +754,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const { entityName, entity, versionId } = payload;
     this.lineages.bump(entityName, entity.id);
     return this.assignToState(
-      LocalStateUpdater.follow(this.state, entityName, entity, versionId)
+      LocalStateUpdater.follow(this.state, entityName, entity, versionId),
+      // N4: the commits of the entries were replaced.
+      ...this.clearUnreachedOpsIfAny(entityName, entity.id)
     );
   }
 
@@ -773,6 +776,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         entityName,
         entities,
         versionsById
+      ),
+      ...entities.flatMap((entity) =>
+        this.clearUnreachedOpsIfAny(entityName, entity.id)
       )
     );
   }
@@ -802,6 +808,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           this.state,
           result.session,
           result.user as ResponseEntityOf<TM, UN>, // TODO Remove "as"
+          result.versionId
+        ),
+        ...this.clearUnreachedOfUser(
+          result.session.entityName,
+          result.user,
           result.versionId
         )
       );
@@ -979,8 +990,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * Removes the unreachedCommits entries of an entity that is unfollowed.
-   * Empty when there is none, so that the assign payload is unchanged.
+   * Removes the unreachedCommits entries of an entity that is unfollowed or
+   * followed again (its commits are replaced, N4). Empty when there is none,
+   * so that the assign payload is unchanged.
    */
   private clearUnreachedOpsIfAny(
     entityName: string,
@@ -1000,22 +1012,79 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       : [];
   }
 
-  /** unreachedCommits / offline bookkeeping for a failed push. */
+  /**
+   * `clearUnreachedOpsIfAny` for the user entity that setSession / login
+   * follow (only when both the user and its versionId are given, as
+   * `LocalStateUpdater.setSession`).
+   */
+  private clearUnreachedOfUser(
+    entityName: string,
+    user: { id: string } | undefined | null,
+    versionId: string | undefined | null
+  ): GeneralUpdateOperation[] {
+    return user != null && versionId != null
+      ? this.clearUnreachedOpsIfAny(entityName, user.id)
+      : [];
+  }
+
+  /**
+   * unreachedCommits / offline bookkeeping for a failed push. The entry
+   * records the operation ids of the sent commits (H8: repush then sends
+   * those commits by id), when they are those of the LocalState (not legacy
+   * ids that were never persisted) and the entity has no count-only entry
+   * (written by an older version); otherwise the count-only entry as before.
+   */
   private networkFailureOps(
     e: any,
     entityName: EntityNameOf<TM>,
     id: string,
-    commitCount: number
+    sent: SentPush
   ): GeneralUpdateOperation[] {
     if (e == null || e.type !== "NetworkFailed") return [];
+    const stateIds = new Set(
+      commitIdsOf(
+        LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      ) ?? []
+    );
+    const hasCountOnlyEntry = this.state.unreachedCommits.some(
+      (c) => c.entityName === entityName && c.id === id && c.commitIds == null
+    );
+    const byIds =
+      sent.ids !== undefined &&
+      sent.ids.length === sent.operations.length &&
+      !hasCountOnlyEntry &&
+      sent.ids.every((commitId) => stateIds.has(commitId));
     return [
-      LocalStateUpdater.addUnreachedCommits(this.state, {
-        id,
-        entityName,
-        commitCount,
-      }),
+      byIds
+        ? addUnreachedCommitIds(this.state, entityName, id, sent.ids!)
+        : LocalStateUpdater.addUnreachedCommits(this.state, {
+            id,
+            entityName,
+            commitCount: sent.operations.length,
+          }),
       LocalStateUpdater.offline(),
     ];
+  }
+
+  /**
+   * The push of an unreachedCommits entry. With `commitIds`: the commits of
+   * the entry still in the LocalState (by id), sent as the prefix of the
+   * commits up to the last of them (a push is always a prefix); `null` when
+   * none is left. Without (an entry written by an older version): the first
+   * `commitCount` commits, as before.
+   */
+  private planRepush<E>(
+    state: EntitySyncState<E>,
+    unreachedCommit: UnreachedCommit<EntityNameOf<TM>>
+  ) {
+    const { commitIds, commitCount } = unreachedCommit;
+    if (commitIds == null) return planPush(state, commitCount);
+    const wanted = new Set(commitIds);
+    const last = (state.commitIds ?? []).reduce(
+      (found, commitId, i) => (wanted.has(commitId) ? i : found),
+      -1
+    );
+    return last < 0 ? null : planPush(state, last + 1);
   }
 
   /**
@@ -1384,7 +1453,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const { user, versionId, session } = payload;
     this.lineages.bumpUser(session.entityName, user, versionId);
     return this.assignToState(
-      LocalStateUpdater.setSession(this.state, session, user, versionId)
+      LocalStateUpdater.setSession(this.state, session, user, versionId),
+      ...this.clearUnreachedOfUser(session.entityName, user, versionId)
     );
   }
 

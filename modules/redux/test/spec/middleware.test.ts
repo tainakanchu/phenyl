@@ -689,11 +689,16 @@ describe("middlewareHandler", () => {
           afterState.entities.patient[insertedPatient.entity.id].origin.name,
           "Shin Suzuki"
         );
+        // The entry records the operation id of the commit (ADR-0007).
+        const commitIds =
+          afterState.entities.patient[insertedPatient.entity.id].commitIds;
+        assert.strictEqual(commitIds.length, 1);
         assert.deepStrictEqual(afterState.unreachedCommits, [
           {
             entityName: "patient",
             id: insertedPatient.entity.id,
             commitCount: 1,
+            commitIds,
           },
         ]);
 
@@ -716,6 +721,7 @@ describe("middlewareHandler", () => {
               entityName: "patient",
               id: insertedPatient.entity.id,
               commitCount: 1,
+              commitIds,
             },
           },
         });

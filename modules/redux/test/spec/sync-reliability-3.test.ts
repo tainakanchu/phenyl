@@ -16,6 +16,7 @@ import {
   it,
   itReduxOnly,
   expectResolvedResult,
+  unreachedEntry,
 } from "../sync-helper";
 import { createInitialState } from "../../src/reducer";
 
@@ -477,7 +478,7 @@ describe("[D] repush after the commits were already flushed", () => {
     const p1 = env.commitAndPush(A);
     env.take("push").fail(networkFailed());
     await p1;
-    expect(env.state().unreachedCommits).toEqual([{ entityName: ENTITY, id: env.id, commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
     const p2 = env.commitAndPush(B); // in flight with [A, B]
     const rp = env.repush(); // queued behind
     const c2 = env.take("push");

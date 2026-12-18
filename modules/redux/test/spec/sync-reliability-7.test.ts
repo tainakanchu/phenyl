@@ -23,6 +23,7 @@ import {
   it,
   itReduxOnly,
   expectResolvedResult,
+  unreachedEntry,
 } from "../sync-helper";
 
 const pushes = (env: any) =>
@@ -115,5 +116,169 @@ describe("[N3] reset, then the saved state is restored while its push is in flig
       message: expect.stringMatching(/^Push succeeded, but the follow-up pull failed/),
     });
     expect((await env.serverEntity()).n).toBe(1);
+  });
+});
+
+/** A push of the current commits that fails with NetworkFailed. */
+async function failPush(env: any) {
+  const p = env.push();
+  env.take("push").fail(networkFailed());
+  await p;
+}
+
+describe("[H8] unreachedCommits by operation id", () => {
+  it("a failed push records the ids of the commits it sent; a later failure records only the new ones", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    const [idA] = env.info().commitIds;
+    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, [idA])]);
+    env.commit(B);
+    await failPush(env); // sent [A, B]
+    const idB = env.info().commitIds[1];
+    expect(env.state().unreachedCommits).toEqual([
+      unreachedEntry(env, [idA]),
+      unreachedEntry(env, [idB]),
+    ]);
+  });
+
+  // Count based, the entry [A] (commitCount 1) outlived A (pushed by a
+  // partial push, which does not clear entries) and repush sent the first
+  // commit, B, which was never unreached.
+  it("fixed (was BUG): an entry whose commits were pushed meanwhile is removed by repush without a request (B, never attempted, stays local)", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    env.commit(B);
+    const p = env.push(1);
+    const c = env.take("push");
+    expect(c.payload.operations).toEqual([A]);
+    await c.deliver();
+    await p;
+    expect(env.info().commits).toEqual([B]);
+    expect(env.state().unreachedCommits).toHaveLength(1);
+
+    const r = env.repush();
+    await flush();
+    expect(env.controllable.pending).toEqual([]);
+    await r;
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.info().commits).toEqual([B]);
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.state().network.requests).toEqual([]);
+  });
+
+  it("repush sends the commits of the entry still present (as the prefix up to the last one)", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    env.commit(B);
+    await failPush(env); // entry [A, B]
+    env.commit(C);
+    const r = env.repush();
+    await flush();
+    const re = env.take("push");
+    expect(re.payload.operations).toEqual([A, B]);
+    await re.deliver();
+    await r;
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.info().commits).toEqual([C]);
+    expect((await env.serverEntity()).n).toBe(11);
+  });
+
+  itReduxOnly("an entry written by an older version (no commitIds) keeps the count-based behavior", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    env.commit(B);
+    const s = env.state();
+    env.store.dispatch(
+      env.actions.replace({
+        ...s,
+        unreachedCommits: [{ entityName: ENTITY, id: env.id, commitCount: 1 }],
+      })
+    );
+    const r = env.repush();
+    await flush();
+    const re = env.take("push");
+    expect(re.payload.operations).toEqual([A]);
+    await re.deliver();
+    await r;
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.info().commits).toEqual([B]);
+  });
+});
+
+describe("[N4] re-follow removes the unreachedCommits entries of the entity", () => {
+  it("fixed (was BUG): followAll", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    expect(env.state().unreachedCommits).toHaveLength(1);
+    await env.store.dispatch(
+      env.actions.followAll(ENTITY, [env.inserted.entity], {
+        [env.id]: env.inserted.versionId,
+      })
+    );
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().unreachedCommits).toEqual([]);
+    env.commit(B);
+    const r = env.repush();
+    await flush();
+    expect(env.controllable.pending).toEqual([]);
+    expectResolvedResult(env, await r);
+    expect((await env.serverEntity()).n).toBe(0);
+  });
+
+  it("fixed (was BUG): setSession with the user entity", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    expect(env.state().unreachedCommits).toHaveLength(1);
+    await env.store.dispatch({
+      type: "phenyl/setSession",
+      payload: {
+        session: { id: "s1", entityName: ENTITY, userId: env.id, expiredAt: "2100-01-01T00:00:00.000Z" },
+        user: env.inserted.entity,
+        versionId: env.inserted.versionId,
+      },
+      tag: "set-session",
+    });
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().unreachedCommits).toEqual([]);
+  });
+
+  it("setSession without a user keeps the entries (the entity is not followed again)", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    await failPush(env);
+    const entries = env.state().unreachedCommits;
+    await env.store.dispatch({
+      type: "phenyl/setSession",
+      payload: {
+        session: { id: "s1", entityName: ENTITY, userId: env.id, expiredAt: "2100-01-01T00:00:00.000Z" },
+      },
+      tag: "set-session",
+    });
+    expect(env.state().unreachedCommits).toEqual(entries);
+    expect(entries).toHaveLength(1);
+  });
+
+  it("the entries of other entities are kept; isOnline stays false (a network flag, not per entity)", async () => {
+    const env = await createSyncEnv();
+    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0, tags: [] } });
+    const otherId = other.entity.id;
+    env.store.dispatch(env.actions.follow(ENTITY, other.entity, other.versionId));
+    env.store.dispatch(env.actions.commit({ entityName: ENTITY, id: otherId, operation: B }));
+    const p = env.store.dispatch(env.actions.push({ entityName: ENTITY, id: otherId }));
+    env.take("push").fail(networkFailed());
+    await p;
+    env.commit(A);
+    await failPush(env);
+    expect(env.state().unreachedCommits).toHaveLength(2);
+    const otherIds = env.state().entities[ENTITY][otherId].commitIds;
+    env.follow();
+    expect(env.state().unreachedCommits).toEqual([
+      { ...unreachedEntry({ id: otherId }, otherIds), commitCount: 1 },
+    ]);
+    expect(env.state().network.isOnline).toBe(false);
   });
 });
