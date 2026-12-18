@@ -25,7 +25,34 @@ import {
 } from "@phenyl/interfaces";
 
 import { ErrorResponseData } from "@phenyl/interfaces";
-import { createServerError } from "@phenyl/utils";
+import {
+  createServerError,
+  markWriteResult,
+  WriteResult,
+  writeResultOf
+} from "@phenyl/utils";
+
+/**
+ * How `DefinitionExecutor#run` ended: the response of a successful
+ * execution, or the failure (a thrown value, or the payload of an error
+ * response) with what is known about the writes of the request.
+ */
+export type ExecutionResult =
+  | { ok: true; resData: GeneralResponseData }
+  | { ok: false; error: unknown; writeResult: WriteResult };
+
+type SettledRun = { ok: true; value: unknown } | { ok: false; error: unknown };
+
+/** The writes of a settled own execution: notApplied only when it says so. */
+function writeResultOfRun(run: SettledRun): WriteResult {
+  if (run.ok) {
+    const resData = run.value as { type?: unknown; payload?: unknown } | null;
+    return resData != null && resData.type === "error"
+      ? writeResultOf(resData.payload) ?? "unknown"
+      : "unknown";
+  }
+  return writeResultOf(run.error) ?? "unknown";
+}
 
 export abstract class DefinitionExecutor {
   definition: GeneralDefinition;
@@ -72,6 +99,86 @@ export abstract class DefinitionExecutor {
           this.executeOwn.bind(this)
         )
       : this.executeOwn(reqData, session);
+  }
+
+  /**
+   * Executes the request (through `wrapExecution`, if defined) and tells,
+   * on a failure (a rejection, or a response of type "error"), what is
+   * known about its writes (ADR-0009). `wrapExecution` decides whether and
+   * when the own execution (`executeOwn`) runs, so the invocations of the
+   * callback it is given are tracked:
+   *
+   * - never invoked: `"notApplied"` (the request wrote nothing);
+   * - invoked: every invocation is awaited first (one still running when
+   *   `wrapExecution` failed may still write), then `"notApplied"` only
+   *   when each of them failed marked `"notApplied"` (e.g. a push rolled
+   *   back, re-thrown by `wrapExecution` as another error); otherwise
+   *   `"unknown"`.
+   *
+   * A failure marked `"unknown"` (by `wrapExecution`) is `"unknown"`. Once
+   * the verdict is made, a later invocation of the callback (e.g. deferred
+   * by `wrapExecution`) is refused with a `"notApplied"` error and runs
+   * nothing, so the verdict holds.
+   */
+  async run(
+    reqData: GeneralRequestData,
+    session?: Session
+  ): Promise<ExecutionResult> {
+    const runs: Promise<SettledRun>[] = [];
+    let closed = false;
+    const executeOwn = (
+      r: GeneralRequestData,
+      s?: Session
+    ): Promise<GeneralResponseData> => {
+      if (closed) {
+        return Promise.reject(
+          markWriteResult(
+            createServerError(
+              "The request was already answered: the execution is refused.",
+              "InternalServer"
+            ),
+            "notApplied"
+          )
+        );
+      }
+      const execution = (async () => this.executeOwn(r, s))();
+      runs.push(
+        execution.then(
+          (value): SettledRun => ({ ok: true, value }),
+          (error): SettledRun => ({ ok: false, error })
+        )
+      );
+      return execution;
+    };
+
+    let error: unknown;
+    try {
+      const resData = this.definition.wrapExecution
+        ? await this.definition.wrapExecution(reqData, session, executeOwn)
+        : await executeOwn(reqData, session);
+      if (resData == null || resData.type !== "error") {
+        closed = true;
+        return { ok: true, resData };
+      }
+      error = resData.payload;
+    } catch (e) {
+      error = e;
+    }
+
+    // Awaits the invocations, also those made while awaiting.
+    const settled: SettledRun[] = [];
+    for (let i = 0; i < runs.length; i++) {
+      settled.push(await runs[i]);
+    }
+    closed = true;
+    const notApplied =
+      writeResultOf(error) !== "unknown" &&
+      settled.every((run) => writeResultOfRun(run) === "notApplied");
+    return {
+      ok: false,
+      error,
+      writeResult: notApplied ? "notApplied" : "unknown"
+    };
   }
 
   abstract executeOwn(

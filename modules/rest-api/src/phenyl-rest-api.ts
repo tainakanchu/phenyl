@@ -24,7 +24,8 @@ import {
   PhenylRestApiDirectClient,
   assertValidRequestData,
   createServerError,
-  markWriteResult
+  markedServerErrorJSON,
+  WriteResult
 } from "@phenyl/utils";
 
 import {
@@ -46,13 +47,24 @@ const READ_ONLY_METHODS = new Set<string>([
   "runCustomQuery"
 ]);
 
-function errorResponse(e: unknown): ErrorResponseData {
-  return { type: "error", payload: createServerError(e as Error) };
+/**
+ * The error response of a failed request, marked with `writeResult`
+ * (`detail.writeResult`, ADR-0009). The payload is a marked copy in the wire
+ * format (`markedServerErrorJSON`): the thrown error is not marked, so the
+ * mark survives JSON whatever the error is (its own `toJSON`, a detail that
+ * is not a plain object), and an error instance shared by several requests
+ * carries no mark from one to another.
+ */
+function errorResponse(e: unknown, writeResult: WriteResult): ErrorResponseData {
+  return {
+    type: "error",
+    payload: markedServerErrorJSON(e, writeResult) as ErrorResponseData["payload"]
+  };
 }
 
 /** The error response of a request that failed before its execution. */
 function notApplied(e: unknown): ErrorResponseData {
-  return errorResponse(markWriteResult(e, "notApplied"));
+  return errorResponse(e, "notApplied");
 }
 
 type DefinitionExecutorMap = {
@@ -102,13 +114,18 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
    * knows about its writes (`detail.writeResult`, ADR-0009):
    *
    * - "notApplied": a failure before the execution (request validation,
-   *   session, unknown name, authorize, normalize, validate), and a failure
-   *   of a read-only method.
-   * - "unknown": a failure of the execution of any other method that is not
-   *   marked already (e.g. by `PhenylEntityClient#push`, which marks a push
-   *   rolled back "notApplied"), including a failure of `wrapExecution`
-   *   after the execution.
+   *   session, unknown name, authorize, normalize, validate), a failure of
+   *   a read-only method, and a failure of the execution that wrote
+   *   nothing: `wrapExecution` failed without invoking the own execution,
+   *   or every invocation of it failed marked "notApplied" (e.g. by
+   *   `PhenylEntityClient#push`, which marks a push rolled back), whatever
+   *   `wrapExecution` then threw (see `DefinitionExecutor#run`).
+   * - "unknown": any other failure of the execution of a write, including
+   *   a failure of `wrapExecution` after the execution, and an error marked
+   *   "unknown". A failure is answered once every invocation of the own
+   *   execution has settled.
    *
+   * The payload is a marked copy of the error (`markedServerErrorJSON`).
    * The error type is unchanged. A VersionDiff publisher failure (after the
    * execution) does not fail the request: it is logged.
    */
@@ -147,19 +164,16 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
       return notApplied(e);
     }
 
-    let resData: GeneralResponseData;
-    try {
-      resData = await executor.execute(normalizedReqData, session);
-    } catch (e: any) {
+    const result = await executor.run(normalizedReqData, session);
+    if (!result.ok) {
       return errorResponse(
-        markWriteResult(
-          e,
-          READ_ONLY_METHODS.has(normalizedReqData.method)
-            ? "notApplied"
-            : "unknown"
-        )
+        result.error,
+        READ_ONLY_METHODS.has(normalizedReqData.method)
+          ? "notApplied"
+          : result.writeResult
       );
     }
+    const { resData } = result;
 
     this.publishVersionDiff(normalizedReqData, resData);
     return resData as ResponseDataWithTypeMap<TM, MN, N>;

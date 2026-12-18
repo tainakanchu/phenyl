@@ -6,7 +6,7 @@
  * fail the request.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { writeResultOf } from "@phenyl/utils";
+import { createServerError, writeResultOf } from "@phenyl/utils";
 import { PhenylRestApi } from "../src/phenyl-rest-api";
 
 class DriverError extends Error {}
@@ -171,6 +171,200 @@ describe("PhenylRestApi: detail.writeResult", () => {
       },
     });
     expect(writeResultOf(await errorOf(api))).toBe("unknown");
+  });
+});
+
+describe("PhenylRestApi: the verdict of wrapExecution", () => {
+  const forbidden = () => createServerError("Forbidden.", "Forbidden");
+
+  it("throwing before the execution is invoked: notApplied", async () => {
+    const push = vi.fn(async () => ({ n: 1 }));
+    const api = createApi({
+      entityClient: { push },
+      definition: {
+        wrapExecution: async () => {
+          throw forbidden();
+        },
+      },
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("Forbidden");
+    expect(writeResultOf(error)).toBe("notApplied");
+    expect(push).not.toHaveBeenCalled();
+    const del = await errorOf(api, { method: "delete", payload: { entityName: "counter", id: "x" } });
+    expect(writeResultOf(del)).toBe("notApplied");
+  });
+
+  it("returning an error response before the execution is invoked: notApplied", async () => {
+    const api = createApi({
+      definition: {
+        wrapExecution: async () => ({
+          type: "error",
+          payload: createServerError("Busy.", "InternalServer"),
+        }),
+      },
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("InternalServer");
+    expect(writeResultOf(error)).toBe("notApplied");
+  });
+
+  it("an error response returned after the execution: unknown", async () => {
+    const api = createApi({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          await execute(reqData, session);
+          return { type: "error", payload: createServerError("After.", "Forbidden") };
+        },
+      },
+    });
+    expect(writeResultOf(await errorOf(api))).toBe("unknown");
+  });
+
+  it("rethrowing a new Error around a notApplied failure of the execution: notApplied", async () => {
+    const api = createApi({
+      entityClient: {
+        push: async () => {
+          const e: any = new DriverError("rolled back");
+          e.detail = { writeResult: "notApplied" };
+          throw e;
+        },
+      },
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          try {
+            return await execute(reqData, session);
+          } catch (e: any) {
+            throw new Error(`wrapped: ${e.message}`);
+          }
+        },
+      },
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("BadRequest");
+    expect(writeResultOf(error)).toBe("notApplied");
+  });
+
+  it("a notApplied error thrown after a successful execution: unknown (overrides the mark)", async () => {
+    const api = createApi({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          await execute(reqData, session);
+          const e: any = forbidden();
+          e.detail = { writeResult: "notApplied" };
+          throw e;
+        },
+      },
+    });
+    expect(writeResultOf(await errorOf(api))).toBe("unknown");
+  });
+
+  it("throwing while the execution is still running: answered once it has settled, unknown", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let written = false;
+    const api = createApi({
+      entityClient: {
+        push: async () => {
+          await gate;
+          written = true;
+          return { n: 1, hasEntity: 0, operations: [], versionId: "v2", prevVersionId: "v1" };
+        },
+      },
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          void execute(reqData, session);
+          throw createServerError("Timed out.", "InternalServer");
+        },
+      },
+    });
+    let answered = false;
+    const res = api.handleRequestData(push as any).then((r) => {
+      answered = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(answered).toBe(false);
+    release();
+    const error = JSON.parse(JSON.stringify(((await res) as any).payload));
+    expect(written).toBe(true);
+    expect(writeResultOf(error)).toBe("unknown");
+  });
+
+  it("an execution invoked after the answer is refused (notApplied), nothing is written", async () => {
+    const push = vi.fn(async () => ({ n: 1 }));
+    let late: Promise<unknown> | undefined;
+    const api = createApi({
+      entityClient: { push },
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          late = new Promise((r) => setTimeout(r, 5)).then(() => execute(reqData, session));
+          throw forbidden();
+        },
+      },
+    });
+    expect(writeResultOf(await errorOf(api))).toBe("notApplied");
+    const lateError = await late!.then(
+      () => undefined,
+      (e) => e
+    );
+    expect(writeResultOf(lateError)).toBe("notApplied");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("a shared error instance: each request is marked by its own verdict", async () => {
+    const shared = new DriverError("shared");
+    let calls = 0;
+    const api = createApi({
+      definition: {
+        authorize: () => {
+          if (calls++ === 0) throw shared;
+          return true;
+        },
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          await execute(reqData, session);
+          throw shared;
+        },
+      },
+    });
+    expect(writeResultOf(await errorOf(api))).toBe("notApplied");
+    expect(writeResultOf(await errorOf(api))).toBe("unknown");
+    expect((shared as any).detail).toBeUndefined();
+  });
+});
+
+describe("PhenylRestApi: the mark survives the wire", () => {
+  it("an error with its own toJSON", async () => {
+    class CustomError extends Error {
+      toJSON() {
+        return { message: this.message };
+      }
+    }
+    const api = createApi({
+      entityClient: {
+        push: async () => {
+          throw new CustomError("custom");
+        },
+      },
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("InternalServer");
+    expect(writeResultOf(error)).toBe("unknown");
+  });
+
+  it("a plain Error with a non-plain detail", async () => {
+    const api = createApi({
+      entityClient: {
+        push: async () => {
+          const e: any = new Error("plain");
+          e.detail = ["a"];
+          throw e;
+        },
+      },
+    });
+    const error = await errorOf(api);
+    expect(error.type).toBe("BadRequest");
+    expect(writeResultOf(error)).toBe("unknown");
   });
 });
 
