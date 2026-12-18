@@ -7,14 +7,14 @@ import {
   createSessionClient,
   createServer,
   createDbClient,
-  PORT,
+  listenOnEphemeralPort,
 } from "../helper";
 import { MiddlewareHandler } from "../../src/middleware";
 
 const dbClient = createDbClient();
-const httpClient = createHttpClient(PORT);
-
-const { store, actions } = createPhenylRedux(httpClient);
+let httpClient: ReturnType<typeof createHttpClient>;
+let store: ReturnType<typeof createPhenylRedux>["store"];
+let actions: ReturnType<typeof createPhenylRedux>["actions"];
 const sessionClient = createSessionClient(dbClient);
 const server = createServer(dbClient);
 
@@ -38,6 +38,9 @@ describe("middlewareHandler", () => {
   let insertedPatient: any;
 
   beforeAll(async () => {
+    const port = await listenOnEphemeralPort(server);
+    httpClient = createHttpClient(port);
+    ({ store, actions } = createPhenylRedux(httpClient));
     preSession = await sessionClient.create(plainSession);
 
     middlewareHandler = new MiddlewareHandler(
@@ -45,7 +48,6 @@ describe("middlewareHandler", () => {
       httpClient,
       store.dispatch
     );
-    server.listen(PORT);
     insertedPatient = await httpClient.insertAndGet(
       {
         entityName: "patient",

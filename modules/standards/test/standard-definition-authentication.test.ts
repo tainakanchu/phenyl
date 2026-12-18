@@ -1,4 +1,5 @@
 import http from "http";
+import { AddressInfo } from "net";
 import PhenylHttpServer from "@phenyl/http-server";
 import PhenylRestApi from "@phenyl/rest-api";
 import PhenylHttpClient from "@phenyl/http-client";
@@ -75,7 +76,9 @@ const functionalGroup = {
 };
 
 let server: PhenylHttpServer;
-beforeAll(() => {
+// The server listens on an OS-assigned port so suites can run in parallel.
+let port: number;
+beforeAll(async () => {
   const restApiHandler: PhenylRestApi<MyTypeMap> = new PhenylRestApi(
     functionalGroup,
     {
@@ -87,7 +90,13 @@ beforeAll(() => {
   server = new PhenylHttpServer(http.createServer(), {
     restApiHandler,
   });
-  server.listen(8080);
+  port = await new Promise<number>((resolve, reject) => {
+    server.server.once("error", reject);
+    server.listen(0, undefined, undefined, () => {
+      server.server.off("error", reject);
+      resolve((server.server.address() as AddressInfo).port);
+    });
+  });
 });
 
 afterAll(() => {
@@ -95,8 +104,9 @@ afterAll(() => {
 });
 
 describe("Phenyl Standards with Authentication", () => {
-  const client: PhenylHttpClient<MyTypeMap> = new PhenylHttpClient({
-    url: "http://localhost:8080",
+  let client: PhenylHttpClient<MyTypeMap>;
+  beforeAll(() => {
+    client = new PhenylHttpClient({ url: `http://localhost:${port}` });
   });
 
   let insertedEntity: PatientResponse;

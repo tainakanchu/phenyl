@@ -1,8 +1,10 @@
 import { createServer } from "http";
+import { AddressInfo } from "net";
 import assert from "assert";
 import PhenylHttpServer from "@phenyl/http-server";
 import PhenylRestApi from "@phenyl/rest-api";
 import { createEntityClient } from "@phenyl/memory-db";
+import { GeneralTypeMap } from "@phenyl/interfaces";
 import PhenylHttpClient from "../src/index";
 
 const entityClient = createEntityClient();
@@ -33,12 +35,9 @@ const server = new PhenylHttpServer(createServer(), {
     }),
 });
 
-const url = "http://127.0.0.1:8080";
-
-const client = new PhenylHttpClient({ url });
-
 describe("constructor", () => {
   it("holds url when created", () => {
+    const client = new PhenylHttpClient({ url: "http://127.0.0.1:8080" });
     const expected = "http://127.0.0.1:8080";
 
     assert.deepStrictEqual(client.url, expected);
@@ -46,8 +45,19 @@ describe("constructor", () => {
 });
 
 describe("PhenylHttpClient as http client", () => {
-  beforeAll(() => {
-    server.listen(8080);
+  // The server listens on an OS-assigned port so suites can run in parallel.
+  let url: string;
+  let client: PhenylHttpClient<GeneralTypeMap>;
+  beforeAll(async () => {
+    const port = await new Promise<number>((resolve, reject) => {
+      server.server.once("error", reject);
+      server.listen(0, undefined, undefined, () => {
+        server.server.off("error", reject);
+        resolve((server.server.address() as AddressInfo).port);
+      });
+    });
+    url = `http://127.0.0.1:${port}`;
+    client = new PhenylHttpClient({ url });
   });
 
   it("can handle request data", async () => {

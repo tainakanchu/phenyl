@@ -1,4 +1,5 @@
 import http from "http";
+import { AddressInfo } from "net";
 import { createStore, combineReducers, applyMiddleware } from "redux";
 import PhenylHttpServer from "@phenyl/http-server";
 import PhenylRestApi from "@phenyl/rest-api";
@@ -14,7 +15,6 @@ import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
 import { StandardUserDefinition } from "@phenyl/standards";
 import { createRedux } from "../src";
 
-export const PORT = 8080;
 const HTTP_CLIENT_URL = `http://localhost`;
 
 type PlainPatient = {
@@ -119,3 +119,18 @@ export const createServer = (dbClient: ReturnType<typeof createDbClient>) => {
     restApiHandler,
   });
 };
+
+/**
+ * Starts the server on an OS-assigned ephemeral port (port 0) and resolves
+ * with the port actually bound, so suites can run in parallel.
+ */
+export const listenOnEphemeralPort = (
+  server: PhenylHttpServer
+): Promise<number> =>
+  new Promise((resolve, reject) => {
+    server.server.once("error", reject);
+    server.listen(0, undefined, undefined, () => {
+      server.server.off("error", reject);
+      resolve((server.server.address() as AddressInfo).port);
+    });
+  });

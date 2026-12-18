@@ -7,21 +7,23 @@ import {
   createServer,
   createDbClient,
   PatientResponse,
-  PORT,
+  listenOnEphemeralPort,
 } from "../helper";
 
 import { LocalStateFinder } from "../../src";
 
 const dbClient = createDbClient();
-const httpClient = createHttpClient(PORT);
-
-const { store, actions } = createPhenylRedux(httpClient);
+let httpClient: ReturnType<typeof createHttpClient>;
+let store: ReturnType<typeof createPhenylRedux>["store"];
+let actions: ReturnType<typeof createPhenylRedux>["actions"];
 const sessionClient = createSessionClient(dbClient);
 const server = createServer(dbClient);
 
 describe("Integration", () => {
-  beforeAll(() => {
-    server.listen(PORT);
+  beforeAll(async () => {
+    const port = await listenOnEphemeralPort(server);
+    httpClient = createHttpClient(port);
+    ({ store, actions } = createPhenylRedux(httpClient));
   });
 
   afterAll(() => {

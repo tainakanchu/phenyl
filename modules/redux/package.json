@@ -20,7 +20,7 @@
   "scripts": {
     "build": "upbin tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "test": "upbin jest --runInBand",
+    "test": "upbin jest",
     "type-check": "upbin tsc --noEmit"
   },
   "dependencies": {
