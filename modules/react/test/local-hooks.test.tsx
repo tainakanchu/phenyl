@@ -101,27 +101,22 @@ describe("useEntity", () => {
     expect(result.current.data).toEqual(alice);
   });
 
-  // TODO: enable (it.todo -> it) once @phenyl/client handles ids that are
-  // Object.prototype keys (fix in progress in modules/client): today
-  // client.entity("user", "constructor").info() reads Object.prototype's
-  // "constructor" and the render throws.
-  it.todo(
-    'renders an id that is an Object.prototype key ("constructor")',
-    async () => {
-      const { client } = await createTestClient();
-      const { result } = renderHook(() => useEntity("user", "constructor"), {
-        wrapper: wrapper(client),
-      });
-      expect(result.current.data).toBeUndefined();
-      expect(result.current.isFollowed).toBe(false);
-      await act(() =>
-        client
-          .entity("user", "constructor")
-          .follow({ id: "constructor", name: "C" }, "v1")
-      );
-      expect(result.current.data).toEqual({ id: "constructor", name: "C" });
-    }
-  );
+  // client.entity(...).info() must read own properties only (it used to
+  // read Object.prototype's "constructor" and the render threw).
+  it('renders an id that is an Object.prototype key ("constructor")', async () => {
+    const { client } = await createTestClient();
+    const { result } = renderHook(() => useEntity("user", "constructor"), {
+      wrapper: wrapper(client),
+    });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isFollowed).toBe(false);
+    await act(() =>
+      client
+        .entity("user", "constructor")
+        .follow({ id: "constructor", name: "C" }, "v1")
+    );
+    expect(result.current.data).toEqual({ id: "constructor", name: "C" });
+  });
 
   it("does not re-render a component subscribed to another entity", async () => {
     const { client } = await createTestClient();
