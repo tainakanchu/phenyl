@@ -51,9 +51,15 @@
 - ✅ クライアント内部の Operation ID（`commitIds`、ADR-0007）。commit の同一性を ID で判定し、確定済み ID レジストリで N3・F1（push 応答の書き込みが着地しない場合）の再送を防ぎ、unreachedCommits を ID ベースにして H8/N4 を解消。レジストリはメモリのみ（アプリ再起動をまたぐ再送は H7 と同じく Phase 6）
 - ✅ Transport: 既存 `RestApiClient` の部分集合 `SyncTransport`（`PhenylHttpClient` はそのまま満たす。型テスト）。`createInMemoryTransport`（テスト・オフラインデモ用。HTTP と同じ符号化と JSON 往復、`PhenylHttpClient` + 実 HTTP サーバーとの一致を検証）。opt-in の `requestTimeoutMs` で head-of-line blocking を解消し、タイムアウトした push は「結果不明」として再送しない（ADR-0009）。`subscribeVersionDiffs`（VersionDiff を `patch` に流し、opt-in で pull）
 
-## Phase 3 — Redux 互換 ⬜
+## Phase 3 — Redux 互換 🟡
 
-- Redux store を Store インターフェースとして包むアダプター（新 Hooks からも Redux の状態を購読できるように）
+- ✅ Redux store を状態保持先とする client `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）。
+  `PhenylClient` と同じ公開 API（`PhenylReactClient` を満たし、`*WithOutcome` / `resolveUnknown` も持つ）で、Hooks をそのまま使える
+  - 同期ロジックは middleware の engine 一つ。操作は従来の action を `store.dispatch` する（他の middleware・DevTools から見える。action 列が直接 dispatch と同じことをテスト）
+  - engine へは probe action（`phenyl/@@connect`）で到達し、outcome は dispatch した action の tag で engine から読む
+  - `getState` は phenyl の slice、`subscribe` は slice の参照が変わったときだけ通知（他の reducer の action で通知しない・再 render しない）
+- ✅ `@phenyl/react` のテストを `createClient` と Redux-backed client の両方で実行（React 18 でも）。`usePush` の confirmed / failed / unknown、`useResolveUnknown`、in-memory サーバーとの通しの流れを含む
+- ✅ 既存の action 形式・dispatch 戻り値・LocalState は変更なし（API は追加のみ）
 - 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納）
 - 新旧 differential test の拡充（シナリオ・ランダム操作列）
 
@@ -62,10 +68,10 @@
 - ✅ `@phenyl/react`: `PhenylProvider` / `usePhenylClient` / `createPhenylHooks<TM, C>()`（型付き。未知の Entity 名は型エラー）
 - ✅ `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`（購読のみ、`useSyncExternalStore`、キャッシュ済み snapshot と等価比較で余分な再 render なし）
 - ✅ `useQuery` / `useCommand`（通信は明示的。effect 内で実行、古い結果は捨てる）
-- ✅ Hooks は最小の client インターフェース `PhenylReactClient` に依存（ADR-0010）。Redux アダプターは Phase 3 でこれを実装する
+- ✅ Hooks は最小の client インターフェース `PhenylReactClient` に依存（ADR-0010）。Redux-backed client（Phase 3、ADR-0011）もこれを満たす
 - ✅ テスト: 再 render 回数、StrictMode、console.error で失敗、in-memory サーバーとの follow → commit → push → pull、型テスト
 - 🟡 React Native: DOM 非依存を build・lint・テストで検査。実機 / RN renderer での動作確認は未実施
-- ✅ Redux からの段階的移行ガイド（`migration.md`。Redux アダプターの実装は Phase 3）
+- ✅ Redux からの段階的移行ガイド（`migration.md`。Redux-backed client で Hooks を併用し、最後に `createClient` へ差し替える）
 
 ## Phase 5 — Server 刷新 ⬜
 

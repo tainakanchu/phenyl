@@ -60,6 +60,7 @@ C は、操作の集合（commit / push / pull / follow ...）を Hooks 側で�
 - `@phenyl/react` の実行時依存は `react`（peer）・`@phenyl/client`（`FOLLOW_UP_PULL_ERROR_PREFIX` 等の定数と型）・`@phenyl/interfaces`・`sp2`（型）のみ。
   DOM API と `react-dom` は使わない（build は DOM 型なし、oxlint と `rn-compat` テストで検査）。
 - Redux アダプター（Phase 3）は `PhenylReactClient` を実装すれば Hooks をそのまま使える。`connect` / Redux の `useSelector` と新 Hooks が同じ状態を見る。
+  → 実装済み: `createReduxPhenylClient`（ADR-0011）。
 - `useSyncStatus` の `requests` と `error` は client 全体の値（LocalState は network request と error を Entity に紐づけていない）。
   `useSyncStatus(name, id)` で範囲を指定しても `error` は別の Entity・別の操作の失敗であり得る。`id` には Entity 名を必須にする
   （`id` は Entity 名ごとにしか一意でない。型の overload と実行時の throw）。`id: null` は `useEntity` と同じく「Entity なし」。

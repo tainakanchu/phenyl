@@ -126,6 +126,7 @@ const [push, pushState] = usePush("memo", id)
 - `useEntities` / `useSelector` / `useSyncStatus` は selector の結果を前回の値と比較し、等しければ前回の参照を返す（再 render しない）。
 - StrictMode の二重 render・effect の二重実行でも購読は正しく張り直される。
 - テストは React 19 と React 18 の両方で実行する（`modules/react-react18` が同じテストを React 18 に alias して実行し、`turbo test` に含まれる）。
+  それぞれ `createClient` と Redux-backed client（`createReduxPhenylClient`）の 2 通りで実行する（`vitest.redux.config.mts`）。
 - `useQuery` は StrictMode（開発時）ではマウント時に `fn` を 2 回実行し、1 回目の結果を捨てる。`fn` は繰り返してよい処理にする（pull / follow はそう）。
   deps の変化・refetch で古くなった実行の結果、アンマウント後の結果も捨てる。
 
@@ -141,8 +142,27 @@ interface PhenylReactClient<TM> {
 }
 ```
 
-`@phenyl/client` の `PhenylClient` はこれを満たす。クラスではなくインターフェースなので、Redux store を状態保持先とする
-アダプター（Phase 3）も plain object で実装できる（`docs/adr/0010-react-hooks-client-interface.md`、`docs/migration.md`）。
+`@phenyl/client` の `PhenylClient` はこれを満たす。Redux store を状態保持先にしたまま Hooks を使うには、`@phenyl/redux` の
+`createReduxPhenylClient`（または `createRedux(...).connect(store)`）を渡す。`PhenylClient` と同じ公開 API を持ち、
+`usePush` / `useDelete` / `useResolveUnknown` も使える（`docs/adr/0011-redux-backed-client.md`、移行手順は `docs/migration.md`）。
+
+```tsx
+const phenylRedux = createRedux<TypeMap>({ client: httpClient });
+const store = createStore(
+  combineReducers({ phenyl: phenylRedux.reducer, todos }),
+  applyMiddleware(phenylRedux.middleware)
+);
+const client = phenylRedux.connect(store);
+export const hooks = createPhenylHooks<TypeMap, ReduxPhenylClient<TypeMap>>();
+
+<Provider store={store}>
+  <hooks.PhenylProvider client={client}>
+    <App />
+  </hooks.PhenylProvider>
+</Provider>;
+```
+
+Hooks の操作は従来の action（`phenyl/commit` / `phenyl/push` ...）として dispatch される。他の reducer の action では再 render しない。
 `useQuery` / `useCommand` の `fn` が受け取る client の型は `createPhenylHooks<TM, C>()` の `C`（既定 `PhenylReactClient<TM>`）。
 
 ## React Native
@@ -156,8 +176,8 @@ interface PhenylReactClient<TM> {
 ## 開発
 
 ```sh
-pnpm --filter "@phenyl/react^..." build   # 依存パッケージの lib を作る
-pnpm --filter @phenyl/react test          # console.error / console.warn を出したテストは失敗する
+pnpm --filter "@phenyl/react^..." build   # 依存パッケージ（devDependencies の @phenyl/redux を含む）の lib を作る
+pnpm --filter @phenyl/react test          # createClient と Redux-backed client の 2 回。console.error / console.warn を出したテストは失敗する
 pnpm --filter @phenyl/react test:react18  # 同じテストを React 18（サポートする下限）で実行（modules/react-react18）
 pnpm --filter @phenyl/react type-check    # type-test/ の型テストを含む
 pnpm --filter @phenyl/react lint

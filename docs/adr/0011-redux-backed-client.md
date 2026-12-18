@@ -1,0 +1,82 @@
+# ADR-0011: Redux store を状態保持先とする client（`createReduxPhenylClient`）
+
+- Status: Implemented（Phase 3）
+- Date: 2026-12-18
+- Related: ADR-0008, ADR-0009, ADR-0010
+
+## Context
+
+既存の Redux アプリが `@phenyl/react` の Hooks を併用しながら画面単位で移行できるようにする（`migration.md`「Redux からの段階的移行」）。要件:
+
+1. Redux store を唯一の状態保持先とする。`connect` / react-redux の `useSelector` と Hooks が同じ LocalState を見る。
+2. 同期ロジックを重複させない。操作は middleware が store ごとに作る `MiddlewareHandler`（その中の `SyncEngine`）を通る。
+3. 操作は可能な限り Redux の action として dispatch する（他の middleware・ログ・Redux DevTools から見える）。
+4. Hooks の `usePush` / `useDelete` / `useResolveUnknown` が使う `pushWithOutcome` / `deleteWithOutcome` / `resolveUnknown` を提供する。
+5. 既存の action 形式・dispatch の戻り値・LocalState は変えない（追加のみ）。
+
+問題は 2 と 4: middleware は `applyMiddleware` の中で store ごとに handler（engine）を作るが、外からそれに届く手段がない。
+middleware が受け取る `store` は Redux の `middlewareAPI`（`{ getState, dispatch }` の新しいオブジェクト）で、アプリが持つ store とは別物である。
+また outcome（`OperationOutcome`）は engine が分岐した場所で tag ごとに記録する（`trackOutcome` / `takeOutcome`）もので、action の戻り値では表せない
+（dispatch の戻り値は従来どおり `phenyl/assign` 等の action で、変えられない）。
+
+## Decision
+
+`@phenyl/redux` に `createReduxPhenylClient<TM>(reduxStore, { storeKey })`（と同じものを返す `createRedux(...).connect(reduxStore)`）を追加する。
+返す `ReduxPhenylClient<TM>` は `PhenylClient` と同じ公開 API（`PhenylReactClient<TM>` を満たす。型テスト）。
+
+### engine への到達: probe action
+
+client は生成時に内部 action `{ type: "phenyl/@@connect", payload: { storeKey } }`（`CONNECT_ACTION_TYPE`）を `reduxStore.dispatch` する。
+同じ `storeKey` の phenyl middleware はこれを `next` に渡さず、`PhenylReduxConnection`（`storeKey` と、その store の engine の
+`trackOutcome` / `takeOutcome`）を dispatch の戻り値として返す。storeKey の違う phenyl middleware は `next` に渡す。
+戻り値が `PhenylReduxConnection` でなければ（phenyl middleware がない・storeKey が違う）client の生成は throw する。
+
+検討した代替:
+
+- A. store → engine の WeakMap（middleware 適用時に登録）。キーにできる同一性がない。`middlewareAPI` は store ではなく、
+  `middlewareAPI.getState` は内側の store の `getState` だが、外側の enhancer（Redux DevTools など）が `getState` を差し替えると一致しない。
+- B. client を middleware と一緒に作る（`createRedux` が client も返す）。store が作られる前に client ができ、
+  一つの `createRedux` の結果を複数の store に適用した場合（テスト等）にどの store の engine か決まらない。
+- C. probe action（採用）。dispatch は必ず middleware の連鎖を通るので enhancer の構成に依存しない。phenyl middleware より後ろの
+  middleware・reducer・（`applyMiddleware` より内側に置いた）DevTools には届かない。前に置いた middleware（logger 等）には client の生成ごとに一度見える。
+
+### 操作: 既存の action を dispatch する
+
+`entity(name, id)` の handle（`createEntityHandles`。`PhenylClient` と共有する `@phenyl/client` の関数）と client の各メソッドは、
+`ActionCreator` が作る従来の action（`phenyl/commit` / `phenyl/push` / `phenyl/follow` / ...）を `reduxStore.dispatch` に渡す。
+action の形式（tag、`push` の `until: -1` を含む）は、アプリが `actions.push(...)` を dispatch した場合と同じ（テストで action 列を比較）。
+メソッドは dispatch の戻り値（engine の promise）が settle したら `undefined` で resolve する（`PhenylClient` と同じ）。
+`phenyl/patch` の action creator が無かったので `ActionCreator.patch` を追加した。
+
+### outcome: action の tag で engine から読む
+
+`pushWithOutcome` 等は action を作り、その tag を `connection.trackOutcome(tag)` してから dispatch し、promise の settle 後に
+`takeOutcome(tag)` を返す（`PhenylClient.withOutcome` と同じ手順）。engine は Redux 経由でも action の tag を request tag として使うので、
+outcome の `tag` は dispatch した action の tag、`state.error.actionTag` とも一致する。`MiddlewareHandler` には
+`trackOutcome` / `takeOutcome` を追加した（engine をそのまま公開はしない）。
+`resolveUnknown` は既存の `phenyl/resolveUnknown` action で足りる。
+
+### 購読
+
+- `getState()` は `reduxStore.getState()[storeKey]`。reducer は phenyl 以外の action では同じ参照を返し、`combineReducers` も参照を保つ。
+- `subscribe(listener)` は Redux の `subscribe` を包み、その購読が最後に見た slice と参照が変わったときだけ listener を呼ぶ（購読ごとに比較）。
+  他の reducer の action では呼ばない。
+- handle の `subscribe` は Entity の info の参照が変わったときだけ呼ぶ（`PhenylClient` と同じ実装）。Redux の reducer は sp2 の
+  `update` の結果をそのまま使い、`createLocalStore` のような deep equal 部分の参照の再利用はしない（ADR-0008）が、
+  書き込まれなかった Entity の info は参照を保つので、Hooks の再 render 判定は変わらない。
+
+## Consequences
+
+- 同期ロジックは middleware の engine 一つだけ。client は action を作り、slice を読むだけ。
+- 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加: `createReduxPhenylClient` / `ReduxPhenylClient` /
+  `createRedux(...).connect` / `CONNECT_ACTION_TYPE` / `ActionCreator.patch` / `MiddlewareHandler.trackOutcome` / `takeOutcome`、
+  `@phenyl/client` の `createEntityHandles` / `EntityHandleTarget`）。`redux` は実行時依存にしない（store の型は構造的な `ReduxStoreLike`）。
+- `*WithOutcome` は、phenyl middleware より前の middleware が action を tag ごと `next` に渡し、`next` の戻り値を返すことを前提とする
+  （redux-thunk / redux-saga / redux-logger はそう）。action を捨てる・差し替える・戻り値を返さない middleware があると、outcome は `nothing`
+  （または操作の完了前に resolve）になる。
+- phenyl middleware より前の middleware には `phenyl/@@connect` が client の生成ごとに一度見える（ログに出る）。reducer には届かない。
+- `@phenyl/react` のテスト（`modules/react/test`）は `createClient` と Redux-backed client の両方で実行する
+  （`vitest.redux.config.mts`、React 18 でも）。Redux 固有の性質（他の reducer の action で再 render しない、Redux を直接読むコンポーネントと
+  同じ状態を見る、`usePush` が dispatch する action と outcome の tag）は `redux-backed.test.tsx`、adapter 単体は
+  `modules/redux/test/spec/redux-client.test.ts`。
+- 一つの store に同じ storeKey の phenyl middleware を二つ適用した場合は、前にある方に接続する（そのような構成は想定しない）。

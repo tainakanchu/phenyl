@@ -117,7 +117,7 @@ new SyncEngine<TM, W>({ transport, getState, writer })
 - セッション境界は logout / reset のみ（setSession / login は境界ではない。`synchronization.md` 参照）。
 - `LocalStateUpdater` / `LocalStateFinder` も `@phenyl/client` に移り、`@phenyl/redux` は同じ API で再 export する。
 
-## 4. Store（✅ Phase 2。Redux store を包むアダプターは 🚧 Phase 3）
+## 4. Store（✅ Phase 2。Redux store を状態保持先とする client は ✅ Phase 3）
 
 ```ts
 interface Store<S> {
@@ -156,8 +156,9 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
 - ✅ `reset()` は `createInitialState()`（空の LocalState）に戻す。`createLocalStore(initial)` の `initial` ではない。
 - ✅ Entity 単位の購読は `subscribe` + 参照比較（`client.entity(name, id).subscribe` は info の参照が変わったときだけ呼ぶ）。専用の購読木は必要になるまで作らない。
   `client.entity(name, id)` は同じ Entity に同じ handle を返す（`subscribe` 等が参照として安定）。
-- 🚧 Redux 互換期間は「Redux store を唯一の状態保持先とし、それを Store として包む」アダプターを提供する（Phase 3）。
-  これにより新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
+- ✅ Redux 互換期間は Redux store を唯一の状態保持先とする client（`createReduxPhenylClient`、§7、ADR-0011）を使う。
+  `getState` は phenyl の slice（`reduxStore.getState()[storeKey]`）、`subscribe` は slice の参照が変わったときだけ通知する。
+  新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
 
 ## 5. Client / Transport（✅ client API・Transport）
 
@@ -193,7 +194,7 @@ await user.push()
   ✅ `subscribeVersionDiffs(source, client | engine, { pullOnNeedsPull, onError })`: `VersionDiffSubscriber`（`PhenylWebSocketClient` 等）の diff を `patch` に流し、
   opt-in で、適用できず versionId が遅れたままの Entity を pull する（Entity ごとに合流）。
 
-## 6. React Integration（✅ Phase 4 `@phenyl/react`。Redux アダプター経由の利用は 🚧 Phase 3）
+## 6. React Integration（✅ Phase 4 `@phenyl/react`。Redux-backed client 経由の利用も ✅ Phase 3）
 
 ```tsx
 const { PhenylProvider, useEntity, useQuery } = createPhenylHooks<TypeMap, PhenylClient<TypeMap>>()
@@ -211,7 +212,8 @@ if (!user.data) return <Loading />
   `useCommand` で包んでも失敗は `success` になる。呼び出しごとの成否は `usePush` / `useDelete`（client の `pushWithOutcome` / `deleteWithOutcome` の結果: ADR-0010）。結果不明の Entity は `useResolveUnknown` で明示的に解く（ADR-0009）。
   `SyncTransport` に find / customQuery が無く client も transport を公開しないので、`fn` は client を受け取る利用者の関数とする。
 - ✅ Hooks が依存するのは `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）だけ（ADR-0010）。`PhenylClient` はこれを満たし、
-  Redux store を包むアダプター（§4、Phase 3）も同じインターフェースを実装すれば Hooks を使える。
+  Redux store を状態保持先とする `ReduxPhenylClient`（§7、ADR-0011）もこれを満たし、`PhenylClient` と同じ公開 API（`*WithOutcome` / `resolveUnknown`）を持つ。
+  Hooks のテストは両方の client で実行する（`modules/react/vitest.redux.config.mts`）。
 - ✅ `createPhenylHooks<TM, C>()` で Entity 名の検査と Entity 型の推論（型テストあり）。
 - ✅ React Native 互換: `src` は DOM API / `react-dom` を使わない（DOM 型なしの build、oxlint、テストで検査）。実機での確認は 🚧。
 - ✅ React 18 / 19 の両方でテストを実行する（`modules/react-react18`）。
@@ -221,7 +223,22 @@ if (!user.data) return <Loading />
 
 - 公開 API 名は `createRedux`（内部実装 `createPhenylRedux` の別名 export。`modules/redux/src/index.ts:10`、`compatibility.md` 参照）。
 - Phase 1: middleware が計算に `sync-core` を使うよう置き換え（✅）。action の形式・dispatch の戻り値・LocalState 形式は維持。
-- Phase 3: middleware を sync engine の上の薄いアダプターにする（Phase 2 で `SyncEngine` を抽出し、middleware は action の振り分けのみになった）。
+- Phase 3: middleware を sync engine の上の薄いアダプターにする（✅ Phase 2 で `SyncEngine` を抽出し、middleware は action の振り分けのみになった）。
+- ✅ Phase 3: Redux store を状態保持先とする client（ADR-0011）。
+
+```tsx
+const phenylRedux = createRedux<TypeMap>({ client: httpClient })
+const store = createStore(combineReducers({ phenyl: phenylRedux.reducer, ...others }), applyMiddleware(phenylRedux.middleware))
+const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(store, { storeKey: "phenyl" })
+<Provider store={store}><PhenylProvider client={client}>...</PhenylProvider></Provider>
+```
+
+  - 同期ロジックは middleware が store ごとに持つ engine だけ。client の操作（`entity(...).commit` / `push` / `pushWithOutcome` / ...）は
+    `ActionCreator` の従来の action を `store.dispatch` する（他の middleware・ログ・DevTools から見え、action 列は直接 dispatch と同じ）。
+  - client は生成時に内部 action `phenyl/@@connect` を dispatch し、同じ storeKey の phenyl middleware がそれを `next` に渡さずに
+    その store の engine の outcome 追跡（`trackOutcome` / `takeOutcome`）を返す。`*WithOutcome` は action の tag を追跡してから dispatch し、完了後に outcome を読む。
+  - `getState` / `subscribe` は §4。Entity の handle は `PhenylClient` と同じ `createEntityHandles`（`@phenyl/client`）。
+  - 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加のみ）。
 
 ## 8. Server（Phase 5）
 

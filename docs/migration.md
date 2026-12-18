@@ -222,6 +222,13 @@ DbClient が読み取りをセカンダリに送る設定（mongodb の `readPre
 - 配布物: `@phenyl/client/in-memory` を package exports を読まない解決（TypeScript `moduleResolution: node`、package exports 無しの Metro）でも解決できるよう、
   パッケージ直下に `in-memory.js` / `in-memory.d.ts` を加えた。公開されないファイルを指していた `./test/*` の export を削除した。
 
+## Phase 3: Redux store を状態保持先とする client（追加のみ）
+
+`@phenyl/redux` に `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）、
+`ActionCreator.patch`、`MiddlewareHandler.trackOutcome` / `takeOutcome`、`@phenyl/client` に `createEntityHandles` を追加した。
+既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない。phenyl middleware は内部 action `phenyl/@@connect` に応答する
+（`next` に渡さない）が、この action は client を作ったときにしか dispatch されない。使い方は下の「Redux からの段階的移行」。
+
 ## Phase 4: React Hooks（`@phenyl/react`）
 
 新パッケージ。既存パッケージの挙動は変わらない。使い方は `modules/react/README.md`、設計は `architecture.md` §6 と ADR-0010。
@@ -234,24 +241,75 @@ export const { PhenylProvider, useEntity, useQuery } = createPhenylHooks<TypeMap
 // <PhenylProvider client={client}> の配下で useEntity('user', id) など
 ```
 
-### Redux からの段階的移行（方針）
+### Redux からの段階的移行
 
-Redux store を状態保持先にしたまま、Hooks を併用しながら画面単位で移行する。
+Redux store を状態保持先にしたまま、Hooks を併用しながら画面単位で移行する（Phase 3 の `createReduxPhenylClient`、ADR-0011）。
+既存の action・reducer・LocalState は変わらないので、各手順の途中でもアプリは動く。
 
-1. **Phase 3（未実装）**: Redux store を包み `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）を実装するアダプターを用意する。
-   `getState` は Redux store の `getState().<phenyl の state のキー>`、`subscribe` は `store.subscribe`、
-   `entity(name, id)` は同じ Entity に同じ handle を返し、handle の `commit` / `push` / `pull` / `follow` は従来の action を dispatch する。
-   `handle.subscribe` は info の参照が変わったときだけ listener を呼ぶ（Redux の reducer は変化のない書き込みでも参照を保つとは限らないため、参照比較はアダプター側で行う）。
-2. `<Provider store={store}>`（react-redux）と `<PhenylProvider client={reduxBackedClient}>` を並べる。状態は Redux store の一つだけなので、
-   `connect` / react-redux の `useSelector` と `useEntity` は同じ状態を見る（同期ロジックも `SyncEngine` 一つ）。
-3. 画面単位で `connect` / `useSelector` + action の dispatch を `useEntity` / `useEntities` / `useSyncStatus` と `commit` / `push` に置き換える。
-   取得（`phenyl/pull`・follow を dispatch していた箇所）は `useQuery` に移す。
-4. すべての画面が Hooks に移ったら、Redux アダプターを `createClient` + `createLocalStore` に差し替えて Redux を外す。
-   LocalState の形式は同じ（ADR-0008）なので、redux-persist 等で保存した状態は `createLocalStore(initial)` の `initial` として引き継げる。
+1. **Redux-backed client を作り、`PhenylProvider` を追加する。** middleware と reducer はそのまま。
+
+   ```tsx
+   import { createRedux, ReduxPhenylClient } from "@phenyl/redux";
+   import { createPhenylHooks } from "@phenyl/react";
+
+   const phenylRedux = createRedux<TypeMap>({ client: httpClient }); // storeKey 既定 "phenyl"
+   const store = createStore(
+     combineReducers({ phenyl: phenylRedux.reducer, ...otherReducers }),
+     applyMiddleware(thunk, phenylRedux.middleware)
+   );
+   const client = phenylRedux.connect(store); // = createReduxPhenylClient<TypeMap>(store, { storeKey: "phenyl" })
+   export const { PhenylProvider, useEntity, useQuery, usePush, useSyncStatus } =
+     createPhenylHooks<TypeMap, ReduxPhenylClient<TypeMap>>();
+
+   <Provider store={store}>
+     <PhenylProvider client={client}>
+       <App />
+     </PhenylProvider>
+   </Provider>;
+   ```
+
+   - `client.getState()` は `store.getState().phenyl`、Hooks の操作は従来の action（`phenyl/commit` / `phenyl/push` / ...）として
+     `store.dispatch` される（ログ・DevTools・他の middleware からも見える）。同期ロジックは middleware の engine 一つだけ。
+   - phenyl 以外の reducer の action では Hooks のコンポーネントは再 render しない。
+   - `connect` する前に phenyl middleware が適用されている必要がある（無ければ throw）。middleware の前に置いた middleware には
+     内部 action `phenyl/@@connect`（`CONNECT_ACTION_TYPE`）が client の生成時に一度見える。logger で除外したければこの type で除く。
+   - `usePush` / `useDelete` の outcome は、phenyl middleware より前の middleware が action をそのまま `next` に渡し、その戻り値を返すことを前提とする
+     （redux-thunk / redux-saga / redux-logger はそう）。
+
+2. **画面単位で `connect` / react-redux の `useSelector` を Hooks に置き換える。**
+
+   | 以前 | 以後 |
+   | --- | --- |
+   | `useSelector(s => LocalStateFinder.getHeadEntity(s.phenyl, { entityName, id }))` | `useEntity(entityName, id).data` |
+   | `dispatch(actions.commit({ entityName, id, operation }))` | `useEntity(entityName, id).commit(operation)` |
+   | `dispatch(actions.push({ entityName, id }))` | `usePush(entityName, id)`（outcome つき）または `entity.push()` |
+   | 画面表示時に `dispatch(actions.follow(...))` / `actions.pull(...)` | `useQuery(c => fetchAndFollow(c, id), [id])` |
+   | `state.phenyl.error` / `network.requests` を読む | `useSyncStatus(entityName, id)` |
+   | `dispatch(actions.resolveUnknown(...))` | `useResolveUnknown(entityName, id)` |
+
+   移行途中は同じ画面で両方を使ってよい（状態は Redux store の一つだけなので、`connect` したコンポーネントと `useEntity` は同じ値を見る）。
+   phenyl 以外の Redux の状態（UI の状態など）は react-redux のままでよい。
+
+3. **phenyl の状態を読む Redux のコードが無くなったら、Redux を外す。** `phenylRedux.connect(store)` を `createClient` +
+   `createLocalStore` に差し替え、Hooks の型も `PhenylClient<TypeMap>` に変える。Hooks を使うコードは変更不要（API は同じ）。
+
+   ```tsx
+   import { createClient, createLocalStore } from "@phenyl/client";
+
+   const persisted = await loadPersistedLocalState(); // redux-persist 等で保存していた state.phenyl
+   const store = createLocalStore<TypeMap>(persisted);
+   const client = createClient<TypeMap>({ transport: httpClient, store });
+   store.subscribe(() => savePersistedLocalState(store.getState())); // 永続化を続ける場合
+   ```
+
+   - LocalState の形式は同じ（ADR-0008）なので、保存済みの `state.phenyl` を `createLocalStore(initial)` の `initial` にそのまま渡せる。
+   - `phenyl/reset` を dispatch していた箇所は `client.reset()`、`phenyl/patch`（WebSocket）は `subscribeVersionDiffs(source, client)` にする。
+   - client の操作は `undefined` で resolve する（dispatch の戻り値の action は返らない）。戻り値の action を使っていた箇所は `*WithOutcome` か LocalState で判断する。
 
 注意:
 
 - 一つの LocalState に書き込む engine は一つにする（Redux の middleware と `createClient` を同じ状態に対して同時に使わない）。
+  手順 1–2 では Redux-backed client だけ、手順 3 の後は `createClient` だけを使う。
 - `useQuery` は StrictMode（開発時）ではマウント時に 2 回実行される。取得処理は繰り返してよいもの（pull / follow）にする。
 - `useSyncStatus` の `requests` / `error` は client 全体の値（Entity ごとではない）。`mustNotRecommit` が `true`
   （`errorKind` が `"followUpPull"` / `"pushResultWriteUnknown"` / `"pushResultUnknown"`）のときは push がサーバーで適用済み（または適用されたか不明）なので、再 commit しない。
@@ -263,6 +321,6 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
-- Phase 3–4: Redux store を状態保持先にしたまま、新しい React Hooks を併用できるようにする（Hooks は ✅ Phase 4、Redux アダプターは Phase 3。上記「Redux からの段階的移行」）。
+- Phase 3–4: Redux store を状態保持先にしたまま、新しい React Hooks を併用できるようにする（✅ Hooks は Phase 4、Redux-backed client は Phase 3。上記「Redux からの段階的移行」）。
   画面単位で `connect` / `useSelector` から `useEntity` へ移行し、最後に Redux を外す。
 - Phase 6: Operation ID を含む新プロトコルはサーバー・クライアントの双方が対応した時点で有効化する（optional フィールドとして追加）。

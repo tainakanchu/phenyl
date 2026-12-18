@@ -17,6 +17,34 @@ const enhancer = applyMiddleware(middleware);
 const store = createStore(reducer, enhancer);
 ```
 
+## React Hooks と併用する（`createReduxPhenylClient`）
+
+Redux store を状態保持先にしたまま `@phenyl/react` の Hooks を使うには、store から client を作って `PhenylProvider` に渡す。
+client は `@phenyl/client` の `PhenylClient` と同じ API（`entity(name, id)`、`pushWithOutcome` / `deleteWithOutcome`、`resolveUnknown` など）を持つ。
+
+```js
+import { createRedux } from "@phenyl/redux";
+import { createStore, combineReducers, applyMiddleware } from "redux";
+
+const phenylRedux = createRedux({ client: httpClient }); // storeKey 既定 "phenyl"
+const store = createStore(
+  combineReducers({ phenyl: phenylRedux.reducer, todos }),
+  applyMiddleware(phenylRedux.middleware)
+);
+const client = phenylRedux.connect(store); // = createReduxPhenylClient(store, { storeKey: "phenyl" })
+
+await client.entity("memo", id).commit({ $set: { body: "hi" } }); // phenyl/commit を dispatch
+const outcome = await client.pushWithOutcome({ entityName: "memo", id }); // phenyl/push を dispatch
+// outcome.status: "confirmed" | "failed" | "unknown" | "nothing"、outcome.tag は dispatch した action の tag
+```
+
+- 状態は Redux store の `state.phenyl` だけ。`client.getState()` はその参照を返し、`client.subscribe` は `state.phenyl` が変わったときだけ通知する。
+- 操作は従来の action を `store.dispatch` する（他の middleware・ログ・DevTools から見え、直接 dispatch した場合と同じ action）。同期ロジックは middleware の中の engine だけ。
+- `connect` / `createReduxPhenylClient` は phenyl middleware を適用した store が必要（無ければ throw）。client は生成時に内部 action
+  `phenyl/@@connect`（`CONNECT_ACTION_TYPE`）を dispatch し、phenyl middleware がそれに答える（reducer には届かない。前に置いた middleware には見える）。
+- `*WithOutcome` は phenyl middleware より前の middleware が action をそのまま `next` に渡し、その戻り値を返すことを前提とする（redux-thunk / redux-saga / redux-logger はそう）。
+- 設計: `docs/adr/0011-redux-backed-client.md`。画面単位の移行手順: `docs/migration.md`「Redux からの段階的移行」。
+
 ## 例外と reject（注意）
 
 store の subscriber（またはこの middleware より後ろの middleware）が engine の書き込み中に例外を投げると、
