@@ -22,7 +22,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' --fix",
+    "lint": "oxlint src test",
+    "lint:fix": "oxlint --fix src test",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
   },

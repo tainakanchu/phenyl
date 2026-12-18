@@ -21,7 +21,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rimraf $(cat ../../.temporary-files)",
-    "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' --fix",
+    "lint": "oxlint src test",
+    "lint:fix": "oxlint --fix src test",
     "test": "vitest run",
     "type-check": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json --watch"

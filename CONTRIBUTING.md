@@ -66,11 +66,19 @@ brew tap mongodb/brew
 brew install mongodb-community
 ```
 
-## Lint
-To run linting using ESLint:
+## Lint and format
+Linting uses [oxlint](https://oxc.rs/docs/guide/usage/linter) (rules in `.oxlintrc.json`). `pnpm lint` only reports; it never rewrites files.
 
 ```bash
-pnpm lint
+pnpm lint       # check
+pnpm lint:fix   # apply oxlint's automatic fixes
+```
+
+Formatting uses Prettier:
+
+```bash
+pnpm format:check
+pnpm format
 ```
 
 ## Compilation
