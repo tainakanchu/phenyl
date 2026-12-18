@@ -363,7 +363,9 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 | 全部が重複だった push の VersionDiff | 配信しない（その version は適用した request が配信済み） |
 | `_PhenylMeta.versions[].opId?: string`（保存形式、追加） | `operationIds` 付きで push された操作の ID。旧サーバーはこのフィールドを読まない（`id` / `op` だけを読む）ので、新サーバーで書いたデータを旧サーバーに戻しても動く（その場合 ID は使われない） |
 | クライアントの既定（`@phenyl/client` / `@phenyl/redux`） | `operationIdDedup: "auto"`: 送るすべての commit が信頼できる ID を持ち、Web Crypto の既定の生成器なら `operationIds` を送る。`createOperationId` を指定している場合は送らない（`"on"` で送る）。`"off"` で従来どおり |
-| 結果不明の push（ADR-0009） | サーバーが重複排除することを応答で確かめた後は、次の push が同じ ID で再送して解消する（以前は `resolveUnknown` か follow し直すまで push を拒否）。旧サーバーでは従来どおり |
+| 結果不明の push（ADR-0009） | サーバーが重複排除することを応答で確かめた後に送った push は、次の push が同じ base から同じ ID で再送して解消する（以前は `resolveUnknown` か follow し直すまで push を拒否）。証明の前に送った push・versionId が動いた後・旧サーバー・記録モードのサーバーでは従来どおり |
+| `PhenylRestApi` の `respondWithOperationIds?: boolean`（サーバー設定、追加） | 既定 `true`。`false`（記録モード）は ID を記録して重複排除するが、push の応答に ID を載せない（クライアントは結果不明の push を再送しない）。ローリングデプロイ中に使う（下記） |
+| `Math.random` の fallback の Operation ID | `weak-` の接頭辞が付く（LocalState の `commitIds` に現れる）。`"auto"` では送らない |
 | H7（応答消失後の repush）・再起動後の再送 | 新サーバーなら 1 回だけ適用（以前は二重適用） |
 | `resolveUnknown(..., "retry")` の後の push | 新サーバーなら重複排除される（以前は二重適用を受け入れる操作） |
 
@@ -371,7 +373,12 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 
 - 独自の `createOperationId` を使っていて重複排除を使いたい場合は、ID がクライアント間でも衝突しないこと（UUID など）を確かめてから `operationIdDedup: "on"` にする。
 - 寛容な独自 `validatePushCommand` で `versionId: null` の push をしている場合、version が 100 件を超えた Entity では ID 付きの push が `"unknown"` で拒否される。`"off"` にするか base を送る（ADR-0012「限界」）。
-- サーバーを先に更新し、その後クライアントを更新する順序を推奨（逆でも安全: 旧サーバーは ID を無視し、クライアントは証明が無いので再送しない）。
+- サーバーを先に更新し、その後クライアントを更新する順序を推奨。逆（クライアントが先）でも安全: 旧サーバーは ID を無視し、クライアントは証明が無いので再送しない。
+  旧サーバーに送って結果不明になった push は、その後サーバーを更新して証明を得ても再送しない（証明の前に送った push は再送の対象外。ADR-0012）。
+- **複数ノードのサーバーをローリングデプロイする場合**（ADR-0012 以前の版から）: まず全ノードを `respondWithOperationIds: false`（記録モード）で更新し、
+  旧ノードが残っていないことを確かめてから `true`（既定）に切り替える。既定のまま新旧ノードが混在すると、新ノードで証明を得たクライアントの再送が
+  旧ノードに届いて二重適用し得る。ロールバックは逆順（`false` に戻してから旧版へ）。単一ノード・一斉入れ替えなら既定のままでよい。
+- 重複排除の拒否（`BadRequest`、`"unknown"`）は同じ ID の並びで送り直しても続く。出口は `resolveUnknown(..., "discard")` か `operationIdDedup: "off"`（ADR-0012）。
 
 ## 将来の移行（構想）
 

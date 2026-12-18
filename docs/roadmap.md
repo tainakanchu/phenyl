@@ -117,6 +117,8 @@
   既知の ID が先頭部分なら飛ばして残りを適用（それ以外・窓の外は `"unknown"` で拒否）、応答の `appliedOperationIds` / `duplicateOperationIds`。memory-db / mongodb でテスト、golden に追加
 - ✅ 冪等な再送、結果不明 push の確定: クライアントは信頼できる ID だけを全部か無しで送り（`operationIdDedup`）、重複排除を応答で確かめた後は結果不明の push を次の push で同じ ID で再送して確定する。
   H7（応答消失後の repush）とアプリ再起動後の再送は新サーバーで 1 回だけ適用（ランダム差分テストの重複排除モードで H7 の例外を外し、1000 回 × 3 seed で確認）
+  レビュー後の修正: 再送は証明を得た後に同じ base から送った push だけ、ID の無い再送応答でも解消、ローリングデプロイ用の記録モード
+  （`PhenylRestApi` の `respondWithOperationIds: false`）、`weak-` の fallback ID は `"auto"` で送らない
 - 永続化（オフライン）と再起動復帰
 - 競合の分類と通知（同一プロパティ / 削除済み / 認可拒否 / 検証拒否 / 結果不明）
 - DevTools

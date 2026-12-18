@@ -110,9 +110,14 @@ push は、送るすべての commit が信頼できる ID（legacy ID でない
 
 - 応答が失われた push の repush（H7）、アプリ再起動後の再送（ID は LocalState に永続化される）、`resolveUnknown(..., "retry")` の後の push は、1 回だけ適用される。
 - 応答の `appliedOperationIds` でサーバーが重複排除することを確かめた後は、結果不明の push で Entity を止めず、次の push が同じ ID で再送して確定する
-  （再送の error では確定しない。pushAndCommit・delete の結果不明は従来どおりブロック）。旧サーバー（`operationIds` を無視する）では従来どおり。
+  （再送の error では確定しない。pushAndCommit・delete の結果不明は従来どおりブロック）。旧サーバー（`operationIds` を無視する）・記録モードのサーバー
+  （`respondWithOperationIds: false`）では従来どおり。再送するのは証明を得た後に送った push だけで、Entity の versionId が動いた（pull した）後は再送しない
+  （`resolveUnknown` で抜ける）。
 - `operationIdDedup`（`createClient` / `new SyncEngine` / `createRedux`）: `"auto"`（既定。既定の ID 生成器が Web Crypto を使えるときだけ送る。
-  `createOperationId` を指定した場合は送らない）、`"on"`（独自の生成器でも送る。ID がクライアント間で衝突しないことはアプリが保証する）、`"off"`（送らない）。
+  `createOperationId` を指定した場合と、Web Crypto の無い環境の fallback が作った `weak-` で始まる ID は送らない）、
+  `"on"`（独自の生成器・`weak-` の ID でも送る。ID がクライアント間で衝突しないことはアプリが保証する）、`"off"`（送らない）。
+- `"on"` で弱い生成器（`Math.random` の fallback など）を使うと、別のクライアントの ID と衝突し得る。衝突した ID の操作が同じなら、サーバーはそれを
+  適用済みとして飛ばし、**黙って消失する**。別の操作なら push は拒否され続け（`"unknown"`）、`resolveUnknown(..., "discard")` か `"off"` にするまでその commits は送れない。
 
 ### Store
 

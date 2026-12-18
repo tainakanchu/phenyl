@@ -266,6 +266,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 >   **これを意図した挙動とする（冪等。Phase 5 で決定）**: 期限切れ・削除済みの session での logout も成功する。400（`"sessionId not found"`、`writeResult: "unknown"`）は `sessionId` が無い（null）場合だけ（実行確認。ゴールデンテストで固定）。
 > - 複数 op の push の `prevVersionId` は push 前ではなく最後の op の直前の version（D12。**変更しないと決定**。理由は下記 §5-10）。
 > - Phase 6（ADR-0012、追加のみ）: `operationIds` 付きの push は応答に `appliedOperationIds` / `duplicateOperationIds` を持ち、重複を飛ばした場合は `hasEntity: 1`。
+>   `PhenylRestApi` の `respondWithOperationIds: false`（記録モード。ローリングデプロイ用）では、重複排除は同じだが応答にこの 2 つのフィールドが無い。
 >   重複排除できない ID の並びは 400 `BadRequest`（`writeResult: "unknown"`）、不正な `operationIds` は 400（`"notApplied"`）。`operationIds` の無い push は従来と同じ（既存ケースは無変更）。
 > - updateMulti / updateAndFetch では、更新された全 Entity が同じ新 versionId を持つ。
 > - 単一 DELETE（本文なし）にも `Content-Type: application/json` が付く。`?sessionId=` は `authorization` ヘッダより優先される。

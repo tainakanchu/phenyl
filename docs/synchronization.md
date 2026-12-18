@@ -335,8 +335,11 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   既に記録された ID がコマンドの先頭部分なら飛ばして残りを適用する（応答は Entity 全体。sync-core は従来どおり `origin = entity` とし、送った commit を ID で除く）。
 - H7（NetworkFailed → repush）、再起動後の再送、`resolveUnknown("retry")` の後の push は、新サーバーなら 1 回だけ適用される。
 - サーバーが重複排除することを応答（`appliedOperationIds`）で確かめた engine は、結果不明の push（ADR-0009）で Entity を止めず、次の push が同じ ID で再送して解消する。
-  再送の error は結果不明を解消しない。pushAndCommit・delete・ID 無しで送った push の結果不明は従来どおりブロックする。
-- 残る制約: ID の窓（直近 100 version。base より前に適用され切り捨てられた操作は見つからない）、旧サーバー・旧ノード（証明を取り消し、再送しない）、
+  再送するのは、証明を得た後に送った push を、同じ base（Entity の versionId がその後動いていない）から送る場合だけ。
+  再送の error は結果不明を解消しない。再送の成功応答に ID が無い（旧ノード）場合も解消する（二重適用したかもしれない。証明は取り消す）。
+  pushAndCommit・delete・ID 無しや証明の前に送った push・versionId が動いた後の結果不明は従来どおりブロックする。
+- サーバーの `respondWithOperationIds: false`（記録モード）は ID を記録・重複排除するが応答に載せない。新旧ノードが混在する間はこれを使う（ADR-0012「ローリングデプロイ」）。
+- 残る制約: ID の窓（直近 100 version。H7・再起動後の再送で、base より前に適用され切り捨てられた操作は見つからない）、旧サーバー・旧ノード（証明を取り消し、再送しない）、
   legacy ID の commit を含む push（ID を送らない）、独自の `createOperationId`（`"on"` を指定しない限り送らない）。詳細は ADR-0012。
 
 ## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
