@@ -95,7 +95,8 @@
 
 **エラー処理 (どこで何が起こるか)**:
 
-state の `error` は単一スロットで、`LocalStateUpdater.error(e, tag)` が `{type, at, message, actionTag}` を `$set` する (`local-state-updater.ts:417-432`)。`createError` (`utils/src/create-error.ts:67`) を通すので、素の `Error` は `at: "local"`、`type: "InvalidData"` (`constructor === Error`) か `"CodeProblem"`、サーバーエラーは `at: "server"` で `type` は `BadRequest|Unauthorized|Forbidden|NotFound|InternalServer`、通信失敗 (`http-client`) は `at: "local"`, `type: "NetworkFailed"`。`stack`/`detail` は state に入らない。上書きのみで、クリアは `resolveError`/`reset` (`replace` はキー削除不可)。成功した後続アクションは error を消さない。
+state の `error` は単一スロットで、`LocalStateUpdater.error(e, tag)` が `{type, at, message, actionTag}` を `$set` する (`local-state-updater.ts:417-432`)。`createError` (`utils/src/create-error.ts:67`) を通すので、素の `Error` は `at: "local"`、`type: "InvalidData"` (`constructor === Error`) か `"CodeProblem"`、サーバーエラーは `at: "server"` で `type` は `BadRequest|Unauthorized|Forbidden|NotFound|InternalServer`、通信失敗 (`http-client`) は `at: "local"`, `type: "NetworkFailed"`。`stack`/`detail` は state に入らない。上書きのみで、クリアは `resolveError`/`reset` (`replace` はキー削除不可)。成功した後続アクションは error を消さない（Phase 2 の例外: 結果不明の error は、その Entity の結果が分かりブロックが無くなると engine が消す。ADR-0009）。
+Phase 2 の変更: push / delete が `InternalServer` で失敗した場合は、サーバーの error をそのまま記録せず、結果不明の error（`type: "InvalidData"`, `at: "local"`, message が `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` / `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` で始まる）を記録し、follow し直すまでその Entity の push を拒否する（`docs/migration.md`「Phase 2: リクエストのタイムアウトと結果不明」）。
 
 | アクション | クライアント API 失敗 (`client.*` の reject) | state 前提違反 (未 follow など `getEntityInfo`/`commit` の throw) |
 |---|---|---|
