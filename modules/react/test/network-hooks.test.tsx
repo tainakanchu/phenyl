@@ -104,6 +104,22 @@ describe("useQuery", () => {
     expect(result.current.data).toBe(1);
   });
 
+  it("goes back to idle when disabled during a run", async () => {
+    const { client } = await createTestClient();
+    const d = deferred<number>();
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        useQuery(() => d.promise, [], { enabled }),
+      { wrapper: wrapper(client), initialProps: { enabled: true } }
+    );
+    expect(result.current.status).toBe("loading");
+    rerender({ enabled: false });
+    expect(result.current.status).toBe("idle");
+    await act(async () => d.resolve(1));
+    expect(result.current.status).toBe("idle");
+    expect(result.current.data).toBeUndefined();
+  });
+
   it("under StrictMode runs twice on mount and keeps the second result", async () => {
     const { client } = await createTestClient();
     const runs: Deferred<number>[] = [];

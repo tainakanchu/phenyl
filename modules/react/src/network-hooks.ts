@@ -88,7 +88,16 @@ export function useQuery<
   }, [client]);
 
   useEffect(() => {
-    if (enabled) void run();
+    if (enabled) {
+      void run();
+    } else {
+      // Disabled (possibly while a run was in flight, now ignored).
+      setState((s) =>
+        s.status === "loading"
+          ? { status: "idle", data: s.data, error: undefined }
+          : s
+      );
+    }
     return () => {
       // Ignore the results of the runs started so far.
       runId.current++;
