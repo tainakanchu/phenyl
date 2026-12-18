@@ -235,6 +235,18 @@ describe("golden: actions of ActionCreator", () => {
     });
   });
 
+  it("setSession with a null versionId has no key versionId", () => {
+    expect(
+      withTagPlaceholder(
+        actions.setSession(session as any, user as any, null as any)
+      )
+    ).toStrictEqual({
+      type: "phenyl/setSession",
+      payload: { session, user },
+      tag: "<tag>",
+    });
+  });
+
   it("each call has a new tag", () => {
     expect(actions.commit({} as any).tag).not.toBe(actions.commit({} as any).tag);
   });
@@ -354,6 +366,11 @@ describe("golden: what dispatching each operation returns", () => {
     );
     await record("setSession", () =>
       env.dispatch(actions.setSession(session as any))
+    );
+    await record("setSession (user + versionId)", () =>
+      env.dispatch(
+        actions.setSession(session as any, user as any, "user-version-id-0000")
+      )
     );
     await record("unsetSession", () => env.dispatch(actions.unsetSession()));
     await record("offline", () => env.dispatch(actions.offline()));
@@ -711,6 +728,18 @@ describe("golden: what dispatching each operation returns", () => {
           },
         },
         "setSession": {
+          "promise": true,
+          "resolved": {
+            "keys": [
+              "payload",
+              "tag",
+              "type",
+            ],
+            "payload": "ops[1]",
+            "type": "phenyl/assign",
+          },
+        },
+        "setSession (user + versionId)": {
           "promise": true,
           "resolved": {
             "keys": [
