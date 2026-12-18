@@ -231,6 +231,9 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   レジストリにある ID の commit を除き、その Entity を pull する（stale push と同じ `pullUntilApplied`、1 回の assign。
   pull が失敗・上限到達でも除去し、その操作の tag で「push 成功・後続 pull 失敗」の error を記録）。該当する commit が無ければ何もしない（従来どおり同期的に開始する）。
   除去の書き込みが着地しなかった場合（writer の例外）は送信しない。`push` の `until` は除去後の commits に対して数える。
+  - この pull の間、`push` と `repush` の tag はまだ `network.requests` に無い（tag は pull の後、送信の直前に入る。commitAndPush・pushAndCommit は既に入っている）。
+  - pull が失敗し、まだ送る commit が残っている場合も、その push は続けて送られ、その応答（差分応答・stale なら追従 pull）で origin は追いつく。
+    ただし pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、その後の push の成功では消えない（`state.error` は従来どおり次の error か `resolveError` まで残る）。
   - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
     サーバーが適用した当の commit であり、送ってはならない（N3）。
   - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約（Phase 6）。

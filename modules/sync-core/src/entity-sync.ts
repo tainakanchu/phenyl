@@ -189,7 +189,8 @@ function withParts<E>(
   origin: E,
   versionId: string | null | undefined,
   commits: GeneralUpdateOperation[],
-  commitIds: string[] | undefined = s.commitIds
+  // Explicit (no default): `undefined` means "no ids" in the result.
+  commitIds: string[] | undefined
 ): EntitySyncState<E> {
   const sameOrigin = origin === s.origin;
   const sameCommits = commits === s.commits;
@@ -295,7 +296,7 @@ export function rebaseOnto<E>(
   newOrigin: E,
   newVersionId: string | null | undefined
 ): EntitySyncState<E> {
-  return withParts(s, newOrigin, newVersionId, s.commits);
+  return withParts(s, newOrigin, newVersionId, s.commits, s.commitIds);
 }
 
 /**
@@ -488,7 +489,7 @@ export function applyPullResult<E>(
     ? applyOps(s.origin, result.operations)
     : result.entity;
   return {
-    state: withParts(s, origin, result.versionId, s.commits),
+    state: withParts(s, origin, result.versionId, s.commits, s.commitIds),
     outcome: APPLIED,
   };
 }
@@ -513,7 +514,8 @@ export function applyVersionDiff<E>(
       s,
       applyOps(s.origin, [diff.operation]),
       diff.versionId,
-      s.commits
+      s.commits,
+      s.commitIds
     ),
     outcome: APPLIED,
   };

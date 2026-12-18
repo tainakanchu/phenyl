@@ -120,7 +120,10 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
   legacy ID を振り直す（安全側）。長さを保ったまま整列が崩れる変更（旧バージョンの `LocalStateUpdater.revert` の後に commit した等）は検出できず、
   ID が別の commit を指し得る。ダウングレードした状態を新バージョンに戻す場合は、push で commits を空にしてから戻すか、`commitIds` を取り除くこと。
 - `LocalStateUpdater`（公開 API）の各関数の出力は変わらない（`commit` は `commitIds` を更新しない）。アプリが `LocalStateUpdater.commit` 等で
-  直接 commits を変更した場合は ID が揃わなくなり、上記の legacy ID 補完の対象になる。
+  直接 commits を変更した場合は ID が揃わなくなり、上記の legacy ID 補完の対象になる（push の送信中に変更した場合も、
+  応答の適用で揃わなくなった `commitIds` は捨てられ、別の commit に ID がずれて付くことはない）。ただし長さを保ったまま整列を崩す変更
+  （`revert` の後に `LocalStateUpdater.commit` する等）は検出できず、ID が別の commit を指し得る（その commit を確定済みとみなして送らない可能性がある）。
+  commits を直接変更する場合は `commitIds` も合わせて更新するか取り除くこと。
 - 挙動の変化:
 
 | ケース | 旧挙動 | 新挙動 |

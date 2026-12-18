@@ -226,6 +226,29 @@ describe("operation ids: applyPushResult", () => {
     expect(state).not.toHaveProperty("commitIds");
   });
 
+  it("misaligned ids (a commit appended without its id) are dropped, never shifted onto other commits", () => {
+    const aligned = commit(follow(entity, "v1"), opA, "a");
+    const plan = planPush(aligned)!;
+    // e.g. the public LocalStateUpdater.commit while the push is in flight.
+    const misaligned = { ...commit(aligned, opB), commitIds: ["a"] };
+    const normal = applyPushResult(misaligned, plan, {
+      hasEntity: 0,
+      operations: [],
+      versionId: "v2",
+    });
+    expect(normal.outcome.type).toBe("applied");
+    expect(normal.state.commits).toEqual([opB]);
+    expect(normal.state).not.toHaveProperty("commitIds");
+    const stale = applyPushResult(
+      { ...misaligned, versionId: "v2" },
+      plan,
+      { hasEntity: 0, operations: [], versionId: "v3" }
+    );
+    expect(stale.outcome.type).toBe("stale");
+    expect(stale.state.commits).toEqual([opB]);
+    expect(stale.state).not.toHaveProperty("commitIds");
+  });
+
   it("findConfirmedPrefixLength by id", () => {
     expect(findConfirmedPrefixLength([opA], [opA], ["a"], ["a"])).toBe(1);
     expect(findConfirmedPrefixLength([opA], [opA], ["a"], ["other"])).toBe(-1);

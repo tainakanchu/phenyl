@@ -25,6 +25,8 @@ import {
   expectResolvedResult,
   unreachedEntry,
 } from "../sync-helper";
+import { commitIdsOf } from "@phenyl/sync-core";
+import { LocalStateUpdater } from "../../src";
 
 const pushes = (env: any) =>
   env.controllable.all.filter((c: any) => c.method === "push");
@@ -116,6 +118,71 @@ describe("[N3] reset, then the saved state is restored while its push is in flig
       message: expect.stringMatching(/^Push succeeded, but the follow-up pull failed/),
     });
     expect((await env.serverEntity()).n).toBe(1);
+  });
+});
+
+describe("[N3] the follow-up pull fails while other commits remain", () => {
+  itReduxOnly("the remaining commit is still pushed and its response catches origin up; the follow-up pull error stays recorded with the tag", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const saved = structuredClone(env.state());
+    const p1 = env.push();
+    const call = env.take("push");
+    env.store.dispatch(env.actions.reset());
+    env.store.dispatch(env.actions.replace(saved));
+    await call.deliver();
+    await p1;
+    await flush();
+    env.commit(B);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p2 = env.store.dispatch(action);
+    await flush();
+    env.take("pull").fail(networkFailed());
+    await flush();
+    const c2 = env.take("push");
+    expect(c2.payload.operations).toEqual([B]);
+    await c2.deliver();
+    await p2;
+    expect(pushes(env)).toHaveLength(2);
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+    // Documented: recorded when the pull failed, not cleared by the push
+    // that followed (docs/synchronization.md section 7).
+    expect(env.state().error).toMatchObject({
+      actionTag: action.tag,
+      message: expect.stringMatching(/^Push succeeded, but the follow-up pull failed/),
+    });
+    expect(env.state().network.requests).toEqual([]);
+  });
+});
+
+describe("[ID] commits written without an operation id (public LocalStateUpdater)", () => {
+  itReduxOnly("a commit appended with phenyl/assign while a push is in flight is not mistaken for the confirmed one; it is pushed next", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p1 = env.push();
+    const call = env.take("push");
+    // The application commits B with the public LocalStateUpdater: no id.
+    env.store.dispatch(
+      env.actions.assign([
+        LocalStateUpdater.commit(env.state(), { entityName: ENTITY, id: env.id, operation: B }),
+      ])
+    );
+    await call.deliver();
+    await p1;
+    expect(env.info().commits).toEqual([B]);
+    expect(commitIdsOf(env.info())).toBeUndefined(); // no stale id on B
+
+    const p2 = env.push();
+    await flush();
+    const c2 = env.take("push");
+    expect(c2.payload.operations).toEqual([B]);
+    await c2.deliver();
+    await p2;
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
   });
 });
 

@@ -214,8 +214,8 @@ describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; cou
   // the unreached entry for them should be removed (unreachedCommits === []).
   // Since the [H5] fix a full-entity pull keeps the local commits, so the
   // entry stays valid and repush sends the commit it was recorded for.
-  // (Commits can still be discarded by a "phenyl/follow" action, which does
-  // not touch unreachedCommits; that case is not covered here.)
+  // (Commits discarded by a "phenyl/follow" action: since N4 the follow
+  // removes the entries of the entity, see the test below.)
   it("fixed (was BUG): full-entity pull keeps the unreached commit, so repush pushes it (not a later commit)", async () => {
     const env = await createSyncEnv();
     env.follow(null);

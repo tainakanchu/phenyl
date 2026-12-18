@@ -67,8 +67,10 @@ import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
 /**
  * The sync engine: performs the requests of the sync operations through a
  * `SyncTransport` and writes their results to the LocalState through a
- * `SyncWriter`. It holds no state of its own besides the per-entity queue and
- * the lineage bookkeeping; the LocalState is read with `getState()`.
+ * `SyncWriter`. It holds no state of its own besides the per-entity queue,
+ * the lineage bookkeeping and the registry of operation ids the server is
+ * known to have applied (`dropConfirmedCommits`); the LocalState is read
+ * with `getState()`.
  * Framework-independent: `@phenyl/redux` is a thin adapter over it.
  *
  * Every write is computed from the state read in the same synchronous
@@ -110,7 +112,10 @@ import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
  * several). A write that was not applied: before the request, the operation
  * fails with the exception (nothing is sent); for a push response, it is
  * recorded with the push tag as before (the commits stay local although the
- * server applied them; the error tells the application).
+ * server applied them; the error tells the application). Their operation
+ * ids were recorded as confirmed before the write, so the next push removes
+ * them and pulls instead of sending them again (`dropConfirmedCommits`;
+ * in memory only: not after a restart of the application).
  * No writer exception becomes an unhandled rejection.
  *
  * So a rejection of push / commitAndPush / pushAndCommit / repush with a
