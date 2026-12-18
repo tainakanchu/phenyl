@@ -262,6 +262,30 @@ describe("lost after apply (H7) with a deduplicating server", () => {
   });
 });
 
+describe("the server's refusal of a deduplication (BadRequest marked unknown)", () => {
+  it("is verified by a pull like any unknown answer: nothing was applied by it, the commits stay", async () => {
+    const env = await createEnv();
+    await pushDelivered(env, A);
+    const [appliedId] = env.pushes()[0].operationIds;
+    await env.counter.commit(B);
+    const outcome = env.client.pushWithOutcome(env.ref);
+    await flush();
+    const call = env.take("push");
+    // What the server answers when an applied id comes after a new one.
+    const refusal = await env.server
+      .push({ ...call.payload, operations: [B, A], operationIds: [call.payload.operationIds[0], appliedId] })
+      .catch((e: unknown) => e);
+    expect(refusal).toMatchObject({ type: "BadRequest" });
+    call.fail(refusal);
+    await flush();
+    // The verifying pull finds the base versionId: not applied by it.
+    await env.take("pull").deliver();
+    expect(await outcome).toMatchObject({ status: "failed" });
+    expect(env.counter.info()!.commits).toEqual([B]);
+    expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+  });
+});
+
 describe("a push of unknown result", () => {
   async function timedOutPush(env: Env, op: object) {
     const push = env.client.commitAndPush({ ...env.ref, operation: op });

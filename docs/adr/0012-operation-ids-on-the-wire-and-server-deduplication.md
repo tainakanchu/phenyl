@@ -32,7 +32,9 @@ ADR-0009 は「結果不明」の push をブロックして再送しないこ�
    - 記録済みの ID がコマンドの**先頭部分**で、記録の順序もコマンドと同じで、各 ID の記録した操作（`op`）が送られた操作の `JSON.stringify` と一致する:
      先頭部分を飛ばし、残り（後ろ）だけを適用する（残りが 1 つならロック解放と同じ書き込み、複数なら操作ごと。残りが無ければロック解放だけ）。
    - それ以外（新しい操作の後に記録済みの ID がある、順序が違う、同じ ID で別の操作）: 何も適用せず `BadRequest` で拒否し、`detail.writeResult: "unknown"` の印を付ける。
-     「この request は何も適用していない」が、「その操作がサーバーに無い」ことは示さないため、クライアントが「適用されていない」と読んで再送しないようにする。
+     「この request は何も適用していない」が、「その操作がサーバーに無い」ことは示さないため、印だけで「適用されていない」とは読ませない。
+     クライアント（ADR-0009）は結果不明として pull で確かめる。拒否は version を増やさないので、base が最新なら pull が送信時の versionId を返し、
+     push は `failed` になる（commits は残る。同じ ID の並びで再送すれば再び拒否されるので、二重適用も消失も起きないが、ID を揃え直すまで送れない）。
 3. 窓（versions は直近 100 件）: 一度も version が切り捨てられていない（最初の version が作成時の `op: ""`）なら、記録された ID はすべて残っているので、
    ID が無いことはそれで示せる。切り捨てられた後は、送信時の `versionId` が残っている version に無い（null を含む）push を、
    何も適用せず `"unknown"` の印の `BadRequest` で拒否する。既定の validator はこの base を既に拒否する（Too many diffs）ので、届くのは寛容な独自 validator の場合だけ。
@@ -87,7 +89,10 @@ ADR-0009 は「結果不明」の push をブロックして再送しないこ�
     そのようなアプリは `operationIdDedup: "off"` を使うか、base を送ること。
   - 同じ ID で別の操作を送った push（アプリが commits を書き換えて ID がずれた）は、クライアントが確定済み ID で検出できれば ID を送らず、
     検出できなければサーバーが `op` の比較で拒否する（`"unknown"`）。
-  - サーバーの `op` 比較は `JSON.stringify` による。JSON で表せない値（`undefined` を含む操作など）は、往復で形が変わらない限り一致する。
+  - サーバーの `op` 比較は `JSON.stringify` の文字列一致（キーの順序に依存する）。クライアントの照合は deep equal なので、キーの順序だけが違う同じ操作は
+    サーバーでは別の操作として拒否される（安全側。通常の経路ではキーの順序は変わらない）。
+  - 新旧ノードが混在するサーバー群では、新ノードの応答で証明を得た後の再送が旧ノードに届くと二重適用し得る（旧ノードの応答で証明を取り消すまで）。
+  - 自動の再試行（タイマー）は無い。結果不明の push の再送は、その Entity の次の push で行う。
 - テスト: `modules/memory-db/test/push-dedup.test.ts` / `modules/mongodb/test/push-dedup.test.ts`（再送・先頭部分・非先頭の拒否・並行再送・窓・検証）、
   `modules/memory-db/test/push-dedup-rest.test.ts`（REST 層の印と VersionDiff）、golden（`modules/express/test/wire-protocol`）、
   `modules/client/test/operation-id-dedup.test.ts`（送る条件、H7、再起動、結果不明の再送、旧サーバー、証明の取り消し）、

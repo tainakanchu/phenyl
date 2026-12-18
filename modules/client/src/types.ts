@@ -56,8 +56,9 @@ export type SyncEngineOptions<TM extends GeneralTypeMap, W> = {
   getState: () => LocalStateOf<TM>;
   writer: SyncWriter<W>;
   /**
-   * Generates the client-internal operation id of each commit (ADR-0007;
-   * never sent to the server). Ids must be unique. Defaults to
+   * Generates the operation id of each commit (ADR-0007; sent as
+   * `PushCommand.operationIds` only as `operationIdDedup` allows, ADR-0012).
+   * Ids must be unique. Defaults to
    * `crypto.randomUUID()` when available, else `crypto.getRandomValues()`,
    * else time + counter + `Math.random()` (see `defaultCreateOperationId`).
    */

@@ -27,7 +27,7 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
 - `LocalEntityInfo` に `commitIds?: string[]` を追加する。`commits` と同じ長さ・同じ順序で、各 commit のクライアント生成 ID を持つ。
 - sp2 の `UpdateOperation`（`commits` の要素）自体の形式は変えない。
 - ID の無い既存データ（旧バージョンで永続化された状態）は読み込み時・最初の遷移時に補完する。補完した ID は「同一性が確認できない」ものとして扱い、従来どおり deep equal + 系譜で判定する。
-- ID は wire には出さない（Phase 6 まで）。`PushCommand` は変えない。
+- ID は wire には出さない（Phase 6 まで）。`PushCommand` は変えない。（Phase 6 で `PushCommand.operationIds` として送るようになった。ADR-0012）
 - ID の生成は副作用なので sync-core（純粋関数）には入れず、エンジン側で生成して sync-core には引数として渡す。
 - `unreachedCommits` は将来 ID ベースに置き換える（件数は互換性のため併存）。
 
@@ -35,7 +35,7 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
 
 - LocalState の形式は「追加のみ」の変更で、旧形式の状態はそのまま読める。新形式を旧バージョンで読んだ場合 `commitIds` は無視される（ただし旧バージョンが commits を変更すると長さがずれるため、補完処理は長さ不一致も扱う）。
 - N3、H8 / N4 を ID 判定で解消できる見込み。
-- Phase 6 で同じ ID を `PushCommand` の optional フィールドとして送れば、サーバー側重複排除（H7 の解決）に接続できる。
+- Phase 6 で同じ ID を `PushCommand` の optional フィールドとして送れば、サーバー側重複排除（H7 の解決）に接続できる。✅ ADR-0012 で実装。
 
 ## Implementation notes（Phase 2 で実装）
 

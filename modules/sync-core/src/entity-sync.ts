@@ -47,7 +47,8 @@ export type PushPlan = {
   operations: GeneralUpdateOperation[];
   /**
    * Operation ids of `operations` (same length), when the state had them.
-   * Client-internal: not part of the wire `PushCommand`.
+   * The engine of `@phenyl/client` may send them as
+   * `PushCommand.operationIds` (ADR-0012).
    */
   ids?: string[];
 };
