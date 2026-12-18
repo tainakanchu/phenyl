@@ -556,7 +556,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     } catch (e: any) {
       // Not recorded when the entity was replaced or reset meanwhile.
       if (this.generationOf(entityName, id) === generation) {
-        ops.push(LocalStateUpdater.error(e, action.tag));
+        ops.push(LocalStateUpdater.error(toError(e), action.tag));
       }
     } finally {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
@@ -622,7 +622,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         )
       );
     } catch (e: any) {
-      ops.push(LocalStateUpdater.error(e, action.tag));
+      ops.push(LocalStateUpdater.error(toError(e), action.tag));
     } finally {
       ops.push(LocalStateUpdater.removeNetworkRequest(this.state, action.tag));
     }
@@ -768,8 +768,14 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     this.epoch++;
   }
 
-  private sessionMark(): SessionMark {
-    return this.epoch;
+  /**
+   * The session (epoch) a lineage key from `generationOf` belongs to. Taking
+   * it from the key, rather than reading `this.epoch` later, keeps the two
+   * consistent even if a store subscriber dispatches logout / reset between
+   * capturing the generation and sending the request.
+   */
+  private sessionOf(generation: string): SessionMark {
+    return Number(generation.slice(0, generation.indexOf(":")));
   }
 
   /**
@@ -870,9 +876,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     const removeTag = () =>
       LocalStateUpdater.removeNetworkRequest(this.state, tag);
 
-    // Captured in the same synchronous stretch as `generation`, so a
-    // matching lineage implies that no logout / reset happened since.
-    const session = this.sessionMark();
+    // The epoch the lineage was captured in, so a matching lineage implies
+    // that no logout / reset happened since.
+    const session = this.sessionOf(generation);
     const response = await settle(() =>
       this.client.push(task.command, this.sessionId)
     );

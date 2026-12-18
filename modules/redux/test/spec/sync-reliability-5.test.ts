@@ -524,4 +524,30 @@ describe("[R4] a request that rejects with null / undefined", () => {
     await expectOriginIsServer(env);
     expect(env.info().origin.n).toBe(1);
   });
+  // Before: delete / login passed the raw rejection reason to
+  // LocalStateUpdater.error, which threw on null: dispatch rejected and the
+  // tag stayed in network.requests.
+  it("fixed (was BUG): a delete rejecting with null: error recorded, tag removed, entity kept", async () => {
+    const env = await createSyncEnv();
+    const action = env.actions.delete({ entityName: ENTITY, id: env.id });
+    const d = env.store.dispatch(action);
+    env.take("delete").fail(null);
+    await expect(d).resolves.toMatchObject({ type: "phenyl/assign" });
+    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(NO_ERROR);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info()).toBeDefined();
+  });
+
+  it("fixed (was BUG): a login rejecting with null: error recorded, tag removed", async () => {
+    const env = await createSyncEnv();
+    const action = env.actions.login({ entityName: "user", credentials: {} } as any);
+    const l = env.store.dispatch(action);
+    await flush();
+    env.take("login").fail(null);
+    await expect(l).resolves.toMatchObject({ type: "phenyl/assign" });
+    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(NO_ERROR);
+    expect(env.state().network.requests).toEqual([]);
+  });
 });
