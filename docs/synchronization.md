@@ -7,6 +7,7 @@ Phenyl の Git-like synchronization の規則、現行実装で確認した不�
   - 旧挙動の記録と再現: `modules/redux/test/spec/sync-reliability.test.ts`（H1–H5）, `sync-reliability-2.test.ts`（H6–H11）
   - Phase 1 レビュー指摘（A–D, H）の修正: `sync-reliability-3.test.ts`
   - 純粋関数: `modules/sync-core/test/*.test.ts`
+  - 2 回目のレビュー指摘（N1, N2）の修正: `sync-reliability-4.test.ts`
   - 新旧差分: `modules/redux/test/differential/legacy-vs-core.test.ts`（旧実装は `test/differential/legacy/` に凍結したコピー）
 
 ## 1. データモデル
@@ -73,7 +74,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | H3 | 同一 Entity への並行 push | **バグ** | 2 本目が [A,B] を同じ versionId で送信し、サーバーで A が二重適用 | ✅ 修正（同一 Entity の通信を直列化し、2 本目は開始時点の commits を新しい versionId から送る） |
 | H4 | push 中に pull 応答が先着 | **バグ** | origin に A が二重適用 | ✅ 修正（直列化） |
 | H5 | 全体応答の pull、ローカル commit あり | **バグ** | 未確定 commit が消える | ✅ 修正 |
-| H6 | logout 後に push 応答 | **バグ** | エラーが記録される／全体応答ではログアウト済みユーザーの Entity が復活 | ✅ 修正（push / pull の応答・失敗、delete の失敗が対象。Entity 不在、または generation が変わった場合は何も確定・記録せず破棄。再 follow 済みの場合も含む。`phenyl/replace` による置き換えは generation を変えないため対象外） |
+| H6 | logout 後に push 応答 | **バグ** | エラーが記録される／全体応答ではログアウト済みユーザーの Entity が復活 | ✅ 修正（push / pull の応答・失敗、delete の失敗が対象。Entity 不在、または generation が変わった場合は何も確定・記録せず破棄。再 follow 済みの場合も含む（成功応答なら新しい系譜で pull する。N2）。`phenyl/replace` による置き換えは generation を変えないため対象外） |
 | H7 | サーバー保存後に応答消失 → repush | **プロトコル制約** | サーバーで二重適用 | 未解決（ADR-0004） |
 | H8 | unreachedCommits の件数管理 | **バグ（一部）** | 古い push の成功で新しい失敗分が消える／unfollow 済み Entity で repush が詰まる 等 | 🟡 一部修正: 直列化により順序起因の消失は解消。unfollow / delete 成功で該当エントリを除去、repush は Entity 不在のエントリを破棄し残りを続行、送るものが無いエントリは送信せず除去、logout / unfollow 後の失敗はエントリを追加しない。**未解決**: 再 follow 後に古いエントリが残り、repush が無関係な後続 commit を送る（件数ベースの限界。Phase 2 で Operation ID ベースに置換） |
 | H9 | pushAndCommit 中の commit B | **バグ** | B が消える（送信数で slice するため） | ✅ 修正 |
@@ -99,7 +100,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | オフライン復帰 | — | pull してから push（versionId を最新化） |
 | 再起動 | — | LocalState の永続化に依存。commits は保持されるが送信中だったかは不明（結果不明扱い） |
 | セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push |
-| ログアウト・再 follow 後の遅延応答 | 可能 | generation が変わった応答・失敗は破棄し、何も確定・記録しない（Phase 1） |
+| ログアウト・再 follow 後の遅延応答 | 可能 | generation が変わった応答・失敗は破棄し、何も確定・記録しない（Phase 1）。成功応答を破棄し、Entity がまだ follow 中なら新しい系譜で 1 回 pull する（N2） |
 
 ## 6. 仕様とテストの対応（Specification Coverage）
 
@@ -134,16 +135,23 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   通信タスクは送信する commits を読んだ時点の generation を記録し、応答（または失敗）到着時に generation が変わっていれば:
   - commit を確定・除去せず、origin も変えない（アプリが状態を置き換えたため、応答は古い系譜のもの）。
   - error / `isOnline: false` / unreachedCommits を記録しない。
-  - 後続 pull も行わない（アプリが新しいデータを与えたばかりのため）。
-  - `network.requests` から tag だけを除く。
+  - 応答が **成功** で、Entity がまだ follow 中（古いスナップショットで再 follow された可能性がある）なら、
+    同じキュータスク内で新しい系譜の pull を 1 回行う（N2。通常の pull と同じく baseVersionId を照合し、commits は保持）。
+    dispatch はその pull の反映後に resolve する。pull が失敗した場合は push の tag で `state.error` に記録する（reject しない）。
+    pull 中にさらに generation が変わった場合、その応答・失敗は破棄する（再度の pull はしない）。
+    unfollow / logout で Entity が無い場合と、失敗した push の応答では pull しない。
+  - `network.requests` から tag を除く（上記 pull を行う場合はその後）。
   pull の応答も同様に破棄する。`phenyl/replace` は generation を変えない（永続化状態の復元で同じ commits が戻る場合に、確定を失って二重送信しないため）。
 - **stale な push 応答**（送信後に versionId が進んでいた）: 同じ dispatch の中でまず pull し、その応答の後で
   「確定した commit の除去」と「pull 結果」を 1 回の assign でまとめて反映してから resolve する。
   - 両方とも、pull 応答到着時点の状態に対して計算する（pull 中に追加された commit は保持）。
   - pull 中も push の tag は `network.requests` に残る。
-  - pull が失敗した場合も、確定した commit は除去する（サーバーは適用済みで、再送すると二重適用になる）。
-    エラーは push の tag で `state.error` に記録する。**次に pull が成功するまで、head / origin にはその操作が含まれない**。
-  - pull 応答自体が stale（pull 中に VersionDiff で versionId が進んだ）の場合は、commit の除去のみを反映する（同上）。
+  - pull 応答自体が stale（pull 中に VersionDiff で versionId が進んだ）の場合は、何も反映せず、その時点の versionId から再 pull する
+    （N1。pull は合計 3 回まで（`MAX_STALE_PUSH_PULL_ATTEMPTS`）。試行の間は何も assign しないため、成功した時点で 1 回の assign で反映される）。
+  - pull が失敗した場合、または 3 回とも stale だった場合も、確定した commit は除去する（サーバーは適用済みで、再送すると二重適用になる）。
+    エラーは push の tag で `state.error` に記録する（失敗時は pull のエラー、試行の上限に達した場合は `InvalidData` で「追いつくには pull が必要」という message）。
+    **この場合に限り、次に pull が成功するまで head / origin にはその操作が含まれない**。
+  - pull 中に generation が変わった場合は、上記の generation 規則に従う（応答を破棄し、Entity が follow 中なら新しい系譜で pull）。
 - **repush**: 実行開始時に Entity が存在しないエントリは送信せずに除去し、残りのエントリを続行する（以前は最初のエントリで reject し、以後のエントリに到達しなかった）。
   実行開始時点で送る commit が無いエントリ（先行する commitAndPush 等で送信済み）は、空の push を送らずに除去する。
 - `unfollow` と `delete` 成功は、その Entity の unreachedCommits エントリを除去する（エントリがある場合のみ payload に `$pull` が加わる）。
@@ -159,7 +167,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）
 - H8: unreachedCommits の件数ベース管理（再 follow 後に古いエントリが残り、repush が無関係な後続 commit を送る）。unfollow 済み Entity での repush の reject は Phase 1 で修正済み
 - Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める（タイムアウトは Transport 層で Phase 2）
-- stale push の後続 pull が失敗した場合、次の pull 成功まで確定済み操作が head に現れない
+- stale push の後続 pull が失敗した場合、または再 pull の上限（3 回）まで stale だった場合、次の pull 成功まで確定済み操作が head に現れない（`state.error` に記録される）
 - サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる
 - push / updateById の VersionDiff が operation を持たない
 - commit の同一性を deep equal で判定することによる誤認。系譜をまたぐ誤認は generation 規則で防止済み。同一系譜内の余地は Operation ID で解消
@@ -168,8 +176,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 
 | ID | 重要度 | 内容 | 対応案 |
 |---|---|---|---|
-| N1 | 中 | stale push 後の追従 pull 自体が stale（その間に別の VersionDiff が到着）だと、確定済み commit を除去したまま pull されず、アプリに通知もない | 新しい versionId から再 pull（回数上限付き）、または error を記録 |
-| N2 | 中〜低 | push 中に古いスナップショットで再 follow された場合、成功応答を（正しく）破棄するが pull もしないため、次の pull までサーバーより古い状態が残る | 破棄した成功応答について、Entity が follow 中なら新しい系譜で pull |
+| N1 | 中 | stale push 後の追従 pull 自体が stale（その間に別の VersionDiff が到着）だと、確定済み commit を除去したまま pull されず、アプリに通知もない | ✅ 修正: 現在の versionId から再 pull（合計 3 回まで）。上限到達・失敗時は commit を除去し push の tag で error を記録（§7）。テスト: `sync-reliability-4.test.ts` の `[N1] stale push: the follow-up pull is itself made stale by a VersionDiff`（"fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once" ほか）, `[N1] retries exhausted` |
+| N2 | 中〜低 | push 中に古いスナップショットで再 follow された場合、成功応答を（正しく）破棄するが pull もしないため、次の pull までサーバーより古い状態が残る | ✅ 修正: 破棄した成功応答について、Entity が follow 中なら同じ dispatch 内で新しい系譜の pull を 1 回行う（§7）。テスト: `sync-reliability-4.test.ts` の `[N2] a discarded successful push response: the new lineage is caught up by a pull`（push / commitAndPush / pushAndCommit / repush、pull 失敗、再度の再 follow、logout、unfollow・失敗応答では pull しないこと） |
 | N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | 文書化、または同一 versionId かつ参照一致の prefix なら epoch 変更時も確定扱いにする |
 | N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | follow / followAll / setSession で該当 Entity の unreachedCommits を消す |
 | N5 | 低 | delete 成功応答には系譜チェックがない（送信中に再 follow しても unfollow される） | 仕様として明文化しテスト追加 |

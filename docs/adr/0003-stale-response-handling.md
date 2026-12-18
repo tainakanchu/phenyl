@@ -31,8 +31,11 @@ pull 応答についても、送信時の `baseVersionId` と現在の `versionI
 ## Notes（Phase 1 レビュー後の追記）
 
 - Redux middleware は stale な push 応答を受けると、まず pull を行い、commit の除去と pull 結果を 1 回の assign で反映する。
-  これにより上記「一時的に見えなくなる」は pull が成功する限り発生しない（pull が失敗した場合のみ、次の pull 成功まで残る）。
+  これにより上記「一時的に見えなくなる」は pull が成功する限り発生しない。
+  pull 応答自体が stale（pull 中に VersionDiff で versionId が進んだ）の場合は、現在の versionId から再 pull する（合計 3 回まで、N1）。
+  pull が失敗した場合、または上限まで stale だった場合のみ、commit の除去を反映して push の tag で `state.error` に記録し、次の pull 成功まで残る。
 - stale 判定で送信 ops を deep equal で照合する規則は、同一系譜（アプリが follow / reset で状態を置き換えていない）を前提とする。
   系譜が変わった応答は呼び出し側（middleware の generation 規則）が破棄し、sync-core に渡さない。
+  破棄したのが成功応答で Entity がまだ follow 中の場合、middleware は新しい系譜で 1 回 pull する（N2。サーバーは push を適用済みのため）。
 - `applyVersionDiff`（patch）が返す `needsPull` は、middleware では意図的に使わない（自動 pull しない）。
   実サーバーの VersionDiff の多くは operation を持たず、受信のたびに pull すると通信が増えるため、pull の要否はアプリの判断とする（従来どおり）。

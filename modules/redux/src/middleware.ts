@@ -30,6 +30,7 @@ import {
   PushCommandOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation, update } from "sp2";
+import { createError } from "@phenyl/utils";
 import {
   applyPullResult,
   applyPushResult,
@@ -67,6 +68,13 @@ type PushTask<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>> = {
   /** Extra operations on failure (after the error), computed right before the assign. */
   onFailure: (e: any) => GeneralUpdateOperation[];
 };
+
+/**
+ * Maximum number of follow-up pulls after a stale push response. A pull whose
+ * response is stale (the versionId moved meanwhile, e.g. by a VersionDiff) is
+ * retried from the then-current versionId, up to this many attempts in total.
+ */
+export const MAX_STALE_PUSH_PULL_ATTEMPTS = 3;
 
 type Settled<T> = { ok: true; result: T } | { ok: false; error: any };
 
@@ -183,9 +191,12 @@ export function createMiddleware<TM extends GeneralTypeMap>(
  * success, logout, phenyl/reset). A network task captures the generation when
  * it reads the commits it sends. If the generation has changed when the
  * response (or failure) arrives, the response belongs to an older lineage and
- * is discarded: no commit is confirmed or removed, origin is not touched, no
- * error / offline / unreachedCommits entry is recorded and no pull is made;
- * only the network request tag is removed. `@phenyl/sync-core` relies on this:
+ * is discarded: no commit is confirmed or removed, origin is not touched and
+ * no error / offline / unreachedCommits entry is recorded; the network request
+ * tag is removed. When a *successful* push response is discarded and the
+ * entity is still followed (re-followed with a possibly older snapshot), the
+ * entity is pulled once in the new lineage within the same queued task (see
+ * `catchUpAfterDiscardedPush`). `@phenyl/sync-core` relies on this:
  * its stale path matches the sent operations against the current commits by
  * deep equality, which is only sound within one lineage.
  */
@@ -762,17 +773,22 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * Send a push and apply its response (shared by push, commitAndPush,
    * pushAndCommit and repush).
    *
-   * - Response of an older lineage (see the class comment): only the network
-   *   request tag is removed.
+   * - Response of an older lineage (see the class comment): nothing is
+   *   confirmed. After a successful response, an entity that is still
+   *   followed is pulled once in its new lineage (`catchUpAfterDiscardedPush`);
+   *   then the tag is removed.
    * - Failure: `error` + `task.onFailure(e)`.
    * - Normal response: the result of `applyPushResult` is assigned.
    * - Stale response (`@phenyl/sync-core` reports `needsPull`): the entity is
    *   pulled first, and only then the confirmed commits are removed and the
    *   pull result is applied, in a single assign, so that no subscriber ever
-   *   sees the state without the pushed operations. If the pull fails, the
-   *   confirmed commits are still removed (the server has applied them) and
-   *   the error is recorded with the push tag; origin then lacks those
-   *   operations until the next successful pull.
+   *   sees the state without the pushed operations. A stale pull response
+   *   (the versionId moved meanwhile) is retried from the current versionId,
+   *   at most `MAX_STALE_PUSH_PULL_ATTEMPTS` pulls in total, assigning nothing
+   *   in between. If a pull fails or every attempt is stale, the confirmed
+   *   commits are still removed (the server has applied them) and an error is
+   *   recorded with the push tag; origin then lacks those operations until
+   *   the next successful pull.
    *
    * Everything derived from the state is computed right before the assign.
    */
@@ -786,7 +802,10 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     );
     if (!this.isSameLineage(entityName, id, generation)) {
       // Re-followed, unfollowed or reset while the request was in flight.
-      return this.assignToState(removeTag());
+      // A failed request confirms nothing and needs no catch-up.
+      return response.ok
+        ? this.catchUpAfterDiscardedPush(entityName, id, tag, removeTag)
+        : this.assignToState(removeTag());
     }
     if (!response.ok) {
       return this.assignToState(
@@ -831,43 +850,91 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       );
     }
 
-    // Stale: pull before assigning anything.
-    const { versionId: pullBaseVersionId } = LocalStateFinder.getEntityInfo(
-      this.state,
-      { entityName, id }
-    );
-    const pulled = await settle(() =>
-      this.client.pull(
-        { id, entityName, versionId: pullBaseVersionId },
-        this.sessionId
-      )
-    );
-    if (!this.isSameLineage(entityName, id, generation)) {
+    // Stale: pull before assigning anything. A stale pull response is retried
+    // from the current versionId; nothing is assigned between attempts.
+    for (let attempt = 1; ; attempt++) {
+      const { versionId: pullBaseVersionId } = LocalStateFinder.getEntityInfo(
+        this.state,
+        { entityName, id }
+      );
+      const pulled = await settle(() =>
+        this.client.pull(
+          { id, entityName, versionId: pullBaseVersionId },
+          this.sessionId
+        )
+      );
+      if (!this.isSameLineage(entityName, id, generation)) {
+        // The push succeeded, but its lineage was replaced meanwhile.
+        return this.catchUpAfterDiscardedPush(entityName, id, tag, removeTag);
+      }
+      // Recomputed: commits may have been added while the pull was in flight.
+      const { state } = applyToCurrent();
+      let error: any;
+      try {
+        if (!pulled.ok) throw pulled.error;
+        const afterPull = applyPullResult(
+          state,
+          { baseVersionId: pullBaseVersionId },
+          pulled.result as PullResult<ResponseEntityOf<TM, EN>>
+        );
+        if (afterPull.outcome.type === "applied") {
+          return this.assignToState(
+            ...task.onSuccess(),
+            entityInfoToOperation(entityName, id, afterPull.state),
+            removeTag()
+          );
+        }
+        // Stale pull response (the versionId moved meanwhile, e.g. by a
+        // VersionDiff): retry unless the attempts are exhausted.
+        if (attempt < MAX_STALE_PUSH_PULL_ATTEMPTS) continue;
+        error = createError(
+          `The pushed operations were confirmed by the server, but the local state could not catch up (${attempt} pull responses were stale). A pull is required to catch up.`,
+          "InvalidData"
+        );
+      } catch (e: any) {
+        // Failed (or malformed) pull.
+        error = e;
+      }
+      // The confirmed commits are still removed (the server has them).
+      return this.assignToState(
+        ...task.onSuccess(),
+        entityInfoToOperation(entityName, id, state),
+        LocalStateUpdater.error(error, tag),
+        removeTag()
+      );
+    }
+  }
+
+  /**
+   * A successful push response was discarded because the lineage changed
+   * while it was in flight. If the entity is still followed, its new lineage
+   * may be older than the server (which has the pushed operations), so it is
+   * pulled once with the normal pull path (base version checked, local
+   * commits kept). Not queued: called from inside the entity's queued task.
+   * A failed pull is recorded with the push tag only if the lineage did not
+   * change again meanwhile. The push tag is removed in the same assign.
+   */
+  private async catchUpAfterDiscardedPush<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string,
+    tag: string,
+    removeTag: () => GeneralUpdateOperation
+  ) {
+    if (!this.isFollowed(entityName, id)) {
+      // Unfollowed or reset (logout): nothing to catch up.
       return this.assignToState(removeTag());
     }
-    // Recomputed: commits may have been added while the pull was in flight.
-    let { state } = applyToCurrent();
-    const extraOps: GeneralUpdateOperation[] = [];
+    const generation = this.generationOf(entityName, id);
     try {
-      if (!pulled.ok) throw pulled.error;
-      const afterPull = applyPullResult(
-        state,
-        { baseVersionId: pullBaseVersionId },
-        pulled.result as PullResult<ResponseEntityOf<TM, EN>>
-      );
-      // A stale pull response (versionId moved by a patch meanwhile) is not
-      // applied; only the confirmed commits are removed.
-      if (afterPull.outcome.type === "applied") state = afterPull.state;
+      return await this.pullEntity(entityName, id, () => [removeTag()]);
     } catch (e: any) {
-      // Failed (or malformed) pull: the confirmed commits are still removed.
-      extraOps.push(LocalStateUpdater.error(e, tag));
+      return this.assignToState(
+        ...(this.isSameLineage(entityName, id, generation)
+          ? [LocalStateUpdater.error(e, tag)]
+          : []),
+        removeTag()
+      );
     }
-    return this.assignToState(
-      ...task.onSuccess(),
-      entityInfoToOperation(entityName, id, state),
-      ...extraOps,
-      removeTag()
-    );
   }
 
   /**
@@ -875,11 +942,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * are queued themselves.
    * Rejects when the request fails or when the entity is not followed at the
    * time of the request. A response for an entity that was re-followed,
-   * unfollowed or reset meanwhile is ignored.
+   * unfollowed or reset meanwhile is ignored. `extraOps` are assigned together
+   * with the result (also when it is ignored), but not when the request fails.
    */
   private async pullEntity<EN extends EntityNameOf<TM>>(
     entityName: EN,
-    id: string
+    id: string,
+    extraOps: () => GeneralUpdateOperation[] = () => []
   ) {
     const generation = this.generationOf(entityName, id);
     const { versionId } = LocalStateFinder.getEntityInfo(this.state, {
@@ -893,8 +962,10 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     };
     const result = await this.client.pull(pullQuery, this.sessionId);
 
+    // Computed and assigned in the same synchronous stretch, so that nothing
+    // dispatched meanwhile is overwritten.
     if (!this.isSameLineage(entityName, id, generation)) {
-      return this.assignToState();
+      return this.assignToState(...extraOps());
     }
     const current = toSyncState(
       LocalStateFinder.getEntityInfo(this.state, { entityName, id })
@@ -907,9 +978,12 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     if (outcome.type !== "applied") {
       // The versionId moved while the request was in flight: the response
       // is stale and must not roll the state back.
-      return this.assignToState();
+      return this.assignToState(...extraOps());
     }
-    return this.assignToState(originChangeToOperation(entityName, id, state));
+    return this.assignToState(
+      originChangeToOperation(entityName, id, state),
+      ...extraOps()
+    );
   }
 
   /**

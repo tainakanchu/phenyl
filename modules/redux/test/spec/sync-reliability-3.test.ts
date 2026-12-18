@@ -38,6 +38,17 @@ const pushAndExpectConverged = async (env: any, n: number) => {
   expect(env.info().versionId).toBe(await env.serverVersionId());
 };
 
+/**
+ * N2: a successful push response of an older lineage is followed by one pull
+ * in the new lineage (same dispatch). Delivers it and returns the call.
+ */
+const deliverCatchUpPull = async (env: any) => {
+  await flush();
+  const pull = env.take("pull");
+  await pull.deliver();
+  return pull;
+};
+
 describe("[A] re-follow while a push is in flight (lineage rule)", () => {
   // Before: the stale path matched the in-flight [A] against the new
   // (deep-equal) commit A and dropped it: local n=1, server n=1, the second
@@ -52,9 +63,12 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow(got.versionId, got.entity);
     env.commit(A); // a new intent: head n=2
     call.release();
+    // N2: catch-up pull in the new lineage (nothing new on the server).
+    const pull = await deliverCatchUpPull(env);
+    expect(pull.payload.versionId).toBe(got.versionId);
     await p;
     await flush();
-    expect(env.controllable.pending).toHaveLength(0); // no follow-up pull
+    expect(env.controllable.pending).toHaveLength(0);
     expect(env.info().commits).toEqual([A]);
     expect(env.info().versionId).toBe(got.versionId);
     expect(env.head().n).toBe(2);
@@ -71,13 +85,15 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow(); // same v0 entity, commits []
     env.commit(A);
     await call.deliver(); // server n=1
+    // N2: the new lineage (v0) is older than the server: caught up by a pull.
+    await deliverCatchUpPull(env);
     await p;
     await flush();
     expect(env.controllable.pending).toHaveLength(0);
     expect(env.info().commits).toEqual([A]);
-    expect(env.info().origin.n).toBe(0);
-    expect(env.head().n).toBe(1);
-    // Next push from v0: the server returns the first A as a master op.
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().versionId).toBe(await env.serverVersionId());
+    expect(env.head().n).toBe(2);
     await pushAndExpectConverged(env, 2);
   });
 
@@ -88,10 +104,12 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow();
     env.commit(A);
     await call.deliver();
+    await deliverCatchUpPull(env); // N2
     await p;
     await flush();
     expect(env.controllable.pending).toHaveLength(0);
     expect(env.info().commits).toEqual([A]);
+    expect(env.info().origin.n).toBe(1);
     expect(env.state().network.requests).toEqual([]);
     await pushAndExpectConverged(env, 2);
   });
@@ -104,11 +122,12 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow();
     env.commit(A);
     await call.deliver(); // server n=1
+    await deliverCatchUpPull(env); // N2
     await p;
     await flush();
     expect(env.controllable.pending).toHaveLength(0);
     expect(env.info().commits).toEqual([A]);
-    expect(env.info().origin.n).toBe(0);
+    expect(env.info().origin.n).toBe(1);
     expect(env.state().network.requests).toEqual([]);
     await pushAndExpectConverged(env, 2);
   });
@@ -137,7 +156,9 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow();
     env.commit(A);
     await call.deliver();
+    await deliverCatchUpPull(env); // N2
     await p;
+    expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([A]);
     expect(env.state().error).toBeUndefined();
     await pushAndExpectConverged(env, 2);
@@ -155,7 +176,9 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow();
     env.commit(A);
     await call.deliver();
+    await deliverCatchUpPull(env); // N2
     await p;
+    expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([A]);
     expect(env.state().error).toBeUndefined();
     await pushAndExpectConverged(env, 2);
@@ -171,7 +194,9 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     );
     env.commit(A);
     await call.deliver();
+    await deliverCatchUpPull(env); // N2
     await p;
+    expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([A]);
     await pushAndExpectConverged(env, 2);
   });
@@ -192,7 +217,9 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     });
     env.commit(A);
     await call.deliver();
+    await deliverCatchUpPull(env); // N2
     await p;
+    expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([A]);
     await pushAndExpectConverged(env, 2);
   });
@@ -391,7 +418,9 @@ describe("[C] stale push: the follow-up pull happens before anything is assigned
     expect((await env.serverEntity()).n).toBe(101);
   });
 
-  it("a follow-up pull response made stale by a patch is not applied; only the commits are removed", async () => {
+  // The patch below is fabricated (it skips the version of A), so origin ends
+  // at 110 against the server's 111; see "[N1]" for a realistic version chain.
+  it("a follow-up pull response made stale by a patch is not applied; it is retried from the patched versionId (N1)", async () => {
     const { env, p, push, res } = await setupStale();
     await push.deliver(); // server v2: 101
     await flush();
@@ -402,6 +431,11 @@ describe("[C] stale push: the follow-up pull happens before anything is assigned
     // origin is 110 (patched) and A still a commit: head 111
     expect(env.head().n).toBe(111);
     pull.release();
+    await flush();
+    expect(env.info().commits).toEqual([A]); // nothing assigned between attempts
+    const retry = env.take("pull");
+    expect(retry.payload.versionId).toBe(res2.versionId);
+    await retry.deliver();
     await p;
     expect(env.info().commits).toEqual([]);
     expect(env.info().versionId).toBe(res2.versionId);
@@ -409,7 +443,7 @@ describe("[C] stale push: the follow-up pull happens before anything is assigned
     expect(env.state().error).toBeUndefined();
   });
 
-  it("re-follow while the follow-up pull is in flight: both responses are discarded", async () => {
+  it("re-follow while the follow-up pull is in flight: both responses are discarded; the new lineage is caught up (N2)", async () => {
     const { env, p, push } = await setupStale();
     await push.deliver();
     await flush();
@@ -417,9 +451,13 @@ describe("[C] stale push: the follow-up pull happens before anything is assigned
     env.follow();
     env.commit(A);
     await pull.deliver();
+    const catchUp = await deliverCatchUpPull(env);
+    expect(catchUp.payload.versionId).toBe(env.inserted.versionId);
     await p;
+    expect(env.controllable.pending).toHaveLength(0);
     expect(env.info().commits).toEqual([A]);
-    expect(env.info().origin.n).toBe(0);
+    expect(env.info().origin.n).toBe(101);
+    expect(env.info().versionId).toBe(await env.serverVersionId());
     expect(env.state().network.requests).toEqual([]);
   });
 });
