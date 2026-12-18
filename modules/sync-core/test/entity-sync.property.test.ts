@@ -605,6 +605,57 @@ describe("entity sync properties", () => {
     );
   });
 
+  // Review item 1: ids that are shuffled against the commits (e.g. the
+  // public LocalStateUpdater.revert + commit keep the length but not the
+  // alignment) never make a commit that differs from every sent operation
+  // count as confirmed.
+  it("with arbitrary (possibly misaligned) ids, every commit removed by a push response equals a sent operation", () => {
+    const opArb = fc
+      .integer({ min: 1, max: 4 })
+      .map((n): GeneralUpdateOperation => ({ $inc: { count: n } }));
+    const idArb = fc.constantFrom("i0", "i1", "i2", "i3", "legacy-x");
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(opArb, idArb), { maxLength: 5 }),
+        fc.array(fc.tuple(opArb, idArb), { minLength: 1, maxLength: 5 }),
+        fc.boolean(),
+        (local, sentPairs, sameVersion) => {
+          const origin = { id: "e1", count: 0, tokens: [] as string[] };
+          const commits = local.map(([op]) => op);
+          const s: EntitySyncState<Doc> = {
+            origin,
+            versionId: "v1",
+            commits,
+            head: commits.length === 0 ? null : (update(origin, ...commits) as Doc),
+            commitIds: local.map(([, id]) => id),
+          };
+          const sent = {
+            baseVersionId: sameVersion ? "v1" : "v0",
+            operations: sentPairs.map(([op]) => jsonClone(op)),
+            ids: sentPairs.map(([, id]) => id),
+          };
+          const { state } = applyPushResult(s, sent, {
+            hasEntity: 0,
+            operations: [],
+            versionId: "v2",
+          });
+          // The kept commits are a subsequence of the local ones; each
+          // removed commit equals some sent operation.
+          let j = 0;
+          for (const op of commits) {
+            if (j < state.commits.length && state.commits[j] === op) {
+              j++;
+            } else {
+              expect(sent.operations.some((sentOp) => deepEqual(sentOp, op))).toBe(true);
+            }
+          }
+          expect(j).toBe(state.commits.length);
+        }
+      ),
+      { numRuns: 1000 }
+    );
+  });
+
   it("a pull response for an older base version never changes the state", () => {
     fc.assert(
       fc.property(

@@ -12,6 +12,7 @@ import {
   applyVersionDiff,
   commit,
   commitIdsOf,
+  confirmedCommitIds,
   ensureCommitIds,
   findConfirmedPrefixLength,
   follow,
@@ -254,5 +255,97 @@ describe("operation ids: applyPushResult", () => {
     expect(findConfirmedPrefixLength([opA], [opA], ["a"], ["other"])).toBe(-1);
     // Ids of another length are ignored.
     expect(findConfirmedPrefixLength([opA], [opA], ["a", "b"], ["z"])).toBe(1);
+  });
+});
+
+/**
+ * Misaligned ids of the same length (review item 1): the application used
+ * the public `LocalStateUpdater.revert(A)` and then `LocalStateUpdater.commit(D)`
+ * on commits [A(op1), B(op2)], so the commits are [B, D] with the ids
+ * [op1, op2]. An equal id on an operation that differs from the sent one
+ * proves the ids are not those of the commits: they are not trusted, and
+ * nothing is confirmed by id.
+ */
+describe("operation ids: an equal id on a different operation (misaligned ids)", () => {
+  const opD: GeneralUpdateOperation = { $push: { tags: "d" } };
+  const revertedThenCommitted = () => {
+    const s = commit(commit(follow(entity, "v1"), opA, "op1"), opB, "op2");
+    const plan = planPush(s, 1)!;
+    // revert(A) + commit(D) without ids: same length, shifted ids.
+    const commits = [opB, opD];
+    const misaligned = {
+      ...s,
+      commits,
+      head: { ...entity, tags: ["b", "d"] },
+      commitIds: ["op1", "op2"],
+    };
+    return { plan, misaligned };
+  };
+
+  it("normal versionId: B (with A's id) is not confirmed; nothing is removed and the ids are dropped", () => {
+    const { plan, misaligned } = revertedThenCommitted();
+    const { state, outcome } = applyPushResult(misaligned, plan, {
+      hasEntity: 0,
+      operations: [],
+      versionId: "v2",
+    });
+    expect(outcome.type).toBe("stale");
+    expect(state.commits).toEqual([opB, opD]);
+    expect(state.versionId).toBe("v1");
+    expect(state).not.toHaveProperty("commitIds");
+  });
+
+  it("stale path: no commit is removed by id", () => {
+    const { misaligned } = revertedThenCommitted();
+    const { state, outcome } = applyPushResult(
+      { ...misaligned, versionId: "v2" },
+      { baseVersionId: "v1", operations: [opA, opB], ids: ["op1", "op2"] },
+      { hasEntity: 0, operations: [], versionId: "v3" }
+    );
+    expect(outcome.type).toBe("stale");
+    // B deep-equals the second sent operation, but not in leading order.
+    expect(state.commits).toEqual([opB, opD]);
+    expect(state).not.toHaveProperty("commitIds");
+  });
+
+  it("findConfirmedPrefixLength: an equal id on a different operation is not a match", () => {
+    expect(findConfirmedPrefixLength([opB], [opA], ["op1"], ["op1"])).toBe(-1);
+    // Deep equality still decides once the ids are not trusted.
+    expect(
+      findConfirmedPrefixLength([opA, opB], [opA], ["op2", "op1"], ["op1"])
+    ).toBe(1);
+  });
+
+  it("removeCommitsByIds with the confirmed operations: only a commit equal to the confirmed operation is removed; a mismatch removes nothing", () => {
+    const s = commit(commit(follow(entity, "v1"), opA, "op1"), opB, "op2");
+    const ok = removeCommitsByIds(s, new Map([["op1", jsonClone(opA)]]));
+    expect(ok.commits).toEqual([opB]);
+    expect(ok.commitIds).toEqual(["op2"]);
+    const { misaligned } = revertedThenCommitted();
+    expect(removeCommitsByIds(misaligned, new Map([["op1", opA]]))).toBe(
+      misaligned
+    );
+    // One mismatch makes every id of the state untrusted.
+    expect(
+      removeCommitsByIds(
+        misaligned,
+        new Map([
+          ["op1", opA],
+          ["op2", opD],
+        ])
+      )
+    ).toBe(misaligned);
+    expect(confirmedCommitIds(misaligned, new Map([["op2", opD]]))).toEqual(
+      new Set(["op2"])
+    );
+    expect(
+      confirmedCommitIds(
+        misaligned,
+        new Map([
+          ["op1", opA],
+          ["op2", opD],
+        ])
+      )
+    ).toEqual(new Set());
   });
 });
