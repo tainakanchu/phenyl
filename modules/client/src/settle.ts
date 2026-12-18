@@ -86,8 +86,10 @@ export function settleSync<T>(fn: () => T): Settled<T> {
 /**
  * The message prefix of the errors about a push (or delete) whose result is
  * unknown (ADR-0009): the request timed out (`requestTimeoutMs`) before its
- * response arrived, so the server may or may not have applied it; or a push
- * of the entity was refused because such a push has not been resolved yet.
+ * response arrived, or failed with an `InternalServer` error (which may
+ * follow an applied write), so the server may or may not have applied it;
+ * or a push of the entity was refused because such a push has not been
+ * resolved yet.
  * `type` is `InvalidData` (not `NetworkFailed`: this is not a send failure
  * to retry). The commits are kept and are not sent again until the late
  * response arrives (or the entity is followed again): an application must
@@ -134,8 +136,8 @@ export function pushRefusedError(kind: "push" | "delete" = "push"): Error {
     at: "local",
     message:
       kind === "push"
-        ? `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out and its response has not arrived; nothing was sent. Push again once it has arrived (or follow the entity again).`
-        : `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}an earlier delete of this entity timed out and its result is unknown; the push was not sent. Push again once it has arrived (or follow the entity again).`,
+        ? `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out (or failed with an internal server error) and its result is unknown; nothing was sent. Push again once its response has arrived (or follow the entity again).`
+        : `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}an earlier delete of this entity timed out (or failed with an internal server error) and its result is unknown; the push was not sent. Push again once its response has arrived (or follow the entity again).`,
   } as any);
 }
 
@@ -209,6 +211,55 @@ export function isServerError(error: unknown): boolean {
     typeof e.type === "string" &&
     SERVER_ERROR_TYPES.has(e.type)
   );
+}
+
+/**
+ * Whether `error` is a server error that proves the request was not
+ * applied: `isServerError` except `InternalServer`. An `InternalServer`
+ * error may follow an applied write (e.g. `PhenylEntityClient#push` ending
+ * its transaction, a DbClient that writes then reads), so a push or delete
+ * that fails with it has an unknown result (ADR-0009), like one that timed
+ * out. Internal: `isServerError` keeps its meaning.
+ */
+export function isServerRejection(error: unknown): boolean {
+  return (
+    isServerError(error) &&
+    (error as { type: unknown }).type !== "InternalServer"
+  );
+}
+
+/**
+ * Whether a failed push / delete has an unknown result although the server
+ * answered: an `InternalServer` error (see `isServerRejection`).
+ */
+export function isUnknownServerFailure(error: unknown): boolean {
+  return isServerError(error) && !isServerRejection(error);
+}
+
+function messageOf(e: any): string {
+  return createError(toError(e)).message;
+}
+
+/**
+ * The error recorded when a push fails with an `InternalServer` error
+ * (timely or late): the server may have applied it. No response will tell,
+ * so the block stays until the entity is followed again.
+ */
+export function pushServerFailureUnknownError(e: any): Error {
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have applied the push. The commits are kept and are not pushed again (follow the entity again to push). Do not commit them again.`,
+  } as any);
+}
+
+/** `pushServerFailureUnknownError` for a delete. */
+export function deleteServerFailureUnknownError(e: any): Error {
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have deleted the entity. Pushes of the entity are refused until it is followed again.`,
+  } as any);
 }
 
 const SERVER_ERROR_TYPES = new Set([

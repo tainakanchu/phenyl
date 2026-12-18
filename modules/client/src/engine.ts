@@ -62,7 +62,10 @@ import {
   isDeleteResultUnknownError,
   isPushResultUnknownError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
-  isServerError,
+  isServerRejection,
+  isUnknownServerFailure,
+  deleteServerFailureUnknownError,
+  pushServerFailureUnknownError,
   pushLateFailureError,
   pushRefusedError,
   pushResultWriteUnknownError,
@@ -1015,7 +1018,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return this.rethrowAfter(
         held,
         this.assignToState(
-          ...this.deleteResponseOps(response, entityName, id, generation, tag),
+          ...this.timelyDeleteOps(response, entityName, id, generation, tag),
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
@@ -1026,7 +1029,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return this.rethrowAfter(
         held,
         this.assignToState(
-          ...this.deleteResponseOps(raced, entityName, id, generation, tag),
+          ...this.timelyDeleteOps(raced, entityName, id, generation, tag),
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
@@ -1040,12 +1043,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       .then((response) =>
         this.entityQueue.run(key, async () => {
           const sameLineage = this.isSameLineage(entityName, id, generation);
-          if (!(response.ok || isServerError(response.error))) {
-            // A failure made on the client: still unknown, the block stays.
+          if (!(response.ok || isServerRejection(response.error))) {
+            // A failure made on the client, or an InternalServer error:
+            // still unknown, the block stays.
             if (!sameLineage) return undefined;
             unknown.tag = tag;
             return this.assignToState(
-              LocalStateUpdater.error(deleteLateFailureError(response.error), tag)
+              LocalStateUpdater.error(
+                isUnknownServerFailure(response.error)
+                  ? deleteServerFailureUnknownError(response.error)
+                  : deleteLateFailureError(response.error),
+                tag
+              )
             );
           }
           this.unknownPushes.remove(key, unknown);
@@ -1078,6 +1087,36 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       )
     );
+  }
+
+  /**
+   * The writes for a delete response that arrived in time. An
+   * `InternalServer` error leaves the result unknown (ADR-0009): the
+   * pushes of the entity in this lineage are refused, as after a timeout,
+   * but no response will tell, so the block stays until the entity is
+   * followed again. Otherwise `deleteResponseOps`.
+   */
+  private timelyDeleteOps(
+    response: Settled<unknown>,
+    entityName: EntityNameOf<TM>,
+    id: string,
+    generation: string,
+    tag: string
+  ): GeneralUpdateOperation[] {
+    if (response.ok || !isUnknownServerFailure(response.error)) {
+      return this.deleteResponseOps(response, entityName, id, generation, tag);
+    }
+    const unknown = this.unknownPushes.add(
+      entityKey(entityName, id),
+      generation,
+      [],
+      "delete"
+    );
+    if (this.lineages.generationOf(entityName, id) !== generation) return [];
+    unknown.tag = tag;
+    return [
+      LocalStateUpdater.error(deleteServerFailureUnknownError(response.error), tag),
+    ];
   }
 
   /**
@@ -1557,14 +1596,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ): Promise<W> {
     const { entityName, id, tag, generation } = task;
     const key = entityKey(entityName, id);
-    const { ids, operations } = task.sent;
-    const unknown = this.unknownPushes.add(
-      key,
-      generation,
-      ids !== undefined && ids.length === operations.length
-        ? ids.filter((opId) => isTrustedOperationId(opId))
-        : []
-    );
+    const unknown = this.addUnknownPush(task);
     void late
       .then((response) =>
         this.entityQueue.run(key, async () => {
@@ -1602,6 +1634,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
   }
 
+  /** Registers the push of `task` as of unknown result (`pushBlocker`). */
+  private addUnknownPush<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>
+  ): UnknownPush {
+    const { ids, operations } = task.sent;
+    return this.unknownPushes.add(
+      entityKey(task.entityName, task.id),
+      task.generation,
+      ids !== undefined && ids.length === operations.length
+        ? ids.filter((opId) => isTrustedOperationId(opId))
+        : []
+    );
+  }
+
   /**
    * A late push response that does not resolve the unknown result
    * (`resolvesUnknownPush`): the error is recorded with the tag unless the
@@ -1619,9 +1665,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     unknown.tag = tag;
     return this.assignToState(
       LocalStateUpdater.error(
-        pushLateFailureError(
-          response.ok ? new Error("the response is malformed") : response.error
-        ),
+        response.ok
+          ? pushLateFailureError(new Error("the response is malformed"))
+          : isUnknownServerFailure(response.error)
+          ? pushServerFailureUnknownError(response.error)
+          : pushLateFailureError(response.error),
         tag
       )
     );
@@ -1642,6 +1690,25 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       LocalStateUpdater.removeNetworkRequest(this.state, tag);
     // Re-followed, unfollowed or reset while the request was in flight.
     const discarded = !this.isSameLineage(entityName, id, generation);
+    if (!response.ok && isUnknownServerFailure(response.error)) {
+      // The server may have applied it (ADR-0009): handled as a push whose
+      // late response failed without telling (`lateUnresolvedPush`), but no
+      // response will come: the block stays until the entity is followed
+      // again. Not reached for a late response (`resolvesUnknownPush`).
+      const unknown = this.addUnknownPush(task);
+      if (!discarded) unknown.tag = tag;
+      return this.assignToState(
+        ...(discarded
+          ? []
+          : [
+              LocalStateUpdater.error(
+                pushServerFailureUnknownError(response.error),
+                tag
+              ),
+            ]),
+        removeTag()
+      );
+    }
     if (!response.ok) {
       // A failed request confirms nothing and needs no catch-up.
       return discarded
@@ -2162,5 +2229,5 @@ type HeldWriteError = { error: unknown } | undefined;
 function resolvesUnknownPush(response: Settled<unknown>): boolean {
   return response.ok
     ? isPushResult(response.result)
-    : isServerError(response.error);
+    : isServerRejection(response.error);
 }

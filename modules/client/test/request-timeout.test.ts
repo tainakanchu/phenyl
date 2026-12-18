@@ -703,3 +703,115 @@ describe("SyncEngine requestTimeoutMs", () => {
     expect(info.origin.n).toBe(1);
   });
 });
+
+describe("InternalServer: the server may have applied the request (result unknown)", () => {
+  const internal = () =>
+    createServerError("The push may have been applied, but ...", "InternalServer");
+
+  async function refollow(env: Awaited<ReturnType<typeof createEnv>>) {
+    const fresh = await env.server.get({ entityName: ENTITY, id: env.id });
+    await env.counter.follow(fresh.entity, fresh.versionId);
+  }
+
+  for (const requestTimeoutMs of [TIMEOUT, undefined]) {
+    it(`a timely push failing with InternalServer blocks the entity until it is followed again (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
+      const env = await createEnv({ requestTimeoutMs });
+      env.counter.commit(A);
+      const push = env.counter.push();
+      const [tag] = env.client.getState().network.requests;
+      env.take("push").fail(internal());
+      await push;
+      const state = env.client.getState();
+      expect(isPushResultUnknownError(state.error)).toBe(true);
+      expect(state.error).toMatchObject({ type: "InvalidData", at: "local", actionTag: tag });
+      expect(state.error!.message).toMatch(/internal error/);
+      expect(state.network.requests).toEqual([]);
+      expect(state.unreachedCommits).toEqual([]);
+      expect(env.counter.info()!.commits).toEqual([A]);
+
+      // Not sent again: it may have been applied.
+      await env.counter.push();
+      await env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: B });
+      expect(env.sent("push")).toBe(1);
+      expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+
+      await refollow(env);
+      env.counter.commit(B);
+      const p = env.counter.push();
+      await env.take("push").deliver();
+      await p;
+      expect((await env.serverEntity()).n).toBe(10);
+    });
+
+    it(`a timely pushAndCommit failing with InternalServer is not committed and blocks the entity (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
+      const env = await createEnv({ requestTimeoutMs });
+      const p = env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: A });
+      await flush();
+      env.take("push").fail(internal());
+      await p;
+      expect(env.counter.info()!.commits).toEqual([]);
+      expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+      env.counter.commit(B);
+      await env.counter.push();
+      expect(env.sent("push")).toBe(1);
+    });
+
+    it(`a timely delete failing with InternalServer refuses the pushes of the entity (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
+      const env = await createEnv({ requestTimeoutMs });
+      const del = env.client.delete({ entityName: ENTITY, id: env.id });
+      const [tag] = env.client.getState().network.requests;
+      env.take("delete").fail(internal());
+      await del;
+      const { error } = env.client.getState();
+      expect(isDeleteResultUnknownError(error)).toBe(true);
+      expect(error).toMatchObject({ actionTag: tag });
+      expect(env.counter.info()).toBeDefined();
+      env.counter.commit(A);
+      await env.counter.push();
+      expect(env.sent("push")).toBe(0);
+    });
+  }
+
+  it("a late InternalServer response of a timed-out push keeps the block", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    await timeOut();
+    await push;
+    late.fail(internal());
+    await flush();
+    expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+    expect(env.client.getState().error!.message).toMatch(/internal error/);
+    await env.counter.push();
+    expect(env.sent("push")).toBe(1);
+    expect(env.counter.info()!.commits).toEqual([A]);
+  });
+
+  it("a late InternalServer response of a timed-out delete keeps the block", async () => {
+    const env = await createEnv();
+    const del = env.client.delete({ entityName: ENTITY, id: env.id });
+    const late = env.take("delete");
+    await timeOut();
+    await del;
+    late.fail(internal());
+    await flush();
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
+    env.counter.commit(A);
+    await env.counter.push();
+    expect(env.sent("push")).toBe(0);
+  });
+
+  it("other server error types still mean 'not applied' (the commits are pushable)", async () => {
+    const env = await createEnv({});
+    env.counter.commit(A);
+    const push = env.counter.push();
+    env.take("push").fail(createServerError("Rejected", "BadRequest"));
+    await push;
+    expect(env.client.getState().error).toMatchObject({ type: "BadRequest" });
+    const p = env.counter.push();
+    await env.take("push").deliver();
+    await p;
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+});
