@@ -20,6 +20,12 @@ export type LocalEntityInfo<E extends Entity> = {
   versionId: string | null;
   commits: Array<GeneralUpdateOperation>;
   head: E | null;
+  /**
+   * Client-internal operation ids of `commits` (same length and order;
+   * ADR-0007). Never sent to the server. Optional: states written by older
+   * versions have none, and the sync engine assigns "legacy" ids to them.
+   */
+  commitIds?: string[];
 };
 
 export type LocalEntityInfoById<E extends Entity> = {
@@ -34,6 +40,12 @@ export type UnreachedCommit<EN extends string> = {
   entityName: EN; // "update" key in MongoDB reference
   id: string;
   commitCount: number;
+  /**
+   * The operation ids of the commits that did not reach the server
+   * (ADR-0007). When present, repush sends those of them still in the
+   * entity's commits (by id) instead of the first `commitCount` commits.
+   */
+  commitIds?: string[];
 };
 
 export type LocalState<
