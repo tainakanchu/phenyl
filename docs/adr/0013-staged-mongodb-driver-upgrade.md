@@ -51,9 +51,46 @@
 
 - 5.0: コールバック API・`Collection.insert/update/remove` などの削除。Phenyl は Promise API と `insertOne` / `updateOne` 等しか使わないため影響なし。フィルタの型がコレクションのスキーマで付くようになり（`_id` の既定は ObjectId）、型だけ修正した。
 - 6.0: `findOneAndX` の戻り値（`includeResultMetadata` 既定 false）。Phenyl は `updateOne` + `find` で実装しており影響なし。
+  **5.x で非推奨だった接続オプション（`keepAlive`、`sslValidate`、`sslCA` などの `ssl*`）が削除され、渡すと `connect()` が `MongoParseError` で reject する**（無視されるのではない。下の「接続オプションの各段階の挙動」）。接続文字列の解釈も厳しくなった（真偽値は `true` / `false` のみ、オプションの重複は不可）。
   **bson 6 で ObjectId が列挙可能な自身のプロパティ（`buffer`）を持つため、sp2 の `normalizeQueryCondition` が ObjectId の id を `{ $eq: ObjectId }` で包むようになった**（以前は素のまま）。一致する文書は同じ。単体テストの期待値を更新し、ObjectId と文字列 id の混在する `$in` 検索を特性テストに追加した。
-- 7.0: Node.js `>=20.19.0`、MONGODB-AWS 認証は `@aws-sdk/credential-providers` が必須で URI 等の明示的な認証情報は不可、`getMore` の既定 `batchSize` 廃止、`useNewUrlParser` / `useUnifiedTopology` などの型・オプション削除。Phenyl のコードは変更不要。
+- 7.0: Node.js `>=20.19.0`、MONGODB-AWS 認証は `@aws-sdk/credential-providers` が必須で URI 等の明示的な認証情報は不可、`getMore` の既定 `batchSize` 廃止、`useNewUrlParser` / `useUnifiedTopology` の削除（6.22 では警告だけだったが、**7.10 では `connect()` が `MongoParseError` で reject する**）。Phenyl のコードは変更不要。
 - push のロック（filter 付き `updateAndGet`）、NotFound と filter 不一致（BadRequest）の区別、write の件数、`_PhenylMeta.versions` の `$push` + `$slice`、重複キーのエラーコードはすべての段階・系列で特性テストが同じ結果。
+
+### 接続オプションの各段階の挙動（実測）
+
+削除・非推奨のオプションを `connect(url, dbName, options)` の `options` または接続文字列に渡したときの挙動。
+各ドライバ（4.17.2 / 5.9.2 / 6.22.0 / 7.10.1）を別ディレクトリに入れ、MongoDB 8.0.40 に対して `new MongoClient(...)` + `connect()` + `ping` を実行して確認した（2026-12-18）。
+「例外」は `MongoClient` の生成時に投げられ、Phenyl の `connect()` は reject する（アプリは起動時に失敗する）。
+型は 6.x では非推奨の印が付くだけ、7.x では `MongoClientOptions` から消えるが、JS や `as any` で渡すと型の警告は無い。
+
+| オプション | 4.17 | 5.9 | 6.22 | 7.10 |
+|---|---|---|---|---|
+| `keepAlive`（options / URL） | 受理 | 警告 | **例外** `MongoParseError` | **例外** |
+| `sslValidate`（options / URL） | 受理 | 警告 | **例外** | **例外** |
+| `sslCA` / `sslCert` / `sslKey` / `sslCRL`（options） | 受理（ファイルを読む） | 警告 | **例外** | **例外** |
+| `sslPass`（options） | 警告 | 警告 | **例外** | **例外** |
+| `useNewUrlParser` / `useUnifiedTopology`（options / URL） | 受理 | 受理 | 警告 | **例外** |
+| `keepAliveInitialDelay`（options） | 受理 | 警告 | 受理 | 受理 |
+| `keepAliveInitialDelay`（URL） | 受理 | 警告 | **接続失敗**（server selection timeout まで待ってから `MongoServerSelectionError`: `"options.keepAliveInitialDelay" property must be of type number`） | 同左 |
+| URL の真偽値 `retryWrites=1` / `yes` など | 警告（true として受理） | 警告 | **例外** `MongoParseError`（`true` / `false` のみ） | **例外** |
+| URL の真偽値 `retryWrites=TRUE`（大文字） | 受理 | 受理 | **例外** | **例外** |
+| URL のオプションの重複 `w=majority&w=1`、`retryWrites=true&retryWrites=false`、`appName=a&appName=b` | 最初の値を採用 | 同左 | **例外** `MongoInvalidArgumentError`（`cannot appear more than once`） | **例外** |
+| `ssl`、`tls*`、`retryWrites=true`、`w=majority` | 受理 | 受理 | 受理 | 受理 |
+
+「警告」は `process.emitWarning`（DeprecationWarning）を出して動作する。
+7.10 で例外になるもの（`keepAlive`、`sslValidate`、`ssl*`、`useNewUrlParser`、`useUnifiedTopology`、真偽値、重複）は特性テスト `test/driver-contract.test.ts` で固定している。
+
+**利用者は、ドライバを上げる前に `connect()` / `MongoClient` に渡しているオプションと、環境変数・シークレットにある接続文字列を確認する**。例:
+
+```sh
+grep -rnE "keepAlive|sslValidate|ssl(CA|Cert|Key|Pass|CRL)|useNewUrlParser|useUnifiedTopology" src/ config/
+# 接続文字列（本番・staging の値も）: 削除されたオプション、true/false 以外の真偽値、同じオプションの重複
+echo "$MONGODB_URL" | grep -nE "keepAlive|sslValidate|useNewUrlParser|useUnifiedTopology|=(1|0|y|n|yes|no|t|f|TRUE|FALSE)(&|$)|[?&]([^=&]+)=.*&\3="
+```
+
+（`=1` は `w=1` などの数値オプションにも当たるので、当たった行は目で確認する。）
+
+置き換え: `keepAlive` は削除（常に有効）、`sslValidate: false` → `tlsAllowInvalidCertificates: true`、`sslCA` → `tlsCAFile`、`sslCert` / `sslKey` → `tlsCertificateKeyFile`、`sslPass` → `tlsCertificateKeyFilePassword`、`sslCRL` → `tlsCRLFile`、`useNewUrlParser` / `useUnifiedTopology` は削除（4.0 から効果なし）、`keepAliveInitialDelay` は URL ではなく options に（数値で）渡す。
 
 ### Atlas の更新手順（推奨）
 
