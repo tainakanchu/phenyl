@@ -32,6 +32,7 @@ import {
 } from "@phenyl/interfaces";
 
 import { GeneralUpdateOperation, mergeUpdateOperations } from "sp2";
+import { createServerError } from "@phenyl/utils";
 import { PhenylSessionClient, PhenylSessionEntityMap } from "./session-client";
 import { Versioning } from "./versioning";
 
@@ -63,6 +64,25 @@ async function exponentialBackOff<R>(
     await wait(durationUnitMsec * (Math.pow(2, trial - 1) + Math.random()));
   }
   return { isSucceeded: false, result };
+}
+
+/**
+ * The error of a push that failed after its operations may have been
+ * written (ending the transaction failed, or the rollback failed): always
+ * `InternalServer`, whatever the DbClient threw. `@phenyl/client` takes
+ * `InternalServer` as "the result of the push is unknown" and any other
+ * server error as "not applied" (ADR-0009), so a plain Error (which the
+ * REST layer would send as `BadRequest`) must not leak from here.
+ */
+function appliedOrUnknownError(what: string, e: unknown): Error {
+  const message =
+    e != null && typeof (e as { message?: unknown }).message === "string"
+      ? (e as { message: string }).message
+      : String(e);
+  return createServerError(
+    `The push may have been applied, but ${what}: ${message}`,
+    "InternalServer"
+  );
 }
 
 /**
@@ -325,23 +345,36 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
         );
       }
     } catch (e) {
-      // Rolling back Entity
-      await this.dbClient.replaceOne({ entityName, id, entity });
-      // Remove _PhenylMeta.locked with this command.
-      await this.dbClient.updateById({
-        entityName,
-        id,
-        operation: Versioning.createEndTransactionOperation(),
-      });
+      try {
+        // Rolling back Entity
+        await this.dbClient.replaceOne({ entityName, id, entity });
+        // Remove _PhenylMeta.locked with this command.
+        await this.dbClient.updateById({
+          entityName,
+          id,
+          operation: Versioning.createEndTransactionOperation(),
+        });
+      } catch (rollbackError) {
+        // Some operations may be written: whether the push was applied is
+        // unknown (see `appliedOrUnknownError`).
+        throw appliedOrUnknownError("the rollback failed", rollbackError);
+      }
       throw e;
     }
 
+    // Every operation is written from here on: a failure must not read as
+    // "not applied" to the client (see `appliedOrUnknownError`).
     const transactionEndOperation = Versioning.createEndTransactionOperation();
-    const updatedEntity = (await this.dbClient.updateAndGet({
-      entityName,
-      id,
-      operation: transactionEndOperation,
-    })) as EntityWithMetaInfo<M[EN]>;
+    let updatedEntity: EntityWithMetaInfo<M[EN]>;
+    try {
+      updatedEntity = (await this.dbClient.updateAndGet({
+        entityName,
+        id,
+        operation: transactionEndOperation,
+      })) as EntityWithMetaInfo<M[EN]>;
+    } catch (e) {
+      throw appliedOrUnknownError("ending the transaction failed", e);
+    }
     return Versioning.createPushCommandResult({
       entity,
       updatedEntity,

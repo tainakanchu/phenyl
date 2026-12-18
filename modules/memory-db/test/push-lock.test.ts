@@ -199,3 +199,78 @@ describe("PhenylEntityClient#push lock with a DbClient that reports a filter mis
     expect(await settled).toMatchObject({ type: "NotFound", at: "server" });
   });
 });
+
+describe("PhenylEntityClient#push errors after the operations may have been written", () => {
+  // The client takes InternalServer as "the result of the push is unknown"
+  // (ADR-0009), and any other server error as "not applied".
+  const setup = async () => {
+    vi.useRealTimers();
+    const client = createEntityClient<M>({ validatePushCommand: () => true });
+    const { entity, versionId } = await client.insertAndGet({
+      entityName: "user",
+      value: { name: "a" },
+    });
+    return { client, id: entity.id, versionId };
+  };
+
+  it("a failure of the end-transaction update (operations written) is InternalServer", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    const original = db.updateAndGet.bind(db);
+    db.updateAndGet = (async (command: any) => {
+      if (command.filter == null) throw new Error("plain error after the write");
+      return original(command);
+    }) as any;
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
+        versionId,
+      })
+      .catch((e) => e);
+    expect(error).toMatchObject({ type: "InternalServer", at: "server" });
+    expect(error.message).toMatch(/plain error after the write/);
+  });
+
+  it("a failed rollback is InternalServer", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    db.updateById = (async () => {
+      throw new Error("write failed");
+    }) as any;
+    db.replaceOne = (async () => {
+      throw new Error("rollback failed");
+    }) as any;
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
+        versionId,
+      })
+      .catch((e) => e);
+    expect(error).toMatchObject({ type: "InternalServer", at: "server" });
+  });
+
+  it("a failure rolled back keeps its own type (not applied)", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    const updateById = db.updateById.bind(db);
+    let calls = 0;
+    db.updateById = (async (command: any) => {
+      if (calls++ === 0) throw new Error("write failed");
+      return updateById(command);
+    }) as any;
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
+        versionId,
+      })
+      .catch((e) => e);
+    expect(error.message).toBe("write failed");
+    expect(error.type).not.toBe("InternalServer");
+  });
+});
