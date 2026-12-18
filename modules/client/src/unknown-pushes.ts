@@ -1,41 +1,108 @@
 /**
- * A push that timed out and whose response has not arrived: its result is
- * unknown (ADR-0009).
+ * A push or delete that timed out and whose result is still unknown
+ * (ADR-0009): its response has not arrived, or arrived without telling
+ * whether the server applied it (a failure made on the client, a malformed
+ * result).
  */
 export type UnknownPush = {
-  /** The entity's generation when the commits were read for the push. */
+  /** What timed out. A delete blocks the pushes of its lineage only. */
+  kind: "push" | "delete";
+  /** The entity's generation when the request was sent. */
   generation: string;
-  /** The trusted operation ids it sent (none when they were unusable). */
+  /** The trusted operation ids it sent (none when unusable, and for a delete). */
   ids: ReadonlySet<string>;
+  /**
+   * The tags of the errors recorded about it (the timeout, refused pushes,
+   * a late failure made on the client): `state.error` with one of them is
+   * cleared once the result is known and the entity is no longer blocked.
+   */
+  tags: Set<string>;
 };
 
-/** At most this many unknown pushes are kept (the oldest are forgotten). */
+/**
+ * At most this many unknown pushes are kept, unless more of them still
+ * block their entity (those are never forgotten).
+ */
 export const MAX_UNKNOWN_PUSHES = 1000;
 
+/** Whether `unknown` blocks the pushes of an entity in this state. */
+export function blocksPush(
+  unknown: UnknownPush,
+  generation: string,
+  commitIds: readonly string[]
+): boolean {
+  return (
+    unknown.generation === generation ||
+    commitIds.some((commitId) => unknown.ids.has(commitId))
+  );
+}
+
 /**
- * The pushes of unknown result, per entity (`entityKey`). An entry is
- * removed when its late response is processed. One whose response never
- * arrives stays (it blocks its entity only in its own lineage, or while the
- * commits carry its ids); at most `MAX_UNKNOWN_PUSHES` are kept.
+ * The pushes (and deletes) of unknown result, per entity (`entityKey`). An
+ * entry is removed when a response that resolves it is processed. One whose
+ * result never becomes known stays (it blocks its entity only in its own
+ * lineage, or while the commits carry its ids).
+ *
+ * Over `MAX_UNKNOWN_PUSHES` entries, the oldest entries that are not
+ * `isProtected` (the engine: the entity is followed and the entry blocks
+ * it) are forgotten; protected entries are kept even over the bound.
  */
 export class UnknownPushes {
   private byEntity = new Map<string, UnknownPush[]>();
-  private count = 0;
+  /** Every entry with its key, oldest first (a Map keeps insertion order). */
+  private order = new Map<UnknownPush, string>();
 
-  add(key: string, generation: string, ids: string[]): UnknownPush {
-    const unknown: UnknownPush = { generation, ids: new Set(ids) };
+  constructor(
+    private readonly isProtected: (
+      key: string,
+      unknown: UnknownPush
+    ) => boolean = () => false
+  ) {}
+
+  get size(): number {
+    return this.order.size;
+  }
+
+  add(
+    key: string,
+    generation: string,
+    ids: string[],
+    kind: UnknownPush["kind"] = "push"
+  ): UnknownPush {
+    const unknown: UnknownPush = {
+      kind,
+      generation,
+      ids: new Set(ids),
+      tags: new Set(),
+    };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
-    this.count++;
-    while (this.count > MAX_UNKNOWN_PUSHES) {
-      // Maps iterate in insertion order: the entity with the oldest entry.
-      const [oldestKey, entries] = this.byEntity.entries().next().value!;
-      this.removeEntry(oldestKey, entries[0]);
-    }
+    this.order.set(unknown, key);
+    this.evict(unknown);
     return unknown;
   }
 
   remove(key: string, unknown: UnknownPush): void {
-    this.removeEntry(key, unknown);
+    const entries = this.byEntity.get(key);
+    if (entries === undefined) return;
+    const rest = entries.filter((e) => e !== unknown);
+    if (rest.length === entries.length) return;
+    this.order.delete(unknown);
+    if (rest.length === 0) this.byEntity.delete(key);
+    else this.byEntity.set(key, rest);
+  }
+
+  /**
+   * The first entry of the entity that blocks its pushes in this state
+   * (`blocksPush`), if any.
+   */
+  blocking(
+    key: string,
+    generation: string,
+    commitIds: readonly string[]
+  ): UnknownPush | undefined {
+    return this.byEntity
+      .get(key)
+      ?.find((unknown) => blocksPush(unknown, generation, commitIds));
   }
 
   /**
@@ -43,22 +110,16 @@ export class UnknownPushes {
    * (`generation`), or one whose ids are among the current `commitIds`.
    */
   blocks(key: string, generation: string, commitIds: string[]): boolean {
-    const entries = this.byEntity.get(key);
-    if (entries === undefined) return false;
-    return entries.some(
-      (unknown) =>
-        unknown.generation === generation ||
-        commitIds.some((commitId) => unknown.ids.has(commitId))
-    );
+    return this.blocking(key, generation, commitIds) !== undefined;
   }
 
-  private removeEntry(key: string, unknown: UnknownPush): void {
-    const entries = this.byEntity.get(key);
-    if (entries === undefined) return;
-    const rest = entries.filter((e) => e !== unknown);
-    if (rest.length === entries.length) return;
-    this.count -= entries.length - rest.length;
-    if (rest.length === 0) this.byEntity.delete(key);
-    else this.byEntity.set(key, rest);
+  private evict(added: UnknownPush): void {
+    if (this.order.size <= MAX_UNKNOWN_PUSHES) return;
+    for (const [unknown, key] of [...this.order]) {
+      if (this.order.size <= MAX_UNKNOWN_PUSHES) break;
+      if (unknown !== added && !this.isProtected(key, unknown)) {
+        this.remove(key, unknown);
+      }
+    }
   }
 }

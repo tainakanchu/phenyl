@@ -57,9 +57,11 @@ import {
   withPushedOperation,
 } from "./push-task";
 import {
+  deleteLateFailureError,
   deleteTimedOutError,
+  isDeleteResultUnknownError,
+  isPushResultUnknownError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
-  PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   isServerError,
   pushLateFailureError,
   pushRefusedError,
@@ -75,7 +77,7 @@ import {
   TIMED_OUT,
   toError,
 } from "./settle";
-import { UnknownPushes } from "./unknown-pushes";
+import { blocksPush, UnknownPush, UnknownPushes } from "./unknown-pushes";
 import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
 
 /**
@@ -183,9 +185,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * Pushes that timed out and whose response has not arrived yet: their
    * result is unknown, and the entity is not pushed meanwhile
-   * (`isPushBlocked`, ADR-0009).
+   * (`pushBlocker`, ADR-0009).
    */
-  private unknownPushes = new UnknownPushes();
+  private unknownPushes = new UnknownPushes((key, unknown) =>
+    this.stillBlocks(key, unknown)
+  );
 
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
@@ -227,9 +231,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * pushAndCommit's operation is not in the commits), or when the commits
    * still carry the operation ids it sent (e.g. restored after a reset).
    */
-  private isPushBlocked(entityName: EntityNameOf<TM>, id: string): boolean {
-    if (!this.isFollowed(entityName, id)) return false;
-    return this.unknownPushes.blocks(
+  private pushBlocker(
+    entityName: EntityNameOf<TM>,
+    id: string
+  ): UnknownPush | undefined {
+    if (!this.isFollowed(entityName, id)) return undefined;
+    return this.unknownPushes.blocking(
       entityKey(entityName, id),
       this.lineages.generationOf(entityName, id),
       commitIdsOf(
@@ -237,6 +244,55 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       ) ?? []
     );
   }
+
+  /** Whether an unknown push / delete still blocks its entity (`pushBlocker`). */
+  private stillBlocks(key: string, unknown: UnknownPush): boolean {
+    const { entityName, id } = fromEntityKey(key);
+    const name = entityName as EntityNameOf<TM>;
+    if (!this.isFollowed(name, id)) return false;
+    return blocksPush(
+      unknown,
+      this.lineages.generationOf(name, id),
+      commitIdsOf(LocalStateFinder.getEntityInfo(this.state, { entityName: name, id })) ?? []
+    );
+  }
+
+  /**
+   * The error of a push refused because of `blocker` (recorded with `tag`,
+   * which is remembered so that the error is cleared once the result is
+   * known: `clearResolvedUnknownErrors`).
+   */
+  private refusedPushError(
+    blocker: UnknownPush,
+    tag: string
+  ): GeneralUpdateOperation {
+    blocker.tags.add(tag);
+    return LocalStateUpdater.error(pushRefusedError(blocker.kind), tag);
+  }
+
+  /**
+   * Clears `state.error` when it is a result-unknown error recorded about
+   * `unknown` (by its tags), whose result is now known, and the entity is
+   * no longer blocked by another one. Any other error is kept.
+   */
+  private clearResolvedUnknownErrors(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    unknown: UnknownPush
+  ): GeneralUpdateOperation[] {
+    const error = this.state.error as { actionTag?: unknown } | undefined;
+    if (
+      error == null ||
+      typeof error.actionTag !== "string" ||
+      !unknown.tags.has(error.actionTag) ||
+      !(isPushResultUnknownError(error) || isDeleteResultUnknownError(error)) ||
+      this.pushBlocker(entityName, id) !== undefined
+    ) {
+      return [];
+    }
+    return [LocalStateUpdater.resolveError()];
+  }
+
 
   /**
    * The entity info with known operation ids (legacy ids assigned when the
@@ -648,10 +704,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
-    if (this.isPushBlocked(entityName, id)) {
+    const blocker = this.pushBlocker(entityName, id);
+    if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): nothing is sent.
       return this.assignToState(
-        LocalStateUpdater.error(pushRefusedError(), tag),
+        this.refusedPushError(blocker, tag),
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
@@ -767,10 +824,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (plan == null) {
       return notPushed();
     }
-    if (this.isPushBlocked(entityName, id)) {
+    const blocker = this.pushBlocker(entityName, id);
+    if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): nothing is sent.
       return this.assignToState(
-        LocalStateUpdater.error(pushRefusedError(), tag)
+        this.refusedPushError(blocker, tag)
       );
     }
 
@@ -890,11 +948,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
     }
-    if (this.isPushBlocked(entityName, id)) {
+    const blocker = this.pushBlocker(entityName, id);
+    if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): the entry is kept
       // and nothing is sent.
       return this.assignToState(
-        LocalStateUpdater.error(pushRefusedError(), tag)
+        this.refusedPushError(blocker, tag)
       );
     }
     const { operations } = plan;
@@ -948,81 +1007,95 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       LocalStateUpdater.networkRequest(this.state, tag)
     );
     const generation = this.lineages.generationOf(entityName, id);
+    const key = entityKey(entityName, id);
     const ms = this.requestTimeoutMs;
-    if (ms !== undefined) {
-      const late = settle(() =>
-        this.transport.delete(payload, this.sessionId)
-      );
-      const raced = await raceTimeout(late, ms);
-      if (raced === TIMED_OUT) {
-        // Result unknown (ADR-0009). The late response is processed in the
-        // entity's queue: a success unfollows the entity if its lineage is
-        // unchanged; a failure is recorded (with the tag).
-        void late
-          .then((response) =>
-            this.entityQueue.run(entityKey(entityName, id), async () =>
-              this.isSameLineage(entityName, id, generation)
-                ? this.assignToState(
-                    ...this.deleteResponseOps(response, entityName, id, tag)
-                  )
-                : undefined
-            )
-          )
-          .catch(() => {
-            // A writer exception: nobody awaits the late response.
-          });
-        return this.rethrowAfter(
-          held,
-          this.assignToState(
-            ...(this.lineages.generationOf(entityName, id) === generation
-              ? [LocalStateUpdater.error(deleteTimedOutError(ms), tag)]
-              : []),
-            LocalStateUpdater.removeNetworkRequest(this.state, tag)
-          )
-        );
-      }
-      const ops =
-        raced.ok || this.lineages.generationOf(entityName, id) === generation
-          ? this.deleteResponseOps(raced, entityName, id, tag)
-          : [];
+    const send = () => this.transport.delete(payload, this.sessionId);
+    if (ms === undefined) {
+      const response = await settle(send);
       return this.rethrowAfter(
         held,
         this.assignToState(
-          ...ops,
+          ...this.deleteResponseOps(response, entityName, id, generation, tag),
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
     }
-    const ops = [];
-
-    try {
-      await this.transport.delete(payload, this.sessionId);
-      this.lineages.bump(entityName, id);
-      ops.push(LocalStateUpdater.unfollow(this.state, entityName, id));
-      ops.push(...this.clearUnreachedOpsIfAny(entityName, id));
-    } catch (e: any) {
-      // Not recorded when the entity was replaced or reset meanwhile.
-      if (this.lineages.generationOf(entityName, id) === generation) {
-        ops.push(LocalStateUpdater.error(toError(e), tag));
-      }
-    } finally {
-      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
+    const late = settle(send);
+    const raced = await raceTimeout(late, ms);
+    if (raced !== TIMED_OUT) {
+      return this.rethrowAfter(
+        held,
+        this.assignToState(
+          ...this.deleteResponseOps(raced, entityName, id, generation, tag),
+          LocalStateUpdater.removeNetworkRequest(this.state, tag)
+        )
+      );
     }
-
-    return this.rethrowAfter(held, this.assignToState(...ops));
+    // Result unknown (ADR-0009): the server may have deleted the entity.
+    // Until a response tells (a success, or an error the server sent), the
+    // pushes of the entity in this lineage are refused (`pushBlocker`). The
+    // late response is processed in the entity's queue like a timely one.
+    const unknown = this.unknownPushes.add(key, generation, [], "delete");
+    void late
+      .then((response) =>
+        this.entityQueue.run(key, async () => {
+          const sameLineage = this.isSameLineage(entityName, id, generation);
+          if (!(response.ok || isServerError(response.error))) {
+            // A failure made on the client: still unknown, the block stays.
+            if (!sameLineage) return undefined;
+            unknown.tags.add(tag);
+            return this.assignToState(
+              LocalStateUpdater.error(deleteLateFailureError(response.error), tag)
+            );
+          }
+          this.unknownPushes.remove(key, unknown);
+          const ops = this.deleteResponseOps(
+            response,
+            entityName,
+            id,
+            generation,
+            tag
+          );
+          // After a success (whose ops bumped the lineage above); a failure
+          // records its own error in place of the result-unknown one.
+          const clear = response.ok
+            ? this.clearResolvedUnknownErrors(entityName, id, unknown)
+            : [];
+          return ops.length + clear.length > 0
+            ? this.assignToState(...ops, ...clear)
+            : undefined;
+        })
+      )
+      .catch(() => {
+        // A writer exception: nobody awaits the late response.
+      });
+    const recorded = this.lineages.generationOf(entityName, id) === generation;
+    if (recorded) unknown.tags.add(tag);
+    return this.rethrowAfter(
+      held,
+      this.assignToState(
+        ...(recorded ? [LocalStateUpdater.error(deleteTimedOutError(ms), tag)] : []),
+        LocalStateUpdater.removeNetworkRequest(this.state, tag)
+      )
+    );
   }
 
   /**
-   * The writes for a settled delete request (with a timeout configured):
-   * success unfollows the entity (bumping its lineage), failure records
-   * the error with the tag. The caller checks the lineage for failures.
+   * The writes for a settled delete request (timely or late). Only in the
+   * lineage the delete was sent in (`generation`): a success unfollows the
+   * entity (bumping its lineage), a failure records the error with the tag.
+   * An entity followed again (or unfollowed, reset) meanwhile is left as it
+   * is, success included: the application replaced it, and its commits
+   * since then must not be dropped (ADR-0009).
    */
   private deleteResponseOps(
     response: Settled<unknown>,
     entityName: EntityNameOf<TM>,
     id: string,
+    generation: string,
     tag: string
   ): GeneralUpdateOperation[] {
+    if (!this.isSameLineage(entityName, id, generation)) return [];
     if (!response.ok) return [LocalStateUpdater.error(response.error, tag)];
     this.lineages.bump(entityName, id);
     return [
@@ -1216,13 +1289,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
     }
-    if (this.isPushBlocked(entityName, id)) {
+    const blocker = this.pushBlocker(entityName, id);
+    if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): the operation is
       // neither sent nor committed.
       return this.rethrowAfter(
         held,
         this.assignToState(
-          LocalStateUpdater.error(pushRefusedError(), tag),
+          this.refusedPushError(blocker, tag),
           LocalStateUpdater.removeNetworkRequest(this.state, tag)
         )
       );
@@ -1462,7 +1536,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * `pushTimedOutError` is recorded (unless the lineage changed), the
    * commits are kept, and nothing is added to unreachedCommits (repush must
    * not re-send them). Until the late response is processed, the entity is
-   * not pushed (`isPushBlocked`). The late response is processed in the
+   * not pushed (`pushBlocker`). The late response is processed in the
    * entity's queue exactly as a timely one would be (`handlePushResponse`):
    * success confirms the sent commits (by id; stale path / N2 catch-up
    * included), failure records the error (by the `SyncTransport` contract,
@@ -1493,7 +1567,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             // malformed result): the server may have applied it. The block
             // stays (escape: follow the entity again), and nothing is added
             // to unreachedCommits (repush must not re-send the commits).
-            return this.lateUnresolvedPush(task, response);
+            return this.lateUnresolvedPush(task, unknown, response);
           }
           this.unknownPushes.remove(key, unknown);
           const written = await this.handlePushResponse(
@@ -1501,11 +1575,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             session,
             response
           );
-          // The server applied the push: the result-unknown error recorded
-          // at the timeout no longer holds (any other error is kept).
-          return response.ok && this.isUnknownErrorOf(tag)
-            ? this.assignToState(LocalStateUpdater.resolveError())
-            : written;
+          // The result is known: the result-unknown errors recorded about
+          // this push (the timeout, refused pushes) no longer hold, unless
+          // another one still blocks the entity. Any other error is kept
+          // (e.g. the server error just recorded).
+          const clear = this.clearResolvedUnknownErrors(entityName, id, unknown);
+          return clear.length > 0 ? this.assignToState(...clear) : written;
         })
       )
       .catch(() => {
@@ -1513,6 +1588,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // awaits the late response (see the class comment).
       });
     const discarded = !this.isSameLineage(entityName, id, generation);
+    if (!discarded) unknown.tags.add(tag);
     return this.assignToState(
       ...(discarded ? [] : [LocalStateUpdater.error(pushTimedOutError(ms), tag)]),
       LocalStateUpdater.removeNetworkRequest(this.state, tag)
@@ -1526,12 +1602,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   private lateUnresolvedPush<EN extends EntityNameOf<TM>>(
     task: PushTask<TM, EN>,
+    unknown: UnknownPush,
     response: Settled<unknown>
   ): Promise<W | undefined> {
     const { entityName, id, tag, generation } = task;
     if (!this.isSameLineage(entityName, id, generation)) {
       return Promise.resolve(undefined);
     }
+    unknown.tags.add(tag);
     return this.assignToState(
       LocalStateUpdater.error(
         pushLateFailureError(
@@ -1539,20 +1617,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         ),
         tag
       )
-    );
-  }
-
-  /** Whether `state.error` is the `pushTimedOutError` recorded with `tag`. */
-  private isUnknownErrorOf(tag: string): boolean {
-    const error = this.state.error as
-      | { actionTag?: string; message?: unknown }
-      | undefined;
-    return (
-      error != null &&
-      error.actionTag === tag &&
-      typeof error.message === "string" &&
-      error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX) &&
-      error.message.includes("the server may have applied it")
     );
   }
 

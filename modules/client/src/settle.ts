@@ -123,11 +123,32 @@ export function pushTimedOutError(ms: number): Error {
   } as any);
 }
 
-export function pushRefusedError(): Error {
+/**
+ * The error recorded when a push is refused because of an earlier push
+ * (`kind: "push"`) or delete (`kind: "delete"`) of the entity whose result
+ * is unknown.
+ */
+export function pushRefusedError(kind: "push" | "delete" = "push"): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out and its response has not arrived; nothing was sent. Push again once it has arrived (or follow the entity again).`,
+    message:
+      kind === "push"
+        ? `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}an earlier push of this entity timed out and its response has not arrived; nothing was sent. Push again once it has arrived (or follow the entity again).`
+        : `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}an earlier delete of this entity timed out and its result is unknown; the push was not sent. Push again once it has arrived (or follow the entity again).`,
+  } as any);
+}
+
+/**
+ * The error recorded when the late response of a timed-out delete failed
+ * without a server answer: the result is still unknown.
+ */
+export function deleteLateFailureError(e: any): Error {
+  const err = createError(toError(e));
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the late response of a timed-out delete failed on the client (${err.message}); the server may have deleted the entity. Pushes of the entity are refused until it is followed again.`,
   } as any);
 }
 
@@ -135,7 +156,7 @@ export function deleteTimedOutError(ms: number): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}no response within ${ms} ms; the server may have deleted the entity. It stays followed until the response arrives.`,
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}no response within ${ms} ms; the server may have deleted the entity. It stays followed until the response arrives, and its pushes are refused meanwhile.`,
   } as any);
 }
 

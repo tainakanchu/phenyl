@@ -9,7 +9,11 @@ import {
   createClient,
   createInitialState,
   createLocalStore,
+  isDeleteResultUnknownError,
+  isFollowUpPullError,
   isPushResultUnknownError,
+  isRequestTimeoutError,
+  isServerError,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   SyncEngine,
   REQUEST_TIMEOUT_ERROR_PREFIX,
@@ -477,6 +481,152 @@ describe("pull / delete timeout", () => {
     await late.deliver();
     await flush();
     expect(env.counter.info()).toBeUndefined();
+  });
+});
+
+describe("unknown delete", () => {
+  async function timedOutDelete(env: Awaited<ReturnType<typeof createEnv>>) {
+    const del = env.client.delete({ entityName: ENTITY, id: env.id });
+    const late = env.take("delete");
+    await timeOut();
+    await del;
+    return late;
+  }
+
+  it("pushes of the entity are refused while the result of its delete is unknown", async () => {
+    const env = await createEnv();
+    await timedOutDelete(env);
+    env.counter.commit(A);
+    await env.counter.push();
+    await env.client.commitAndPush({ entityName: ENTITY, id: env.id, operation: B });
+    await env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: B });
+    expect(env.sent("push")).toBe(0);
+    const { error } = env.client.getState();
+    expect(isDeleteResultUnknownError(error)).toBe(true);
+    expect(error).toMatchObject({ type: "InvalidData", at: "local" });
+    expect(env.counter.info()!.commits).toEqual([A, B]);
+  });
+
+  it("a late failure made on the client keeps the block; a late server error lifts it", async () => {
+    const env = await createEnv();
+    const late = await timedOutDelete(env);
+    late.fail(networkFailed());
+    await flush();
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
+    expect(env.counter.info()).toBeDefined();
+    env.counter.commit(A);
+    await env.counter.push();
+    expect(env.sent("push")).toBe(0);
+
+    const env2 = await createEnv();
+    const late2 = await timedOutDelete(env2);
+    late2.fail(createServerError("Forbidden", "Forbidden"));
+    await flush();
+    expect(env2.client.getState().error).toMatchObject({ at: "server", type: "Forbidden" });
+    env2.counter.commit(A);
+    const p = env2.counter.push();
+    await env2.take("push").deliver();
+    await p;
+    expect((await env2.serverEntity()).n).toBe(1);
+  });
+
+  it("a late delete success clears the delete-unknown error", async () => {
+    const env = await createEnv();
+    const late = await timedOutDelete(env);
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
+    await late.deliver();
+    await flush();
+    expect(env.counter.info()).toBeUndefined();
+    expect(env.client.getState().error).toBeUndefined();
+  });
+
+  for (const requestTimeoutMs of [TIMEOUT, undefined]) {
+    it(`a timely delete success does not unfollow an entity followed again meanwhile (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
+      const env = await createEnv({ requestTimeoutMs });
+      const fresh = await env.server.get({ entityName: ENTITY, id: env.id });
+      const del = env.client.delete({ entityName: ENTITY, id: env.id });
+      const call = env.take("delete");
+      await env.counter.follow(fresh.entity, fresh.versionId);
+      env.counter.commit(A);
+      await call.deliver();
+      await del;
+      expect(env.counter.info()!.commits).toEqual([A]);
+    });
+  }
+
+  it("a late delete success does not unfollow an entity followed again meanwhile", async () => {
+    const env = await createEnv();
+    const fresh = await env.server.get({ entityName: ENTITY, id: env.id });
+    const late = await timedOutDelete(env);
+    await env.counter.follow(fresh.entity, fresh.versionId);
+    env.counter.commit(A);
+    await late.deliver();
+    await flush();
+    expect(env.counter.info()!.commits).toEqual([A]);
+  });
+});
+
+describe("stale result-unknown errors", () => {
+  it("a late push success clears the refusal recorded by a later push (another tag)", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    await timeOut();
+    await push;
+    env.counter.commit(B);
+    await env.counter.push();
+    const refused = env.client.getState().error;
+    expect(refused!.message).toMatch(/an earlier push of this entity timed out/);
+    await late.deliver();
+    await flush();
+    expect(env.client.getState().error).toBeUndefined();
+  });
+
+  it("an error that is not about the resolved push is kept", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    await timeOut();
+    await push;
+    // Another operation records its own error meanwhile.
+    const login = env.client.login({ entityName: "user", credentials: {} } as any);
+    await flush();
+    env.take("login").fail(networkFailed("login failed"));
+    await login.catch(() => undefined);
+    await late.deliver();
+    await flush();
+    expect(env.client.getState().error).toMatchObject({ message: "login failed" });
+  });
+});
+
+describe("error predicates", () => {
+  it("recognize the errors recorded in state.error (plain objects) and thrown errors", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    env.take("push");
+    await timeOut();
+    await push;
+    const plain = JSON.parse(JSON.stringify(env.client.getState().error));
+    expect(isPushResultUnknownError(plain)).toBe(true);
+    expect(isDeleteResultUnknownError(plain)).toBe(false);
+    expect(isFollowUpPullError(plain)).toBe(false);
+    expect(isRequestTimeoutError(plain)).toBe(false);
+    expect(isServerError(plain)).toBe(false);
+    expect(isServerError(createServerError("x", "NotFound"))).toBe(true);
+    expect(isServerError({ at: "server", type: "Nope" })).toBe(false);
+    for (const value of [undefined, null, "x", 1]) {
+      expect(isPushResultUnknownError(value)).toBe(false);
+      expect(isServerError(value)).toBe(false);
+    }
+
+    const pull = env.counter.pull();
+    env.take("pull");
+    const timedOut = pull.catch((e) => e);
+    await timeOut();
+    expect(isRequestTimeoutError(await timedOut)).toBe(true);
   });
 });
 
