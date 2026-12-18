@@ -19,12 +19,14 @@ import deepEqual from "fast-deep-equal";
  * and are not trusted for identity: comparisons involving them fall back to
  * reference / deep equality, as without ids.
  *
- * Ids of the right length may still be misaligned (e.g. the public
- * `LocalStateUpdater.revert` followed by `LocalStateUpdater.commit`, neither
- * of which knows the ids). An id equal to a known one (sent or confirmed) on
- * an operation that differs from the known operation proves it: the ids of
- * that state are then not used at all (`idsContradict`), nothing is
- * confirmed by id, and transitions return the state without `commitIds`.
+ * Ids of the right length may still be misaligned when the commits are
+ * changed without keeping the ids (the public `LocalStateUpdater.commit` /
+ * `revert` of `@phenyl/client` drop `commitIds` for that reason; an
+ * application writing the LocalState itself may not). An id equal to a known
+ * one (sent or confirmed) on an operation that differs from the known
+ * operation (also as a JSON copy) proves it: the ids of that state are then
+ * not used at all (`idsContradict`), nothing is confirmed by id, and
+ * transitions return the state without `commitIds`.
  */
 export type EntitySyncState<E> = {
   /** Last state confirmed by the server at `versionId`. */
@@ -169,8 +171,8 @@ const STALE: StaleOutcome = { type: "stale", needsPull: true };
 /**
  * Whether the ids of a state contradict known (id, operation) pairs: some
  * commit carries a known id but its operation is not the known operation
- * (neither the same reference nor deep-equal). Then the ids of the state are
- * misaligned with its commits and none of them identifies a commit.
+ * (neither the same reference, deep-equal, nor equal as JSON copies, see
+ * `isCanonicallySameOperation`). Then the ids of the state are misaligned with its commits and none of them identifies a commit.
  * Legacy ids count too: an equal legacy id is taken as the same commit
  * (`isSameCommit`), so it must not contradict either.
  */
@@ -182,8 +184,35 @@ function idsContradict(
   if (ids === undefined) return false;
   return ids.some((id, i) => {
     const op = known(id);
-    return op !== undefined && !isSameOperation(commits[i], op);
+    return op !== undefined && !isCanonicallySameOperation(commits[i], op);
   });
+}
+
+/**
+ * `isSameOperation`, or equal once both are copied through JSON. Used only to
+ * decide whether an id contradicts a known (id, operation) pair: a JSON copy
+ * of the LocalState (persisted store, `JSON.parse(JSON.stringify(state))`)
+ * keeps the ids but not every operation exactly (`undefined` values are
+ * dropped, Dates become strings), and the copy of a commit must not
+ * contradict its own id (the commit would be sent again: double apply).
+ *
+ * When an operation cannot be serialized (BigInt, cycles), the JSON leg is
+ * false: the deep-equal verdict stands and the ids count as contradicted.
+ * Such an operation cannot be the JSON copy of another, and a contradiction
+ * only falls back to the comparison without ids (reference / deep equality,
+ * the behaviour before operation ids), whereas a false match would let an id
+ * alone confirm (remove) a commit that was never sent: loss.
+ */
+function isCanonicallySameOperation(
+  a: GeneralUpdateOperation,
+  b: GeneralUpdateOperation
+): boolean {
+  if (isSameOperation(a, b)) return true;
+  try {
+    return deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+  } catch {
+    return false;
+  }
 }
 
 /**

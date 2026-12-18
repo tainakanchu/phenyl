@@ -349,3 +349,60 @@ describe("operation ids: an equal id on a different operation (misaligned ids)",
     ).toEqual(new Set());
   });
 });
+
+describe("operation ids: a JSON copy of a commit does not contradict its own id", () => {
+  const withUndefined: GeneralUpdateOperation = {
+    $inc: { count: 1 },
+    $set: { memo: undefined },
+  } as GeneralUpdateOperation;
+  const withDate: GeneralUpdateOperation = {
+    $inc: { count: 1 },
+    $set: { at: new Date(0) },
+  } as GeneralUpdateOperation;
+
+  for (const [label, op] of [
+    ["an undefined value", withUndefined],
+    ["a Date", withDate],
+  ] as const) {
+    it(`applyPushResult: a JSON copy of a sent commit with ${label} is confirmed by its id (normal path)`, () => {
+      const s = commit(follow(entity, "v1"), op, "op1");
+      const plan = planPush(s)!;
+      const copy = jsonClone(s);
+      expect(copy.commits).not.toStrictEqual(s.commits);
+      const { state, outcome } = applyPushResult(copy, plan, {
+        hasEntity: 0,
+        operations: [],
+        versionId: "v2",
+      });
+      expect(outcome.type).toBe("applied");
+      expect(state.commits).toEqual([]);
+      expect(state.commitIds).toEqual([]);
+      expect(state.versionId).toBe("v2");
+    });
+
+    it(`confirmedCommitIds / removeCommitsByIds: a JSON copy of a confirmed commit with ${label} is identified`, () => {
+      const s = jsonClone(commit(commit(follow(entity, "v1"), op, "op1"), opB, "op2"));
+      const confirmed = new Map([["op1", op]]);
+      expect(confirmedCommitIds(s, confirmed)).toEqual(new Set(["op1"]));
+      const removed = removeCommitsByIds(s, confirmed);
+      expect(removed.commits).toEqual([opB]);
+      expect(removed.commitIds).toEqual(["op2"]);
+    });
+  }
+
+  it("an operation that cannot be serialized (BigInt) keeps the deep-equal verdict: the ids are contradicted", () => {
+    const big = { $set: { big: BigInt(1) } } as unknown as GeneralUpdateOperation;
+    const s = commit(follow(entity, "v1"), opA, "op1");
+    expect(confirmedCommitIds(s, new Map([["op1", big]]))).toEqual(new Set());
+    expect(confirmedCommitIds(s, new Map([["op1", opA]]))).toEqual(
+      new Set(["op1"])
+    );
+  });
+
+  it("a different operation is still a contradiction", () => {
+    const s = jsonClone(commit(follow(entity, "v1"), withUndefined, "op1"));
+    expect(
+      confirmedCommitIds(s, new Map([["op1", { $inc: { count: 2 } }]]))
+    ).toEqual(new Set());
+  });
+});
