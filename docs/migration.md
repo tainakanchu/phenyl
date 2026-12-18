@@ -36,6 +36,7 @@
 | `@types/mongodb` | `^4.0.0`（devDependency、空の stub） | 削除 | なし |
 | `MongoDbConnection#collection` の型 | `Collection`（= `Collection<Document>`） | `Collection<PhenylMongoDocument>`（`_id?: string \| ObjectId`） | 文字列の `_id` でフィルタしても型エラーにならない |
 | `engines.node`（`@phenyl/mongodb` のみ） | `>=20` | **`>=20.19.0`**（ドライバ 7 の要件） | Node 20.0–20.18 はサポート外 |
+| 接続文字列（ドライバ 6 から） | 真偽値に `1` / `y` / `yes` / `t` / `0` / `no` などを受け付け、繰り返したオプションは最初の値を採用 | 真偽値は `true` / `false` のみ、繰り返し不可のオプションの重複は `MongoParseError`（`MongoClient` 生成時。アプリ起動時に失敗する） | 本番・staging の接続文字列を確認する（Atlas が発行する `mongodb+srv://...?retryWrites=true&w=majority` はそのままでよい） |
 | MONGODB-AWS 認証 | URI・オプションで認証情報を渡せた | `@aws-sdk/credential-providers` が必須、認証情報は AWS SDK から取得 | Atlas の AWS IAM 認証を使っている場合のみ。`@aws-sdk/credential-providers` を追加し、URI を `?authMechanism=MONGODB-AWS` だけにする |
 
 **Atlas を 8.0 に上げる前に、ドライバ 6.9 以上（この更新）をデプロイすること**。7.10 は MongoDB 6.0 / 7.0 / 8.0 に対応するため、デプロイ後に Atlas を 1 メジャーずつ上げればよい。途中で止める場合の各段階（5.9 / 6.22 / 7.10）は ADR-0013 を参照。
