@@ -295,7 +295,11 @@ describe("Merge Operations", () => {
           })
           .catch((e) => e);
         assert.deepStrictEqual(error.name, "MongoServerError");
-        assert.deepStrictEqual(error.errmsg, "Document failed validation");
+        // 121 = DocumentValidationFailure. MongoDB 8 prefixes the message
+        // ("Plan executor error during update :: caused by :: ..."), so the
+        // code is the version-independent check.
+        assert.deepStrictEqual(error.code, 121);
+        expect(error.errmsg).toContain("Document failed validation");
 
         const rollbackedResult = await client
           .db(dbName)

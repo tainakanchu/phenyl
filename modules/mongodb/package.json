@@ -22,9 +22,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "pretest": "test/scripts/init-mongodb.sh",
-    "test": "vitest run || (pnpm run posttest && exit 1)",
-    "posttest": "test/scripts/close-mongodb.sh",
+    "test": "test/scripts/run-tests.sh",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
