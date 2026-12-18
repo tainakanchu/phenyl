@@ -285,7 +285,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 | turbo | `^2.2.3` | `package.json` |
 | lerna-lite | `@lerna-lite/{cli,publish,run} ^1.17.0`、`npmClient: pnpm` | `lerna.json` |
 | tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |
-| sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^4.0.0`（4.17.2）。`pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
+| sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^7.10.1`（2026-12-18 に 4.17.2 から段階的に更新。`bson` は直接依存しない。ADR-0013）。sp2 / ws は `pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
 
 - `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenyl/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
 - 内部依存は `workspace:^`（`modules/*/node_modules/@phenyl/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
@@ -317,7 +317,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 - `websocket-client/package.json` の `types: "lib/esm/index.d.ts"` は引き続き存在しないパス（D15、未修正）。
 - `http-client`/`rest-api`/`http-server` 等は default export、`express`/`central-state` 等は named export と混在 (§1 参照)。
 
-CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop`、flake の Node 26 / pnpm / mongodb-ce）で `@phenyl/mongodb` を実行し、Nix store をキャッシュする（mongodb は Node 22 では実行しない）。
+CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop .#mongodb-<系列>`、flake の Node 26 / pnpm / mongodb-ce）で `@phenyl/mongodb` を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix で実行し、Nix store を系列ごとにキャッシュする（mongodb は Node 22 では実行しない）。
 `renovate.json` は `config:base` のみ。
 
 ---

@@ -108,6 +108,7 @@
   単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
 - 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
 - ✅ MongoDB adapter のテストを CI で実行（ローカルと同じ Nix flake の dev shell で mongod を起動。`CONTRIBUTING.md`）
+- ✅ MongoDB Node.js ドライバ 4.17 → 7.10.1 を 1 メジャーずつ更新（ADR-0013。Atlas の 8.0 移行に必要な 6.9 以上を満たす。`@phenyl/mongodb` は `engines.node >=20.19.0`）。テストと CI を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix に（flake の `.#mongodb-<系列>`）
 - ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で扱う）、
   未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
 

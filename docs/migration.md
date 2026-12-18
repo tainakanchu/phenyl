@@ -3,6 +3,7 @@
 現行 Phenyl（v4.x, `@phenyl/redux` 利用）から段階的に移行するための方針。
 **API・データ形式の破壊的変更は、Phase 5 の HTTP ステータスコードの 1 点だけ**（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」。メジャーバージョンでリリースする）。
 ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
+`@phenyl/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenyl/mongodb`: MongoDB ドライバの更新」）。
 
 ## 方針
 
@@ -23,6 +24,21 @@
 | `@phenyl/api-explorer-client` | ソースからビルド | **凍結**（ビルド不能な CRA のため。公開済み 4.2.0 をそのまま利用） | `@phenyl/api-explorer` は従来どおり動作（4.2.0 の `build/index.html` を配信） |
 
 クラスフィールドは `useDefineForClassFields: false` で出力しており、ES5 出力時と同じ初期化順序を保つ。
+
+## `@phenyl/mongodb`: MongoDB ドライバの更新（ADR-0013）
+
+保存形式（`_id` の扱い、`_PhenylMeta`）と DbClient としての挙動は変わらない（MongoDB 6.0 / 7.0 / 8.0 / 8.3 で同じテストが通る）。変わるのは依存と、`@phenyl/mongodb` が公開しているドライバの型。
+
+| 項目 | 旧 | 新 | 利用者への影響 |
+|---|---|---|---|
+| `mongodb`（ドライバ） | `^4.0.0`（4.17.2） | **`^7.10.1`** | `connect()` の `MongoClientOptions`、`MongoDbConnection#collection` の `Collection`、`watch()` の `ChangeStream` がドライバ 7 の型になる。ドライバ 5–7 で削除されたオプション（`useNewUrlParser`、`useUnifiedTopology`、`keepAlive`、SSL 系の旧オプションなど）を渡していれば削除する。アプリが自分でも `mongodb` に依存している場合は 7.x に揃える |
+| `bson` | `^4.4.0` | **依存しない**（`ObjectId` はドライバの再 export を使う） | アプリが `bson` の `ObjectId` を `@phenyl/mongodb` に渡す場合は bson 7.x（ドライバと同じメジャー）にする。`mongodb` から import するのが確実 |
+| `@types/mongodb` | `^4.0.0`（devDependency、空の stub） | 削除 | なし |
+| `MongoDbConnection#collection` の型 | `Collection`（= `Collection<Document>`） | `Collection<PhenylMongoDocument>`（`_id?: string \| ObjectId`） | 文字列の `_id` でフィルタしても型エラーにならない |
+| `engines.node`（`@phenyl/mongodb` のみ） | `>=20` | **`>=20.19.0`**（ドライバ 7 の要件） | Node 20.0–20.18 はサポート外 |
+| MONGODB-AWS 認証 | URI・オプションで認証情報を渡せた | `@aws-sdk/credential-providers` が必須、認証情報は AWS SDK から取得 | Atlas の AWS IAM 認証を使っている場合のみ。`@aws-sdk/credential-providers` を追加し、URI を `?authMechanism=MONGODB-AWS` だけにする |
+
+**Atlas を 8.0 に上げる前に、ドライバ 6.9 以上（この更新）をデプロイすること**。7.10 は MongoDB 6.0 / 7.0 / 8.0 に対応するため、デプロイ後に Atlas を 1 メジャーずつ上げればよい。途中で止める場合の各段階（5.9 / 6.22 / 7.10）は ADR-0013 を参照。
 
 ## Phase 1 で変わる挙動（バグ修正）
 

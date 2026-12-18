@@ -248,6 +248,18 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`, `versioning.ts:176`)、`op` は `JSON.stringify(operation)`。push 中は `_PhenylMeta.locked` が付く。**must keep (永続データ)**。
 
+### 3.4 @phenyl/mongodb
+
+> 2026-12-18 追記（スナップショット後の変更）: MongoDB Node.js ドライバを 4.17 → 7.10 に更新（ADR-0013、`migration.md`）。
+
+| export | 内容 | 要否 |
+|---|---|---|
+| `connect(url, dbName, mongoClientOptions?)` | `MongoDbConnection` を返す。第 3 引数はドライバの `MongoClientOptions` | should keep（引数の形。オプションの型はドライバのメジャーに従って変わる） |
+| `PhenylMongoDbClient` / `createEntityClient` / `PhenylMongoDbEntityClient` / `createPhenylClients` | `DbClient` / `EntityClient` の MongoDB 実装。`watch()` はドライバの `ChangeStream` を返す | must keep |
+| 保存形式 | `id` を `_id` に保存。24 桁の小文字 16 進は `ObjectId`、それ以外は文字列のまま。読み出し時に `id`（文字列）へ戻す | must keep (永続データ) |
+
+ドライバの型（`MongoClientOptions`、`Collection`、`ChangeStream`）を公開しているため、ドライバのメジャー更新は利用者にとって型の破壊的変更になる。サーバーとの互換性はドライバのバージョンで決まる（MongoDB 8.0 の正式対応はドライバ 6.9 以上）。
+
 ---
 
 ## 4. HTTP ワイヤプロトコル (http-rules)
