@@ -334,6 +334,32 @@ describe("useSyncStatus", () => {
     expect(result.current.all.error?.message).toMatch(/offline/);
   });
 
+  it("accepts a null id (no entity: nothing counted) and requires an entity name with an id", async () => {
+    const { client } = await createTestClient();
+    await client.entity("user", "u1").follow(alice, "v1");
+    await client.entity("memo", "u1").follow({ id: "u1", body: "" }, "v1");
+    await client.entity("user", "u1").commit({ $set: { name: "A2" } });
+    await client.entity("memo", "u1").commit({ $set: { body: "b" } });
+    const { result } = renderHook(
+      () => ({
+        none: useSyncStatus("user", null),
+        u1: useSyncStatus("user", "u1"),
+      }),
+      { wrapper: wrapper(client) }
+    );
+    expect(result.current.none.pendingCommits).toBe(0);
+    expect(result.current.u1.pendingCommits).toBe(1);
+
+    const generic = (id: string) =>
+      // An id without an entity name would match that id under every
+      // entity name: rejected (a type error with createPhenylHooks).
+      (useSyncStatus as (name?: string, id?: string) => unknown)(undefined, id);
+    expect(() =>
+      renderHook(() => generic("u1"), { wrapper: wrapper(client) })
+    ).toThrow(/entity name/);
+    consoleMessages.length = 0;
+  });
+
   it("classifies the errors by the prefixes of @phenyl/client", () => {
     expect(syncErrorKind(undefined)).toBeUndefined();
     const kind = (prefix: string) => syncErrorKind({ message: `${prefix}x` });

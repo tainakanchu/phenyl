@@ -68,6 +68,16 @@ export function Typed() {
   const some = hooks.useEntities("memo", ["m1"]);
   assertType<Equals<typeof some, readonly (Memo | undefined)[]>>();
 
+  // useSyncStatus: an id needs an entity name; a null id is accepted.
+  hooks.useSyncStatus();
+  hooks.useSyncStatus("user");
+  hooks.useSyncStatus("user", "u1");
+  hooks.useSyncStatus("user", null);
+  // @ts-expect-error: an id without an entity name
+  hooks.useSyncStatus(undefined, "u1");
+  // @ts-expect-error
+  hooks.useSyncStatus("unknown");
+
   const online = hooks.useSelector((s) => s.network.isOnline);
   assertType<Equals<typeof online, boolean>>();
 

@@ -382,4 +382,33 @@ describe("useCommand", () => {
     expect(result.current.user.hasPendingCommits).toBe(false);
     expect(result.current.push[1].status).toBe("success");
   });
+
+  it("reports success for a failed push: the client records push failures in state.error (pinned)", async () => {
+    const { client, pending } = await createTestClient({ manual: true });
+    const follow = client.entity("user", "u1").follow(alice, "v1");
+    await follow;
+    const { result } = renderHook(
+      () => ({
+        status: hooks.useSyncStatus("user", "u1"),
+        push: useCommand((c) => c.entity("user", "u1").push()),
+      }),
+      { wrapper: wrapper(client) }
+    );
+    await act(() => client.entity("user", "u1").commit({ $set: { name: "A2" } }));
+    let r: unknown;
+    await act(async () => {
+      const running = result.current.push[0]();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const push = pending.find((p) => p.method === "push")!;
+      push.reject(new Error("server rejected the push"));
+      r = await running;
+    });
+    // The push promise resolved: useCommand cannot tell that it failed.
+    expect(r).toEqual({ ok: true, data: undefined });
+    expect(result.current.push[1].status).toBe("success");
+    // The failure is in the LocalState (commits kept, state.error set).
+    expect(result.current.status.pendingCommits).toBe(1);
+    expect(result.current.status.error).toBeDefined();
+    expect(result.current.status.errorKind).toBe("other");
+  });
 });

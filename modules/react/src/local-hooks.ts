@@ -286,18 +286,33 @@ export function syncErrorKind(error: unknown): SyncErrorKind | undefined {
   return "other";
 }
 
-/** The sync status of the client, of an entity name, or of one entity. */
+/**
+ * The sync status of the client (no argument), of an entity name, or of one
+ * entity (`entityName` and `id`). An `id` requires an `entityName` (ids are
+ * unique per entity name only). `id: null` means no entity (as with
+ * `useEntity`): nothing is counted, `requests` / `error` are still global.
+ */
+export function useSyncStatus<TM extends GeneralTypeMap>(): SyncStatus;
 export function useSyncStatus<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>
->(entityName?: EN, id?: string): SyncStatus {
+>(entityName: EN, id?: string | null): SyncStatus;
+export function useSyncStatus<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+>(entityName?: EN, id?: string | null): SyncStatus {
+  if (entityName === undefined && id != null) {
+    throw new Error(
+      "useSyncStatus: an id needs an entity name (useSyncStatus(entityName, id))."
+    );
+  }
   const selector = useCallback(
     (state: LocalStateOf<TM>): SyncStatus => {
       let pendingCommits = 0;
       const countEntities = (
         byId: Record<string, LocalEntityInfo<any>> | undefined
       ) => {
-        if (!byId) return;
+        if (!byId || id === null) return;
         if (id !== undefined) {
           if (Object.prototype.hasOwnProperty.call(byId, id)) {
             pendingCommits += byId[id].commits.length;
@@ -317,6 +332,7 @@ export function useSyncStatus<
         for (const name of Object.keys(entities)) countEntities(entities[name]);
       const unreachedCommits = state.unreachedCommits.filter(
         (u) =>
+          id !== null &&
           (entityName === undefined || u.entityName === entityName) &&
           (id === undefined || u.id === id)
       ).length;

@@ -46,9 +46,10 @@ export interface PhenylHooks<
     isEqual?: (a: T, b: T) => boolean
   ): T;
   useSession(): NonNullable<LocalStateOf<TM>["session"]> | null;
+  useSyncStatus(): SyncStatus;
   useSyncStatus<EN extends EntityNameOf<TM>>(
-    entityName?: EN,
-    id?: string
+    entityName: EN,
+    id?: string | null
   ): SyncStatus;
   useQuery<T>(
     fn: (client: C) => Promise<T>,
