@@ -60,6 +60,8 @@ import {
   deleteTimedOutError,
   FOLLOW_UP_PULL_ERROR_PREFIX,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
+  isServerError,
+  pushLateFailureError,
   pushRefusedError,
   pushResultWriteUnknownError,
   pushTimedOutError,
@@ -1485,6 +1487,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     void late
       .then((response) =>
         this.entityQueue.run(key, async () => {
+          if (!resolvesUnknownPush(response)) {
+            // The response tells nothing about the push (a failure made on
+            // the client, e.g. NetworkFailed or an undecodable body, or a
+            // malformed result): the server may have applied it. The block
+            // stays (escape: follow the entity again), and nothing is added
+            // to unreachedCommits (repush must not re-send the commits).
+            return this.lateUnresolvedPush(task, response);
+          }
           this.unknownPushes.remove(key, unknown);
           const written = await this.handlePushResponse(
             task,
@@ -1506,6 +1516,29 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return this.assignToState(
       ...(discarded ? [] : [LocalStateUpdater.error(pushTimedOutError(ms), tag)]),
       LocalStateUpdater.removeNetworkRequest(this.state, tag)
+    );
+  }
+
+  /**
+   * A late push response that does not resolve the unknown result
+   * (`resolvesUnknownPush`): the error is recorded with the tag unless the
+   * lineage changed; the commits and the block are kept.
+   */
+  private lateUnresolvedPush<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>,
+    response: Settled<unknown>
+  ): Promise<W | undefined> {
+    const { entityName, id, tag, generation } = task;
+    if (!this.isSameLineage(entityName, id, generation)) {
+      return Promise.resolve(undefined);
+    }
+    return this.assignToState(
+      LocalStateUpdater.error(
+        pushLateFailureError(
+          response.ok ? new Error("the response is malformed") : response.error
+        ),
+        tag
+      )
     );
   }
 
@@ -2049,3 +2082,14 @@ function isPushResult(result: unknown): boolean {
 
 /** A writer exception held until the operation has finished. */
 type HeldWriteError = { error: unknown } | undefined;
+
+/**
+ * Whether the late response of a timed-out push resolves its unknown
+ * result (ADR-0009): a successful response of the expected shape (the
+ * server applied it), or an error that the server sent (it did not).
+ */
+function resolvesUnknownPush(response: Settled<unknown>): boolean {
+  return response.ok
+    ? isPushResult(response.result)
+    : isServerError(response.error);
+}

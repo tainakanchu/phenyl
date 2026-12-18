@@ -9,11 +9,25 @@ import {
   createClient,
   createInitialState,
   createLocalStore,
+  isPushResultUnknownError,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   SyncEngine,
   REQUEST_TIMEOUT_ERROR_PREFIX,
 } from "../src";
+import { createServerError, PhenylRestApiClient } from "@phenyl/utils";
 import { createSyncServer, ENTITY, flush, networkFailed } from "./sync-env";
+
+/** What PhenylRestApiClient rejects with for a body that is not a Phenyl response. */
+class GatewayClient extends PhenylRestApiClient<any> {
+  async handleRequestData(): Promise<any> {
+    return { message: "Bad gateway" };
+  }
+}
+async function gatewayError(): Promise<any> {
+  return new GatewayClient()
+    .push({ entityName: ENTITY, id: "x", operations: [], versionId: null } as any)
+    .catch((e) => e);
+}
 
 const TIMEOUT = 1000;
 
@@ -196,7 +210,7 @@ describe("push timeout: the result is unknown", () => {
     expect(env.counter.get()).toEqual(await env.serverEntity());
   });
 
-  it("late failure: the commits become pushable again and are sent once", async () => {
+  it("late server error: the block is lifted and the commits are sent once", async () => {
     const env = await createEnv();
     env.counter.commit(A);
     const push = env.counter.push();
@@ -204,15 +218,16 @@ describe("push timeout: the result is unknown", () => {
     await timeOut();
     await push;
 
-    late.fail(networkFailed("connection reset"));
+    late.fail(createServerError("Rejected by the server", "BadRequest"));
     await flush();
     const state = env.client.getState();
-    // Recorded as the push failure it is (by the transport contract the
-    // server did not apply it).
+    // Recorded as the push failure it is (the server answered: not applied).
     expect(state.error).toMatchObject({
-      type: "NetworkFailed",
-      message: "connection reset",
+      type: "BadRequest",
+      at: "server",
+      message: "Rejected by the server",
     });
+    expect(state.unreachedCommits).toEqual([]);
     expect(env.counter.info()!.commits).toEqual([A]);
 
     const p = env.counter.push();
@@ -222,6 +237,88 @@ describe("push timeout: the result is unknown", () => {
     await p;
     expect((await env.serverEntity()).n).toBe(1);
     expect(env.counter.get()).toEqual(await env.serverEntity());
+  });
+
+  it("late server error of the real server (rejected push): the block is lifted", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    await timeOut();
+    await push;
+    // The server rejects the push (its versionId is unknown to it).
+    late.payload.versionId = "unknown-version";
+    await late.deliver();
+    await flush();
+    expect(env.client.getState().error).toMatchObject({ at: "server" });
+
+    env.counter.push();
+    await flush();
+    expect(env.sent("push")).toBe(2);
+  });
+
+  const localFailures: Array<[string, () => any]> = [
+    // e.g. PhenylHttpClient on a 502 / 504 HTML body.
+    ["a SyntaxError", () => new SyntaxError("Unexpected token < in JSON at position 0")],
+    ["NetworkFailed", () => networkFailed("connection reset")],
+    // A gateway JSON body that is not a Phenyl response, decoded by
+    // PhenylRestApiClient.
+    ["a gateway body", () => gatewayError()],
+  ];
+  for (const [name, error] of localFailures) {
+    it(`late failure with ${name} (not from the server): the result stays unknown and nothing is re-sent`, async () => {
+      const env = await createEnv();
+      env.counter.commit(A);
+      const push = env.counter.push();
+      const late = env.take("push");
+      await timeOut();
+      await push;
+
+      // The server applied the push, but its response failed on the way.
+      await late.executeOnServer();
+      late.fail(await error());
+      await flush();
+      const state = env.client.getState();
+      expect(isPushResultUnknownError(state.error)).toBe(true);
+      expect(state.unreachedCommits).toEqual([]);
+      expect(state.network.isOnline).toBe(true);
+      expect(env.counter.info()!.commits).toEqual([A]);
+
+      // Still blocked: push / commitAndPush / repush send nothing.
+      await env.counter.push();
+      await env.client.commitAndPush({ entityName: ENTITY, id: env.id, operation: B });
+      await env.client.repush();
+      expect(env.sent("push")).toBe(1);
+      expect(env.client.getState().unreachedCommits).toEqual([]);
+      expect((await env.serverEntity()).n).toBe(1);
+
+      // Escape: follow the entity again.
+      const fresh = await env.server.get({ entityName: ENTITY, id: env.id });
+      await env.counter.follow(fresh.entity, fresh.versionId);
+      env.counter.commit(B);
+      const p = env.counter.push();
+      await env.take("push").deliver();
+      await p;
+      expect((await env.serverEntity()).n).toBe(11);
+    });
+  }
+
+  it("late malformed response: the result stays unknown and nothing is re-sent", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    await timeOut();
+    await push;
+
+    await late.executeOnServer();
+    late.respondWith({ unexpected: true });
+    await flush();
+    expect(env.client.getState().unreachedCommits).toEqual([]);
+    expect(env.counter.info()!.commits).toEqual([A]);
+    await env.counter.push();
+    expect(env.sent("push")).toBe(1);
+    expect((await env.serverEntity()).n).toBe(1);
   });
 
   it("commitAndPush / pushAndCommit / repush are refused while the result is unknown", async () => {

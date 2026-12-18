@@ -171,3 +171,91 @@ export async function raceTimeout<T>(
     timers.clearTimeout(timer);
   }
 }
+
+/**
+ * Whether `error` (a thrown error or `state.error`) is an error that a
+ * server sent: a PhenylError with `at: "server"` and a server error type,
+ * as `PhenylRestApiClient` makes from a decoded error response. Errors made
+ * on the client (`NetworkFailed`, a `SyntaxError` from a non-JSON body,
+ * anything without `at: "server"`) are not: the request may have reached
+ * the server and been applied.
+ */
+export function isServerError(error: unknown): boolean {
+  if (error == null || typeof error !== "object") return false;
+  const e = error as { at?: unknown; type?: unknown };
+  return (
+    e.at === "server" &&
+    typeof e.type === "string" &&
+    SERVER_ERROR_TYPES.has(e.type)
+  );
+}
+
+const SERVER_ERROR_TYPES = new Set([
+  "BadRequest",
+  "Unauthorized",
+  "Forbidden",
+  "NotFound",
+  "InternalServer",
+]);
+
+function messageStartsWith(error: unknown, prefix: string): boolean {
+  if (error == null || typeof error !== "object") return false;
+  const { message } = error as { message?: unknown };
+  return typeof message === "string" && message.startsWith(prefix);
+}
+
+/**
+ * Whether `error` (e.g. `state.error`) says that the result of a push is
+ * unknown (ADR-0009): a push timed out, its late response failed without a
+ * server answer, or a push was refused because of such a push. Do not
+ * commit the operations again on this error.
+ */
+export function isPushResultUnknownError(error: unknown): boolean {
+  return messageStartsWith(error, PUSH_RESULT_UNKNOWN_ERROR_PREFIX);
+}
+
+/**
+ * Whether `error` says that the result of a delete is unknown (ADR-0009),
+ * or that a push was refused because of such a delete.
+ */
+export function isDeleteResultUnknownError(error: unknown): boolean {
+  return messageStartsWith(error, DELETE_RESULT_UNKNOWN_ERROR_PREFIX);
+}
+
+/**
+ * Whether `error` is the error of a follow-up pull after a successful push
+ * (the push itself succeeded; a pull is needed to catch up).
+ */
+export function isFollowUpPullError(error: unknown): boolean {
+  return messageStartsWith(error, FOLLOW_UP_PULL_ERROR_PREFIX);
+}
+
+/**
+ * Whether `error` says that a push succeeded but whether its result was
+ * written to the LocalState is unknown.
+ */
+export function isPushResultWriteUnknownError(error: unknown): boolean {
+  return messageStartsWith(error, PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX);
+}
+
+/**
+ * Whether `error` is the error a pull rejected with because it timed out
+ * (`requestTimeoutMs`).
+ */
+export function isRequestTimeoutError(error: unknown): boolean {
+  return messageStartsWith(error, REQUEST_TIMEOUT_ERROR_PREFIX);
+}
+
+/**
+ * The error recorded when the late response of a timed-out push failed
+ * without a server answer (e.g. `NetworkFailed`, or a body that could not
+ * be decoded): the result is still unknown.
+ */
+export function pushLateFailureError(e: any): Error {
+  const err = createError(toError(e));
+  return createError({
+    type: "InvalidData",
+    at: "local",
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the late response of a timed-out push failed on the client (${err.message}); the server may have applied it. The commits are kept and are not pushed again (follow the entity again to push). Do not commit them again.`,
+  } as any);
+}

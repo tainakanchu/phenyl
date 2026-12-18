@@ -3,6 +3,12 @@ export type { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
 export {
   DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
   FOLLOW_UP_PULL_ERROR_PREFIX,
+  isDeleteResultUnknownError,
+  isFollowUpPullError,
+  isPushResultUnknownError,
+  isPushResultWriteUnknownError,
+  isRequestTimeoutError,
+  isServerError,
   MAX_STALE_PUSH_PULL_ATTEMPTS,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
