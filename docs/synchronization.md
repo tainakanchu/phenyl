@@ -142,12 +142,11 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     dispatch はその pull の反映後に resolve する。pull が失敗した場合・上限に達した場合は、push の tag で「push 成功・後続 pull 失敗」の error を記録する（下記。reject しない）。
     pull 中にさらに generation が変わった場合、その応答・失敗は破棄する（再度の pull はしない）。
     unfollow で Entity が無い場合、失敗した push の応答、および **セッション境界をまたいだ場合** は pull しない。
-  - **セッション境界**: push 送信時点の epoch（`logout` / `phenyl/reset` で変わる）と sessionId を記録し、
-    応答・後続 pull の時点で epoch が変わっている（logout / reset があった）場合、または送信時の sessionId が別のセッションに置き換わっている場合
-    （送信時に sessionId が無く、その後最初のセッションが設定された場合は境界としない）は、後続 pull（N1 の再 pull、N2 の追いつき pull）を行わず、
-    error も記録しない（新しいセッションで古いセッションの push を pull したり、古い tag のエラーを新しいセッションに出したりしないため）。
-    ただし N1 の再 pull 中に、logout なしで別セッションへ切り替わっただけ（系譜は同じ）の場合は、確定済み commit は除去する（再送による二重適用を防ぐため）。
-    その Entity は次の pull / push まで、サーバーより古い場合がある。
+  - **セッション境界**: push 送信時点の epoch（`logout` / `phenyl/reset` で変わる）を記録し、
+    応答・後続 pull の時点で epoch が変わっている場合は、後続 pull（N1 の再 pull、N2 の追いつき pull）を行わず、error も記録しない
+    （logout / reset で LocalState が初期化されるため、前のセッションの応答や古い tag のエラーを新しい状態に持ち込まない）。
+    logout を経ない別セッション ID への切り替え（setSession / login）は境界としない。状態と follow 中の Entity はそのまま引き継がれ、
+    サーバー上の Entity の状態はセッションに依存しないため、後続 pull は現在のセッションで行い、その失敗も現在のセッションの state に記録する。
   - `network.requests` から tag を除く（上記 pull を行う場合はその後）。
   pull の応答も同様に破棄する。`phenyl/replace` は generation を変えない（永続化状態の復元で同じ commits が戻る場合に、確定を失って二重送信しないため）。
 - **stale な push 応答**（送信後に versionId が進んでいた）: 同じ dispatch の中でまず pull し、その応答の後で
@@ -184,7 +183,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - H8: unreachedCommits の件数ベース管理（再 follow 後に古いエントリが残り、repush が無関係な後続 commit を送る）。unfollow 済み Entity での repush の reject は Phase 1 で修正済み
 - Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める（タイムアウトは Transport 層で Phase 2）
 - stale push の後続 pull、または N2 の追いつき pull が失敗した場合・再 pull の上限（3 回）まで stale だった場合、次の pull 成功まで確定済み操作（N2 ではサーバーの最新状態）が head に現れない（`state.error` に「push 成功・後続 pull 失敗」として記録される）
-- push 送信中に logout / reset / 別セッションへの切り替えがあった場合、追いつき pull は行わない（次の pull / push まで古い状態が残り得る。通知もしない）
+- push 送信中に logout / reset があった場合、追いつき pull は行わない（状態は初期化済み。同じ Entity を再 follow した場合は、その時点のデータのまま）
 - サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる
 - push / updateById の VersionDiff が operation を持たない
 - commit の同一性を deep equal で判定することによる誤認。系譜をまたぐ誤認は generation 規則で防止済み。同一系譜内の余地は Operation ID で解消
@@ -196,7 +195,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | N1 | 中 | stale push 後の追従 pull 自体が stale（その間に別の VersionDiff が到着）だと、確定済み commit を除去したまま pull されず、アプリに通知もない | ✅ 修正: 現在の versionId から再 pull（合計 3 回まで）。上限到達・失敗時は commit を除去し push の tag で error を記録（§7）。テスト: `sync-reliability-4.test.ts` の `[N1] stale push: the follow-up pull is itself made stale by a VersionDiff`（"fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once" ほか）, `[N1] retries exhausted` |
 | N2 | 中〜低 | push 中に古いスナップショットで再 follow された場合、成功応答を（正しく）破棄するが pull もしないため、次の pull までサーバーより古い状態が残る | ✅ 修正: 破棄した成功応答について、Entity が follow 中なら同じ dispatch 内で新しい系譜の pull を 1 回行う（§7）。テスト: `sync-reliability-4.test.ts` の `[N2] a discarded successful push response: the new lineage is caught up by a pull`（push / commitAndPush / pushAndCommit / repush、pull 失敗、再度の再 follow、logout、unfollow・失敗応答では pull しないこと） |
 | N2-R1 | 中 | （N1/N2 修正のレビュー）N2 の追いつき pull が 1 回限りで、VersionDiff で stale になると黙って破棄され、origin がサーバーより古いまま残る | ✅ 修正: N1 と同じ再 pull ロジック（`pullUntilApplied`、合計 3 回まで）を共有。上限到達・失敗時は push の tag で error（§7）。テスト: `sync-reliability-5.test.ts` の `[R1] the N2 catch-up pull is made stale by a VersionDiff` |
-| N2-R2 | 中 | （同）push 送信中に logout → 別セッションの setSession → 再 follow すると、追いつき pull が新しいセッションの sessionId で送られ、失敗すると logout 前の push の tag で新しいセッションに error が記録される | ✅ 修正: 送信時の epoch / sessionId を記録し、セッション境界をまたいだら追いつき pull・N1 の再 pull・error 記録をしない（§7）。同じセッション内の再 follow では従来どおり追いつく。テスト: `sync-reliability-5.test.ts` の `[R2] the catch-up does not cross a logout / session boundary`。`sync-reliability-3.test.ts` の reset / logout 後の再 follow のテストは「追いつき pull しない」に変更 |
+| N2-R2 | 中 | （同）push 送信中に logout → 別セッションの setSession → 再 follow すると、追いつき pull が新しいセッションの sessionId で送られ、失敗すると logout 前の push の tag で新しいセッションに error が記録される | ✅ 修正: 送信時の epoch を記録し、logout / reset をまたいだら追いつき pull・N1 の再 pull・error 記録をしない（§7）。logout を経ない別セッションへの切り替えや同じセッション内の再 follow では、現在のセッションで追いつく。テスト: `sync-reliability-5.test.ts` の `[R2] the catch-up does not cross a logout / reset boundary`。`sync-reliability-3.test.ts` の reset / logout 後の再 follow のテストは「追いつき pull しない」に変更 |
 | N2-R3 | 低 | （同）後続 pull の失敗が pull の生のエラーとして push の tag に記録され、push 自体の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: `type` / `at` / 形は維持し、message を「Push succeeded, but the follow-up pull failed: …」にする（§7）。テスト: `sync-reliability-5.test.ts` の `[R3] a failed follow-up pull after a successful push is distinguishable` |
 | N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | 文書化、または同一 versionId かつ参照一致の prefix なら epoch 変更時も確定扱いにする |
 | N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | follow / followAll / setSession で該当 Entity の unreachedCommits を消す |

@@ -81,15 +81,14 @@ export const MAX_STALE_PUSH_PULL_ATTEMPTS = 3;
 type Settled<T> = { ok: true; result: T } | { ok: false; error: any };
 
 /**
- * The session a push was sent in: the epoch (changed by logout / reset) and
- * the session id. See `MiddlewareHandler.isSameSession`.
+ * The session a push was sent in, identified by the epoch (changed by
+ * logout / reset). See `MiddlewareHandler.isSameSession`.
  */
-type SessionMark = { epoch: number; sessionId: string | undefined | null };
+type SessionMark = { epoch: number };
 
 /** Result of `MiddlewareHandler.pullUntilApplied`. */
 type FollowUpPullOutcome<E> =
   | { type: "discarded" }
-  | { type: "sessionChanged"; state: EntitySyncState<E> }
   | { type: "applied"; state: EntitySyncState<E> }
   | { type: "failed"; state: EntitySyncState<E>; error: any };
 
@@ -749,22 +748,21 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   private sessionMark(): SessionMark {
-    return { epoch: this.epoch, sessionId: this.sessionId };
+    return { epoch: this.epoch };
   }
 
   /**
    * Whether the session a push was sent in (`mark`) is still current: no
-   * logout / reset happened since, and the session was not replaced by a
-   * different one (setSession / login with another session id). Establishing
-   * the first session (no session id at send time) is not a boundary.
-   * Re-follows within the session (follow / followAll / setSession of the
-   * same session) are not boundaries either.
+   * logout / reset happened since. Only those wipe the LocalState, so only
+   * they are boundaries: a response from before them must not be brought
+   * into the new state. Switching to another session id without logout
+   * (setSession / login) keeps the state and the followed entities, and the
+   * server state of an entity does not depend on the session, so follow-up
+   * pulls then simply run with the current session (and their errors are
+   * recorded in it).
    */
   private isSameSession(mark: SessionMark): boolean {
-    return (
-      this.epoch === mark.epoch &&
-      (mark.sessionId == null || this.sessionId === mark.sessionId)
-    );
+    return this.epoch === mark.epoch;
   }
 
   /**
@@ -843,7 +841,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    *   then lacks those operations until the next successful pull.
    *
    * Nothing is pulled or recorded for a push sent before a session boundary
-   * (logout / reset, or a switch to another session; see `isSameSession`).
+   * (logout / reset; see `isSameSession`).
    * Everything derived from the state is computed right before the assign.
    */
   private async runPush<EN extends EntityNameOf<TM>>(task: PushTask<TM, EN>) {
@@ -853,7 +851,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
     const session = this.sessionMark();
     const response = await settle(() =>
-      this.client.push(task.command, session.sessionId)
+      this.client.push(task.command, this.sessionId)
     );
     if (!this.isSameLineage(entityName, id, generation)) {
       // Re-followed, unfollowed or reset while the request was in flight.
@@ -934,9 +932,6 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
               removeTag
             );
           case "applied":
-          case "sessionChanged":
-            // sessionChanged: the confirmed commits are still removed (the
-            // server has them), but nothing is recorded in the new session.
             return this.assignToState(
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
@@ -962,7 +957,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * older snapshot), its new lineage may be older than the server (which has
    * the pushed operations), so it is caught up with `pullUntilApplied` (base
    * version checked, local commits kept, stale responses retried). Nothing is
-   * pulled or recorded after logout / reset / a session switch, or when the
+   * pulled or recorded after logout / reset, or when the
    * entity is unfollowed. If the lineage changes again during the catch-up,
    * its response or failure is discarded. Not queued: called from inside the
    * entity's queued task. The push tag is removed in the same assign.
@@ -975,7 +970,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     removeTag: () => GeneralUpdateOperation
   ) {
     if (!this.isSameSession(session) || !this.isFollowed(entityName, id)) {
-      // Logout / reset / another session, or unfollowed: nothing to catch up.
+      // Logout / reset, or unfollowed: nothing to catch up.
       return this.assignToState(removeTag());
     }
     return this.pullUntilApplied(
@@ -990,7 +985,6 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       (outcome) => {
         switch (outcome.type) {
           case "discarded":
-          case "sessionChanged":
             return this.assignToState(removeTag());
           case "applied":
             return this.assignToState(
@@ -1015,11 +1009,8 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
    * between attempts. `finish` is called exactly once, in the same
    * synchronous stretch as the last response is read (so nothing dispatched
    * meanwhile is overwritten), with:
-   * - `discarded`: the lineage `generation` was replaced while a pull was in
-   *   flight;
-   * - `sessionChanged`: same lineage, but the session was replaced by another
-   *   one (see `isSameSession`) before or during a pull; `base()` is given,
-   *   nothing more is pulled and no error should be recorded;
+   * - `discarded`: the lineage `generation` was replaced, or a logout / reset
+   *   happened (see `isSameSession`), before or while a pull was in flight;
    * - `applied`: the pull result applied to `base()`;
    * - `failed`: `base()` and the pull error (or an exhaustion error).
    */
@@ -1033,9 +1024,9 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   ): Promise<R> {
     for (let attempt = 1; ; attempt++) {
       if (!this.isSameSession(session)) {
-        // Replaced by another session before this pull (without logout,
-        // which changes the lineage): nothing is pulled in the new session.
-        return finish({ type: "sessionChanged", state: base() });
+        // Logout / reset before this pull: the state was wiped, so nothing
+        // is pulled or recorded (handled like a replaced lineage).
+        return finish({ type: "discarded" });
       }
       const { versionId: pullBaseVersionId } = LocalStateFinder.getEntityInfo(
         this.state,
@@ -1051,10 +1042,6 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         return finish({ type: "discarded" });
       }
       const state = base();
-      if (!this.isSameSession(session)) {
-        // Another session (without logout, which changes the lineage).
-        return finish({ type: "sessionChanged", state });
-      }
       let error: any;
       try {
         if (!pulled.ok) throw pulled.error;

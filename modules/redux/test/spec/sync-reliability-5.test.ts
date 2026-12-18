@@ -20,7 +20,10 @@ import {
   flush,
   networkFailed,
 } from "../sync-helper";
-import { MAX_STALE_PUSH_PULL_ATTEMPTS } from "../../src/middleware";
+import {
+  FOLLOW_UP_PULL_ERROR_PREFIX,
+  MAX_STALE_PUSH_PULL_ATTEMPTS,
+} from "../../src/middleware";
 
 const D = { $inc: { n: 1000 } };
 const E = { $inc: { n: 10000 } };
@@ -204,7 +207,7 @@ describe("[R1] the N2 catch-up pull is made stale by a VersionDiff", () => {
   });
 });
 
-describe("[R2] the catch-up does not cross a logout / session boundary", () => {
+describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
   // Before: the catch-up pull was sent with the new session (s2) and its
   // failure was recorded in the new session with the pre-logout push tag.
   it("fixed (was BUG): push in flight; logout; setSession(s2); re-follow: no catch-up pull, nothing recorded", async () => {
@@ -280,7 +283,10 @@ describe("[R2] the catch-up does not cross a logout / session boundary", () => {
     expect(env.state().error).toBeUndefined();
   });
 
-  it("switch to a different session (s1 -> s2) without logout while the push is in flight: no catch-up", async () => {
+  // A session switch without logout (s1 -> s2) is not a boundary: the state
+  // and the followed entities are kept, and the server state of an entity
+  // does not depend on the session, so follow-up pulls run with s2.
+  it("switch to a different session (s1 -> s2) without logout while the push is in flight: caught up with a pull in s2", async () => {
     const env = await createSyncEnv();
     setSession(env, "s1");
     env.commit(A);
@@ -289,14 +295,20 @@ describe("[R2] the catch-up does not cross a logout / session boundary", () => {
     expect(call.args[1]).toBe("s1");
     setSession(env, "s2", true); // follows the user (v0) in a new session
     await call.deliver();
+    await flush();
+    const pull = env.take("pull");
+    expect(pull.args[1]).toBe("s2");
+    await pull.deliver();
     await p;
     await flush();
-    expect(pullCalls(env)).toHaveLength(0);
+    expect(pullCalls(env)).toHaveLength(1);
     expect(env.state().error).toBeUndefined();
-    expect(env.info().origin.n).toBe(0);
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(1);
+    expect(env.state().network.requests).toEqual([]);
   });
 
-  it("session switch (s1 -> s2, same lineage) during an N1 follow-up pull: confirmed commits removed, no retry, nothing recorded", async () => {
+  it("session switch (s1 -> s2, same lineage) during an N1 follow-up pull that fails: commits removed, error recorded in s2 with the follow-up prefix", async () => {
     const env = await createSyncEnv();
     setSession(env, "s1");
     env.commit(A);
@@ -312,18 +324,20 @@ describe("[R2] the catch-up does not cross a logout / session boundary", () => {
     pull1.fail(networkFailed());
     await p;
     await flush();
-    expect(pullCalls(env)).toHaveLength(1);
-    expect(env.state().error).toBeUndefined();
+    expect(pullCalls(env)).toHaveLength(1); // a failure is not retried
+    expect(env.state().error.message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)).toBe(true);
     expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
     expect(env.state().network.requests).toEqual([]);
     const pp = env.pull();
-    await env.take("pull").deliver();
+    const manual = env.take("pull");
+    expect(manual.args[1]).toBe("s2");
+    await manual.deliver();
     await pp;
     await expectOriginIsServer(env);
     expect(env.info().origin.n).toBe(101);
   });
 
-  it("session switch (s1 -> s2, same lineage) before a stale push response: no follow-up pull, commits removed, nothing recorded", async () => {
+  it("session switch (s1 -> s2, same lineage) before a stale push response: the follow-up pull runs in s2 and converges", async () => {
     const env = await createSyncEnv();
     setSession(env, "s1");
     env.commit(A);
@@ -333,15 +347,16 @@ describe("[R2] the catch-up does not cross a logout / session boundary", () => {
     await deliverPatch(env, r1);
     setSession(env, "s2"); // no user: the entity is not re-followed
     await push.deliver(); // stale
+    await flush();
+    const pull = env.take("pull");
+    expect(pull.args[1]).toBe("s2");
+    await pull.deliver();
     await p;
     await flush();
-    expect(pullCalls(env)).toHaveLength(0);
+    expect(pullCalls(env)).toHaveLength(1);
     expect(env.state().error).toBeUndefined();
-    expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
+    expect(env.info().commits).toEqual([]);
     expect(env.state().network.requests).toEqual([]);
-    const pp = env.pull();
-    await env.take("pull").deliver();
-    await pp;
     await expectOriginIsServer(env);
     expect(env.info().origin.n).toBe(101);
   });
