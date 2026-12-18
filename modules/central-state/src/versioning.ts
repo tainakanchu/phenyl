@@ -158,7 +158,7 @@ export class Versioning {
     return {
       n: 1,
       hasEntity: 1,
-      entity: this.stripMeta(updatedEntity),
+      entity: updatedEntity,
       prevVersionId,
       versionId: latestVersionId,
     };

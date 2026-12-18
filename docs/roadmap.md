@@ -102,10 +102,12 @@
   - `PhenylHttpClient` が送る request（method・URL・クエリ・`authorization` / `Content-Type`・本文）が期待値と一致することを記録サーバーで検査
   - 既存の奇妙な挙動は現状のまま固定し `ODDITY` と注記（insertOne / insertMulti が 200、DELETE 単一に Content-Type、updateMulti の全 Entity が同じ versionId、
     複数 op push の中間 prevVersionId（D12）、未知 session の logout が 200、フロントごとの content-type の charset 差）
-- ✅ wire 応答が変わるバグ修正（`migration.md`「Phase 5」）: 検証エラーのメッセージ（D7）、`hasEntity: 1` の `_PhenylMeta` 漏れ（D9）、
+- ✅ wire 応答が変わるバグ修正（`migration.md`「Phase 5」）: 検証エラーのメッセージ（D7）、
   単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
 - 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
 - ✅ MongoDB adapter のテストを CI で実行（service container `mongo:8`、`MONGODB_URL`。standalone で通ることを確認）。ローカルは Nix shell（`CONTRIBUTING.md`）
+- ⬜ `hasEntity: 1` の `_PhenylMeta` 漏れ（D9）: 修正は用意済み（commit 79e176a、revert 済み）。`redux/test/spec/sync-reliability.test.ts` がこの漏れを
+  「current behavior (BUG)」として固定しているため、そのテストの更新と同時に入れる
 - ⬜ 未決定（ユーザー判断）: 複数 op push の `prevVersionId`（D12）、insertOne / insertMulti の 201（D35）、未知 session の logout（400 の文書と食い違い）
 
 ## Phase 6 — 次世代同期プロトコル ⬜
