@@ -23,7 +23,8 @@ import {
 import {
   PhenylRestApiDirectClient,
   assertValidRequestData,
-  createServerError
+  createServerError,
+  markWriteResult
 } from "@phenyl/utils";
 
 import {
@@ -34,6 +35,25 @@ import {
   UserDefinitionExecutor
 } from "./definition-executor";
 import { createVersionDiff } from "./create-version-diff";
+
+/** Methods that write nothing: their failures are "notApplied". */
+const READ_ONLY_METHODS = new Set<string>([
+  "find",
+  "findOne",
+  "get",
+  "getByIds",
+  "pull",
+  "runCustomQuery"
+]);
+
+function errorResponse(e: unknown): ErrorResponseData {
+  return { type: "error", payload: createServerError(e as Error) };
+}
+
+/** The error response of a request that failed before its execution. */
+function notApplied(e: unknown): ErrorResponseData {
+  return errorResponse(markWriteResult(e, "notApplied"));
+}
 
 type DefinitionExecutorMap = {
   user: { [key: string]: UserDefinitionExecutor };
@@ -78,7 +98,19 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
   }
 
   /**
+   * A failed request is answered with an error marked with what the server
+   * knows about its writes (`detail.writeResult`, ADR-0009):
    *
+   * - "notApplied": a failure before the execution (request validation,
+   *   session, unknown name, authorize, normalize, validate), and a failure
+   *   of a read-only method.
+   * - "unknown": a failure of the execution of any other method that is not
+   *   marked already (e.g. by `PhenylEntityClient#push`, which marks a push
+   *   rolled back "notApplied"), including a failure of `wrapExecution`
+   *   after the execution.
+   *
+   * The error type is unchanged. A VersionDiff publisher failure (after the
+   * execution) does not fail the request: it is logged.
    */
   // @ts-ignore
   public async handleRequestData<
@@ -88,21 +120,20 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): Promise<ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData> {
     // TODO: use HandlerRequest Type instead of Promise
+    let executor: DefinitionExecutor;
+    let session: any;
+    let normalizedReqData: GeneralRequestData;
     try {
       assertValidRequestData(reqData);
-      const session = await this.sessionClient.get(reqData.sessionId!);
-      const executor = this.getExecutor(
-        reqData.method,
-        this.extractName(reqData)
-      );
+      session = await this.sessionClient.get(reqData.sessionId!);
+      executor = this.getExecutor(reqData.method, this.extractName(reqData));
       const isAccessible = await executor.authorize(reqData, session);
       if (!isAccessible) {
-        return {
-          type: "error",
-          payload: createServerError("Authorization Required.", "Unauthorized")
-        };
+        return notApplied(
+          createServerError("Authorization Required.", "Unauthorized")
+        );
       }
-      const normalizedReqData = await executor.normalize(reqData, session);
+      normalizedReqData = await executor.normalize(reqData, session);
 
       try {
         await executor.validate(normalizedReqData, session);
@@ -110,19 +141,28 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
         validationError.message = `Validation Failed. ${
           validationError.mesage
         }`;
-        return {
-          type: "error",
-          payload: createServerError(validationError, "BadRequest")
-        };
+        return notApplied(createServerError(validationError, "BadRequest"));
       }
-
-      const resData = await executor.execute(normalizedReqData, session);
-
-      this.publishVersionDiff(normalizedReqData, resData);
-      return resData as ResponseDataWithTypeMap<TM, MN, N>;
     } catch (e: any) {
-      return { type: "error", payload: createServerError(e) };
+      return notApplied(e);
     }
+
+    let resData: GeneralResponseData;
+    try {
+      resData = await executor.execute(normalizedReqData, session);
+    } catch (e: any) {
+      return errorResponse(
+        markWriteResult(
+          e,
+          READ_ONLY_METHODS.has(normalizedReqData.method)
+            ? "notApplied"
+            : "unknown"
+        )
+      );
+    }
+
+    this.publishVersionDiff(normalizedReqData, resData);
+    return resData as ResponseDataWithTypeMap<TM, MN, N>;
   }
 
   /**
@@ -174,32 +214,36 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
   }
 
   /**
-   * Publish entity version diffs.
-   */
-  /**
-   * Called after the request was executed (and so applied): a failure here
-   * is thrown as `InternalServer` whatever was thrown, since `@phenyl/client`
-   * reads any other server error type as "not applied" and would send a
-   * push again (ADR-0009).
+   * Publish entity version diffs. Called after the request was executed
+   * (and so applied): a failure of the publisher (a throw, or a returned
+   * promise that rejects) must not fail the request, since the client
+   * would not know that it was applied. It is logged.
    */
   private publishVersionDiff(
     reqData: GeneralRequestData,
     resData: GeneralResponseData
   ) {
     if (this.versionDiffPublisher == null) return;
+    const logFailure = (e: unknown) => {
+      // eslint-disable-next-line no-console
+      console.error("PhenylRestApi: publishing a VersionDiff failed.", e);
+    };
     try {
       const versionDiffs = createVersionDiff(reqData, resData);
 
       for (const versionDiff of versionDiffs) {
-        this.versionDiffPublisher.publishVersionDiff(versionDiff);
+        const published: unknown = this.versionDiffPublisher.publishVersionDiff(
+          versionDiff
+        );
+        if (
+          published != null &&
+          typeof (published as { then?: unknown }).then === "function"
+        ) {
+          (published as Promise<unknown>).then(undefined, logFailure);
+        }
       }
-    } catch (e: any) {
-      const message =
-        e != null && typeof e.message === "string" ? e.message : String(e);
-      throw createServerError(
-        `The request was applied, but publishing its VersionDiff failed: ${message}`,
-        "InternalServer"
-      );
+    } catch (e: unknown) {
+      logFailure(e);
     }
   }
 

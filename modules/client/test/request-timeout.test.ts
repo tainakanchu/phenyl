@@ -877,7 +877,8 @@ describe("InternalServer: the server may have applied the request (result unknow
     expect(env.sent("push")).toBe(0);
   });
 
-  it("a VersionDiff publisher that throws after the push was applied: InternalServer, not sent again", async () => {
+  it("a VersionDiff publisher that throws after the push was applied: the push succeeds", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const base = await createSyncServer({
       versionDiffPublisher: {
         publishVersionDiff: () => {
@@ -893,10 +894,11 @@ describe("InternalServer: the server may have applied the request (result unknow
     const push = counter.push();
     await base.take("push").deliver();
     await push;
-    expect(isPushResultUnknownError(client.getState().error)).toBe(true);
-    await counter.push();
-    expect(base.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    expect(client.getState().error).toBeUndefined();
+    expect(counter.info()!.commits).toEqual([]);
     expect((await base.serverEntity()).n).toBe(1);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
   });
 
   it("other server error types still mean 'not applied' (the commits are pushable)", async () => {
