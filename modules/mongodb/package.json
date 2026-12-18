@@ -30,7 +30,7 @@
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
     "bson": "^4.4.0",
-    "mongodb": "^4.0.0",
+    "mongodb": "^7.9.0",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
