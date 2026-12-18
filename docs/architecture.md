@@ -99,7 +99,7 @@ Core を使って副作用を実行する層。責務:
 ```ts
 type SyncTransport<TM> = Pick<RestApiClient<TM>, "push" | "pull" | "login" | "logout" | "delete">
 interface SyncWriter<W> {
-  apply(ops: GeneralUpdateOperation[]): W // 同期的に状態を更新する（空配列でも書き込む）
+  apply(ops: GeneralUpdateOperation[]): W // 同期的に状態を更新する（空配列でも呼ばれる。通知するかは Store の選択: ADR-0008）
   reset(): W
 }
 new SyncEngine<TM, W>({ transport, getState, writer })

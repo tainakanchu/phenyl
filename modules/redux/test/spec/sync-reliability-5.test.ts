@@ -289,6 +289,8 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     const push = env.take("push");
     expect(push.payload.operations).toEqual([A]);
     await push.deliver(); // succeeds on the server (n = 1)
+    await flush();
+    expect(pullCalls(env)).toHaveLength(0); // before awaiting p: fail fast
     await p;
     await flush();
     expect(pullCalls(env)).toHaveLength(0);
