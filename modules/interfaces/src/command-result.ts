@@ -68,6 +68,17 @@ export type PushCommandResult<
       operations: GeneralUpdateOperation[];
       versionId: string;
       prevVersionId: string | null;
+      /**
+       * Only when the command had `operationIds` and the server deduplicates
+       * (ADR-0012): the ids of the operations this request applied.
+       */
+      appliedOperationIds?: string[];
+      /**
+       * Only when the command had `operationIds` and the server deduplicates
+       * (ADR-0012): the ids of the operations that were already applied and
+       * were skipped (a prefix of the command's operations).
+       */
+      duplicateOperationIds?: string[];
       extra?: ER;
     }
   | {
@@ -76,6 +87,17 @@ export type PushCommandResult<
       entity: E;
       versionId: string;
       prevVersionId: string | null;
+      /**
+       * Only when the command had `operationIds` and the server deduplicates
+       * (ADR-0012): the ids of the operations this request applied.
+       */
+      appliedOperationIds?: string[];
+      /**
+       * Only when the command had `operationIds` and the server deduplicates
+       * (ADR-0012): the ids of the operations that were already applied and
+       * were skipped (a prefix of the command's operations).
+       */
+      duplicateOperationIds?: string[];
       extra?: ER;
     };
 

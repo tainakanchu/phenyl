@@ -1,6 +1,7 @@
 import {
   Entity,
   EntityMetaInfo,
+  EntityVersion,
   EntityWithMetaInfo,
   GetCommandResult,
   MultiValuesCommandResult,
@@ -132,15 +133,30 @@ export class Versioning {
     entity,
     updatedEntity,
     versionId,
+    deduplication,
   }: {
     entity: EntityWithMetaInfo<E>;
     updatedEntity: EntityWithMetaInfo<E>;
     versionId: string | null;
+    /**
+     * Only for a command with `operationIds` (ADR-0012): the ids it applied
+     * and those it skipped as already applied. With a skipped id the result
+     * is the full entity: a diff (master operations + the sent operations)
+     * would apply the skipped operations twice on the client.
+     */
+    deduplication?: { applied: string[]; duplicates: string[] };
   }): PushCommandResult<E> {
-    const localUncommittedOperations = this.getOperationDiffsByVersion(
-      entity,
-      versionId
-    );
+    const ids =
+      deduplication === undefined
+        ? {}
+        : {
+            appliedOperationIds: deduplication.applied,
+            duplicateOperationIds: deduplication.duplicates,
+          };
+    const localUncommittedOperations =
+      deduplication !== undefined && deduplication.duplicates.length > 0
+        ? null
+        : this.getOperationDiffsByVersion(entity, versionId);
     const prevVersionId = this.getPrevVersionId(updatedEntity);
     const latestVersionId = this.getVersionId(updatedEntity);
     if (latestVersionId == null) {
@@ -153,6 +169,7 @@ export class Versioning {
         operations: localUncommittedOperations,
         prevVersionId,
         versionId: latestVersionId,
+        ...ids,
       };
     }
     return {
@@ -161,7 +178,65 @@ export class Versioning {
       entity: this.stripMeta(updatedEntity),
       prevVersionId,
       versionId: latestVersionId,
+      ...ids,
     };
+  }
+
+  /**
+   * Which operations of a push with `operationIds` to apply (ADR-0012),
+   * decided on `entity` as it was locked by the push (so no other push can
+   * record an id meanwhile):
+   * - `{ skip: n }`: the first `n` operations are already recorded (their
+   *   ids, on the same operations, in this order) and are skipped; none of
+   *   the others is recorded. `n` is 0 when no id is recorded.
+   * - `{ refuse: reason }`: anything else (a recorded id after a new one,
+   *   recorded ids in another order, a recorded id on another operation),
+   *   or a base `versionId` that is not among the stored versions (null, or
+   *   trimmed: the ids of older versions are gone, so their absence proves
+   *   nothing). Nothing must be applied.
+   */
+  public static planDeduplicatedPush<E extends Entity>(
+    entity: EntityWithMetaInfo<E>,
+    versionId: string | null,
+    operations: GeneralUpdateOperation[],
+    operationIds: string[]
+  ): { skip: number } | { refuse: string } {
+    const versions: EntityVersion[] = entity._PhenylMeta?.versions ?? [];
+    if (versionId == null || !versions.some((v) => v.id === versionId)) {
+      return {
+        refuse:
+          "the base version of the push is not among the stored versions, so operations applied before it cannot be told apart",
+      };
+    }
+    const recorded = new Map<string, number>();
+    versions.forEach((version, index) => {
+      if (typeof version.opId === "string") recorded.set(version.opId, index);
+    });
+    let skip = 0;
+    while (skip < operationIds.length && recorded.has(operationIds[skip])) {
+      skip++;
+    }
+    for (let i = skip; i < operationIds.length; i++) {
+      if (recorded.has(operationIds[i])) {
+        return {
+          refuse: `the operation id "${operationIds[i]}" was already applied, but an operation before it was not`,
+        };
+      }
+    }
+    for (let i = 0; i < skip; i++) {
+      const index = recorded.get(operationIds[i])!;
+      if (i > 0 && index <= recorded.get(operationIds[i - 1])!) {
+        return {
+          refuse: "the already applied operation ids were applied in another order",
+        };
+      }
+      if (versions[index].op !== JSON.stringify(operations[i])) {
+        return {
+          refuse: `the operation id "${operationIds[i]}" was applied with another operation`,
+        };
+      }
+    }
+    return { skip };
   }
 
   /**
@@ -194,19 +269,27 @@ export class Versioning {
   /**
    * Attach meta info to the given update command: a new version, whose
    * operation (returned to clients by pull / push) is `recordedOperation`,
-   * by default the operation of the command.
+   * by default the operation of the command, and whose `opId` is the client
+   * operation id of a pushed operation (ADR-0012), when given.
    */
   public static attachMetaInfoToUpdateCommand<
     T extends { operation: GeneralUpdateOperation }
   >(
     command: T,
-    recordedOperation: GeneralUpdateOperation = command.operation
+    recordedOperation: GeneralUpdateOperation = command.operation,
+    opId?: string
   ): T {
     const normalizedOperation = normalizeUpdateOperation(command.operation);
-    const version = {
-      id: timeStampWithRandomString(),
-      op: JSON.stringify(recordedOperation),
-    };
+    // `opId` only when given (ADR-0012): versions without it are stored as
+    // before.
+    const version: EntityVersion =
+      opId === undefined
+        ? { id: timeStampWithRandomString(), op: JSON.stringify(recordedOperation) }
+        : {
+            id: timeStampWithRandomString(),
+            op: JSON.stringify(recordedOperation),
+            opId,
+          };
     const $push = Object.assign({}, normalizedOperation.$push, {
       "_PhenylMeta.versions": { $each: [version], $slice: -100 },
     });

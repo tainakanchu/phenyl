@@ -7,6 +7,8 @@ import { GeneralEntityMap } from "./entity-rest-info-map";
 export type EntityVersion = {
   id: string;
   op: string; // stringified GeneralUpdateOperation
+  /** The client operation id of a pushed operation (ADR-0012), if sent. */
+  opId?: string;
 };
 
 export type EntityMetaInfo = {

@@ -278,6 +278,51 @@ export function assertValidPushCommand(com: any): void {
   }
 
   operations.forEach(assertValidUpdateOperation);
+  if (com.operationIds !== undefined) {
+    assertValidOperationIds(com.operationIds, operations.length);
+  }
+}
+
+/** The maximum length of an operation id (`PushCommand.operationIds`). */
+export const MAX_OPERATION_ID_LENGTH = 128;
+
+/**
+ * Validates `PushCommand.operationIds` (ADR-0012): an array of
+ * `operationCount` non-empty strings of at most `MAX_OPERATION_ID_LENGTH`
+ * characters, unique within the command.
+ */
+export function assertValidOperationIds(
+  operationIds: unknown,
+  operationCount: number
+): void {
+  if (!Array.isArray(operationIds)) {
+    throw new Error(
+      `PushCommand.operationIds must be an array. "${typeof operationIds}" given.`
+    );
+  }
+  if (operationIds.length !== operationCount) {
+    throw new Error(
+      `PushCommand.operationIds must have as many ids as operations (${operationCount}). ${operationIds.length} given.`
+    );
+  }
+  const seen = new Set<string>();
+  for (const operationId of operationIds) {
+    if (
+      typeof operationId !== "string" ||
+      operationId.length === 0 ||
+      operationId.length > MAX_OPERATION_ID_LENGTH
+    ) {
+      throw new Error(
+        `PushCommand.operationIds must be non-empty strings of at most ${MAX_OPERATION_ID_LENGTH} characters.`
+      );
+    }
+    if (seen.has(operationId)) {
+      throw new Error(
+        `PushCommand.operationIds must be unique. "${operationId}" is given twice.`
+      );
+    }
+    seen.add(operationId);
+  }
 }
 /**
  *

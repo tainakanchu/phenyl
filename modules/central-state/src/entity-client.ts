@@ -32,7 +32,11 @@ import {
 } from "@phenyl/interfaces";
 
 import { GeneralUpdateOperation, mergeUpdateOperations } from "sp2";
-import { createServerError, markWriteResult } from "@phenyl/utils";
+import {
+  assertValidOperationIds,
+  createServerError,
+  markWriteResult,
+} from "@phenyl/utils";
 import { PhenylSessionClient, PhenylSessionEntityMap } from "./session-client";
 import { Versioning } from "./versioning";
 
@@ -294,7 +298,17 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
   async push<EN extends Key<M>>(
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
-    const { entityName, id, versionId, operations } = command;
+    const { entityName, id, versionId, operations, operationIds } = command;
+    if (operationIds !== undefined) {
+      try {
+        assertValidOperationIds(operationIds, operations.length);
+      } catch (e: any) {
+        throw markWriteResult(
+          createServerError(e.message, "BadRequest"),
+          "notApplied"
+        );
+      }
+    }
     // Nothing is written until the lock is acquired: any failure up to
     // there (NotFound, the lock timeout) is marked "notApplied".
     const { isSucceeded, result: entity } = await this.acquireLock(
@@ -314,6 +328,10 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
       entity,
       versionId
     );
+    // With operationIds (ADR-0012): the operations already recorded (a
+    // prefix of the command, decided on the locked snapshot) are skipped.
+    let skip = 0;
+    let deduplication: { applied: string[]; duplicates: string[] } | undefined;
 
     try {
       this.validatePushCommand(
@@ -323,7 +341,35 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
         masterOperations
       );
 
-      if (operations.length === 1) {
+      if (operationIds !== undefined) {
+        const plan = Versioning.planDeduplicatedPush(
+          entity,
+          versionId,
+          operations,
+          operationIds
+        );
+        if ("refuse" in plan) {
+          // Rolled back below (nothing was written): the lock is released.
+          // Marked "unknown", not "notApplied": the client must not take it
+          // as proof that its operations were never applied.
+          throw markWriteResult(
+            createServerError(
+              `Cannot deduplicate the push: ${plan.refuse}.`,
+              "BadRequest"
+            ),
+            "unknown"
+          );
+        }
+        skip = plan.skip;
+        deduplication = {
+          applied: operationIds.slice(skip),
+          duplicates: operationIds.slice(0, skip),
+        };
+      }
+      const toApply = operations.slice(skip);
+      const opIdOf = (i: number) => operationIds?.[skip + i];
+
+      if (toApply.length === 1) {
         const transactionEndOperation = Versioning.createEndTransactionOperation();
         // The lock is released by the same write, but the version records
         // the pushed operation only (D36).
@@ -332,11 +378,12 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
             entityName,
             id,
             operation: mergeUpdateOperations(
-              operations[0],
+              toApply[0],
               transactionEndOperation
             ),
           },
-          operations[0]
+          toApply[0],
+          opIdOf(0)
         );
         const updatedEntity = (await this.dbClient.updateAndGet(
           metaInfoAttachedCommand
@@ -345,17 +392,22 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
           entity,
           updatedEntity,
           versionId,
+          deduplication,
         });
       }
 
-      for (let i = 0; i < operations.length; i++) {
-        const operation = operations[i];
+      for (let i = 0; i < toApply.length; i++) {
+        const operation = toApply[i];
         await this.dbClient.updateById(
-          Versioning.attachMetaInfoToUpdateCommand({
-            entityName,
-            id,
+          Versioning.attachMetaInfoToUpdateCommand(
+            {
+              entityName,
+              id,
+              operation,
+            },
             operation,
-          })
+            opIdOf(i)
+          )
         );
       }
     } catch (e) {
@@ -388,6 +440,7 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
       entity,
       updatedEntity,
       versionId,
+      deduplication,
     });
   }
 

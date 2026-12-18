@@ -94,6 +94,13 @@ export interface PushCommand<
   id: string;
   operations: GeneralUpdateOperation[];
   versionId: string | null;
+  /**
+   * Client-generated ids of `operations` (same length and order), for
+   * server-side deduplication (ADR-0012). Optional and additive: servers
+   * that do not know it ignore it. Each id is a non-empty string of at most
+   * 128 characters, unique within the command.
+   */
+  operationIds?: string[];
   extra?: EP;
 }
 

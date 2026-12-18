@@ -133,6 +133,14 @@ function createVersionDiffByPushCommand<EN extends string, E extends Entity>(
   result: PushCommandResult<E>
 ): VersionDiff | undefined | null {
   const { versionId, prevVersionId } = result;
+  // A push deduplicated as a whole (ADR-0012) applied nothing: its
+  // versions were published by the request that applied them.
+  if (
+    Array.isArray(result.appliedOperationIds) &&
+    result.appliedOperationIds.length === 0
+  ) {
+    return null;
+  }
 
   if (versionId && prevVersionId) {
     const { entityName, id } = command;
