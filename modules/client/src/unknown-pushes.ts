@@ -11,13 +11,6 @@ export type UnknownPush = {
   generation: string;
   /** The trusted operation ids it sent (none when unusable, and for a delete). */
   ids: ReadonlySet<string>;
-  /**
-   * The tag of the latest error recorded about it (the timeout, a refused
-   * push, a late failure made on the client; `state.error` holds one error,
-   * so the latest is enough): `state.error` with this tag is cleared once
-   * the result is known and the entity is no longer blocked.
-   */
-  tag: string | undefined;
 };
 
 /**
@@ -50,6 +43,13 @@ export function blocksPush(
  */
 export class UnknownPushes {
   private byEntity = new Map<string, UnknownPush[]>();
+  /**
+   * Per entity, the tags of the result-unknown errors recorded about it
+   * (timeouts, refused pushes, late failures that tell nothing, whichever
+   * entry they were about): `state.error` with one of these tags is
+   * cleared once no entry blocks the entity any more (`takeTags`).
+   */
+  private tags = new Map<string, Set<string>>();
   /** Every entry with its key, oldest first (a Map keeps insertion order). */
   private order = new Map<UnknownPush, string>();
 
@@ -74,12 +74,33 @@ export class UnknownPushes {
       kind,
       generation,
       ids: new Set(ids),
-      tag: undefined,
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
     this.order.set(unknown, key);
     this.evict(unknown);
     return unknown;
+  }
+
+  /** Remembers that a result-unknown error was recorded with `tag`. */
+  addTag(key: string, tag: string): void {
+    let tags = this.tags.get(key);
+    if (tags === undefined) {
+      tags = new Set();
+      this.tags.set(key, tags);
+    }
+    tags.add(tag);
+  }
+
+  /** The tags of the entity (`addTag`), forgotten. */
+  takeTags(key: string): ReadonlySet<string> {
+    const tags = this.tags.get(key) ?? new Set<string>();
+    this.tags.delete(key);
+    return tags;
+  }
+
+  /** Forgets every tag (the LocalState, and so its error, was reset). */
+  clearTags(): void {
+    this.tags.clear();
   }
 
   remove(key: string, unknown: UnknownPush): void {

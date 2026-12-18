@@ -615,6 +615,81 @@ describe("stale result-unknown errors", () => {
   });
 });
 
+describe("stale result-unknown errors with several blockers (N2)", () => {
+  it("push timeout, delete timeout, refused push, late push ok, late delete ok: the refusal is cleared", async () => {
+    const env = await createEnv();
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const latePush = env.take("push");
+    await timeOut();
+    await push;
+    const del = env.client.delete({ entityName: ENTITY, id: env.id });
+    const lateDelete = env.take("delete");
+    await timeOut();
+    await del;
+    env.counter.commit(B);
+    await env.counter.push();
+    expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+    await latePush.deliver();
+    await flush();
+    // The delete still blocks the entity: the refusal holds.
+    expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+    await lateDelete.deliver();
+    await flush();
+    expect(env.counter.info()).toBeUndefined();
+    expect(env.client.getState().error).toBeUndefined();
+  });
+
+  it("the delete-unknown error of a never-followed id is cleared by a successful push once it is followed", async () => {
+    const env = await createEnv();
+    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0 } } as any);
+    const id = other.entity.id;
+    const del = env.client.delete({ entityName: ENTITY, id });
+    env.take("delete");
+    await timeOut();
+    await del;
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
+    const handle = env.client.entity(ENTITY, id);
+    await handle.follow(other.entity, other.versionId);
+    handle.commit(A);
+    const p = handle.push();
+    await env.take("push").deliver();
+    await p;
+    expect(env.client.getState().error).toBeUndefined();
+  });
+
+  it("a successful push of an entity followed after its delete timed out clears the delete-unknown error", async () => {
+    const env = await createEnv();
+    const del = env.client.delete({ entityName: ENTITY, id: env.id });
+    env.take("delete");
+    await timeOut();
+    await del;
+    expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
+    const fresh = await env.server.get({ entityName: ENTITY, id: env.id });
+    await env.counter.follow(fresh.entity, fresh.versionId);
+    env.counter.commit(A);
+    const p = env.counter.push();
+    await env.take("push").deliver();
+    await p;
+    expect(env.client.getState().error).toBeUndefined();
+  });
+
+  it("the late client failure of a timed-out delete of a never-followed id is recorded", async () => {
+    const env = await createEnv();
+    const del = env.client.delete({ entityName: ENTITY, id: "never" });
+    const [tag] = env.client.getState().network.requests;
+    const late = env.take("delete");
+    await timeOut();
+    await del;
+    await env.client.resolveError();
+    late.fail(networkFailed());
+    await flush();
+    const { error } = env.client.getState();
+    expect(isDeleteResultUnknownError(error)).toBe(true);
+    expect(error).toMatchObject({ actionTag: tag });
+  });
+});
+
 describe("error predicates", () => {
   it("recognize the errors recorded in state.error (plain objects) and thrown errors", async () => {
     const env = await createEnv();
