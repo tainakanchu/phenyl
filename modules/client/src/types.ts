@@ -10,6 +10,13 @@ import {
  * `RestApiClient<TM>` (e.g. `PhenylHttpClient` of `@phenyl/http-client`) it
  * uses. Methods are called on the given object (`transport.push(...)`), so
  * stubbing a method of the client object is seen by the engine.
+ *
+ * Contract of `push`: a promise that resolves (with a response of the
+ * `PushCommandResult` shape) means that the server applied the pushed
+ * operations; the engine then records their operation ids as confirmed and
+ * never sends those commits again. A push the server did not apply must
+ * reject. A resolved response of another shape is treated as unknown: an
+ * error is recorded and the commits are kept.
  */
 export type SyncTransport<TM extends GeneralTypeMap> = Pick<
   RestApiClient<TM>,
