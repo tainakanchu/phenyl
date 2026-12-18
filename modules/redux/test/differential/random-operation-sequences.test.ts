@@ -35,9 +35,14 @@
  *     precondition of a known bug class (`LEGACY_BUG_CLASSES`, read from the
  *     run itself) must have been met by then; otherwise the divergence is
  *     "unexpected" and the test fails. Sequences meeting no precondition
- *     must agree at every step (most do). H1' / H5 need a full-entity
- *     response, which the in-memory server does not send for these
- *     sequences: their preconditions are tracked but not reached.
+ *     must agree at every step (about two thirds of them). The classes are
+ *     preconditions, not diagnoses: "H3/H4/H11" is any overlap of requests
+ *     on one entity (including the §7 change that a queued push reads the
+ *     commits when it starts), and H6 includes the generation rule ([A]).
+ *     H1' / H5 need a full-entity response, which the server sends only for
+ *     pushes / pulls this generator does not make (e.g. a null versionId,
+ *     `lenientPush`): their preconditions are tracked but not reached here
+ *     (see legacy-vs-core.test.ts for them at the pure level).
  *
  * A push is failed only before it reached the server: a push applied on the
  * server whose response is lost is H7 (a protocol limit, docs/
@@ -310,7 +315,13 @@ export async function runSequence(
     if (how === "deliver") {
       count(`delivered ${call.method}`);
       const result = call.serverResult;
-      if (call.method === "push" && result?.hasEntity) met.add("H1'");
+      if (call.method === "push" && result?.hasEntity) {
+        count("full-entity push response");
+        met.add("H1'");
+      }
+      if (call.method === "pull" && result && !result.pulled) {
+        count("full-entity pull response");
+      }
       if (
         call.method === "pull" &&
         result &&
@@ -720,11 +731,22 @@ async function checkSequence(commands: Command[]) {
  * `[]` when they never differ. Throws ("unexpected") when they differ with
  * no precondition met.
  */
-async function classifyAgainstLegacy(commands: Command[]): Promise<string[]> {
+async function classifyAgainstLegacy(
+  commands: Command[],
+  onPreconditionFree?: () => void
+): Promise<string[]> {
   const fixed = await runSequence("redux", commands);
   const legacy = await runSequence("legacy", commands, false);
   const a = normalizeForComparison(fixed.projections as any) as unknown[];
   const b = normalizeForComparison(legacy.projections as any) as unknown[];
+  const last = fixed.preconditions.length - 1;
+  if (
+    fixed.preconditions[last].length === 0 &&
+    legacy.preconditions[last].length === 0
+  ) {
+    // No precondition met at all: must agree at every step (checked below).
+    onPreconditionFree?.();
+  }
   const first = a.findIndex(
     (p, i) => JSON.stringify(p) !== JSON.stringify(b[i])
   );
@@ -776,12 +798,15 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
   });
 
   it(
-    `random sequences (seed ${SEED}, ${NUM_RUNS} runs)`,
+    `random sequences (${NUM_RUNS} runs)`,
     async () => {
       const histogram: Record<string, number> = {};
+      let preconditionFree = 0;
       await fc.assert(
         fc.asyncProperty(sequenceArb, async (commands) => {
-          const classes = await classifyAgainstLegacy(commands);
+          const classes = await classifyAgainstLegacy(commands, () => {
+            preconditionFree += 1;
+          });
           const key = classes.length === 0 ? "agree" : classes.join("+");
           histogram[key] = (histogram[key] ?? 0) + 1;
         }),
@@ -789,9 +814,11 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
       );
       // eslint-disable-next-line no-console
       console.log(
-        `legacy divergences (seed ${SEED}): ${JSON.stringify(histogram)}`
+        `legacy (seed ${SEED}): ${preconditionFree} of ${NUM_RUNS} sequences met no precondition (and agreed at every step); first divergences: ${JSON.stringify(
+          histogram
+        )}`
       );
-      expect(histogram.agree ?? 0).toBeGreaterThan(0);
+      expect(preconditionFree).toBeGreaterThan(0);
     },
     TIMEOUT
   );
@@ -799,6 +826,7 @@ describe("random operation sequences: the v4.2.0 middleware differs only in know
 
 describe("random operation sequences: front-ends agree and the invariants hold", () => {
   it("hand-written sequences reach every branch", async () => {
+    for (const branch of Object.keys(reached)) delete reached[branch];
     const examples: Command[][] = [
       // A commit while its push is held on the server; a foreign update; then answers.
       [
@@ -870,7 +898,7 @@ describe("random operation sequences: front-ends agree and the invariants hold",
   });
 
   it(
-    `random sequences (seed ${SEED}, ${NUM_RUNS} runs)`,
+    `random sequences (${NUM_RUNS} runs)`,
     async () => {
       // eslint-disable-next-line no-console
       console.log(

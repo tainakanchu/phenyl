@@ -76,7 +76,9 @@
   - (b) 各ステップで不変条件（origin = versionId のサーバースナップショット、head = update(origin, ...commits)、トークンの二重適用なし、commit の消失なし）、
     最後に通信を出し切って収束（commits なし、origin / versionId がサーバーと一致、全トークンがサーバーにちょうど 1 回）
   - (c) 凍結した v4.2.0 middleware と同じ操作列を並走させ、最初に食い違ったステップまでに既知のバグ分類（H2・H3/H4/H11・H6・H8・H9）の前提が
-    成立していることを検査（成立していない食い違いは失敗）。約 8 割の操作列は前提が成立せず、全ステップで一致する
+    成立していることを検査（成立していない食い違いは失敗）。約 3 分の 2 の操作列はどの前提も成立せず、全ステップで一致する。
+    分類は前提であって診断ではない（H3/H4/H11 は同一 Entity の通信の重なり全般で、§7 の「待機した push は開始時点の commits を読む」も含む。H6 は generation 規則 [A] を含む。H8（unreachedCommits の件数管理）も既知の不具合として含める）。
+    H1'・H5 はこの生成器が全体応答を引き起こさないため未到達（pure レベルは `legacy-vs-core.test.ts`）
   - 既定 100 回（数秒）。`PHENYL_PROPERTY_RUNS` / `PHENYL_PROPERTY_SEED` で回数・seed を指定（seed はログに出る）
 
 ## Phase 4 — React Integration 🟡

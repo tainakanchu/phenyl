@@ -139,7 +139,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | I5 巻き戻りなし | sync-core property / redux H11 | ✅ |
 | I2 commit 消失なし・収束（middleware レベル） | redux ランダム操作列（`random-operation-sequences.test.ts`。実 in-memory サーバー・2 Entity・応答の任意順配送・保留・NetworkFailed・他者更新・patch・再 follow / unfollow。各ステップで「サーバーかローカルのどちらかにある」、出し切った後で「サーバーにちょうど 1 回」。再 follow / unfollow で破棄された commit・失敗した pushAndCommit の operation は除外。適用後に応答が消えた push（H7）は生成しない） | ✅ |
 | 3 経路の一致（ランダム操作列） | redux ランダム操作列（Redux / `createClient` / Redux-backed client の各ステップの LocalState・settle・サーバー・リクエスト列） | ✅ |
-| v4.2.0 との食い違いが既知のバグ分類に限られること | redux ランダム操作列（凍結した v4.2.0 middleware と並走。最初の食い違いまでに H2・H3/H4/H11・H6・H8・H9 の前提が成立していなければ失敗。H1'・H5 は in-memory サーバーが全体応答を返さないため未到達） | 🟡 H1'・H5 は未到達 |
+| v4.2.0 との食い違いが既知のバグ分類に限られること | redux ランダム操作列（凍結した v4.2.0 middleware と並走。最初の食い違いまでに H2・H3/H4/H11・H6・H8・H9 の前提が成立していなければ失敗。約 3 分の 2 の操作列はどの前提も成立せず全ステップで一致。H1'・H5 はこの生成器が全体応答を引き起こさないため未到達で、pure レベルの `legacy-vs-core.test.ts` が扱う） | 🟡 H1'・H5 は未到達 |
 | 遷移の各分岐の到達 | sync-core property（正常 diff / 正常 full / stale prefix / stale non-prefix / pull stale を手書き例 + 計数で必ず 1 回以上通る） | ✅ |
 | stale push で中間状態を見せない | redux [C]（store subscriber が A を含まない状態を一度も観測しない） | ✅ |
 | セッション間・系譜間の混入なし | redux H6, [A]（follow / followAll / setSession / logout / reset の各契機）, [B] | 🟡 push / pull の応答・失敗と delete の失敗は ✅（generation 規則）。`phenyl/replace` での置き換え、login 失敗の記録は対象外 |
