@@ -145,14 +145,31 @@ describe("results and errors", () => {
   });
 
   it("find honours where, sort, skip and limit", async () => {
+    // r1..r3 were inserted in ascending order, so only a descending sort
+    // that is actually applied yields this order (not the insertion order).
     const result = await client.find({
       entityName,
       where: { name: "r" },
-      sort: { id: -1 } as any,
+      sort: { name: 1, n: 1, id: -1 },
       skip: 1,
-      limit: 1,
+      limit: 2,
     });
-    expect(result.map((e) => e.id)).toEqual(["r2"]);
+    expect(result.map((e) => e.id)).toEqual(["r2", "r1"]);
+  });
+
+  it("sort by id sorts by the stored _id (find and findOne)", async () => {
+    const found = await client.find({
+      entityName,
+      where: { name: "r" },
+      sort: { id: -1 },
+    });
+    expect(found.map((e) => e.id)).toEqual(["r3", "r2", "r1"]);
+    const one = await client.findOne({
+      entityName,
+      where: { name: "r" },
+      sort: { id: -1 },
+    });
+    expect(one.id).toBe("r3");
   });
 
   it("get, getByIds and findOne reject with NotFound when nothing matches", async () => {

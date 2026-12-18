@@ -2,6 +2,7 @@ import {
   $bind,
   FindOperation,
   SimpleFindOperation,
+  SortNotation,
   toMongoFindOperation,
   toMongoUpdateOperation,
   update,
@@ -100,6 +101,20 @@ function composedFindOperationFilters(
   );
 }
 
+/**
+ * Maps `id` to the stored `_id` in a sort notation (keeping the key order,
+ * which is the sort precedence). Without it, sorting by `id` sorted by a
+ * field that no stored document has, i.e. not at all.
+ */
+export function filterSortNotation(sort: SortNotation): SortNotation {
+  if (typeof sort !== "object" || sort === null) return sort;
+  const mapped: { [docPath: string]: 1 | -1 } = {};
+  for (const [key, direction] of Object.entries(sort)) {
+    mapped[key === "id" ? "_id" : key] = direction;
+  }
+  return mapped;
+}
+
 export function filterFindOperation(operation: FindOperation): FindOperation {
   return visitFindOperation(operation, {
     simpleFindOperation: composedFindOperationFilters,
@@ -168,7 +183,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const options: FindOperation = {};
     if (skip) options.skip = skip;
     if (limit) options.limit = limit;
-    if (sort) options.sort = sort;
+    if (sort) options.sort = filterSortNotation(sort);
 
     const result = await coll
       .find(filterFindOperation(where), options)
@@ -184,7 +199,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const coll = this.conn.collection(entityName);
     const options: FindOperation = { limit: 1 };
     if (skip) options.skip = skip;
-    if (sort) options.sort = sort;
+    if (sort) options.sort = filterSortNotation(sort);
     const result = await coll
       .find(filterFindOperation(where), options)
       .toArray();
