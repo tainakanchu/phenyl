@@ -1,8 +1,85 @@
+/**
+ * Shared test helpers. The suite runs once per front-end (the client the
+ * hooks are given), chosen by the environment variable
+ * `PHENYL_REACT_FRONT_END` (set by vitest.redux.config.mts):
+ *
+ * - "client" (default): `createClient` of `@phenyl/client`;
+ * - "redux": `createReduxPhenylClient` of `@phenyl/redux` over a Redux store
+ *   with the phenyl middleware (and an unrelated reducer), ADR-0011.
+ *
+ * Tests create their clients with `createFrontEndClient` (or
+ * `createTestClient`), typed as the public API both share (`TestClient`).
+ */
 import type { ReactNode } from "react";
+import { applyMiddleware, combineReducers, createStore } from "redux";
+import type { AnyAction, Store } from "redux";
 import { createClient } from "@phenyl/client";
-import type { PhenylClient, SyncTransport } from "@phenyl/client";
+import type {
+  ClientOptions,
+  PhenylClient,
+  SyncTransport,
+} from "@phenyl/client";
+import { createRedux, createReduxPhenylClient } from "@phenyl/redux";
 import type { GeneralTypeMap } from "@phenyl/interfaces";
 import { createPhenylHooks } from "../src";
+
+export type FrontEnd = "client" | "redux";
+
+export const FRONT_END: FrontEnd =
+  (globalThis as { process?: { env: Record<string, string | undefined> } })
+    .process?.env.PHENYL_REACT_FRONT_END === "redux"
+    ? "redux"
+    : "client";
+
+/**
+ * The public API of `PhenylClient` (without its private members), which
+ * `ReduxPhenylClient` of `@phenyl/redux` also has (type test in
+ * type-test/hooks.tsx).
+ */
+export type TestClient<TM extends GeneralTypeMap> = Pick<
+  PhenylClient<TM>,
+  keyof PhenylClient<TM>
+>;
+
+/** An action of a reducer that is not phenyl's (see `createFrontEndClient`). */
+export const UNRELATED_ACTION = { type: "test/unrelated" } as const;
+
+function unrelatedReducer(state = 0, action: AnyAction) {
+  return action.type === UNRELATED_ACTION.type ? state + 1 : state;
+}
+
+/** The Redux store of the last client created on the "redux" front-end. */
+export let lastReduxStore: Store<any> | undefined;
+
+/**
+ * A client of the current front-end. On "redux", the store has the phenyl
+ * reducer under "phenyl" and an unrelated reducer under "unrelated", and
+ * `options.store` / `options.createTag` are not supported.
+ */
+export function createFrontEndClient<TM extends GeneralTypeMap>(
+  options: ClientOptions<TM>
+): TestClient<TM> {
+  if (FRONT_END === "client") return createClient<TM>(options);
+  if (options.store || options.createTag) {
+    throw new Error(
+      "store / createTag are not supported on the redux front-end"
+    );
+  }
+  const phenylRedux = createRedux<TM>({
+    client: options.transport as any,
+    createOperationId: options.createOperationId,
+    requestTimeoutMs: options.requestTimeoutMs,
+  });
+  const store: Store<any> = createStore(
+    combineReducers({
+      phenyl: phenylRedux.reducer as any,
+      unrelated: unrelatedReducer,
+    }),
+    applyMiddleware(phenylRedux.middleware)
+  );
+  lastReduxStore = store;
+  return createReduxPhenylClient<TM>(store);
+}
 
 export type User = { id: string; name: string };
 export type Memo = { id: string; body: string };
@@ -17,10 +94,7 @@ export interface TestTypeMap extends GeneralTypeMap {
   auths: {};
 }
 
-export const hooks = createPhenylHooks<
-  TestTypeMap,
-  PhenylClient<TestTypeMap>
->();
+export const hooks = createPhenylHooks<TestTypeMap, TestClient<TestTypeMap>>();
 
 type Deferred = {
   method: string;
@@ -65,7 +139,7 @@ export function createTransport(options: { manual?: boolean } = {}) {
 
 export async function createTestClient(options: { manual?: boolean } = {}) {
   const t = createTransport(options);
-  const client = createClient<TestTypeMap>({ transport: t.transport });
+  const client = createFrontEndClient<TestTypeMap>({ transport: t.transport });
   await client.useEntities(["user", "memo"]);
   return { client, ...t };
 }
@@ -74,7 +148,7 @@ export const alice: User = { id: "u1", name: "Alice" };
 export const bob: User = { id: "u2", name: "Bob" };
 export const memo: Memo = { id: "m1", body: "" };
 
-export function wrapper(client: PhenylClient<TestTypeMap>) {
+export function wrapper(client: TestClient<TestTypeMap>) {
   return function Wrapper({ children }: { children?: ReactNode }) {
     return (
       <hooks.PhenylProvider client={client}>{children}</hooks.PhenylProvider>
@@ -87,7 +161,7 @@ export function wrapper(client: PhenylClient<TestTypeMap>) {
  * in the wrapper double-renders but, in React 19, does not double-invoke
  * effects; the root option does both.)
  */
-export function strict(client: PhenylClient<TestTypeMap>) {
+export function strict(client: TestClient<TestTypeMap>) {
   return { wrapper: wrapper(client), reactStrictMode: true };
 }
 

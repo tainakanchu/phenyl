@@ -5,13 +5,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { createClient } from "@phenyl/client";
-import type { PhenylClient } from "@phenyl/client";
 import type { GeneralTypeMap } from "@phenyl/interfaces";
 import { createSyncServer, ENTITY, flush } from "../../client/test/sync-env";
 import type { Counter } from "../../client/test/sync-env";
 import { createPhenylHooks } from "../src";
-import { createRenderCounter } from "./helpers";
+import { createFrontEndClient, createRenderCounter } from "./helpers";
+import type { TestClient } from "./helpers";
 
 interface CounterTypeMap extends GeneralTypeMap {
   entities: { counter: { type: Counter } };
@@ -21,12 +20,14 @@ interface CounterTypeMap extends GeneralTypeMap {
 }
 
 const { PhenylProvider, useEntity, useQuery, useSyncStatus, useCommand } =
-  createPhenylHooks<CounterTypeMap, PhenylClient<CounterTypeMap>>();
+  createPhenylHooks<CounterTypeMap, TestClient<CounterTypeMap>>();
 
 describe("against an in-memory server", () => {
   it("fetch + follow -> commit -> push -> pull, rendered under StrictMode", async () => {
     const env = await createSyncServer();
-    const client = createClient<CounterTypeMap>({ transport: env.server });
+    const client = createFrontEndClient<CounterTypeMap>({
+      transport: env.server,
+    });
     const counter = createRenderCounter();
 
     function CounterView({ id }: { id: string }) {

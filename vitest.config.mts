@@ -4,6 +4,10 @@ import { defineConfig } from "vitest/config";
 // Per-module runs (`pnpm test` via turbo) use modules/*/vitest.config.mts directly.
 export default defineConfig({
   test: {
-    projects: ["modules/*/vitest.config.mts"],
+    projects: [
+      "modules/*/vitest.config.mts",
+      // The @phenyl/react suite again, with the Redux-backed client.
+      "modules/*/vitest.redux.config.mts",
+    ],
   },
 });

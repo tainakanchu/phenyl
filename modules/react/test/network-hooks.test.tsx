@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { act, render, renderHook } from "@testing-library/react";
-import { createClient, isPushResultUnknownError } from "@phenyl/client";
+import { isPushResultUnknownError } from "@phenyl/client";
 import {
   alice,
+  createFrontEndClient,
   createTestClient,
   createTransport,
   hooks,
@@ -509,7 +510,10 @@ describe("usePush / useDelete", () => {
 
   it("usePush: a push that times out is unknown", async () => {
     const { transport } = createTransport({ manual: true });
-    const client = createClient<TestTypeMap>({ transport, requestTimeoutMs: 5 });
+    const client = createFrontEndClient<TestTypeMap>({
+      transport,
+      requestTimeoutMs: 5,
+    });
     await client.useEntities(["user", "memo"]);
     await client.entity("user", "u1").follow(alice, "v1");
     await client.entity("user", "u1").commit({ $set: { name: "A2" } });
@@ -586,7 +590,12 @@ describe("usePush / useDelete", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       const push = pending.find((p) => p.method === "push")!;
-      push.resolve({ n: 1, hasEntity: 0, operations: push.command.operations, versionId: "v2" });
+      push.resolve({
+        n: 1,
+        hasEntity: 0,
+        operations: push.command.operations,
+        versionId: "v2",
+      });
       await first;
     });
     expect((await first).data.status).toBe("confirmed");
@@ -620,7 +629,10 @@ describe("useResolveUnknown", () => {
 
   it('unblocks an entity whose push result is unknown ("retry"): the error is cleared, the commits are kept', async () => {
     const { transport } = createTransport({ manual: true });
-    const client = createClient<TestTypeMap>({ transport, requestTimeoutMs: 5 });
+    const client = createFrontEndClient<TestTypeMap>({
+      transport,
+      requestTimeoutMs: 5,
+    });
     await client.useEntities(["user", "memo"]);
     await client.entity("user", "u1").follow(alice, "v1");
     await client.entity("user", "u1").commit({ $set: { name: "A2" } });

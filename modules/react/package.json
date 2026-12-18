@@ -20,7 +20,7 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
     "lint": "oxlint -c .oxlintrc.json src test type-test",
-    "test": "vitest run",
+    "test": "vitest run && vitest run -c vitest.redux.config.mts",
     "test:react18": "pnpm --filter @phenyl/react-react18-tests test",
     "type-check": "tsc --noEmit"
   },
@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@phenyl/memory-db": "workspace:^",
+    "@phenyl/redux": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -42,7 +43,8 @@
     "@types/react-dom": "^19.3.0",
     "happy-dom": "^21.0.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "redux": "^4.1.0"
   },
   "publishConfig": {
     "access": "public"

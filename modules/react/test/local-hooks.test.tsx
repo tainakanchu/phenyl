@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { act, render, renderHook, screen } from "@testing-library/react";
 import {
-  createClient,
   DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
   FOLLOW_UP_PULL_ERROR_PREFIX,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
@@ -12,6 +11,7 @@ import { shallowEqual, syncErrorKind, usePhenylClient } from "../src";
 import {
   alice,
   bob,
+  createFrontEndClient,
   createRenderCounter,
   createTestClient,
   createTransport,
@@ -204,7 +204,7 @@ describe("useEntities", () => {
   });
 
   it("is empty before the entity name is in the state", async () => {
-    const client = createClient<any>({
+    const client = createFrontEndClient<any>({
       transport: createTransport().transport,
     });
     const { result } = renderHook(
@@ -416,7 +416,7 @@ describe("useSyncStatus", () => {
 
   it("reports a timed-out push as must-not-recommit", async () => {
     const { transport } = createTransport({ manual: true });
-    const client = createClient<TestTypeMap>({
+    const client = createFrontEndClient<TestTypeMap>({
       transport,
       requestTimeoutMs: 10,
     });

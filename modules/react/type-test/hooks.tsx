@@ -4,6 +4,8 @@
 import { createClient, createLocalStore } from "@phenyl/client";
 import type { EntityHandle, PhenylClient, SyncTransport } from "@phenyl/client";
 import type { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import { createReduxPhenylClient } from "@phenyl/redux";
+import type { Store as ReduxStore } from "redux";
 import {
   createPhenylHooks,
   PhenylProvider,
@@ -45,6 +47,22 @@ const plain: PhenylReactClient<TM> = {
     client.entity(name, id) as EntityHandle<TM, EN>,
 };
 void plain;
+
+// The Redux-backed client of @phenyl/redux (ADR-0011) satisfies it too, and
+// has the whole public API of PhenylClient (the outcome methods and
+// resolveUnknown that usePush / useDelete / useResolveUnknown call).
+declare const reduxStore: ReduxStore<any>;
+const reduxClient = createReduxPhenylClient<TM>(reduxStore);
+const reduxAsReactClient: PhenylReactClient<TM> = reduxClient;
+const reduxAsClientApi: Pick<
+  PhenylClient<TM>,
+  keyof PhenylClient<TM>
+> = reduxClient;
+void reduxAsReactClient;
+void reduxAsClientApi;
+export function WithReduxClient() {
+  return <PhenylProvider client={reduxClient} />;
+}
 
 const hooks = createPhenylHooks<TM, PhenylClient<TM>>();
 
