@@ -57,10 +57,14 @@
   `PhenylClient` と同じ公開 API（`PhenylReactClient` を満たし、`*WithOutcome` / `resolveUnknown` も持つ）で、Hooks をそのまま使える
   - 同期ロジックは middleware の engine 一つ。操作は従来の action を `store.dispatch` する（phenyl middleware より前の middleware は `phenyl/commit` / `phenyl/push` を、後ろの middleware・reducer は `phenyl/assign` を見る。どちらの action 列も直接 dispatch と同じことをテスト）
   - engine へは probe action（`phenyl/@@connect`）で到達し、outcome は dispatch した action の tag で engine から読む
-  - `getState` は phenyl の slice、`subscribe` は slice の参照が変わったときだけ通知（他の reducer の action で通知しない・再 render しない）
+  - `getState` は phenyl の slice、`subscribe` は slice の参照が変わったときだけ通知（他の reducer の action で通知しない。slice の参照が保たれるので再 render もしない）
 - ✅ `@phenyl/react` のテストを `createClient` と Redux-backed client の両方で実行（React 18 でも）。`usePush` の confirmed / failed / unknown、`useResolveUnknown`、in-memory サーバーとの通しの流れを含む
 - ✅ 既存の action 形式・dispatch 戻り値・LocalState は変更なし（API は追加のみ）
-- 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納）
+- ✅ 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納。`compatibility-golden.test.ts`）
+- ✅ 同期シナリオを 3 経路目（Redux-backed client 経由）でも実行し、Redux 経由の結果（最終 LocalState・サーバー状態・リクエスト列）と一致を検証。
+  Redux 固有でないシナリオ 116 件すべてが 3 経路で一致（Redux 固有の `itReduxOnly` 40 件は Redux 経由のみ）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
+- ✅ 接続の頑健化: phenyl より前の middleware が `next` の戻り値を捨てる・async でも接続できる（`next` を遅らせる場合は原因を示して throw）、
+  reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenyl/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし
 - 新旧 differential test の拡充（シナリオ・ランダム操作列）
 
 ## Phase 4 — React Integration 🟡

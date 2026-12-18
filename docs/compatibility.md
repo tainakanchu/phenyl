@@ -48,6 +48,10 @@
 
 ### 1.4 ActionCreator メソッドと生成される Redux アクション
 
+ゴールデンテスト（Phase 3）: `redux/test/spec/compatibility-golden.test.ts` が、全 `ActionCreator` メソッドの action の形（メソッドの一覧との突き合わせつき）、
+middleware に dispatch した各操作の戻り値の形（Promise か、resolve する action の type・キー・ops 数、reject）、代表的な流れ（commit → push →
+通信失敗 → 再接続 → push → pull）の後の LocalState（`state.error` の格納を含む）を固定する。
+
 全アクションの `tag` は `randomStringWithTimeStamp()` (`@phenyl/utils`)。**例外: `online`/`offline`/`resolveError` は tag 無し**。tag は `network.requests` と `error.actionTag` の相関キーとして使われる。
 
 | メソッド (`action-creator.ts`) | 生成されるアクション | 要否 |
@@ -56,7 +60,7 @@
 | `useEntities(entityNames[])` :51 | `{type:"phenyl/useEntities", payload: entityNames, tag}` | must keep |
 | `reset()` :61 | `{type:"phenyl/reset", tag}` | must keep |
 | `assign(ops[])` :68 | `{type:"phenyl/assign", payload: ops, tag}` (`ops` = sp2 `GeneralUpdateOperation[]`) | must keep (reducer の唯一の状態更新窓口) |
-| `setSession(session, user?)` :76 | `{type:"phenyl/setSession", payload:{session, user}, tag}`。**`versionId` を payload に入れない** | should keep (§1.8 の問題あり) |
+| `setSession(session, user?, versionId?)` :76 | `{type:"phenyl/setSession", payload:{session, user}, tag}`。Phase 3 で第 3 引数 `versionId` を追加: 渡したときだけ payload に `versionId` キーが入る（渡さなければ従来と同じ形） | should keep (§1.8 の問題あり) |
 | `unsetSession()` :90 | `{type:"phenyl/unsetSession", tag}` | must keep |
 | `follow(entityName, entity, versionId)` :97 | `{type:"phenyl/follow", payload:{entityName, entity, versionId}, tag}` | must keep |
 | `followAll(entityName, entities, versionsById)` :113 | `{type:"phenyl/followAll", payload:{entityName, entities, versionsById}, tag}` | must keep |
@@ -172,7 +176,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 ### 1.8 redux で見つかった互換性上の注意点
 
-1. `ActionCreator.setSession(session, user)` は `versionId` を payload に入れないため、ハンドラ (`middleware.ts:668-675`) が `LocalStateUpdater.setSession(..., versionId=undefined)` を呼び、**`user` が渡されても entities に follow されない** (実行確認: `entities` は `{a:{}}` のまま、`session` だけが入った)。`login` 成功時は `result.versionId` を使うので user が follow される。→ `setSession` に user を渡す利用者は意図通り動いていない可能性。修正は挙動変更になる (may change だが影響を告知)。
+1. （Phase 3 で `ActionCreator.setSession(session, user, versionId)` を追加。Redux-backed client の `setSession` は `versionId` を渡す。以下は `versionId` を渡さない場合）`ActionCreator.setSession(session, user)` は `versionId` を payload に入れないため、ハンドラ (`middleware.ts:668-675`) が `LocalStateUpdater.setSession(..., versionId=undefined)` を呼び、**`user` が渡されても entities に follow されない** (実行確認: `entities` は `{a:{}}` のまま、`session` だけが入った)。`login` 成功時は `result.versionId` を使うので user が follow される。→ `setSession` に user を渡す利用者は意図通り動いていない可能性。修正は挙動変更になる (may change だが影響を告知)。
 2. `phenyl/patch` は VersionDiff に op が無いため origin を更新せず `versionId` だけ更新する (`local-state-updater.ts:276`)。以後の `pull` は新しい `versionId` を基準にするため、**サーバー差分の取りこぼし** につながり得る (推測: 実害は通常 `pull` 前に patch が走る使い方に依存)。テスト `local-state-updater.test.ts:285-305` / `middleware.test.ts:719-745` が現挙動を固定している。
 3. `pushAndCommit` は `LocalStateUpdater.commit(...)` の戻り値を捨てる (`middleware.ts:558`)。意図 (push 成功後に commit) としては結果的に正しいが、`commits` + 新 operation を一括 push しその結果を `synchronize` するため、**既存の未送信コミットも一緒に送られる**。ドキュメント化されていない。
 
