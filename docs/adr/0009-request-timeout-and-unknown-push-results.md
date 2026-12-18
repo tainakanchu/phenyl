@@ -16,17 +16,20 @@
 そのため後から pull しても「その commit がサーバーで適用されたか」は判定できない。pull 応答の origin に含まれていても、どの commit 由来かは分からない
 （同じ内容の操作を他のクライアントが送ったかもしれない）。さらに、タイムアウトした request が pull の後にサーバーへ届くこともある。
 
-「結果不明」を解消できるのは次の二つだけである。
+「結果不明」を解消できるのは次の四つだけである。
 
 1. 元の `transport.push` の promise が（遅れて）settle し、その結果が適用の有無を示すこと。示すのは次の二つだけである。
    - 正しい形（`PushResult`）の成功応答: `SyncTransport` の契約により「適用した」。
    - サーバーが返した error（`at: "server"` でサーバーの error type を持つ PhenylError。`PhenylRestApiClient` がエラー応答を復号して作るもの。`isServerError`）のうち、
-     `InternalServer` 以外: 「適用していない」。`InternalServer` は書き込みの後にも起こり得る（下記「InternalServer」）ため、何も示さない。
+     `detail.writeResult: "notApplied"` の印があるもの、または印が無く `InternalServer` 以外のもの: 「適用していない」（`isNotAppliedError`）。
+     `"unknown"` の印があるものと、印の無い `InternalServer` は何も示さない（下記「サーバーの印と InternalServer」）。
    クライアント側で作られた失敗（`NetworkFailed`、502 / 504 の HTML 本文を JSON として読めなかった `PhenylHttpClient` の `SyntaxError`、Phenyl の応答でない本文など）や
    形の不正な成功応答は、何も示さない。タイムアウトした後では、サーバーが適用した後に応答だけが失われた可能性が高いため、これらでは結果不明を解消しない。
    （時間内の `NetworkFailed` は従来どおり送信失敗として扱い、適用済みである可能性は H7 として残る。）
 2. 系譜（lineage）が変わること（follow / followAll / setSession・login / unfollow / delete / logout / reset）。アプリが Entity を作り直した場合にあたり、
    その後は新しい系譜の commit を扱う。
+3. サーバーが応答を返し終えた（request の処理が終わった）後の pull が、送信時の versionId をそのまま返すこと（下記「pull による確認」）。
+4. アプリが明示的に `resolveUnknown` を呼ぶこと（下記「明示的な出口」）。
 
 ## Decision
 
@@ -63,38 +66,90 @@ head-of-line blocking を起こさないため、対象外とする。
     その Entity を follow して push が成功すると、delete の結果不明の error が消える）。消したら、または Entity がブロックされていなければ、その tag は忘れる（ブロックしていない記録が上限で忘れられたときも、Entity の記録が無くなれば忘れる）。
   - どちらの場合も、ブロックはその時点で解除される。tag は既に無いため、書き込みで writer が例外を投げた場合は既存の「tag が無い場合」の規則に従う
     （同じセッションなら `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` の error を記録し、logout / reset 後なら記録しない）。誰も await していないため、reject はしない。
-- 結果を示さない遅れた応答（クライアント側で作られた失敗・形の不正な応答）は、ブロックを残し、`unreachedCommits` にも入れない（repush で再送しない）。
+- 結果を示さない遅れた応答（クライアント側で作られた失敗・形の不正な応答・結果を示さないサーバーの error）は、ブロックを残し、`unreachedCommits` にも入れない（repush で再送しない）。
   系譜が同じなら、`PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error（元の error の message を含む）を記録する。
-- 応答が永遠に来ない場合（または結果を示さない応答しか来ない場合）は、アプリが Entity を再取得して follow し直す（系譜が変わり、ブロックが外れる）まで push できない。
-  これは意図した制限である。現行プロトコルには、「適用されたか」を自動で決める安全な方法がない。
+  サーバーが応答したもの（形の不正な応答・結果を示さないサーバーの error）は、その後 pull で確認する（下記「pull による確認」）。
+- follow / followAll で Entity を follow し直すと（系譜が変わりブロックが外れる）、その Entity について記録した結果不明の error も消す（書き込みの後に判定する）。
+- 応答が永遠に来ない場合（またはクライアント側で作られた失敗しか来ない場合）は、アプリが `resolveUnknown` を呼ぶか、Entity を再取得して follow し直す
+  （系譜が変わり、ブロックが外れる）まで push できない。応答が来ていない request はまだ適用され得るため、pull では解除しない。
+  これは意図した制限である。現行プロトコルには、この場合に「適用されたか」を自動で決める安全な方法がない。
 - ブロックの記録はメモリのみで、目安は 1000 件。超えたときは、もうブロックしていない記録（Entity が unfollow 済み、または系譜が変わり送った ID も commits に無い）だけを古いものから忘れる。
   まだブロックしている記録は件数を超えても忘れない（確定済み ID レジストリと同じ方針）。アプリを再起動すると失われる（H7 と同じく Phase 6 で扱う）。
   reset で Entity が消えた間（unfollow 扱い）に件数を超えると、その記録は忘れられ得る。その後に保存済みの状態を復元すると再送を防げない（まれ）。
 - reset 後の復元の保護は、送った commit の ID（信頼できる Operation ID）による。ID の無い状態（旧バージョンが書いた状態、legacy ID）から送った push は
   ID を `ids = []` として記録するため、系譜が変わった後の復元は保護しない（同じ系譜の間だけブロックする）。
 
-### InternalServer: サーバーの error でも結果不明
+### サーバーの印と InternalServer
 
-サーバーの `InternalServer` は、書き込みが済んだ後にも返り得る。例: `PhenylEntityClient#push` が全操作を書いた後のトランザクション終了（ロック解除の
-`updateAndGet`）の失敗、ロールバックの失敗、書いてから読む DbClient（mongodb の `updateAndGet` は `updateOne` の後に `get` する）の読み込みの失敗。
-従来は、時間内の push がこの error で失敗すると commits を残して再び push できたため、二重適用の危険があった。そこで次のようにする
-（`requestTimeoutMs` の有無によらない。既定の経路の挙動変更）。
+`InternalServer` は、書き込みの前の失敗（authorize の `TypeError`、DB の接続エラーでロールバックに成功した push など）にも、書き込みの後の失敗
+（`PhenylEntityClient#push` のトランザクション終了やロールバックの失敗、書いてから読む DbClient の読み込みの失敗）にも返る。
+`guessServerErrorType` は `Error` の派生クラス（`MongoError`、`TypeError` など）をすべて `InternalServer` にするため、型だけでは区別できない。
+そこで、知っている側（サーバー）が error に印を付け、クライアントはそれを読む。印は error の `detail.writeResult` に入れる（`"notApplied" | "unknown"`）。
+`detail` に追加するだけで type も message も変えないので、印を知らない旧クライアントには従来どおりに見える。`detail` は `toJSON` → JSON → `createServerError` を経ても残る。
 
-- 時間内の push（push / commitAndPush / pushAndCommit / repush）が `InternalServer` で失敗した場合は、タイムアウトと同じく結果不明として扱う。
-  `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error（"the server failed with an internal error (...)"、`InvalidData`）を push の tag で記録し、
-  commits は残し、`unreachedCommits` には入れず、その系譜（と送った ID を持つ commits）の push を拒否する。応答はもう来ないので、
-  **ブロックは follow し直すまで解けない**（結果を示さない遅れた応答と同じ）。pushAndCommit の操作は commit しない。系譜が変わっていた場合は記録しない。
-- 時間内の delete が `InternalServer` で失敗した場合も同様に、delete の結果不明（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）として、その系譜の push を拒否する。
-- タイムアウトした push / delete の遅れた応答が `InternalServer` の場合は、結果を示さない応答として扱う（ブロックを残す。以前は解除していた）。
-- `isServerError`（公開の判定関数）の意味は変えない（`InternalServer` も「サーバーの error」）。engine 内部では `InternalServer` 以外のサーバーの error だけを
-  「適用していない」証拠とする。
-- サーバー側: `PhenylEntityClient#push` は、操作を書き始めた後の失敗（トランザクション終了の失敗、ロールバックの失敗）を、DbClient が何を投げたかによらず
-  `InternalServer` にする（素の `Error` は REST 層で `BadRequest` として返り、「適用していない」と読まれてしまうため）。
-  書き込みの前の失敗（検証、ロック取得の失敗、ロールバックに成功した失敗）は従来どおりの型で返る。
-  `PhenylRestApi` も、request の実行後の VersionDiff の配信（`versionDiffPublisher`）の失敗を `InternalServer` にする。
-  限界: 独自の DbClient・独自の定義（`wrapExecution` 等で実行後に投げる場合を含む）が、適用後に `InternalServer` 以外の error を返した場合は
-  「適用していない」と扱われる（二重適用の危険は残る。H7）。
-  逆に、適用していない `InternalServer`（DB の一時的な障害など）でもブロックする（安全側。follow し直して再取得してから push する）。
+サーバー側（`@phenyl/utils` の `markWriteResult` / `writeResultOf`）:
+
+- `PhenylRestApi#handleRequestData`: `executor.execute` の前に投げられたもの（request の検証、session、名前の解決、authorize、normalize、validate）は
+  すべて `"notApplied"`。読み取り専用の method（find / findOne / get / getByIds / pull / runCustomQuery）の失敗も `"notApplied"`。
+  それ以外の method の execute（`wrapExecution` の実行後の throw を含む）が印の無い error を投げた場合は `"unknown"`（実行後の素の `Error` が
+  「適用していない」`BadRequest` に読まれないため）。既に印のある error はそのまま。
+- `PhenylEntityClient#push`: ロック取得までの失敗（`NotFound`、`Cannot acquire lock`）とロールバックに成功した失敗（検証の失敗を含む）は `"notApplied"`
+  （error の型は変えない。DB のドライバの error なら `InternalServer` のまま）。ロールバックの失敗とトランザクション終了の失敗は、`InternalServer` にして `"unknown"`。
+- `PhenylEntityClient#delete`: DbClient の失敗は `"unknown"`、`NotFound` は `"notApplied"`。
+- VersionDiff の配信（`versionDiffPublisher`）の失敗は request を失敗にしない（同期の throw も、返した promise の reject も捕まえてログに出し、結果を返す）。
+  適用済みの request が失敗に見えると、クライアントはそれが適用されたことを知れないため。
+
+クライアント側（`@phenyl/client`）:
+
+- `"notApplied"` の印、または印が無く `InternalServer` 以外のサーバーの error: 失敗（`failed`）。commits は残り、再び push できる。
+- `"unknown"` の印: 結果不明。タイムアウトと同じくブロックする（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX` / `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error を tag で記録し、
+  commits は残し、`unreachedCommits` には入れない。pushAndCommit の操作は commit しない）。その後、下記の pull による確認をする。
+- 印の無い `InternalServer`（印を付けない旧サーバー）: 結果不明として同じく扱い、pull で確認する（無条件にはブロックし続けない）。
+- 形の不正な push 応答（サーバーは応答したが `PushResult` でない）も同じく結果不明としてブロックし、pull で確認する（以前は記録するだけでブロックしていなかった）。
+- 判定関数として `isNotAppliedError`（「適用していない」証拠か）と `writeResultOf`（印）を公開する。`isServerError` の意味は変えない。
+
+### pull による確認
+
+サーバーが適用した操作は一つごとに version を一つ進める。そのため、サーバーが応答を返し終えた（request の処理が終わった）後の pull が
+送信時の versionId（push の `versionId`。delete では送信時の Entity の versionId）をそのまま返せば、その request は何も適用していない。
+
+- 時間内の結果不明（`"unknown"` の印、印の無い `InternalServer`、形の不正な応答）と、タイムアウトした request の遅れた応答のうち同じ種類のものは、
+  記録を「応答済み」にして、すぐに pull（`versionId` は送信時のもの）を一回送る（Entity のキューの中。`requestTimeoutMs` があればそれに従う）。
+  pull の結果はローカル状態に適用しない（確認だけ）。
+  - 送信時の versionId が返った: ブロックを外し、失敗として扱う（outcome は `failed`、`state.error` にはサーバーの error、形の不正な応答なら
+    「pull で適用されていないと分かった」error を tag で記録する）。commits は再び push できる。
+  - 別の versionId: 結果不明のまま（outcome は `unknown`）。**他のクライアントの書き込みでも versionId は変わるため、その場合も結果不明のままになる**（安全側）。
+  - pull が失敗した: 結果不明のまま。
+  - delete で pull が `NotFound`: 削除された（自分の delete とは限らないが、どちらでも Entity は無い）。unfollow し、outcome は `confirmed`。
+- その後にアプリが呼んだその Entity の pull でも同じ判定をする（pull を送った時点で「応答済み」だった記録だけ。送信時の versionId が返れば記録を外し、
+  delete の記録で `NotFound` なら unfollow して pull は resolve する）。解除したら、その Entity について記録した結果不明の error も消す。
+- **応答がまだ来ていない（タイムアウトしただけの）request は pull では解除しない**。その後にサーバーに届いて適用され得るため。
+- 応答が届いた時点で系譜が変わっていた request は、その場では確認しない（記録は残り、後の pull で確認され得る）。
+
+### 明示的な出口: resolveUnknown
+
+`client.resolveUnknown({ entityName, id }, "retry" | "discard")`（Redux: `actions.resolveUnknown(...)` = `phenyl/resolveUnknown`、React: `useResolveUnknown`）。
+Entity のキューで実行する。
+
+- `"retry"`: その Entity の結果不明の記録をすべて外し、その Entity についての結果不明の error を消す。commits は残り、再び push できる
+  （アプリは二重適用の危険を受け入れる）。
+- `"discard"`: 同じく外した上で、それらの push が送った commits を除き（Operation ID で。使える ID が無い場合は、同じ系譜なら先頭から送った数だけ）、Entity を pull する
+  （pull が失敗すれば `pull` と同じく reject する。commits は除いたまま）。アプリはそれらが適用されない可能性を受け入れる。
+- どちらも系譜を新しくする。応答がまだ来ていない request の遅れた成功は古い系譜の応答として扱われ、送った ID を確定済みとして記録し追いつきの pull をする
+  （`"retry"` の後に commits が残っていても、次の push はそれを ID で除いて pull する。再送しない）。
+- ブロックの記録はプロセス内のメモリにだけある。アプリを再起動すると失われ、ブロックも外れる（H7 と同じく Phase 6 で扱う）。
+
+### delete の結果不明
+
+delete は冪等なので、結果不明の delete で push を無期限に止める必要はない。結果不明の間はその系譜の push を拒否するが、
+pull による確認（`NotFound` → 削除された → unfollow。送信時と同じ versionId で Entity がある → 削除されていない → 解除）、`resolveUnknown`、follow し直しのいずれかで解ける。
+
+### 限界
+
+- 独自の DbClient・独自の定義が、適用後に印を付けずに、execute の外（authorize / validate など）で投げた場合は「適用していない」と扱われる。
+  execute の中で投げた印の無い error は `"unknown"` になる。
+- 逆に、execute の中の適用していない失敗（`wrapExecution` が execution を呼ぶ前に投げた `Forbidden` など）も `"unknown"` になる。pull による確認で、
+  他の書き込みが無ければ解除される。
 
 ### pull のタイムアウト
 
@@ -106,8 +161,8 @@ push 後の追従 pull がタイムアウトした場合は、追従 pull の失
 `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`InvalidData`）を記録し、Entity は follow したまま操作を終える。
 結果が分かる（成功応答、またはサーバーの error）まで、その系譜（generation）の push / commitAndPush / pushAndCommit / repush は送信せず、
 同じ prefix の error を記録する（サーバーが削除していれば push は無意味であり、NotFound を待つより先に止める）。
-遅れた応答はキューのタスクとして処理する。クライアント側で作られた失敗・`InternalServer` では結果不明のまま（ブロックは続く。同じ prefix の error を記録する。
-follow していない Entity の delete でも、系譜が変わっていなければ記録する。時間内の失敗と同じ）。
+遅れた応答はキューのタスクとして処理する。クライアント側で作られた失敗・結果を示さないサーバーの error では結果不明のまま（ブロックは続く。同じ prefix の error を記録する。
+follow していない Entity の delete でも、系譜が変わっていなければ記録する。時間内の失敗と同じ）。結果を示さないサーバーの error の場合は、その後 pull で確認する（上記）。
 
 delete の成功で unfollow するのは、**時間内でも遅れても、送信時と同じ系譜の場合だけ**とする（`requestTimeoutMs` の有無によらない）。
 以前は、時間内の成功は途中で follow し直した Entity も unfollow していた。follow し直した後の commits を失うため、push の応答と同じ系譜規則に揃えた。
@@ -134,10 +189,11 @@ filter に合わないだけの場合にも `NotFound` を投げる `DbClient`�
 ## Consequences
 
 - head-of-line blocking を opt-in で解消できる。既定の挙動は、delete の系譜規則（送信後に follow し直した Entity を成功応答で unfollow しない）と、
-  `InternalServer` で失敗した push / delete を結果不明として扱うこと（上記「InternalServer」）を除いて変わらない
-  （Redux 経由・`createClient` 経由の既存テストは無変更で通る）。
+  結果を示さないサーバーの error（`"unknown"` の印、印の無い `InternalServer`）と形の不正な応答で失敗した push / delete を結果不明として扱うこと
+  （pull で確認する。上記「サーバーの印と InternalServer」）を除いて変わらない。新しいサーバーと組み合わせれば、既定の経路でブロックするのは
+  サーバーが `"unknown"` と印を付けた場合（と、その pull で versionId が動いていた場合）に限られる。
 - 「結果不明」がアプリから見える（error の prefix）。アプリはこの error を受けて再 commit してはいけない（二重適用になる）。
-- 結果不明の間、その Entity は push できない。結果を示す応答が来なければ follow し直すしかない（クライアント側の遅れた失敗でも解除しない。安全側に倒す）。pull はできるが、サーバーが適用済みだった場合は head に二重に見える。
+- 結果不明の間、その Entity は push できない。結果を示す応答も pull による確認も無ければ、`resolveUnknown` か follow し直しで解く（クライアント側の遅れた失敗でも解除しない。安全側に倒す）。pull はできるが、サーバーが適用済みだった場合は head に二重に見える。
 - 根本解決は ADR-0004（Operation ID の wire 対応とサーバー側の重複排除）である。これが実現すれば、タイムアウトした push を同じ ID で安全に再送でき、ブロックは不要になる。
 - テスト: `modules/client/test/request-timeout.test.ts` と `modules/redux/test/spec/request-timeout.test.ts`（Redux 経由のオプション）。
   前者は、タイムアウト後の遅れた成功・サーバーの error・クライアント側の失敗（`SyntaxError` / `NetworkFailed` / Phenyl でない本文）・形の不正な応答、
@@ -145,6 +201,8 @@ filter に合わないだけの場合にも `NotFound` を投げる `DbClient`�
   delete の結果不明による push の拒否、delete の系譜規則、解消済みの結果不明 error の消去、error の判定関数を扱う。
   `modules/client/test/unknown-pushes.test.ts` は記録の上限（ブロック中の記録を忘れない）を、
   `modules/memory-db/test/push-lock.test.ts` / `modules/mongodb/test/push-lock.test.ts` はロック待ちと NotFound の区別を扱う。
-  filter の不一致を NotFound で返す DbClient と、書き込み後の失敗が `InternalServer` になることは memory-db の方だけが扱う。
-  VersionDiff の配信の失敗が `InternalServer` になることは `request-timeout.test.ts` が扱う。
+  filter の不一致を NotFound で返す DbClient と、`detail.writeResult` の印は memory-db の方だけが扱う。
+  REST 層の印と VersionDiff の配信の失敗は `modules/rest-api/test/write-result.test.ts`、印の wire の往復は `modules/utils/test/write-result.test.ts`、
+  印の読み取り・pull による確認・`resolveUnknown`・follow による error の消去は `modules/client/test/write-result.test.ts`、
+  Redux の `phenyl/resolveUnknown` は `modules/redux/test/spec/request-timeout.test.ts`、`useResolveUnknown` は `modules/react/test/network-hooks.test.tsx` が扱う。
   `InternalServer` の扱いと Entity ごとの tag は `request-timeout.test.ts` の `InternalServer: ...` と `stale result-unknown errors with several blockers (N2)` で扱う。

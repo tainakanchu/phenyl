@@ -27,6 +27,18 @@ dispatch した `phenyl/push` / `phenyl/commitAndPush` / `phenyl/pushAndCommit` 
 再試行の要否は LocalState（未確定の commit は Entity の `commits` に残る。再 commit ではなく push を使う）で判断すること。
 詳細は `docs/synchronization.md` §7。
 
+## 結果不明の push / delete（`phenyl/resolveUnknown`）
+
+push / delete の結果が不明な Entity（`state.error` が `isPushResultUnknownError` / `isDeleteResultUnknownError`。ADR-0009）は、
+結果が分かるまで push が拒否される。明示的に解くには次を dispatch する（`@phenyl/client` の `resolveUnknown` と同じ）。
+
+```js
+store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "retry"));   // commit は残り、push し直せる（二重適用の危険を受け入れる）
+store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "discard")); // 送った commit を除いてから pull する
+```
+
+ブロックはプロセス内のメモリだけにあり、アプリを再起動すると外れる。
+
 ## Installation
 
 ```sh

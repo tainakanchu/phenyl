@@ -70,6 +70,7 @@
 | `online()` :232 | `{type:"phenyl/online"}` | should keep |
 | `offline()` :238 | `{type:"phenyl/offline"}` | should keep |
 | `resolveError()` :244 | `{type:"phenyl/resolveError"}` | must keep |
+| `resolveUnknown({entityName, id}, mode)`（Phase 2 で追加） | `{type:"phenyl/resolveUnknown", payload:{entityName, id, mode}}`（tag 無し）。`mode` は `"retry"` / `"discard"`（ADR-0009） | 追加 |
 | (メソッド無し) | `{type:"phenyl/patch", payload: VersionDiff, tag}` — `PatchAction` 型 (`interfaces/src/action.ts:148`) とミドルウェア処理 (`middleware.ts:88`) は存在するが **ActionCreator に `patch()` が無い**。利用者が手書き dispatch する必要がある | should keep (型+ハンドラ) / ActionCreator 追加は may |
 
 型は全て `@phenyl/interfaces` の `*ActionOf<TM, ...>` (`interfaces/src/action.ts:220-300`)。`ActionWithTypeMap` / `GeneralAction` が全アクションの union (`:302-352`)。
@@ -96,7 +97,7 @@
 **エラー処理 (どこで何が起こるか)**:
 
 state の `error` は単一スロットで、`LocalStateUpdater.error(e, tag)` が `{type, at, message, actionTag}` を `$set` する (`local-state-updater.ts:417-432`)。`createError` (`utils/src/create-error.ts:67`) を通すので、素の `Error` は `at: "local"`、`type: "InvalidData"` (`constructor === Error`) か `"CodeProblem"`、サーバーエラーは `at: "server"` で `type` は `BadRequest|Unauthorized|Forbidden|NotFound|InternalServer`、通信失敗 (`http-client`) は `at: "local"`, `type: "NetworkFailed"`。`stack`/`detail` は state に入らない。上書きのみで、クリアは `resolveError`/`reset` (`replace` はキー削除不可)。成功した後続アクションは error を消さない（Phase 2 の例外: 結果不明の error は、その Entity の結果が分かりブロックが無くなると engine が消す。ADR-0009）。
-Phase 2 の変更: push / delete が `InternalServer` で失敗した場合は、サーバーの error をそのまま記録せず、結果不明の error（`type: "InvalidData"`, `at: "local"`, message が `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` / `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` で始まる）を記録し、follow し直すまでその Entity の push を拒否する（`docs/migration.md`「Phase 2: リクエストのタイムアウトと結果不明」）。
+Phase 2 の変更: push / delete が結果を示さないサーバーの error（`detail.writeResult: "unknown"` の印、または印の無い `InternalServer`）や形の不正な push 応答で失敗した場合は、サーバーの error をそのまま記録せず、結果不明の error（`type: "InvalidData"`, `at: "local"`, message が `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` / `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` で始まる）を記録し、その Entity の push を拒否する。すぐに pull で確認し、送信時の versionId が返ればサーバーの error を記録して解除する。それ以外は後の pull・`resolveUnknown`・follow し直しで解ける（`docs/migration.md`「Phase 2: リクエストのタイムアウトと結果不明」）。`"notApplied"` の印の付いた `InternalServer` は従来どおりサーバーの error として記録する。
 
 | アクション | クライアント API 失敗 (`client.*` の reject) | state 前提違反 (未 follow など `getEntityInfo`/`commit` の throw) |
 |---|---|---|

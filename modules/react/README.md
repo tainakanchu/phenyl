@@ -74,6 +74,7 @@ function UserEditor({ userId }: { userId: string }) {
 | `useQuery(fn, deps, { enabled? })` | `fn(client)` をマウント後と `deps` の変化時に実行。`{ status, data, error, isLoading, refetch }`。結果は現在の `deps` / `enabled` のもの: `deps` が変わった最初の render から `loading`（無効なら `idle`）で、前の `deps` の `data` / `error` は見せない。`data` を残すのは同じ `deps` の `refetch` 中だけ |
 | `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }`。`fn` が reject したときだけ `error`（**push の失敗は `success` になる。push / delete には `usePush` / `useDelete` を使う。次節**） |
 | `usePush(name, id)` / `useDelete(name, id)` | `[run, state]`。client の `pushWithOutcome` / `deleteWithOutcome` を呼ぶ `useCommand`。`state.status` は `idle` / `running` と、終わった呼び出しの結果 `confirmed` / `failed` / `unknown` / `nothing`（`OperationOutcome`。`@phenyl/client` README）、reject した場合（未 follow の Entity、これらのメソッドの無い client）は `error`。`state.outcome` は結果、`state.error` は `failed` / `unknown` の error か reject の値。`run` は `{ ok: true, data: outcome }` か `{ ok: false, error }` で resolve |
+| `useResolveUnknown(name, id)` | `[resolve, state]`。client の `resolveUnknown` を呼ぶ `useCommand`。`resolve("retry")` は結果不明のブロックと error を消す（commit は残り、push し直せる。二重適用の危険を受け入れる）、`resolve("discard")` は加えて送った commit を除いてから pull する（ADR-0009）。`resolveUnknown` の無い client では `error`。ブロックはプロセス内のメモリだけにあり、再起動で外れる |
 
 ### 注意: push / delete / login の失敗は `useCommand` では `success` になる（`usePush` / `useDelete` を使う）
 
@@ -99,8 +100,9 @@ const [push, pushState] = usePush("memo", id)
 
 - `"followUpPull"`: push は成功し、その後の pull が失敗した（`FOLLOW_UP_PULL_ERROR_PREFIX`）。pull すればよく、再 commit してはならない。
 - `"pushResultWriteUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。
-- `"pushResultUnknown"`: push が timeout した（`requestTimeoutMs`）か `InternalServer` で失敗し、サーバーが適用したか不明（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`、ADR-0009）。
-  commit は残り、遅れた応答が届くまで（`InternalServer` の場合は follow し直すまで）push されない。再 commit してはならない。
+- `"pushResultUnknown"`: push が timeout した（`requestTimeoutMs`）か、サーバーが結果を示さずに失敗し（`"unknown"` の印、印の無い `InternalServer`、形の不正な応答）、
+  pull でも確かめられず、サーバーが適用したか不明（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`、ADR-0009）。
+  commit は残り、結果が分かる（遅れた応答、その Entity の pull で送信時の versionId が返る）か、`useResolveUnknown` / follow し直しまで push されない。再 commit してはならない。
 - `"deleteResultUnknown"`: delete の同様の状態（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）。
 - `"timeout"`: pull などの request が timeout した（`REQUEST_TIMEOUT_ERROR_PREFIX`）。再試行してよい。
   timeout した pull は reject し、`state.error` には書かれないので、**`useSyncStatus` の `errorKind` が `"timeout"` になることはない**。

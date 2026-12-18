@@ -70,8 +70,8 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 | `status` | 意味 | アプリの扱い |
 |---|---|---|
 | `"confirmed"` | サーバーが適用した（delete: 削除した、login: ログインした）。送信後に follow し直す・reset して応答を破棄した場合と、サーバーが適用済みと分かっている commit を除いただけで送るものが無かった場合も含む | 済み。`followUpError` があれば、適用後の処理が失敗した（stale な応答の後の追従 pull・破棄した応答の追いつき pull の失敗、結果の書き込みが観測できない）。`state.error` にも記録される。再 commit しない（pull すればよい） |
-| `"failed"` | 「適用していない」として扱う失敗。`error` は request の error。`InternalServer` 以外のサーバーの error（`isServerError(error)`）なら適用していない。`NetworkFailed` などクライアント側の失敗は従来どおり送信失敗として扱うが、サーバーが適用した可能性は残る（H7） | commits は残る。`push` し直す（再 commit しない。クライアント側の失敗では二重適用の可能性がある） |
-| `"unknown"` | 適用されたか分からない（タイムアウト、`InternalServer`、形の不正な応答）。または、先行する push / delete の結果が不明なため送らずに拒否した。`error` は結果不明の error（`isPushResultUnknownError` / `isDeleteResultUnknownError`。形の不正な応答は `InvalidData` の error） | **再 commit しない**（ADR-0009）。ブロックが解けるまで push は拒否される |
+| `"failed"` | 「適用していない」として扱う失敗。`error` は request の error。`isNotAppliedError(error)` が true（サーバーが `detail.writeResult: "notApplied"` と印を付けた error、または印の無い `InternalServer` 以外のサーバーの error）なら適用していない。結果不明の push / delete を pull で確かめて、適用されていないと分かった場合もこれ。`NetworkFailed` などクライアント側の失敗は従来どおり送信失敗として扱うが、サーバーが適用した可能性は残る（H7） | commits は残る。`push` し直す（再 commit しない。クライアント側の失敗では二重適用の可能性がある） |
+| `"unknown"` | 適用されたか分からない（タイムアウト、`"unknown"` の印または印の無い `InternalServer` で、pull でも確かめられなかった、形の不正な応答）。または、先行する push / delete の結果が不明なため送らずに拒否した。`error` は結果不明の error（`isPushResultUnknownError` / `isDeleteResultUnknownError`） | **再 commit しない**（ADR-0009）。ブロックが解けるまで push は拒否される（解き方は下記「タイムアウト」） |
 | `"nothing"` | 何も送らず、何も記録しなかった（push する commit が無い、先に並んだ push が送信済み、待っている間に unfollow / reset された） | 何もしない |
 
 - 結果を決めるのはその操作自身の request だけ。タイムアウトの後に届いた遅れた応答は、返した結果（`unknown`）を変えない（LocalState には従来どおり反映される）。
@@ -167,17 +167,27 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
   `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`、`isPushResultUnknownError(error)` で判定）を記録し、commits は残す。`unreachedCommits` には入れない。
   **この error で再 commit しないこと**（二重適用になる）。
 - 結果が分かるまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
-  結果が分かるのは、遅れた応答が **正しい形の成功応答**（適用された）か **サーバーが返した error**（`at: "server"`、`InternalServer` 以外。適用されていない）の場合だけ。
+  結果が分かるのは、遅れた応答が **正しい形の成功応答**（適用された）か **適用していないことを示すサーバーの error**（`isNotAppliedError`）の場合。
   これらは時間内の応答と同じに処理する（成功なら commits が確定して除かれる。サーバーの error なら commits を再び push できる）。
   結果が分かり、その Entity をブロックしているものが無くなると、その Entity について記録した結果不明の error（タイムアウト・拒否した push のもの）が
   `state.error` に残っていれば消える（時間内に処理した push の応答の後も同じ）。
 - 遅れた応答が **クライアント側で作られた失敗**（`NetworkFailed`、502 / 504 の HTML を JSON として読めなかった `SyntaxError` など）、
-  `InternalServer`、形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
-- **`InternalServer` は `requestTimeoutMs` が無くても結果不明**。書き込みの後にも返り得るため、時間内の push / delete が `InternalServer` で失敗すると、
-  タイムアウトと同じく結果不明の error を記録し、follow し直すまでその Entity の push を拒否する（応答はもう来ない）。
+  結果を示さないサーバーの error、形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
+- **サーバーの印**: サーバー（`@phenyl/rest-api` / `@phenyl/central-state`）は、失敗した request の error の `detail.writeResult` に
+  `"notApplied"`（書き込む前の失敗・ロールバックできた失敗）か `"unknown"`（書き込んだ後の失敗）を付ける（`writeResultOf(error)` で読める）。
+  `"notApplied"` は型が `InternalServer` でも失敗（再び push できる）。
+- **`"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な応答は `requestTimeoutMs` が無くても結果不明**。結果不明の error を記録して
+  その Entity の push を拒否し、**すぐに pull で確かめる**。サーバーは適用した操作ごとに version を進めるので、送信時の versionId が返れば適用していない:
+  ブロックを外し、失敗（`failed`）として扱う（再び push できる）。別の versionId（他のクライアントの書き込みでも動く）や pull の失敗なら結果不明のまま。
+  その後にアプリが呼んだその Entity の pull でも同じ確認をする（応答がまだ来ていないタイムアウトした request は、まだ適用され得るので pull では解除しない）。
+  delete の確認では、`NotFound` なら削除済みとして unfollow する。
 - Transport 自身のタイムアウト（`NetworkFailed` で reject）は通常の送信失敗として repush の対象になるため、タイムアウトは `requestTimeoutMs` で設定する。
-- 結果が分からないままの場合は、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる）。
-- pull はできるが、結果不明は解消しない。サーバーが適用済みだった場合、応答の処理までその操作は head に二重に見える。
+- 結果が分からないままの場合は、`client.resolveUnknown({ entityName, id }, mode)` で明示的に解く（Redux: `actions.resolveUnknown(...)`、React: `useResolveUnknown`）。
+  `"retry"` はブロックと結果不明の error を消す（commits は残り、再び push できる。二重適用の危険を受け入れる）。`"discard"` は加えて、その push が送った commits を除いてから pull する
+  （適用されなかった可能性を受け入れる）。どちらも系譜を新しくするので、まだ届いていない遅れた成功応答はその commits を確定済みとして記録する（再送しない）。
+  または、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる。結果不明の error も消える）。
+- ブロックの記録はプロセス内のメモリだけにある。アプリを再起動すると失われ、ブロックも外れる。
+- pull はできるが、サーバーが適用済みだった場合、結果が分かるまでその操作は head に二重に見える。
 - pull のタイムアウトは reject（`type: "NetworkFailed"`、`REQUEST_TIMEOUT_ERROR_PREFIX`、`isRequestTimeoutError`）。遅れた応答は無視する。
 - delete のタイムアウトは `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error（`isDeleteResultUnknownError`）を記録する。結果が分かるまで（push と同じ条件）、
   その系譜の push は送信せず同じ prefix の error を記録する。delete の成功（時間内でも遅れても）は、送信時と同じ系譜の場合だけ unfollow する
@@ -185,7 +195,7 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
 - `requestTimeoutMs` はサーバーの push ロック待ち（最悪およそ 3.0〜3.8 秒、ADR-0009）より長くすること。短いと、ロック待ちの push が結果不明になる。
 
 error の判定には prefix の代わりに `isPushResultUnknownError` / `isDeleteResultUnknownError` / `isFollowUpPullError` /
-`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` を使える（`state.error` のような plain object も受け付ける）。
+`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` / `isNotAppliedError` を使える（`state.error` のような plain object も受け付ける）。
 
 ### VersionDiff の購読
 
