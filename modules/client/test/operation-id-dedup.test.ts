@@ -191,6 +191,34 @@ describe("which pushes carry operationIds", () => {
     await env.take("push").deliver();
     await push;
   });
+
+  it("ids made by the Math.random fallback are not sent later by an engine with Web Crypto (\"auto\"); \"on\" sends them", async () => {
+    vi.stubGlobal("crypto", undefined);
+    const env = await createEnv();
+    await env.counter.commit(A);
+    const [weakId] = env.counter.info()!.commitIds!;
+    vi.unstubAllGlobals();
+    // E.g. the LocalState persisted by an app version without Web Crypto.
+    const saved = JSON.parse(JSON.stringify(env.client.getState()));
+    for (const operationIdDedup of ["auto", "on"] as const) {
+      const controllable = createControllableClient(env.server);
+      const restarted = createClient<any>({
+        transport: controllable.client,
+        store: createLocalStore<any>(saved),
+        operationIdDedup,
+      });
+      const again = restarted.entity(ENTITY, env.id).push();
+      await flush();
+      const call = controllable.take("push");
+      if (operationIdDedup === "auto") {
+        expect(call.payload).not.toHaveProperty("operationIds");
+      } else {
+        expect(call.payload.operationIds).toEqual([weakId]);
+      }
+      call.fail(networkFailed());
+      await again;
+    }
+  });
 });
 
 describe("lost after apply (H7) with a deduplicating server", () => {
@@ -415,5 +443,114 @@ describe("a push of unknown result", () => {
     await env.counter.commit(C);
     await env.counter.push();
     expect(env.pushes()).toHaveLength(2);
+  });
+});
+
+/**
+ * Review of Phase 6: paths on which the resend of a push of unknown result
+ * could apply it twice, or block the entity for good.
+ */
+describe("resending a push of unknown result: when it is safe", () => {
+  /** Another followed entity of the same server (a proof needs a push that is not blocked). */
+  async function followOther(env: Env) {
+    const other = await env.server.insertAndGet({
+      entityName: ENTITY,
+      value: { n: 0, tags: [] },
+    });
+    const handle = env.client.entity(ENTITY, other.entity.id);
+    await handle.follow(other.entity, other.versionId);
+    return { ref: { entityName: ENTITY, id: other.entity.id }, handle };
+  }
+
+  /** A push that times out; the server applies it (with or without its ids). */
+  async function timedOutApplied(env: Env, op: object, withIds = true) {
+    const push = env.client.commitAndPush({ ...env.ref, operation: op });
+    await flush();
+    const call = env.take("push");
+    if (withIds) {
+      await call.executeOnServer();
+    } else {
+      // Answered by a node that ignores operationIds: no opId is stored.
+      const command = { ...call.payload };
+      delete command.operationIds;
+      await env.server.push(command);
+    }
+    await timeOut();
+    await push;
+    return call;
+  }
+
+  it("a push sent before any proof is not resent when a later push proves dedup (it may have reached a server that stores no ids)", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    const other = await followOther(env);
+    // Sent before the proof, applied by an old server (no opId stored).
+    await timedOutApplied(env, A, false);
+    expect(await env.serverEntity()).toMatchObject({ n: 1 });
+    // A later push (another entity) proves dedup.
+    const proving = env.client.commitAndPush({ ...other.ref, operation: B });
+    await flush();
+    await env.take("push").deliver();
+    await proving;
+    // Not resent: the entity stays blocked (ADR-0009).
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(2);
+    expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+  });
+
+  it("once the entity's versionId moved (pulled), it is not resent: the original may be out of the server's window", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    await timedOutApplied(env, B);
+    expect(await env.serverEntity()).toMatchObject({ n: 11 });
+    // Over 100 writes from elsewhere trim the version of B (and its id).
+    for (let i = 0; i < 100; i++) {
+      await env.server.push({
+        entityName: ENTITY,
+        id: env.id,
+        versionId: await env.serverVersionId(),
+        operations: [{ $inc: { n: 0 } }],
+      });
+    }
+    // The client pulls: its base is now a stored version after B.
+    const pull = env.client.pull(env.ref);
+    await flush();
+    await env.take("pull").deliver();
+    await pull;
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(2);
+    expect(await env.serverEntity()).toMatchObject({ n: 11 });
+    expect(env.counter.info()!.commits).toEqual([B]);
+    // The exit: resolveUnknown (here "discard": B is on the server).
+    const resolved = env.client.resolveUnknown(env.ref, "discard");
+    await flush();
+    await env.take("pull").deliver();
+    await resolved;
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    await pushDelivered(env, C);
+    expect(await env.serverEntity()).toMatchObject({ n: 111 });
+  });
+
+  it("a resend answered without ids (an old node of a mixed fleet) resolves it all the same: the entity is not blocked for good", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    await timedOutApplied(env, B);
+    const again = env.counter.push();
+    await flush();
+    const call = env.take("push");
+    expect(call.payload.operationIds).toEqual(env.pushes()[1].operationIds);
+    const command = { ...call.payload };
+    delete command.operationIds;
+    call.respondWith(await env.server.push(command));
+    await again;
+    // The old node applied it again: what the rollout procedure prevents
+    // (`respondWithOperationIds: false` until every node runs the new version).
+    expect(await env.serverEntity()).toMatchObject({ n: 21 });
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.client.getState().error).toBeFalsy();
+    // Not blocked any more.
+    await pushDelivered(env, C);
+    expect(await env.serverEntity()).toMatchObject({ n: 121 });
   });
 });

@@ -21,6 +21,12 @@ export type PushTask<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>> = {
   generation: string;
   command: PushCommandOf<TM, EN>;
   sent: SentPush;
+  /**
+   * Whether the server had proven that it deduplicates when the push was
+   * sent (`SyncEngine.runPush`, ADR-0012): only then may a push of unknown
+   * result be resent (`UnknownPush.dedupProvenAtSend`).
+   */
+  dedupProvenAtSend?: boolean;
   /** Builds the state the push result is applied to (pushAndCommit). */
   toBase?: (
     current: EntitySyncState<ResponseEntityOf<TM, EN>>

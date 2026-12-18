@@ -85,7 +85,10 @@ import {
 } from "./settle";
 import { blocksPush, UnknownPush, UnknownPushes } from "./unknown-pushes";
 import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
-import { hasStrongDefaultOperationIds } from "./operation-id-generator";
+import {
+  hasStrongDefaultOperationIds,
+  isWeakOperationId,
+} from "./operation-id-generator";
 import { OperationOutcome } from "./outcome";
 
 /**
@@ -207,6 +210,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   readonly sendsOperationIds: boolean;
   /**
+   * `operationIdDedup` is `"auto"`: ids made by the `Math.random()`
+   * fallback (`isWeakOperationId`) are not sent.
+   */
+  private readonly skipsWeakOperationIds: boolean;
+  /**
    * Whether the server has proven that it deduplicates pushes by operation
    * id: the latest push result for a push with `operationIds` reported
    * them (`appliedOperationIds` / `duplicateOperationIds`). Revoked by a
@@ -243,6 +251,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         `operationIdDedup must be "auto", "on" or "off", got ${String(dedup)}`
       );
     }
+    this.skipsWeakOperationIds = dedup === "auto";
     this.sendsOperationIds =
       dedup === "on" ||
       (dedup === "auto" &&
@@ -257,7 +266,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * nothing: a legacy id may be shared by two commits, e.g. the output of
    * the public `LocalStateUpdater.commit` dispatched twice, and the server
    * would then skip one of them), unique and of at most 128 characters,
-   * and none of them is confirmed already: confirmed commits are dropped
+   * not made by the `Math.random()` fallback under `"auto"`
+   * (`skipsWeakOperationIds`: they may collide across clients), and none
+   * of them is confirmed already: confirmed commits are dropped
    * before a push (`dropConfirmedCommits`), so a confirmed id among the
    * sent ones is on another operation (the ids are misaligned, e.g. the
    * application rewrote the commits): the server would skip that
@@ -276,7 +287,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       ids.length !== operations.length ||
       new Set(ids).size !== ids.length ||
       !ids.every(
-        (opId) => isTrustedOperationId(opId) && opId.length <= 128
+        (opId) =>
+          isTrustedOperationId(opId) &&
+          opId.length <= 128 &&
+          !(this.skipsWeakOperationIds && isWeakOperationId(opId))
       )
     ) {
       return undefined;
@@ -289,12 +303,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * `pushBlocker`, except that once the server has proven that it
    * deduplicates (`serverDeduplicates`), a push that resends every unknown
-   * push blocking the entity is not blocked (ADR-0012): each of them sent
-   * its ids on the wire, has no operation outside the commits (not a
-   * pushAndCommit) and only trusted ids, all of which this push (`sent`)
-   * sends again with ids. The server skips what it already applied; a
-   * successful result then resolves them (`noteDeduplication`). Any other
-   * blocker (a delete, a push sent without ids) blocks as before.
+   * push blocking the entity is not blocked (ADR-0012): each of them
+   * `isResendable` by this push (`sent`): it sent its ids on the wire while
+   * the server had proven dedup, has no operation outside the commits (not
+   * a pushAndCommit) and only trusted ids, all of which this push sends
+   * again with ids, from the same base versionId. The server skips what it
+   * already applied; a successful result then resolves them
+   * (`noteDeduplication`). Any other blocker (a delete, a push sent without
+   * ids or before the proof, an entity whose versionId has moved since)
+   * blocks as before.
    */
   private pushBlockerFor(
     entityName: EntityNameOf<TM>,
@@ -314,15 +331,21 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           LocalStateFinder.getEntityInfo(this.state, { entityName, id })
         ) ?? []
       )
-      .find((unknown) => !isResendable(unknown, sending));
+      .find((unknown) => !isResendable(unknown, sending, sent!.baseVersionId));
   }
 
   /**
    * After a successful push result of a push that carried `operationIds`:
    * the server proves (or no longer proves) that it deduplicates, and the
-   * unknown pushes of the entity whose ids it reports as applied (by this
-   * request or before) are resolved: their operations are applied exactly
-   * once (ADR-0012).
+   * unknown pushes of the entity that this push resent (every id among the
+   * sent ones) are resolved (ADR-0012). With the ids in the result, their
+   * operations are applied exactly once. Without them (the push reached a
+   * node that does not report them, e.g. an old node of a mixed fleet),
+   * they are applied at least once, maybe twice: they are resolved all the
+   * same, since their operations are confirmed and will not be sent again
+   * (keeping them would block the entity for good, the pull check cannot
+   * tell once the version moved). The rollout procedure of the server
+   * (`respondWithOperationIds`) keeps clients from resending then.
    */
   private noteDeduplication<EN extends EntityNameOf<TM>>(
     task: PushTask<TM, EN>,
@@ -332,20 +355,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (sentIds === undefined) return;
     const { appliedOperationIds: applied, duplicateOperationIds: duplicates } =
       result as { appliedOperationIds?: unknown; duplicateOperationIds?: unknown };
-    if (
-      !isStringArray(applied) ||
-      !isStringArray(duplicates) ||
-      duplicates.length + applied.length !== sentIds.length ||
-      ![...duplicates, ...applied].every((opId, i) => opId === sentIds[i])
-    ) {
-      this.serverDeduplicates = false;
-      return;
-    }
-    this.serverDeduplicates = true;
+    this.serverDeduplicates =
+      isStringArray(applied) &&
+      isStringArray(duplicates) &&
+      duplicates.length + applied.length === sentIds.length &&
+      [...duplicates, ...applied].every((opId, i) => opId === sentIds[i]);
     const covered = new Set(sentIds);
     const key = entityKey(task.entityName, task.id);
     for (const unknown of [...this.unknownPushes.entriesOf(key)]) {
-      if (isResendable(unknown, covered)) {
+      // Only a push that resent it is sent while it is registered: it
+      // blocks every other push of its lineage (`pushBlockerFor`).
+      if (coversUnknownPush(unknown, covered)) {
         unknown.resolvedByResend = true;
         this.unknownPushes.remove(key, unknown);
       }
@@ -1900,10 +1920,16 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       pushTask.id,
       pushTask.sent
     );
+    // Whether the server had proven dedup when the push is sent: a push of
+    // unknown result is resent only then (`isResendable`).
     const task: PushTask<TM, EN> =
       operationIds === undefined
         ? pushTask
-        : { ...pushTask, command: { ...pushTask.command, operationIds } };
+        : {
+            ...pushTask,
+            command: { ...pushTask.command, operationIds },
+            dedupProvenAtSend: this.serverDeduplicates,
+          };
     const { generation } = task;
 
     // The epoch the lineage was captured in, so a matching lineage implies
@@ -2034,6 +2060,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // in the commits.
         sentCommitCount: operations.length - (task.toBase ? 1 : 0),
         operationIdsSent: task.command.operationIds !== undefined,
+        dedupProvenAtSend: task.dedupProvenAtSend === true,
         extraOperation: task.toBase !== undefined,
       }
     );
@@ -2917,12 +2944,11 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 /**
- * Whether a resend of the ids `sending` (on a deduplicating server)
- * settles `unknown` (ADR-0012): a push that carried its ids on the wire,
- * every sent operation with a trusted id, none outside the commits, all
- * of them among `sending`.
+ * Whether the ids `sending` cover `unknown` (ADR-0012): a push that carried
+ * its ids on the wire, every sent operation with a trusted id, none outside
+ * the commits, all of them among `sending`.
  */
-function isResendable(
+function coversUnknownPush(
   unknown: UnknownPush,
   sending: ReadonlySet<string>
 ): boolean {
@@ -2933,5 +2959,31 @@ function isResendable(
     unknown.idsCoverSent &&
     unknown.ids.size > 0 &&
     [...unknown.ids].every((opId) => sending.has(opId))
+  );
+}
+
+/**
+ * Whether a push of the ids `sending` from the base `baseVersionId` may
+ * resend `unknown` to a server that has proven dedup (ADR-0012): the ids
+ * cover it (`coversUnknownPush`), and
+ * - it was sent while the server had proven dedup (`dedupProvenAtSend`):
+ *   one sent before may have reached a server that stores no id;
+ * - the base is still the one it was sent from: every version after a
+ *   stored base is stored too (the server keeps the latest 100), so the
+ *   server finds its ids if it applied it, or refuses the push when the
+ *   base was trimmed. From a later base (the entity was pulled since),
+ *   its versions may have been trimmed while the new base is stored: the
+ *   server would apply it again.
+ */
+function isResendable(
+  unknown: UnknownPush,
+  sending: ReadonlySet<string>,
+  baseVersionId: string | null | undefined
+): boolean {
+  return (
+    coversUnknownPush(unknown, sending) &&
+    unknown.dedupProvenAtSend &&
+    typeof baseVersionId === "string" &&
+    unknown.baseVersionId === baseVersionId
   );
 }

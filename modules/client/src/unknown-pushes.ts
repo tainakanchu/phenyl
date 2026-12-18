@@ -44,6 +44,13 @@ export type UnknownPush = {
    */
   operationIdsSent: boolean;
   /**
+   * Whether the server had proven that it deduplicates when it was sent
+   * (ADR-0012). A push sent before any proof (or after a revocation) may
+   * have reached a server that ignores `operationIds` and stores no id: a
+   * resend would then apply it twice, so it is never resent.
+   */
+  dedupProvenAtSend: boolean;
+  /**
    * Whether it also sent an operation that is not in the commits (a
    * pushAndCommit): a resend of the commits cannot include it.
    */
@@ -62,6 +69,7 @@ export type UnknownPushFields = {
   sentCommitCount?: number;
   idsCoverSent?: boolean;
   operationIdsSent?: boolean;
+  dedupProvenAtSend?: boolean;
   extraOperation?: boolean;
 };
 
@@ -138,6 +146,7 @@ export class UnknownPushes {
       sentCommitCount: fields.sentCommitCount ?? 0,
       idsCoverSent: fields.idsCoverSent ?? false,
       operationIdsSent: fields.operationIdsSent ?? false,
+      dedupProvenAtSend: fields.dedupProvenAtSend ?? false,
       extraOperation: fields.extraOperation ?? false,
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);

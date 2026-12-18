@@ -120,7 +120,7 @@ describe("defaultCreateOperationId", () => {
   it("falls back to a random string without crypto.randomUUID", () => {
     vi.stubGlobal("crypto", {});
     const id = defaultCreateOperationId();
-    expect(id).toMatch(/^[A-Za-z0-9]{16,}$/);
+    expect(id).toMatch(/^weak-[A-Za-z0-9]{16,}$/);
     expect(defaultCreateOperationId()).not.toBe(id);
   });
 
@@ -133,7 +133,7 @@ describe("defaultCreateOperationId", () => {
     try {
       const ids = Array.from({ length: 50 }, () => defaultCreateOperationId());
       expect(new Set(ids).size).toBe(50);
-      for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9]{16,}$/);
+      for (const id of ids) expect(id).toMatch(/^weak-[A-Za-z0-9]{16,}$/);
     } finally {
       vi.restoreAllMocks();
     }

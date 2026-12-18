@@ -22,8 +22,9 @@ type CryptoLike = {
  * `crypto.getRandomValues()` (about 131 bits); else (no Web Crypto, e.g.
  * some React Native / Hermes setups) the time in base 36, a per-process
  * counter and 16 `Math.random()` characters, so that ids of one process
- * never repeat even with a weak `Math.random`. Alphanumeric except for
- * `randomUUID`.
+ * never repeat even with a weak `Math.random`, prefixed with
+ * `WEAK_OPERATION_ID_PREFIX`. Alphanumeric except for `randomUUID` and the
+ * prefix.
  *
  * (`randomStringWithTimeStamp()` of `@phenyl/utils`, used before, computes
  * a timestamp but returns only `Math.random()` characters; it is left as is
@@ -42,7 +43,22 @@ export function defaultCreateOperationId(): string {
   const time = Date.now().toString(36);
   const counter = fallbackCounter.toString(36);
   // The lengths make the concatenation unambiguous within a process.
-  return `${time}${counter.length.toString(36)}${counter}${randomString(16)}`;
+  return `${WEAK_OPERATION_ID_PREFIX}${time}${counter.length.toString(36)}${counter}${randomString(16)}`;
+}
+
+/**
+ * The prefix of the ids made by the `Math.random()` fallback of
+ * `defaultCreateOperationId`: unique within a process, but not across
+ * clients. They are trusted locally (ADR-0007), but with
+ * `operationIdDedup: "auto"` never sent to the server (ADR-0012), even by
+ * an engine that runs where Web Crypto is available (e.g. a LocalState
+ * persisted by an older app version without it).
+ */
+export const WEAK_OPERATION_ID_PREFIX = "weak-";
+
+/** Whether `id` was made by the `Math.random()` fallback. */
+export function isWeakOperationId(id: string): boolean {
+  return id.startsWith(WEAK_OPERATION_ID_PREFIX);
 }
 
 /**
