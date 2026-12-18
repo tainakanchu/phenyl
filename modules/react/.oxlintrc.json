@@ -1,0 +1,43 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "../../.oxlintrc.json"
+  ],
+  "env": {
+    "builtin": true,
+    "es2022": true,
+    "node": true
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react-dom",
+                "message": "@phenyl/react must run on React Native: no react-dom in src."
+              },
+              {
+                "name": "react-dom/client",
+                "message": "@phenyl/react must run on React Native: no react-dom in src."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "navigator",
+          "localStorage",
+          "sessionStorage"
+        ]
+      }
+    }
+  ]
+}

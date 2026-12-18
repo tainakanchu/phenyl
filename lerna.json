@@ -12,6 +12,7 @@
     "modules/lambda-adapter",
     "modules/memory-db",
     "modules/mongodb",
+    "modules/react",
     "modules/redux",
     "modules/rest-api",
     "modules/standards",

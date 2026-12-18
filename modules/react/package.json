@@ -1,0 +1,49 @@
+{
+  "name": "@phenyl/react",
+  "version": "4.2.0",
+  "description": "React hooks for @phenyl/client: subscribe to the local state and run explicit network operations.",
+  "repository": "phenyl-js/phenyl",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "author": "Shin Suzuki <shinout310@gmail.com>",
+  "files": [
+    "lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "main": "lib/index.js",
+  "module": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf lib",
+    "lint": "oxlint -c .oxlintrc.json src test type-test",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@phenyl/client": "workspace:^",
+    "@phenyl/interfaces": "workspace:^",
+    "sp2": "^1.6.3"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "@phenyl/memory-db": "workspace:^",
+    "@phenyl/rest-api": "workspace:^",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^20.19.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "happy-dom": "^21.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

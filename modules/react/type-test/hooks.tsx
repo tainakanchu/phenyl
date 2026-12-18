@@ -1,0 +1,97 @@
+/**
+ * Type tests, checked by `tsc --noEmit` (`type-check`); never executed.
+ */
+import { createClient, createLocalStore } from "@phenyl/client";
+import type { EntityHandle, PhenylClient, SyncTransport } from "@phenyl/client";
+import type { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import {
+  createPhenylHooks,
+  PhenylProvider,
+  useEntity as useGenericEntity,
+} from "../src";
+import type { PhenylReactClient } from "../src";
+
+type User = { id: string; name: string };
+type Memo = { id: string; body: string };
+
+interface TM extends GeneralTypeMap {
+  entities: { user: { type: User }; memo: { type: Memo } };
+  customQueries: {};
+  customCommands: {};
+  auths: {};
+}
+
+type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B
+  ? 1
+  : 2
+  ? true
+  : false;
+function assertType<T extends true>(): T | void {}
+
+declare const transport: SyncTransport<TM>;
+const client = createClient<TM>({ transport });
+
+// PhenylClient satisfies the minimal client interface.
+const asReactClient: PhenylReactClient<TM> = client;
+void asReactClient;
+
+// So does a plain object (e.g. a future Redux-backed adapter): the
+// interface does not require the PhenylClient class.
+const store = createLocalStore<TM>();
+const plain: PhenylReactClient<TM> = {
+  getState: (): LocalStateOf<TM> => store.getState(),
+  subscribe: (listener) => store.subscribe(listener),
+  entity: <EN extends "user" | "memo">(name: EN, id: string) =>
+    client.entity(name, id) as EntityHandle<TM, EN>,
+};
+void plain;
+
+const hooks = createPhenylHooks<TM, PhenylClient<TM>>();
+
+export function Typed() {
+  const user = hooks.useEntity("user", "u1");
+  assertType<Equals<typeof user.data, User | undefined>>();
+  const memo = hooks.useEntity("memo", "m1");
+  assertType<Equals<typeof memo.data, Memo | undefined>>();
+
+  // Unknown entity names are rejected.
+  // @ts-expect-error
+  hooks.useEntity("unknown", "x");
+  // @ts-expect-error
+  hooks.useEntities("unknown");
+
+  // Operations are sp2 update operations.
+  void user.commit({ $set: { name: "Alice" } });
+
+  const all = hooks.useEntities("user");
+  assertType<Equals<typeof all, readonly User[]>>();
+  const some = hooks.useEntities("memo", ["m1"]);
+  assertType<Equals<typeof some, readonly (Memo | undefined)[]>>();
+
+  const online = hooks.useSelector((s) => s.network.isOnline);
+  assertType<Equals<typeof online, boolean>>();
+
+  // useQuery / useCommand receive the client type given to the factory.
+  const q = hooks.useQuery((c) => {
+    assertType<Equals<typeof c, PhenylClient<TM>>>();
+    return c.pull({ entityName: "user", id: "u1" }).then(() => 1);
+  }, []);
+  assertType<Equals<typeof q.data, number | undefined>>();
+  const [run] = hooks.useCommand((c, name: string) =>
+    c.entity("user", "u1").commit({ $set: { name } })
+  );
+  void run("Bob");
+  // @ts-expect-error: wrong argument type
+  void run(1);
+
+  // @ts-expect-error: the provider of these hooks takes PhenylClient<TM>
+  void (<hooks.PhenylProvider client={{} as PhenylReactClient<TM>} />);
+  return <hooks.PhenylProvider client={client} />;
+}
+
+export function Untyped() {
+  // The generic hooks work with any name (GeneralTypeMap).
+  const e = useGenericEntity("anything", "x");
+  void e.data;
+  return <PhenylProvider client={client}>{null}</PhenylProvider>;
+}

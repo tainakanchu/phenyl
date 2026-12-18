@@ -1,0 +1,310 @@
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import type { GeneralUpdateOperation } from "sp2";
+import type { EntityHandle } from "@phenyl/client";
+import {
+  FOLLOW_UP_PULL_ERROR_PREFIX,
+  PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
+} from "@phenyl/client";
+import type {
+  EntityNameOf,
+  GeneralTypeMap,
+  LocalEntityInfo,
+  LocalStateOf,
+  PhenylError,
+  ResponseEntityOf,
+} from "@phenyl/interfaces";
+import { usePhenylClient } from "./context";
+import type { PhenylReactClient } from "./types";
+import {
+  shallowEqual,
+  shallowEqualArrays,
+  useStoreSelector,
+} from "./use-store-selector";
+
+export type UseEntityResult<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+> = {
+  /** The local entity (`head ?? origin`), undefined when not followed. */
+  data: ResponseEntityOf<TM, EN> | undefined;
+  /** The entity's sync info, undefined when not followed. */
+  info: LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined;
+  isFollowed: boolean;
+  /** Whether there are local commits not yet confirmed by the server. */
+  hasPendingCommits: boolean;
+  /** Commits locally (applied synchronously). Stable per entity. */
+  commit(operation: GeneralUpdateOperation): Promise<void>;
+  /** Pushes the pending commits. Stable per entity. */
+  push(): Promise<void>;
+  /** Pulls the entity from the server. Stable per entity. */
+  pull(): Promise<void>;
+  /** Follows `entity` (must have this id). Stable per entity. */
+  follow(entity: ResponseEntityOf<TM, EN>, versionId: string): Promise<void>;
+  /** The client's handle on the entity, undefined when `id` is null / undefined. */
+  handle: EntityHandle<TM, EN> | undefined;
+};
+
+type EntityActions = Pick<
+  UseEntityResult<any, any>,
+  "commit" | "push" | "pull" | "follow"
+>;
+
+const noopSubscribe = () => () => {};
+const getUndefined = () => undefined;
+
+function missingId(): Promise<never> {
+  return Promise.reject(
+    new Error("useEntity: no id (the hook was given null / undefined).")
+  );
+}
+const MISSING_ID_ACTIONS: EntityActions = Object.freeze({
+  commit: missingId,
+  push: missingId,
+  pull: missingId,
+  follow: missingId,
+});
+
+/**
+ * Subscribes to one entity of the LocalState. Renders again only when this
+ * entity's info changes (not on writes to other entities or other parts of
+ * the state). Never fetches: follow / pull the entity explicitly (e.g. with
+ * `useQuery`). `id` may be null / undefined (nothing is subscribed; the
+ * actions reject).
+ */
+export function useEntity<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+>(entityName: EN, id: string | null | undefined): UseEntityResult<TM, EN> {
+  const client = usePhenylClient<PhenylReactClient<TM>>();
+  const handle = useMemo(
+    () => (id == null ? undefined : client.entity(entityName, id)),
+    [client, entityName, id]
+  );
+  const [subscribe, getSnapshot, actions] = useMemo((): [
+    (listener: () => void) => () => void,
+    () => LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined,
+    EntityActions
+  ] => {
+    if (!handle) return [noopSubscribe, getUndefined, MISSING_ID_ACTIONS];
+    return [
+      (listener) => handle.subscribe(listener),
+      () => handle.info(),
+      {
+        commit: (operation) => handle.commit(operation),
+        push: () => handle.push(),
+        pull: () => handle.pull(),
+        follow: (entity, versionId) => handle.follow(entity, versionId),
+      },
+    ];
+  }, [handle]);
+  const info = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useMemo(
+    () => ({
+      data: info ? info.head ?? info.origin : undefined,
+      info,
+      isFollowed: info !== undefined,
+      hasPendingCommits: info !== undefined && info.commits.length > 0,
+      ...actions,
+      handle,
+    }),
+    [info, actions, handle]
+  );
+}
+
+function useClientStore<TM extends GeneralTypeMap>() {
+  const client = usePhenylClient<PhenylReactClient<TM>>();
+  const subscribe = useMemo(
+    () => (listener: () => void) => client.subscribe(listener),
+    [client]
+  );
+  return { client, subscribe };
+}
+
+/**
+ * Subscribes to a selection of the LocalState. Renders again only when the
+ * selection changes (`isEqual`, default `Object.is`). `selector` may be an
+ * inline function; return parts of the state (stable references) or pass an
+ * `isEqual` such as `shallowEqual` when it builds new objects.
+ */
+export function useSelector<TM extends GeneralTypeMap, T>(
+  selector: (state: LocalStateOf<TM>) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T {
+  const { client, subscribe } = useClientStore<TM>();
+  return useStoreSelector(client, subscribe, selector, isEqual);
+}
+
+const EMPTY: readonly never[] = Object.freeze([]);
+
+/**
+ * Subscribes to several entities of `entityName`:
+ * - with `ids`: one item per id, in that order (`undefined` for an id not
+ *   followed);
+ * - without `ids`: every followed entity of `entityName` (state order).
+ *
+ * The array keeps its reference while none of its items changed
+ * (structural sharing); `ids` may be an inline array.
+ */
+export function useEntities<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+>(entityName: EN): readonly ResponseEntityOf<TM, EN>[];
+export function useEntities<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+>(
+  entityName: EN,
+  ids: readonly string[]
+): readonly (ResponseEntityOf<TM, EN> | undefined)[];
+export function useEntities<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+>(
+  entityName: EN,
+  ids?: readonly string[]
+): readonly (ResponseEntityOf<TM, EN> | undefined)[] {
+  const idsKey = ids ? JSON.stringify(ids) : undefined;
+  const selector = useCallback(
+    (state: LocalStateOf<TM>) => {
+      const byId = state.entities[entityName] as
+        | Record<string, LocalEntityInfo<ResponseEntityOf<TM, EN>>>
+        | undefined;
+      const list: string[] | undefined =
+        idsKey === undefined ? undefined : JSON.parse(idsKey);
+      if (!byId) {
+        return list && list.length > 0 ? list.map(() => undefined) : EMPTY;
+      }
+      const infos = list
+        ? list.map((id) =>
+            Object.prototype.hasOwnProperty.call(byId, id)
+              ? byId[id]
+              : undefined
+          )
+        : Object.values(byId);
+      const result = infos.map((info) =>
+        info ? info.head ?? info.origin : undefined
+      );
+      return result.length === 0 ? EMPTY : result;
+    },
+    [entityName, idsKey]
+  );
+  return useSelector<TM, readonly (ResponseEntityOf<TM, EN> | undefined)[]>(
+    selector,
+    shallowEqualArrays
+  );
+}
+
+/** The session of the LocalState (`null` when logged out). */
+export function useSession<TM extends GeneralTypeMap>(): NonNullable<
+  LocalStateOf<TM>["session"]
+> | null {
+  return useSelector<TM, NonNullable<LocalStateOf<TM>["session"]> | null>(
+    selectSession
+  );
+}
+function selectSession(state: LocalStateOf<any>) {
+  return state.session ?? null;
+}
+
+/**
+ * The kind of `state.error`:
+ * - `"followUpPull"`: the push succeeded but the pull after it failed
+ *   (`FOLLOW_UP_PULL_ERROR_PREFIX`). Pull; do not re-commit.
+ * - `"pushResultUnknown"`: the push succeeded but whether its result was
+ *   written is unknown (`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`). Do not
+ *   re-commit.
+ * - `"other"`: any other error (e.g. a failed push: its commits are kept,
+ *   push again).
+ */
+export type SyncErrorKind = "followUpPull" | "pushResultUnknown" | "other";
+
+export type SyncStatus = {
+  /**
+   * Local commits not yet confirmed by the server: of the entity (with
+   * `entityName` and `id`), of every entity of `entityName`, or of all.
+   */
+  pendingCommits: number;
+  /** Entries of `unreachedCommits` (same scope as `pendingCommits`). */
+  unreachedCommits: number;
+  /**
+   * In-flight network requests of the whole client (`network.requests`).
+   * Requests are tagged, not attributed to entities, so this is global.
+   */
+  requests: number;
+  isSyncing: boolean;
+  isOnline: boolean;
+  /** `state.error` (global: the LocalState keeps one error). */
+  error: PhenylError | undefined;
+  errorKind: SyncErrorKind | undefined;
+  /**
+   * True when the error says that the push itself succeeded
+   * (`followUpPull` / `pushResultUnknown`): re-committing would apply the
+   * operations twice.
+   */
+  pushSucceeded: boolean;
+};
+
+export function syncErrorKind(error: unknown): SyncErrorKind | undefined {
+  if (error == null) return undefined;
+  const message = (error as { message?: unknown }).message;
+  if (typeof message === "string") {
+    if (message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)) return "followUpPull";
+    if (message.startsWith(PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX)) {
+      return "pushResultUnknown";
+    }
+  }
+  return "other";
+}
+
+/** The sync status of the client, of an entity name, or of one entity. */
+export function useSyncStatus<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>
+>(entityName?: EN, id?: string): SyncStatus {
+  const selector = useCallback(
+    (state: LocalStateOf<TM>): SyncStatus => {
+      let pendingCommits = 0;
+      const countEntities = (
+        byId: Record<string, LocalEntityInfo<any>> | undefined
+      ) => {
+        if (!byId) return;
+        if (id !== undefined) {
+          if (Object.prototype.hasOwnProperty.call(byId, id)) {
+            pendingCommits += byId[id].commits.length;
+          }
+          return;
+        }
+        for (const key of Object.keys(byId)) {
+          pendingCommits += byId[key].commits.length;
+        }
+      };
+      const entities = state.entities as Record<
+        string,
+        Record<string, LocalEntityInfo<any>> | undefined
+      >;
+      if (entityName !== undefined) countEntities(entities[entityName]);
+      else
+        for (const name of Object.keys(entities)) countEntities(entities[name]);
+      const unreachedCommits = state.unreachedCommits.filter(
+        (u) =>
+          (entityName === undefined || u.entityName === entityName) &&
+          (id === undefined || u.id === id)
+      ).length;
+      const requests = state.network.requests.length;
+      const errorKind = syncErrorKind(state.error);
+      return {
+        pendingCommits,
+        unreachedCommits,
+        requests,
+        isSyncing: requests > 0,
+        isOnline: state.network.isOnline,
+        error: state.error,
+        errorKind,
+        pushSucceeded:
+          errorKind === "followUpPull" || errorKind === "pushResultUnknown",
+      };
+    },
+    [entityName, id]
+  );
+  return useSelector<TM, SyncStatus>(selector, shallowEqual);
+}

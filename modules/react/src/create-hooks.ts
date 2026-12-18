@@ -1,0 +1,91 @@
+import type { DependencyList, ReactElement, ReactNode } from "react";
+import type {
+  EntityNameOf,
+  GeneralTypeMap,
+  LocalStateOf,
+  ResponseEntityOf,
+} from "@phenyl/interfaces";
+import { PhenylProvider, usePhenylClient } from "./context";
+import {
+  useEntities,
+  useEntity,
+  useSelector,
+  useSession,
+  useSyncStatus,
+} from "./local-hooks";
+import type { SyncStatus, UseEntityResult } from "./local-hooks";
+import { useCommand, useQuery } from "./network-hooks";
+import type {
+  CommandResult,
+  CommandState,
+  QueryResult,
+  UseQueryOptions,
+} from "./network-hooks";
+import type { PhenylReactClient } from "./types";
+
+/** The hooks typed for one TypeMap (and client type), see `createPhenylHooks`. */
+export interface PhenylHooks<
+  TM extends GeneralTypeMap,
+  C extends PhenylReactClient<TM>
+> {
+  PhenylProvider(props: { client: C; children?: ReactNode }): ReactElement;
+  usePhenylClient(): C;
+  useEntity<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string | null | undefined
+  ): UseEntityResult<TM, EN>;
+  useEntities<EN extends EntityNameOf<TM>>(
+    entityName: EN
+  ): readonly ResponseEntityOf<TM, EN>[];
+  useEntities<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    ids: readonly string[]
+  ): readonly (ResponseEntityOf<TM, EN> | undefined)[];
+  useSelector<T>(
+    selector: (state: LocalStateOf<TM>) => T,
+    isEqual?: (a: T, b: T) => boolean
+  ): T;
+  useSession(): NonNullable<LocalStateOf<TM>["session"]> | null;
+  useSyncStatus<EN extends EntityNameOf<TM>>(
+    entityName?: EN,
+    id?: string
+  ): SyncStatus;
+  useQuery<T>(
+    fn: (client: C) => Promise<T>,
+    deps: DependencyList,
+    options?: UseQueryOptions
+  ): QueryResult<T>;
+  useCommand<A extends unknown[], T>(
+    fn: (client: C, ...args: A) => Promise<T>
+  ): [(...args: A) => Promise<CommandResult<T>>, CommandState<T>];
+}
+
+/**
+ * The hooks typed for the TypeMap `TM` (entity names are checked and entity
+ * types inferred) and the client type `C` (what `useQuery` / `useCommand`
+ * receive; default the minimal `PhenylReactClient<TM>`):
+ *
+ * ```ts
+ * export const { PhenylProvider, useEntity, useQuery } =
+ *   createPhenylHooks<TypeMap, PhenylClient<TypeMap>>();
+ * ```
+ *
+ * All hook sets share one React context: the functions are the generic
+ * hooks of this package, only typed.
+ */
+export function createPhenylHooks<
+  TM extends GeneralTypeMap,
+  C extends PhenylReactClient<TM> = PhenylReactClient<TM>
+>(): PhenylHooks<TM, C> {
+  return {
+    PhenylProvider: PhenylProvider as PhenylHooks<TM, C>["PhenylProvider"],
+    usePhenylClient: usePhenylClient as () => C,
+    useEntity,
+    useEntities: useEntities as PhenylHooks<TM, C>["useEntities"],
+    useSelector,
+    useSession,
+    useSyncStatus,
+    useQuery,
+    useCommand,
+  };
+}

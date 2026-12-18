@@ -1,0 +1,53 @@
+/// <reference types="node" />
+/**
+ * React Native compatibility: the package's sources must not use DOM-only
+ * APIs or react-dom. (The build also compiles src with `lib: ["ES2022"]`
+ * and no DOM types, see tsconfig.build.json.)
+ */
+import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const SRC = join(__dirname, "..", "src");
+
+const FORBIDDEN: [string, RegExp][] = [
+  ["react-dom", /from\s+["']react-dom|require\(\s*["']react-dom/],
+  ["window", /\bwindow\b/],
+  ["document", /\bdocument\b/],
+  ["navigator", /\bnavigator\b/],
+  ["HTMLElement", /\bHTML\w*Element\b/],
+  ["localStorage", /\b(local|session)Storage\b/],
+];
+
+/** Code only: comments are allowed to mention these names. */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+}
+
+function findViolations(source: string): string[] {
+  const code = stripComments(source);
+  return FORBIDDEN.filter(([, re]) => re.test(code)).map(([name]) => name);
+}
+
+describe("React Native compatibility", () => {
+  it("src uses no DOM API and does not import react-dom", () => {
+    const files = readdirSync(SRC).filter((f) => f.endsWith(".ts"));
+    expect(files.length).toBeGreaterThan(0);
+    const violations = files.flatMap((file) =>
+      findViolations(readFileSync(join(SRC, file), "utf8")).map(
+        (name) => `${file}: ${name}`
+      )
+    );
+    expect(violations).toEqual([]);
+  });
+
+  it("detects violations (negative control)", () => {
+    expect(
+      findViolations('import { createRoot } from "react-dom/client";')
+    ).toEqual(["react-dom"]);
+    expect(
+      findViolations("const w = window.innerWidth; document.body;")
+    ).toEqual(["window", "document"]);
+    expect(findViolations("// window and document in a comment")).toEqual([]);
+  });
+});
