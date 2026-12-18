@@ -184,6 +184,7 @@ describe("errorOfResponsePayload", () => {
     expect(() => copy.message).not.toThrow();
     expect(copy.message).toBe("timed out");
     expect(() => String(copy)).not.toThrow();
+    expect(copy.name).toBe("TimeoutError");
     expect(copy.detail.writeResult).toBe("unknown");
   });
 });

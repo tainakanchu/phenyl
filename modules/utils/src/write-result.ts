@@ -204,7 +204,11 @@ export function errorOfResponsePayload(payload: unknown): Error {
   // copy of their class throws on `message` / `name`. Fall back to a plain
   // server error whenever the copy does not read like the original.
   if (!isUsableCopy(copy, original)) {
-    return createServerError(payload as Error);
+    const fallback = createServerError(payload as Error);
+    // Keep e.g. "AbortError" / "TimeoutError" for `e.name` checks.
+    const name = readSafely(() => original.name);
+    if (typeof name === "string") fallback.name = name;
+    return fallback;
   }
   return copy;
 }
