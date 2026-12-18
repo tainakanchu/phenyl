@@ -1,14 +1,17 @@
 /**
  * Characterization tests of what @phenyl/mongodb relies on from the MongoDB
  * Node.js driver and the server (see docs/adr/0013). They pin the behaviour
- * observed with driver 4.17 so that a driver or server upgrade that changes
- * it fails here instead of silently changing Phenyl's semantics.
+ * observed with driver 4.17 (the rejected connection options: driver 7.10)
+ * so that a driver or server upgrade that changes it fails here instead of
+ * silently changing Phenyl's semantics.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ObjectId } from "mongodb";
 import * as driver from "mongodb";
 import { MongoDbConnection, connect } from "../src/connection";
 import { PhenylMongoDbClient } from "../src/mongodb-client";
+import { createPhenylClients } from "../src/create-phenyl-clients";
+import PhenylRestApi from "@phenyl/rest-api";
 
 type M = { contract: { id: string; name: string; n: number; tags: string[] } };
 
@@ -103,6 +106,20 @@ describe("ids", () => {
     expect(one.id).toBe("plain");
   });
 
+  it("$ne, $nin and $not match ObjectId-like ids as their stored ObjectId", async () => {
+    const ids = async (where: any) =>
+      (await client.find({ entityName, where })).map((e) => e.id).sort();
+    expect(await ids({ id: { $ne: HEX_A } })).toEqual([HEX_B, "plain"]);
+    expect(await ids({ id: { $nin: [HEX_A, "plain"] } })).toEqual([HEX_B]);
+    expect(await ids({ id: { $not: { $eq: HEX_A } } })).toEqual([
+      HEX_B,
+      "plain",
+    ]);
+    expect(await ids({ id: { $not: { $in: [HEX_B, "plain"] } } })).toEqual([
+      HEX_A,
+    ]);
+  });
+
   it("generates an ObjectId when no id is given and returns its hex string", async () => {
     const entity = await client.insertAndGet({
       entityName,
@@ -142,6 +159,49 @@ describe("results and errors", () => {
         value: { id: "r1", name: "dup", n: 0, tags: [] },
       })
     ).rejects.toMatchObject({ code: 11000 });
+  });
+
+  it("insertMulti with a duplicate id rejects after inserting the entities before it (ordered insert)", async () => {
+    await expect(
+      client.insertMulti({
+        entityName,
+        values: [
+          { id: "m1", name: "multi", n: 0, tags: [] },
+          { id: "r1", name: "multi", n: 0, tags: [] },
+          { id: "m2", name: "multi", n: 0, tags: [] },
+        ],
+      })
+    ).rejects.toMatchObject({ code: 11000 });
+    const inserted = await client.find({
+      entityName,
+      where: { name: "multi" },
+    });
+    expect(inserted.map((e) => e.id)).toEqual(["m1"]);
+    await client.delete({ entityName, where: { name: "multi" } });
+  });
+
+  it("over REST, a duplicate id is an InternalServer error with the E11000 message and writeResult unknown", async () => {
+    const api = new PhenylRestApi<any>(
+      {
+        users: {},
+        nonUsers: { [entityName]: {} },
+        customQueries: {},
+        customCommands: {},
+      } as any,
+      createPhenylClients<any>(conn)
+    );
+    const res: any = await api.handleRequestData({
+      method: "insertOne",
+      payload: { entityName, value: { id: "r1", name: "dup", n: 0, tags: [] } },
+    } as any);
+    expect(res.type).toBe("error");
+    // As PhenylRestApiClient decodes it from the wire.
+    const payload = JSON.parse(JSON.stringify(res.payload));
+    expect(payload).toMatchObject({
+      type: "InternalServer",
+      detail: { writeResult: "unknown" },
+    });
+    expect(payload.message).toMatch(/^E11000 duplicate key error/);
   });
 
   it("find honours where, sort, skip and limit", async () => {
@@ -256,6 +316,43 @@ describe("results and errors", () => {
     expect(await client.delete({ entityName, id: "r3" })).toBe(1);
     expect(await client.delete({ entityName, id: "r3" })).toBe(0);
     expect(await client.delete({ entityName, where: { name: "r" } })).toBe(2);
+  });
+});
+
+describe("connection options removed from the driver (docs/adr/0013)", () => {
+  // connect() rejects (the app fails at startup) instead of ignoring them;
+  // JS and `as any` callers get no type error. Pinned for driver 7.10.
+  const withQuery = (query: string) =>
+    url.includes("?")
+      ? `${url}&${query}`
+      : /^mongodb(\+srv)?:\/\/[^/]+$/.test(url)
+      ? `${url}/?${query}`
+      : `${url}?${query}`;
+
+  it.each([
+    [{ keepAlive: true }],
+    [{ sslValidate: false }],
+    [{ sslCA: "/ca.pem" }],
+    [{ useNewUrlParser: true }],
+    [{ useUnifiedTopology: true }],
+  ])(
+    "connect() rejects the option %j with MongoParseError",
+    async (options) => {
+      await expect(connect(url, dbName, options as any)).rejects.toMatchObject({
+        name: "MongoParseError",
+      });
+    }
+  );
+
+  it.each([
+    ["keepAlive=true", "MongoParseError"],
+    ["useUnifiedTopology=true", "MongoParseError"],
+    ["retryWrites=1", "MongoParseError"],
+    ["w=majority&w=1", "MongoInvalidArgumentError"],
+  ])("connect() rejects the URL option %s with %s", async (query, name) => {
+    await expect(connect(withQuery(query), dbName)).rejects.toMatchObject({
+      name,
+    });
   });
 });
 
