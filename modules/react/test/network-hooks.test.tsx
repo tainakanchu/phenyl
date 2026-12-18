@@ -199,17 +199,23 @@ describe("useQuery", () => {
   it("goes back to idle when disabled during a run", async () => {
     const { client } = await createTestClient();
     const d = deferred<number>();
+    let renders = 0;
     const { result, rerender } = renderHook(
-      ({ enabled }: { enabled: boolean }) =>
-        useQuery(() => d.promise, [], { enabled }),
+      ({ enabled }: { enabled: boolean }) => {
+        renders++;
+        return useQuery(() => d.promise, [], { enabled });
+      },
       { wrapper: wrapper(client), initialProps: { enabled: true } }
     );
     expect(result.current.status).toBe("loading");
     rerender({ enabled: false });
     expect(result.current.status).toBe("idle");
+    const rendersWhenDisabled = renders;
     await act(async () => d.resolve(1));
     expect(result.current.status).toBe("idle");
     expect(result.current.data).toBeUndefined();
+    // The ignored result is not even stored (no render).
+    expect(renders).toBe(rendersWhenDisabled);
   });
 
   it("under StrictMode runs twice on mount and keeps the second result", async () => {
@@ -233,11 +239,24 @@ describe("useQuery", () => {
   it("ignores a result that arrives after unmount", async () => {
     const { client } = await createTestClient();
     const d = deferred<number>();
-    const { unmount } = renderHook(() => useQuery(() => d.promise, []), {
-      wrapper: wrapper(client),
-    });
+    let renders = 0;
+    const { result, unmount } = renderHook(
+      () => {
+        renders++;
+        return useQuery(() => d.promise, []);
+      },
+      { wrapper: wrapper(client) }
+    );
+    const refetch = result.current.refetch;
+    expect(result.current.status).toBe("loading");
     unmount();
+    const rendersAtUnmount = renders;
     await act(async () => d.resolve(1));
+    // No render after unmount and no React warning (console guard). A
+    // refetch after unmount settles without throwing either.
+    await act(() => refetch());
+    expect(renders).toBe(rendersAtUnmount);
+    expect(result.current.status).toBe("loading");
   });
 
   it("is separate from the local subscription: fetch with useQuery, read with useEntity", async () => {
@@ -394,7 +413,9 @@ describe("useCommand", () => {
       }),
       { wrapper: wrapper(client) }
     );
-    await act(() => client.entity("user", "u1").commit({ $set: { name: "A2" } }));
+    await act(() =>
+      client.entity("user", "u1").commit({ $set: { name: "A2" } })
+    );
     let r: unknown;
     await act(async () => {
       const running = result.current.push[0]();

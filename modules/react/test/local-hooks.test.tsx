@@ -246,6 +246,48 @@ describe("useEntities", () => {
 });
 
 describe("useSelector", () => {
+  it("a selector building a fresh object without isEqual neither loops nor warns", async () => {
+    const { client } = await createTestClient();
+    const counter = createRenderCounter();
+    const { result } = renderHook(
+      () => {
+        counter.hit("s");
+        return useSelector((s) => ({ online: s.network.isOnline }));
+      },
+      { wrapper: wrapper(client) }
+    );
+    expect(result.current).toEqual({ online: true });
+    const renders = counter.counts.s;
+    // Same state: no new render (the snapshot is cached per state).
+    await act(async () => {});
+    expect(counter.counts.s).toBe(renders);
+    await act(() => client.entity("user", "u1").follow(alice, "v1"));
+    // A new state: one more render (a new object, no isEqual).
+    expect(counter.counts.s).toBe(renders + 1);
+    // The console guard fails the test on "getSnapshot should be cached".
+  });
+
+  it("keeps the rendered reference when the parent re-renders with a new inline selector", async () => {
+    const { client } = await createTestClient();
+    const { result, rerender } = renderHook(
+      () =>
+        useSelector(
+          (s) => ({ online: s.network.isOnline, n: s.unreachedCommits.length }),
+          shallowEqual
+        ),
+      { wrapper: wrapper(client) }
+    );
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+    rerender();
+    expect(result.current).toBe(first);
+    // Also after a state change that leaves the selection equal.
+    await act(() => client.entity("user", "u1").follow(alice, "v1"));
+    rerender();
+    expect(result.current).toBe(first);
+  });
+
   it("does not re-render for an equal selection of an inline selector", async () => {
     const { client } = await createTestClient();
     const counter = createRenderCounter();
