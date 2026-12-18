@@ -191,7 +191,8 @@ export class Versioning {
    *   the others is recorded. `n` is 0 when no id is recorded.
    * - `{ refuse: reason }`: anything else (a recorded id after a new one,
    *   recorded ids in another order, a recorded id on another operation),
-   *   or, once versions were trimmed (over 100), a base `versionId` that is
+   *   or, once versions may have been trimmed (100 stored, the first one not
+   *   the creation of the entity), a base `versionId` that is
    *   not among the stored versions (null, or trimmed: the ids of older
    *   versions are gone, so their absence proves nothing). Nothing must be
    *   applied.
@@ -204,10 +205,11 @@ export class Versioning {
   ): { skip: number } | { refuse: string } {
     const versions: EntityVersion[] = entity._PhenylMeta?.versions ?? [];
     // The absence of an id is proven by the stored versions when none was
-    // ever trimmed (the first one is the creation of the entity, whose
-    // operation is ""), or for the operations applied since the base
-    // version, when it is stored.
-    const untrimmed = versions.length > 0 && versions[0].op === "";
+    // ever trimmed, or for the operations applied since the base version,
+    // when it is stored. Versions are only ever trimmed to the latest 100
+    // (`$slice: -100`), so fewer than 100 were never trimmed; 100 starting
+    // with the creation of the entity (operation "") neither.
+    const untrimmed = versions.length < 100 || versions[0].op === "";
     if (
       !untrimmed &&
       (versionId == null || !versions.some((v) => v.id === versionId))

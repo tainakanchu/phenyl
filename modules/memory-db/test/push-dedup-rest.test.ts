@@ -10,7 +10,7 @@ import { createEntityClient } from "../src/create-entity-client";
 
 type M = { counter: { id: string; n: number } };
 
-async function setup() {
+async function setup(options: { respondWithOperationIds?: boolean } = {}) {
   const entityClient = createEntityClient<M>();
   const published: unknown[] = [];
   const api = new PhenylRestApi<any>(
@@ -28,6 +28,7 @@ async function setup() {
           published.push(d);
         },
       },
+      ...options,
     }
   );
   const { versionId } = await entityClient.insertAndGet({
@@ -101,5 +102,32 @@ describe("push with operationIds through PhenylRestApi", () => {
     expect(published[1]).toMatchObject({
       versionId: partial.payload.versionId,
     });
+  });
+
+  it("respondWithOperationIds false (\"record\"): deduplicated as before, no ids in the responses, no VersionDiff for a full duplicate", async () => {
+    const { push, published, entityClient } = await setup({
+      respondWithOperationIds: false,
+    });
+    const first = await push({
+      operations: [{ $inc: { n: 1 } }],
+      operationIds: ["a"],
+    });
+    expect(first.type).toBe("push");
+    expect(first.payload).not.toHaveProperty("appliedOperationIds");
+    expect(first.payload).not.toHaveProperty("duplicateOperationIds");
+    expect(published).toHaveLength(1);
+    const resent = await push({
+      operations: [{ $inc: { n: 1 } }],
+      operationIds: ["a"],
+    });
+    expect(resent.payload).toMatchObject({ hasEntity: 1, entity: { n: 1 } });
+    expect(resent.payload).not.toHaveProperty("appliedOperationIds");
+    expect(resent.payload).not.toHaveProperty("duplicateOperationIds");
+    expect(published).toHaveLength(1);
+    const { entity } = await entityClient.get({ entityName: "counter", id: "c1" });
+    expect(entity.n).toBe(1);
+    // The ids are still recorded.
+    const stored = (entityClient as any).entityState.pool.counter.c1;
+    expect(stored._PhenylMeta.versions.map((v: any) => v.opId)).toContain("a");
   });
 });

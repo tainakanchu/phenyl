@@ -185,6 +185,17 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
   readonly entityClient: EntityClient<ResponseEntityMapOf<TM>>;
   readonly sessionClient: SessionClient<AuthCommandMapOf<TM>>;
   readonly versionDiffPublisher: Nullable<VersionDiffPublisher>;
+  /**
+   * Whether push results report `appliedOperationIds` /
+   * `duplicateOperationIds` (ADR-0012). Default true. False ("record"
+   * mode): pushes with `operationIds` are still recorded and deduplicated,
+   * but the ids are removed from the response, so clients get no proof of
+   * deduplication and never resend a push of unknown result. Use it while
+   * nodes that do not deduplicate may answer (a rolling deploy from a
+   * version before ADR-0012, or a rollback to one): a resend that reaches
+   * such a node is applied twice. See docs/migration.md.
+   */
+  readonly respondWithOperationIds: boolean;
   private readonly definitionExecutors: DefinitionExecutorMap;
 
   constructor(
@@ -193,6 +204,8 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
       entityClient: GeneralEntityClient;
       sessionClient?: GeneralSessionClient;
       versionDiffPublisher?: VersionDiffPublisher;
+      /** See `PhenylRestApi#respondWithOperationIds`. Default true. */
+      respondWithOperationIds?: boolean;
     }
   ) {
     this.entityClient = params.entityClient as EntityClient<
@@ -204,6 +217,7 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
       this.entityClient.createSessionClient<AuthCommandMapOf<TM>>();
 
     this.versionDiffPublisher = params.versionDiffPublisher;
+    this.respondWithOperationIds = params.respondWithOperationIds ?? true;
 
     this.definitionExecutors = this.createDefinitionExecutors(fg);
   }
@@ -278,7 +292,12 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
     }
     const { resData } = result;
 
+    // The VersionDiff is computed with the ids (a fully deduplicated push
+    // publishes none) before they are removed.
     this.publishVersionDiff(normalizedReqData, resData);
+    if (!this.respondWithOperationIds) {
+      return withoutOperationIds(resData) as ResponseDataWithTypeMap<TM, MN, N>;
+    }
     return resData as ResponseDataWithTypeMap<TM, MN, N>;
   }
 
@@ -395,4 +414,26 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
       ),
     };
   }
+}
+
+/**
+ * `resData` without the ids of a push result (`respondWithOperationIds`:
+ * false). Any other response is returned as is.
+ */
+function withoutOperationIds(resData: GeneralResponseData): GeneralResponseData {
+  if (resData.type !== "push") return resData;
+  const payload = resData.payload as Record<string, unknown> | null;
+  if (
+    payload == null ||
+    typeof payload !== "object" ||
+    !("appliedOperationIds" in payload || "duplicateOperationIds" in payload)
+  ) {
+    return resData;
+  }
+  const {
+    appliedOperationIds: _applied,
+    duplicateOperationIds: _duplicates,
+    ...rest
+  } = payload;
+  return { ...resData, payload: rest } as GeneralResponseData;
 }

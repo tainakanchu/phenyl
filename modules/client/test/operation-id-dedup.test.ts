@@ -50,9 +50,12 @@ async function createEnv(
     requestTimeoutMs?: number;
     operationIdDedup?: "auto" | "off" | "on";
     createOperationId?: () => string;
+    respondWithOperationIds?: boolean;
   } = {}
 ) {
-  const base = await createSyncServer();
+  const base = await createSyncServer({
+    respondWithOperationIds: options.respondWithOperationIds,
+  });
   const controllable = options.old
     ? createControllableClient(oldServer(base.server))
     : base.controllable;
@@ -552,5 +555,29 @@ describe("resending a push of unknown result: when it is safe", () => {
     // Not blocked any more.
     await pushDelivered(env, C);
     expect(await env.serverEntity()).toMatchObject({ n: 121 });
+  });
+
+  it("a server in \"record\" mode (respondWithOperationIds: false) proves nothing: not resent, but H7 resends are still applied once", async () => {
+    const env = await createEnv({
+      requestTimeoutMs: TIMEOUT,
+      respondWithOperationIds: false,
+    });
+    await pushDelivered(env, A);
+    await timedOutApplied(env, B);
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(2);
+    expect(await env.serverEntity()).toMatchObject({ n: 11 });
+    // H7 / restart: the commits are resent with their ids and skipped.
+    const restarted = createClient<any>({
+      transport: env.server,
+      store: createLocalStore<any>(
+        JSON.parse(JSON.stringify(env.client.getState()))
+      ),
+    });
+    const counter = restarted.entity(ENTITY, env.id);
+    await counter.push();
+    expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(counter.info()!.commits).toEqual([]);
+    expect(counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
   });
 });

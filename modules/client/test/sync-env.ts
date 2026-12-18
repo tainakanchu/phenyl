@@ -146,6 +146,8 @@ export type SyncEnvOptions = {
   versionDiffPublisher?: { publishVersionDiff(versionDiff: any): void };
   /** The EntityDefinition of the counter (authorize, validate, wrapExecution, ...). */
   definition?: Record<string, unknown>;
+  /** `PhenylRestApi`'s `respondWithOperationIds` (ADR-0012). */
+  respondWithOperationIds?: boolean;
 };
 
 /**
@@ -174,6 +176,7 @@ export async function createSyncServer(options: SyncEnvOptions = {}) {
               },
             }
           : undefined,
+      respondWithOperationIds: options.respondWithOperationIds,
     }
   );
   const server: any = restApi.createDirectClient();

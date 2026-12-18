@@ -291,3 +291,46 @@ describe("Versioning", () => {
     });
   });
 });
+
+describe("planDeduplicatedPush: the window (ADR-0012)", () => {
+  const op = (n: number) => ({ $set: { n } });
+  const versionsOf = (count: number, first = "") =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `v${i}`,
+      op: i === 0 ? first : JSON.stringify(op(i)),
+      ...(i === 0 ? {} : { opId: `op${i}` }),
+    }));
+  const entityWith = (versions: { id: string; op: string }[]) =>
+    ({ id: "e1", _PhenylMeta: { versions } } as any);
+
+  it("fewer than 100 versions: never trimmed, whatever the first one (e.g. stored before versioning)", () => {
+    const versions = versionsOf(5, JSON.stringify(op(0)));
+    assert.deepStrictEqual(
+      Versioning.planDeduplicatedPush(entityWith(versions), null, [op(9)], ["new"]),
+      { skip: 0 }
+    );
+    assert.deepStrictEqual(
+      Versioning.planDeduplicatedPush(entityWith([]), null, [op(9)], ["new"]),
+      { skip: 0 }
+    );
+  });
+
+  it("100 versions starting with the creation: never trimmed", () => {
+    assert.deepStrictEqual(
+      Versioning.planDeduplicatedPush(entityWith(versionsOf(100)), null, [op(1)], ["op1"]),
+      { skip: 1 }
+    );
+  });
+
+  it("100 versions without the creation: maybe trimmed, a base outside them is refused", () => {
+    const versions = versionsOf(100, JSON.stringify(op(0)));
+    assert.ok(
+      "refuse" in
+        Versioning.planDeduplicatedPush(entityWith(versions), null, [op(9)], ["new"])
+    );
+    assert.deepStrictEqual(
+      Versioning.planDeduplicatedPush(entityWith(versions), "v50", [op(9)], ["new"]),
+      { skip: 0 }
+    );
+  });
+});
