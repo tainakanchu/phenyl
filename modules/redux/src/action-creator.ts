@@ -6,6 +6,7 @@ import {
   RePushAction,
   CommitAndPushAction,
   ResolveErrorAction,
+  ResolveUnknownAction,
   ResetAction,
   OnlineAction,
   OfflineAction,
@@ -244,6 +245,20 @@ export class ActionCreator<TM extends GeneralTypeMap> {
   resolveError(): ResolveErrorAction {
     return {
       type: "phenyl/resolveError"
+    };
+  }
+
+  /**
+   * The explicit exit from an unknown push / delete of the entity
+   * (ADR-0009; see `SyncEngine.resolveUnknown` of `@phenyl/client`).
+   */
+  resolveUnknown<EN extends string>(
+    payload: { entityName: EN; id: string },
+    mode: "retry" | "discard"
+  ): ResolveUnknownAction<EN> {
+    return {
+      type: "phenyl/resolveUnknown",
+      payload: { entityName: payload.entityName, id: payload.id, mode }
     };
   }
 }

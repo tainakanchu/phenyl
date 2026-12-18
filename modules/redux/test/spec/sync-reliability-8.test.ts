@@ -29,6 +29,7 @@ import {
 import { LocalStateUpdater } from "../../src";
 import { LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
 import { PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX } from "../../src/middleware";
+import { isPushResultUnknownError } from "@phenyl/client";
 
 const pushes = (env: any) =>
   env.controllable.all.filter((c: any) => c.method === "push");
@@ -241,7 +242,9 @@ const patchAction = (env: any, prevVersionId: string, versionId: string, operati
  * R6: a push response of the wrong shape tells nothing about the push: no
  * id is recorded as confirmed, the commits are kept, an error is recorded
  * with the tag (unless the response belongs to an older lineage) and the
- * tag is removed.
+ * tag is removed. It blocks the entity like an unknown server failure and
+ * is verified by a pull (ADR-0009): the push's base versionId means not
+ * applied (the commits may be pushed again); another one keeps the block.
  */
 describe("[R6] malformed push responses", () => {
   it("fixed (was BUG): a full-entity response without the entity does not corrupt the entity info; the commit is pushed again", async () => {
@@ -251,6 +254,8 @@ describe("[R6] malformed push responses", () => {
     const action = env.actions.push({ entityName: ENTITY, id: env.id });
     const p = env.store.dispatch(action);
     env.take("push").respondWith({ hasEntity: 1, versionId: "broken" }); // no entity
+    await flush();
+    await env.take("pull").deliver();
     await p;
     expect(env.state().error).toMatchObject({ type: "InvalidData", actionTag: action.tag });
     expect(env.state().network.requests).toEqual([]);
@@ -279,10 +284,13 @@ describe("[R6] malformed push responses", () => {
     await env.store.dispatch(patchAction(env, v0, res.versionId, C));
     push.respondWith({ hasEntity: 0, versionId: "broken" }); // no operations
     await flush();
-    // No follow-up pull for a response that tells nothing.
+    // Only the verifying pull, which finds another versionId (C, written
+    // by someone else): the result stays unknown (conservative).
+    await env.take("pull").deliver();
     expect(env.controllable.pending).toEqual([]);
     await p;
     expect(env.state().error).toMatchObject({ type: "InvalidData", actionTag: action.tag });
+    expect(isPushResultUnknownError(env.state().error)).toBe(true);
     expect(env.state().network.requests).toEqual([]);
     expect(env.info().commits).toEqual([A]);
     expect(env.info().origin.n).toBe(100);

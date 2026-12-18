@@ -543,6 +543,9 @@ describe("[robustness] malformed responses", () => {
     const action = env.actions.push({ entityName: ENTITY, id: env.id });
     const p = env.store.dispatch(action);
     env.take("push").respondWith({ hasEntity: 0, versionId: "broken" }); // no operations
+    // Verified by a pull (ADR-0009): the base versionId, not applied.
+    await flush();
+    await env.take("pull").deliver();
     await p;
     expect(env.state().error).toMatchObject({ actionTag: action.tag });
     expect(env.state().network.requests).toEqual([]);

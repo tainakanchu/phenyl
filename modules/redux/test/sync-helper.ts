@@ -197,6 +197,11 @@ function createClientFrontEnd(transport: any) {
         return withTag(tag, () => client.pushAndCommit(payload));
       case "phenyl/resolveError":
         return client.resolveError();
+      case "phenyl/resolveUnknown":
+        return client.resolveUnknown(
+          { entityName: payload.entityName, id: payload.id },
+          payload.mode
+        );
       case "phenyl/setSession":
         return client.setSession(payload);
       case "phenyl/unfollow":

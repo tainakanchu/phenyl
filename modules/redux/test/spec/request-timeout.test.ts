@@ -53,3 +53,54 @@ describe("requestTimeoutMs option", () => {
     expect((await env.serverEntity()).n).toBe(1);
   });
 });
+
+describe("phenyl/resolveUnknown", () => {
+  async function blockedStore() {
+    const env = await createSyncServer();
+    const store: any = createStore(
+      combineReducers({ phenyl: createReducer<any>() as any }),
+      applyMiddleware(
+        createRedux<any>({
+          client: env.controllable.client,
+          storeKey: "phenyl",
+          requestTimeoutMs: 500,
+        }).middleware
+      )
+    );
+    const actions = new ActionCreator<any>();
+    store.dispatch(actions.useEntities([ENTITY]));
+    store.dispatch(actions.follow(ENTITY, env.inserted.entity, env.inserted.versionId as any));
+    store.dispatch(actions.commit({ entityName: ENTITY, id: env.id, operation: { $inc: { n: 1 } } }));
+    const pushed = store.dispatch(actions.push({ entityName: ENTITY, id: env.id }));
+    env.take("push");
+    vi.advanceTimersByTime(500);
+    await pushed;
+    expect(store.getState().phenyl.error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    return { env, store, actions };
+  }
+
+  it('"retry" clears the block and the error; the commits are pushed again', async () => {
+    const { env, store, actions } = await blockedStore();
+    await store.dispatch(actions.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry"));
+    expect(store.getState().phenyl.error).toBeUndefined();
+    const pushed = store.dispatch(actions.push({ entityName: ENTITY, id: env.id }));
+    await env.take("push").deliver();
+    await pushed;
+    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual([]);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
+  it('"discard" drops the sent commits and pulls', async () => {
+    const { env, store, actions } = await blockedStore();
+    const resolved = store.dispatch(
+      actions.resolveUnknown({ entityName: ENTITY, id: env.id }, "discard")
+    );
+    await flush();
+    await env.take("pull").deliver();
+    await resolved;
+    const state = store.getState().phenyl;
+    expect(state.error).toBeUndefined();
+    expect(state.entities[ENTITY][env.id].commits).toEqual([]);
+    expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+  });
+});

@@ -5,6 +5,7 @@ import {
   PatchAction,
   GeneralAction,
   ResolveErrorAction,
+  ResolveUnknownAction,
   RestApiClient,
   GeneralTypeMap,
   UnfollowAction,
@@ -127,6 +128,9 @@ export function createMiddleware<TM extends GeneralTypeMap>(
 
         case "phenyl/resolveError":
           return handler.resolveError(action);
+
+        case "phenyl/resolveUnknown":
+          return handler.resolveUnknown(action);
 
         case "phenyl/setSession":
           return handler.setSession(action);
@@ -300,6 +304,13 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
   resolveError(_action: ResolveErrorAction) {
     return this.engine.resolveError();
+  }
+
+  resolveUnknown<EN extends EntityNameOf<TM>>(
+    action: ResolveUnknownAction<EN>
+  ) {
+    const { entityName, id, mode } = action.payload;
+    return this.engine.resolveUnknown({ entityName, id }, mode);
   }
 
   pull<EN extends EntityNameOf<TM>>(action: PullActionOf<TM, EN>) {

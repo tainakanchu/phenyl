@@ -183,6 +183,17 @@ export type ResolveErrorAction = {
   type: "phenyl/resolveError";
 };
 
+/**
+ * The explicit exit from a push / delete of the entity whose result is
+ * unknown (ADR-0009; `SyncEngine.resolveUnknown` of `@phenyl/client`):
+ * `"retry"` unblocks it (its commits may be pushed again), `"discard"` also
+ * removes the commits it sent, then pulls the entity.
+ */
+export type ResolveUnknownAction<EN extends string> = {
+  type: "phenyl/resolveUnknown";
+  payload: { entityName: EN; id: string; mode: "retry" | "discard" };
+};
+
 export type SetSessionAction<
   UN extends string,
   E extends Entity,
@@ -320,6 +331,7 @@ export type ActionWithTypeMap<
   | PullActionOf<TM, EN>
   | PushAndCommitActionOf<TM, EN>
   | ResolveErrorAction
+  | ResolveUnknownAction<EN>
   | SetSessionActionOf<TM, UN>
   | UnfollowAction<EN>
   | UnsetSessionAction
@@ -344,6 +356,7 @@ export type GeneralAction =
   | PullAction<string>
   | PushAndCommitAction<string>
   | ResolveErrorAction
+  | ResolveUnknownAction<string>
   | SetSessionAction<string, Entity, Object>
   | UnfollowAction<string>
   | UnsetSessionAction
