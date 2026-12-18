@@ -1,0 +1,432 @@
+/**
+ * Sync-reliability tests (part 5): review findings on the N1 / N2 fixes of
+ * docs/synchronization.md §9. See sync-reliability.test.ts for conventions.
+ * A = {$inc:{n:1}}, B = {$inc:{n:10}}, C = {$inc:{n:100}}.
+ *
+ * - R1: the N2 catch-up pull is retried like the N1 follow-up pull when a
+ *   VersionDiff makes it stale.
+ * - R2: neither the catch-up nor the N1 retries cross a logout / reset
+ *   (session epoch) or a switch to a different session.
+ * - R3: a failed follow-up / catch-up pull is recorded with an explicit
+ *   "Push succeeded" message (the push must not be re-committed).
+ */
+import { describe, it, expect } from "vitest";
+import {
+  createSyncEnv,
+  A,
+  B,
+  C,
+  ENTITY,
+  flush,
+  networkFailed,
+} from "../sync-helper";
+import { MAX_STALE_PUSH_PULL_ATTEMPTS } from "../../src/middleware";
+
+const D = { $inc: { n: 1000 } };
+const E = { $inc: { n: 10000 } };
+
+const PUSH_SUCCEEDED = /^Push succeeded, but the follow-up pull failed: /;
+
+const logoutAction = (env: any) =>
+  env.actions.logout({ entityName: ENTITY, sessionId: "s1", userId: "u1" } as any);
+
+const logout = async (env: any) => {
+  const lo = env.store.dispatch(logoutAction(env));
+  env.take("logout").respondWith({ ok: 1 });
+  await lo;
+};
+
+const setSession = (env: any, sessionId: string, withUser = false) =>
+  env.store.dispatch({
+    type: "phenyl/setSession",
+    payload: {
+      session: {
+        id: sessionId,
+        entityName: ENTITY,
+        userId: env.id,
+        expiredAt: "2100-01-01T00:00:00.000Z",
+      },
+      ...(withUser
+        ? { user: env.inserted.entity, versionId: env.inserted.versionId }
+        : {}),
+    },
+    tag: `set-session-${sessionId}`,
+  });
+
+/** A foreign update on the server (another client, op-bearing VersionDiff). */
+const foreignUpdate = async (env: any, operation: any) => {
+  const before = await env.serverVersionId();
+  const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation });
+  return {
+    operation,
+    prevVersionId: before as string,
+    versionId: res.versionId as string,
+  };
+};
+
+/** Dispatch the VersionDiff of a foreign update (as a websocket would). */
+const deliverPatch = (env: any, diff: { prevVersionId: string; versionId: string; operation: any }) =>
+  env.store.dispatch({
+    type: "phenyl/patch",
+    payload: { entityName: ENTITY, id: env.id, ...diff },
+    tag: "patch-tag",
+  });
+
+const pullCalls = (env: any) => env.controllable.all.filter((c: any) => c.method === "pull");
+
+const expectOriginIsServer = async (env: any) => {
+  expect(env.info().origin).toEqual(await env.serverEntity());
+  expect(env.info().versionId).toBe(await env.serverVersionId());
+};
+
+const pushAndExpectConverged = async (env: any, n: number) => {
+  const p = env.push();
+  await env.take("push").deliver();
+  await p;
+  await flush();
+  expect(env.controllable.pending).toHaveLength(0);
+  expect((await env.serverEntity()).n).toBe(n);
+  expect(env.info().commits).toEqual([]);
+  expect(env.info().origin.n).toBe(n);
+  expect(env.info().versionId).toBe(await env.serverVersionId());
+};
+
+describe("[R1] the N2 catch-up pull is made stale by a VersionDiff", () => {
+  /**
+   * Server: v0 (0) -> r1 C v1 (100) -> push A v2 (101).
+   * Local: push A in flight; re-follow the v0 snapshot; the push response is
+   * discarded (new lineage); the catch-up pull is executed from v0, then
+   * patch r1 (v0 -> v1) arrives before its response: the response is stale.
+   */
+  const setup = async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    env.follow(); // v0 snapshot, commits []
+    await push.deliver(); // server v2: 101
+    await flush();
+    const pull1 = env.take("pull");
+    expect(pull1.payload.versionId).toBe(env.inserted.versionId);
+    await pull1.executeOnServer();
+    await deliverPatch(env, r1);
+    expect(env.info().versionId).toBe(r1.versionId);
+    expect(env.info().origin.n).toBe(100);
+    return { env, p, action, pull1, r1 };
+  };
+
+  // Before: the stale catch-up response was dropped silently: origin 100@v1
+  // vs server 101@v2, no error.
+  it("fixed (was BUG): the catch-up is retried from the current versionId; origin == server", async () => {
+    const { env, p, action, pull1, r1 } = await setup();
+    pull1.release();
+    await flush();
+    expect(env.state().network.requests).toEqual([action.tag]);
+    const pull2 = env.take("pull");
+    expect(pull2.payload.versionId).toBe(r1.versionId);
+    await pull2.deliver();
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    expect(pullCalls(env)).toHaveLength(2);
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(101);
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().error).toBeUndefined();
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.controllable.pending).toHaveLength(0);
+    env.commit(B);
+    await pushAndExpectConverged(env, 111);
+  });
+
+  it("a commit made during the catch-up retry is kept", async () => {
+    const { env, p, pull1 } = await setup();
+    pull1.release();
+    await flush();
+    env.commit(B);
+    await env.take("pull").deliver();
+    await p;
+    await expectOriginIsServer(env);
+    expect(env.info().commits).toEqual([B]);
+    expect(env.head().n).toBe(111);
+    await pushAndExpectConverged(env, 111);
+  });
+
+  it("the catch-up retry fails: recorded as 'push succeeded, follow-up pull failed' with the push tag", async () => {
+    const { env, p, action, pull1 } = await setup();
+    pull1.release();
+    await flush();
+    env.take("pull").fail(networkFailed());
+    await p;
+    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
+    expect(env.state().error.message).toMatch(/Network failed/);
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().origin.n).toBe(100);
+  });
+
+  it(`${MAX_STALE_PUSH_PULL_ATTEMPTS} stale catch-up pulls: stops, records an error with the push tag; a manual pull converges`, async () => {
+    expect(MAX_STALE_PUSH_PULL_ATTEMPTS).toBe(3);
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    // Server: v0 -> r1 C -> r2 B -> r3 D -> push A (1111); r4 E after it.
+    const r1 = await foreignUpdate(env, C);
+    const r2 = await foreignUpdate(env, B);
+    const r3 = await foreignUpdate(env, D);
+    env.follow(); // v0
+    await push.deliver();
+    for (const next of [r1, r2, r3]) {
+      await flush();
+      const pull = env.take("pull");
+      expect(pull.payload.versionId).toBe(next.prevVersionId);
+      await pull.executeOnServer();
+      await deliverPatch(env, next);
+      pull.release();
+    }
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    await flush();
+    expect(pullCalls(env)).toHaveLength(MAX_STALE_PUSH_PULL_ATTEMPTS);
+    expect(env.controllable.pending).toHaveLength(0);
+    expect(env.info().origin.n).toBe(1110); // lacks A until the next pull
+    expect(env.state().error).toMatchObject({ actionTag: action.tag, at: "local" });
+    expect(env.state().error.message).toMatch(/^Push succeeded/);
+    expect(env.state().error.message).toMatch(/pull is required/);
+    expect(env.state().network.requests).toEqual([]);
+    await foreignUpdate(env, E);
+    const pp = env.pull();
+    await env.take("pull").deliver();
+    await pp;
+    expect(env.info().origin.n).toBe(11111);
+    await expectOriginIsServer(env);
+  });
+});
+
+describe("[R2] the catch-up does not cross a logout / session boundary", () => {
+  // Before: the catch-up pull was sent with the new session (s2) and its
+  // failure was recorded in the new session with the pre-logout push tag.
+  it("fixed (was BUG): push in flight; logout; setSession(s2); re-follow: no catch-up pull, nothing recorded", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const call = env.take("push");
+    await logout(env);
+    env.store.dispatch(env.actions.useEntities([ENTITY]));
+    setSession(env, "s2");
+    env.follow(); // v0
+    env.commit(B);
+    await call.deliver(); // server n=1
+    await flush();
+    if (env.controllable.pending.length > 0) env.take("pull").fail(networkFailed());
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    await flush();
+    expect(pullCalls(env)).toHaveLength(0);
+    expect(env.state().error).toBeUndefined();
+    expect(env.state().session.id).toBe("s2");
+    expect(env.info().commits).toEqual([B]);
+    expect(env.info().origin.n).toBe(0);
+    expect(env.state().network.requests).toEqual([]);
+    // The next push from v0 brings the first A back as a master operation.
+    await pushAndExpectConverged(env, 11);
+  });
+
+  it("fixed (was BUG): logout + setSession(s2) + re-follow during an N1 follow-up pull: no catch-up, nothing recorded", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    await deliverPatch(env, r1);
+    await push.deliver(); // stale: based on v0, local at r1
+    await flush();
+    const pull1 = env.take("pull");
+    await logout(env);
+    env.store.dispatch(env.actions.useEntities([ENTITY]));
+    setSession(env, "s2");
+    env.follow(); // v0
+    await pull1.deliver();
+    await flush();
+    if (env.controllable.pending.length > 0) env.take("pull").fail(networkFailed());
+    await expect(p).resolves.toMatchObject({ type: "phenyl/assign" });
+    await flush();
+    expect(pullCalls(env)).toHaveLength(1);
+    expect(env.state().error).toBeUndefined();
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin.n).toBe(0);
+    expect(env.state().network.requests).toEqual([]);
+  });
+
+  it("logout during an N1 follow-up pull that fails: nothing is recorded", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p = env.push();
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    await deliverPatch(env, r1);
+    await push.deliver();
+    await flush();
+    const pull1 = env.take("pull");
+    await logout(env);
+    env.store.dispatch(env.actions.useEntities([ENTITY]));
+    env.follow();
+    pull1.fail(networkFailed());
+    await p;
+    await flush();
+    expect(pullCalls(env)).toHaveLength(1);
+    expect(env.state().error).toBeUndefined();
+  });
+
+  it("switch to a different session (s1 -> s2) without logout while the push is in flight: no catch-up", async () => {
+    const env = await createSyncEnv();
+    setSession(env, "s1");
+    env.commit(A);
+    const p = env.push();
+    const call = env.take("push");
+    expect(call.args[1]).toBe("s1");
+    setSession(env, "s2", true); // follows the user (v0) in a new session
+    await call.deliver();
+    await p;
+    await flush();
+    expect(pullCalls(env)).toHaveLength(0);
+    expect(env.state().error).toBeUndefined();
+    expect(env.info().origin.n).toBe(0);
+  });
+
+  it("session switch (s1 -> s2, same lineage) during an N1 follow-up pull: confirmed commits removed, no retry, nothing recorded", async () => {
+    const env = await createSyncEnv();
+    setSession(env, "s1");
+    env.commit(A);
+    const p = env.push();
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    await deliverPatch(env, r1);
+    await push.deliver(); // stale
+    await flush();
+    const pull1 = env.take("pull");
+    expect(pull1.args[1]).toBe("s1");
+    setSession(env, "s2"); // no user: the entity is not re-followed
+    pull1.fail(networkFailed());
+    await p;
+    await flush();
+    expect(pullCalls(env)).toHaveLength(1);
+    expect(env.state().error).toBeUndefined();
+    expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
+    expect(env.state().network.requests).toEqual([]);
+    const pp = env.pull();
+    await env.take("pull").deliver();
+    await pp;
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(101);
+  });
+
+  it("session switch (s1 -> s2, same lineage) before a stale push response: no follow-up pull, commits removed, nothing recorded", async () => {
+    const env = await createSyncEnv();
+    setSession(env, "s1");
+    env.commit(A);
+    const p = env.push();
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    await deliverPatch(env, r1);
+    setSession(env, "s2"); // no user: the entity is not re-followed
+    await push.deliver(); // stale
+    await p;
+    await flush();
+    expect(pullCalls(env)).toHaveLength(0);
+    expect(env.state().error).toBeUndefined();
+    expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
+    expect(env.state().network.requests).toEqual([]);
+    const pp = env.pull();
+    await env.take("pull").deliver();
+    await pp;
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(101);
+  });
+
+  it("same session: setSession(s1) with the user re-follows and is still caught up", async () => {
+    const env = await createSyncEnv();
+    setSession(env, "s1");
+    env.commit(A);
+    const p = env.push();
+    const call = env.take("push");
+    setSession(env, "s1", true);
+    env.commit(B);
+    await call.deliver();
+    await flush();
+    const pull = env.take("pull");
+    expect(pull.args[1]).toBe("s1");
+    await pull.deliver();
+    await p;
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().commits).toEqual([B]);
+    await pushAndExpectConverged(env, 11);
+  });
+
+  it("first session established while the push is in flight (null -> s1): still caught up", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p = env.push();
+    const call = env.take("push");
+    setSession(env, "s1", true);
+    await call.deliver();
+    await flush();
+    const pull = env.take("pull");
+    expect(pull.args[1]).toBe("s1"); // the current session, not the push-time null
+    await pull.deliver();
+    await p;
+    await expectOriginIsServer(env);
+    expect(env.info().origin.n).toBe(1);
+  });
+});
+
+describe("[R3] a failed follow-up pull after a successful push is distinguishable", () => {
+  it("N1: the follow-up pull fails: type kept (NetworkFailed), message says the push succeeded", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    const r1 = await foreignUpdate(env, C);
+    await deliverPatch(env, r1);
+    await push.deliver(); // stale
+    await flush();
+    env.take("pull").fail(networkFailed("boom"));
+    await p;
+    expect(env.state().error).toEqual({
+      type: "NetworkFailed",
+      at: "local",
+      message: expect.stringMatching(PUSH_SUCCEEDED),
+      actionTag: action.tag,
+    });
+    expect(env.state().error.message).toContain("boom");
+    expect(env.state().error.message).toMatch(/A pull is required to catch up\.$/);
+    expect(env.info().commits).toEqual([]); // confirmed: not to be re-committed
+  });
+
+  it("N2: the catch-up pull fails: same distinct message", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const call = env.take("push");
+    env.follow();
+    await call.deliver();
+    await flush();
+    env.take("pull").fail(networkFailed());
+    await p;
+    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
+  });
+
+  it("a failed push itself keeps the raw error message", async () => {
+    const env = await createSyncEnv();
+    const p = env.commitAndPush(A);
+    env.take("push").fail(networkFailed());
+    await p;
+    expect(env.state().error).toMatchObject({ type: "NetworkFailed", message: "Network failed" });
+  });
+});

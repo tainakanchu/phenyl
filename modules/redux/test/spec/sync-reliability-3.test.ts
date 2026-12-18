@@ -156,11 +156,14 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow();
     env.commit(A);
     await call.deliver();
-    await deliverCatchUpPull(env); // N2
     await p;
-    expect(env.info().origin.n).toBe(1);
+    await flush();
+    // No N2 catch-up across a logout / reset (session boundary).
+    expect(env.controllable.all.filter((c: any) => c.method === "pull")).toHaveLength(0);
+    expect(env.info().origin.n).toBe(0);
     expect(env.info().commits).toEqual([A]);
     expect(env.state().error).toBeUndefined();
+    // Next push from v0: the server returns the first A as a master op.
     await pushAndExpectConverged(env, 2);
   });
 
@@ -176,11 +179,14 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     env.follow();
     env.commit(A);
     await call.deliver();
-    await deliverCatchUpPull(env); // N2
     await p;
-    expect(env.info().origin.n).toBe(1);
+    await flush();
+    // No N2 catch-up across a logout / reset (session boundary).
+    expect(env.controllable.all.filter((c: any) => c.method === "pull")).toHaveLength(0);
+    expect(env.info().origin.n).toBe(0);
     expect(env.info().commits).toEqual([A]);
     expect(env.state().error).toBeUndefined();
+    // Next push from v0: the server returns the first A as a master op.
     await pushAndExpectConverged(env, 2);
   });
 

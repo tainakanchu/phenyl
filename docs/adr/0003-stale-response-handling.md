@@ -36,6 +36,9 @@ pull 応答についても、送信時の `baseVersionId` と現在の `versionI
   pull が失敗した場合、または上限まで stale だった場合のみ、commit の除去を反映して push の tag で `state.error` に記録し、次の pull 成功まで残る。
 - stale 判定で送信 ops を deep equal で照合する規則は、同一系譜（アプリが follow / reset で状態を置き換えていない）を前提とする。
   系譜が変わった応答は呼び出し側（middleware の generation 規則）が破棄し、sync-core に渡さない。
-  破棄したのが成功応答で Entity がまだ follow 中の場合、middleware は新しい系譜で 1 回 pull する（N2。サーバーは push を適用済みのため）。
+  破棄したのが成功応答で Entity がまだ follow 中の場合、middleware は新しい系譜で pull する（N2。N1 と同じく stale なら最大 3 回まで再試行）。
+  ただし logout / reset、または別のセッション ID への切り替えをまたいだ場合は、追従 pull もエラー記録も行わない（前のセッションの応答を新しいセッションに持ち込まないため）。
+  このとき確定済み commit は除去されるが pull されないため、アプリが新しいセッションで pull するまでサーバーより古い状態が残る（既知の制約）。
+- 追従 pull の失敗は push 自体の失敗と区別できるよう、メッセージを `FOLLOW_UP_PULL_ERROR_PREFIX`（"Push succeeded, but the follow-up pull failed: "）で始める。アプリはこの場合に commit をやり直してはならない（二重適用になる）。
 - `applyVersionDiff`（patch）が返す `needsPull` は、middleware では意図的に使わない（自動 pull しない）。
   実サーバーの VersionDiff の多くは operation を持たず、受信のたびに pull すると通信が増えるため、pull の要否はアプリの判断とする（従来どおり）。
