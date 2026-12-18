@@ -1172,8 +1172,28 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             removeTag()
           );
     }
-    // A successful response: the server applied the sent operations (see
-    // `applyPushResponse` for a response that is not discarded).
+    if (!isPushResult(response.result)) {
+      // A response of the wrong shape tells nothing about the push: nothing
+      // is recorded as confirmed and the commits are kept. The error is
+      // recorded unless the response belongs to an older lineage.
+      return this.assignToState(
+        ...(discarded
+          ? []
+          : [
+              LocalStateUpdater.error(
+                createError(
+                  "The push response is malformed; whether the server applied the push is unknown.",
+                  "InvalidData"
+                ),
+                tag
+              ),
+            ]),
+        removeTag()
+      );
+    }
+    // A successful response of the expected shape: the server applied the
+    // sent operations (`SyncTransport`), whether or not it can be brought
+    // into the LocalState.
     if (discarded) this.recordConfirmed(entityName, id, task.sent);
     try {
       return await (discarded
@@ -1196,8 +1216,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // applied it and so did the LocalState, tag removal included). Thrown
       // as is, as Redux's `dispatch` would.
       if (e instanceof AppliedWriteError) throw e.error;
-      // e.g. a malformed response or an internal error: recorded like a
-      // failed request, but not after a logout / reset (reachable: the
+      // e.g. a malformed follow-up pull response or an internal error:
+      // recorded like a failed request, but not after a logout / reset (reachable: the
       // catch-up path and the follow-up pulls await, so a boundary may have
       // passed when this throws). The tag is always removed.
       return this.assignToState(
@@ -1226,9 +1246,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     };
 
     const pushed = applyToCurrent();
-    // The response could be applied (a malformed one throws above): the
-    // server applied the sent operations. Recorded before any write, so
-    // that it holds even if the write does not land (F1).
+    // The response has the expected shape (`isPushResult`, checked in
+    // `runPush`): the server applied the sent operations. Recorded before
+    // any write, so that it holds even if the write does not land (F1).
     this.recordConfirmed(entityName, id, task.sent);
     if (pushed.outcome.type !== "stale") {
       return this.assignPushResult(
@@ -1574,6 +1594,26 @@ function tagRemoved(tag: string) {
     const count = tagCount(after, tag);
     return count === 0 || count < tagCount(before, tag);
   };
+}
+
+/**
+ * Whether a push response has the shape of a `PushResult` (the wire format
+ * uses `1` / `0` for `hasEntity`; booleans are accepted as well): a full
+ * entity with `entity`, or a diff with `operations`; `versionId` a string
+ * or null. Only such a response tells that the server applied the push.
+ */
+function isPushResult(result: unknown): boolean {
+  if (result == null || typeof result !== "object") return false;
+  const { hasEntity, versionId } = result as Record<string, unknown>;
+  if (versionId !== null && typeof versionId !== "string") return false;
+  if (hasEntity === 1 || hasEntity === true) {
+    const { entity } = result as { entity?: unknown };
+    return entity != null && typeof entity === "object";
+  }
+  if (hasEntity === 0 || hasEntity === false) {
+    return Array.isArray((result as { operations?: unknown }).operations);
+  }
+  return false;
 }
 
 /** A writer exception held until the operation has finished. */

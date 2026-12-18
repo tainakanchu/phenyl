@@ -20,6 +20,7 @@ import {
   C,
   ENTITY,
   flush,
+  it,
   itReduxOnly,
 } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
@@ -211,5 +212,78 @@ describe("[R5] a public pull applies the confirmed-ids registry", () => {
     expect(env.info().commits).toEqual([]);
     expect(env.info().commitIds).toEqual([]);
     expect(env.head().n).toBe(1);
+  });
+});
+
+const patchAction = (env: any, prevVersionId: string, versionId: string, operation: any) => ({
+  type: "phenyl/patch",
+  payload: { entityName: ENTITY, id: env.id, prevVersionId, versionId, operation },
+  tag: "patch-tag",
+});
+
+/**
+ * R6: a push response of the wrong shape tells nothing about the push: no
+ * id is recorded as confirmed, the commits are kept, an error is recorded
+ * with the tag (unless the response belongs to an older lineage) and the
+ * tag is removed.
+ */
+describe("[R6] malformed push responses", () => {
+  it("fixed (was BUG): a full-entity response without the entity does not corrupt the entity info; the commit is pushed again", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const origin = env.info().origin;
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    env.take("push").respondWith({ hasEntity: 1, versionId: "broken" }); // no entity
+    await p;
+    expect(env.state().error).toMatchObject({ type: "InvalidData", actionTag: action.tag });
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().origin).toEqual(origin);
+    expect(env.info().versionId).toBe(env.inserted.versionId);
+    expect(env.info().commits).toEqual([A]);
+    // Nothing recorded as confirmed: A is sent again (not dropped and pulled).
+    const p2 = env.push();
+    await flush();
+    const c2 = env.take("push");
+    expect(c2.payload.operations).toEqual([A]);
+    await c2.deliver();
+    await p2;
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.info().commits).toEqual([]);
+  });
+
+  it("fixed (was BUG): a malformed response on the stale path (never read there) confirms nothing", async () => {
+    const env = await createSyncEnv();
+    const v0 = env.inserted.versionId;
+    env.commit(A);
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p = env.store.dispatch(action);
+    const push = env.take("push");
+    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    await env.store.dispatch(patchAction(env, v0, res.versionId, C));
+    push.respondWith({ hasEntity: 0, versionId: "broken" }); // no operations
+    await flush();
+    // No follow-up pull for a response that tells nothing.
+    expect(env.controllable.pending).toEqual([]);
+    await p;
+    expect(env.state().error).toMatchObject({ type: "InvalidData", actionTag: action.tag });
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().commits).toEqual([A]);
+    expect(env.info().origin.n).toBe(100);
+  });
+
+  it("fixed (was BUG): a malformed response of an older lineage records nothing and catches nothing up", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    const p = env.push();
+    const push = env.take("push");
+    env.follow(); // re-follow: the response is discarded
+    push.respondWith({ hasEntity: 1 }); // no entity, no versionId
+    await flush();
+    expect(env.controllable.pending).toEqual([]);
+    await p;
+    expect(env.state().error).toBeUndefined();
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().commits).toEqual([]);
   });
 });
