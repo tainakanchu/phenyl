@@ -2490,8 +2490,8 @@ packages:
   diff-match-patch@1.0.4:
     resolution: {integrity: sha512-Uv3SW8bmH9nAtHKaKSanOQmj2DnlH65fUpcrMdfdaOxUG02QQ4YGZ8AE7kKOMisF7UqvOlGKVYWRvezdncW9lg==}
 
-  diff@5.0.0:
-    resolution: {integrity: sha512-/VTCrvm5Z0JGty/BWHljh+BAiw3IK+2j87NGMu8Nwc/f48WoDAC395uomO9ZD117ZOBaHmkX1oyLvkVM/aIT3w==}
+  diff@5.2.2:
+    resolution: {integrity: sha512-vtcDfH3TOjP8UekytvnHH1o1P4FcUdt4eQ1Y+Abap1tk/OB2MWQvcwS2ClCd1zuIhc3JKOx6p3kod8Vfys3E+A==}
     engines: {node: '>=0.3.1'}
 
   dir-glob@3.0.1:
@@ -6977,7 +6977,7 @@ snapshots:
 
   diff-match-patch@1.0.4: {}
 
-  diff@5.0.0: {}
+  diff@5.2.2: {}
 
   dir-glob@3.0.1:
     dependencies:
@@ -8701,7 +8701,7 @@ snapshots:
       '@sinonjs/commons': 1.8.3
       '@sinonjs/fake-timers': 7.1.2
       '@sinonjs/samsam': 6.0.2
-      diff: 5.0.0
+      diff: 5.2.2
       nise: 5.1.0
       supports-color: 7.2.0
 
