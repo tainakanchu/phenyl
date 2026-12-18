@@ -454,3 +454,46 @@ describe("[R8] push({ until }) after confirmed commits are dropped", () => {
     expect(env.info().origin).toEqual(await env.serverEntity());
   });
 });
+
+/**
+ * Q3: the follow-up pull error of a drop (`dropConfirmedCommits`) is cleared
+ * only by the push of the same tag and the same entity: repush sends the
+ * entries of several entities under one tag.
+ */
+describe("[Q3] the follow-up pull error is cleared per entity", () => {
+  itReduxOnly("repush: e1's failed drop-pull error is kept when e2's push (same tag) is applied", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0, tags: [] } });
+    const otherId = other.entity.id;
+    env.store.dispatch(env.actions.follow(ENTITY, other.entity, other.versionId));
+    const failPushOf = async (id: string) => {
+      const p = env.store.dispatch(env.actions.push({ entityName: ENTITY, id }));
+      env.take("push").fail(networkFailed());
+      await p;
+    };
+    env.commit(A);
+    await failPushOf(env.id); // entry e1 [A]
+    env.store.dispatch(env.actions.commit({ entityName: ENTITY, id: otherId, operation: B }));
+    await failPushOf(otherId); // entry e2 [B]
+    env.commit(C);
+    await pushNotLanded(env, hostile); // the server applied [A, C] on e1
+    expect(env.state().unreachedCommits).toHaveLength(2);
+
+    const action = env.actions.repush();
+    const r = env.store.dispatch(action);
+    await flush();
+    env.take("pull").fail(networkFailed()); // e1's drop-pull
+    await flush();
+    const c = env.take("push");
+    expect(c.payload.id).toBe(otherId);
+    await c.deliver();
+    await r;
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.state().error).toMatchObject({
+      actionTag: action.tag,
+      message: expect.stringMatching(/^Push succeeded, but the follow-up pull failed/),
+    });
+  });
+});

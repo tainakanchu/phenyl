@@ -58,6 +58,13 @@ describe("ConfirmedOperations", () => {
   it("defaults to 1000 ids per entity", () => {
     const r = new ConfirmedOperations();
     expect(r.capacityPerEntity).toBe(1000);
+    const first = Array.from({ length: 1000 }, (_, i) => `id${i}`);
+    r.add("e/1", first, first.map((_, i) => op(i)));
+    r.add("e/1", ["id1000"], [op(1000)]);
+    expect(r.of("e/1").size).toBe(1000);
+    expect(r.of("e/1").has("id0")).toBe(false);
+    expect(r.of("e/1").has("id1")).toBe(true);
+    expect(r.of("e/1").has("id1000")).toBe(true);
   });
 });
 

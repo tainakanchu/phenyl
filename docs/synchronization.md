@@ -238,7 +238,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
   - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
 - **確定済み Operation ID レジストリ**（Phase 2、ADR-0007）: engine は、サーバーが適用したことが分かっている push の（legacy でない）ID をメモリに保持する
-  （直近 1000 件）。記録するのは、形の正しい成功応答を受けた時点（書き込みの前なので、書き込みが着地しなくても残る）と、
+  （Entity ごとに直近 1000 件。下記）。記録するのは、形の正しい成功応答を受けた時点（書き込みの前なので、書き込みが着地しなくても残る）と、
   系譜規則で破棄した成功応答（reset / logout をまたいだ場合を含む）。
   - ID は送った操作と組にして **Entity ごと**に持つ。上限は Entity ごとに直近 1000 件だが、追加中の push の ID と、その Entity の commits に残っている ID は追い出さない
     （上限を超えることがある。以前は全体で 1000 件だったため、1000 件を超える push の書き込みが着地しなかった後に、追い出された分を再送して二重適用した）。
@@ -252,8 +252,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   公開の `pull` も、応答を適用するときにレジストリにある commit を除く（以前は除かず、次の push まで head がその操作を二重に数えた）。
   - この pull の間、`push` と `repush` の tag はまだ `network.requests` に無い（tag は pull の後、送信の直前に入る。commitAndPush・pushAndCommit は既に入っている）。
   - pull が失敗し、まだ送る commit が残っている場合も、その push は続けて送られ、その応答（差分応答・stale なら追従 pull）で origin は追いつく。
-    pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）の push が適用されると消す
-    （`state.error.actionTag` がその tag で、その error である場合だけ。他の error は残す）。送る commit が残っていなければ push しないので error は残る。
+    pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）で同じ Entity の push が適用されると消す
+    （`state.error.actionTag` がその tag で、その error である場合だけ。他の error は残す。repush は全エントリで 1 つの tag を使うため、別の Entity の push では消さない）。送る commit が残っていなければ push しないので error は残る。
   - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
     サーバーが適用した当の commit であり、送ってはならない（N3）。
   - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約（Phase 6）。

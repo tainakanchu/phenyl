@@ -143,7 +143,8 @@ export function commitIdsOf<E>(
  * commit. Used for states written by older versions (no `commitIds`) or
  * changed without keeping the ids aligned (e.g. the public
  * `LocalStateUpdater.revert`). A change that keeps the length but not the
- * alignment cannot be detected.
+ * alignment is not detected here; transitions detect it when an id
+ * contradicts a known (id, operation) pair (see `EntitySyncState`).
  */
 export function ensureCommitIds<E>(
   s: EntitySyncState<E>,

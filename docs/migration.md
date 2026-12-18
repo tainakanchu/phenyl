@@ -145,7 +145,7 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
   `SyncTransport.push` を自作する場合、resolve は「サーバーが適用した」ことを意味する（適用していなければ reject すること）。
 - push 応答の書き込み時に tag が既に無かった（送信中に `phenyl/replace` で置き換えた）場合、書き込みの例外は「着地しなかった」ものとして tag で `state.error` に記録する
   （以前は着地したものとして push が reject していた）。logout / reset をまたいだ場合は従来どおり push が reject する。
-- 除去の pull が失敗して記録された「Push succeeded, but the follow-up pull failed」の error は、同じ tag の push が適用されると消える（以前は残っていた）。
+- 除去の pull が失敗して記録された「Push succeeded, but the follow-up pull failed」の error は、同じ tag・同じ Entity の push が適用されると消える（以前は残っていた）。
 
 ### リリース時の注意
 

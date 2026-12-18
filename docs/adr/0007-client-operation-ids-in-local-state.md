@@ -67,7 +67,7 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
   （stale 応答後と同じ `pullUntilApplied` で、1 回の assign。pull が失敗しても除去し、「push 成功・後続 pull 失敗」の error を tag で記録）。
   除去の書き込みが着地しなかった場合は送信しない。公開の pull も、応答を適用するときにレジストリにある commit を除く（head が二重に数えない）。
   除去後の push の `until` は、除去後に残っている commits の先頭から数える（送るのは高々 `until` 件）。
-  除去の pull が失敗して記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）の push が適用されたときに消す（その error で tag も一致する場合のみ）。
+  除去の pull が失敗して記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）で同じ Entity の push が適用されたときに消す（その error で tag も一致する場合のみ。repush の別 Entity のエントリでは消さない）。
   - レジストリはメモリのみ: アプリの再起動で空になる。再起動をまたぐ「応答消失後の再送」（H7）は Phase 6 のプロトコル拡張（ID を wire に載せたサーバー側重複排除）で扱う。
   - logout / reset をまたいでも消さない: ID は commit ごとに一意なので、どこから戻ってきた commit（reset 後の `phenyl/replace` 等）でも、
     その ID を持つ commit はサーバーが適用した当の commit であり、再送してはならない。サーバーの事実であってセッションの状態ではない。

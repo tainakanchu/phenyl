@@ -111,7 +111,10 @@ import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
  * not for a push response the server applied, which an application could
  * otherwise re-commit), and the operation's promise rejects with that
  * exception, as is, once the operation has finished (the first one if
- * several). A write that was not applied: before the request, the operation
+ * several). (A push result write after the tag was already gone in the
+ * same session, e.g. `phenyl/replace`, cannot be told apart and is taken as
+ * not applied, see `assignPushResult`.) A write that was not applied:
+ * before the request, the operation
  * fails with the exception (nothing is sent); for a push response, it is
  * recorded with the push tag as before (the commits stay local although the
  * server applied them; the error tells the application). Their operation
@@ -145,6 +148,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * reset: see `ConfirmedOperations`.
    */
   private confirmed = new ConfirmedOperations();
+  /**
+   * The entity (`entityKey`) whose drop-pull failure was recorded with a
+   * tag (`dropConfirmedCommits`), so that only a push of that entity with
+   * that tag clears it (repush uses one tag for every entry).
+   */
+  private dropPullFailures = new Map<string, string>();
 
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
@@ -264,6 +273,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
                 entityInfoToOperation(entityName, id, outcome.state),
               ]);
             case "failed":
+              this.dropPullFailures.set(tag, entityKey(entityName, id));
               return this.writer.apply([
                 entityInfoToOperation(entityName, id, outcome.state),
                 LocalStateUpdater.error(followUpPullError(outcome.error), tag),
@@ -1284,7 +1294,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         tag,
         session,
         ...task.onSuccess(),
-        ...this.clearFollowUpPullErrorOf(tag),
+        ...this.clearFollowUpPullErrorOf(tag, entityName, id),
         entityInfoToOperation(entityName, id, pushed.state),
         removeTag()
       );
@@ -1314,7 +1324,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               tag,
               session,
               ...task.onSuccess(),
-              ...this.clearFollowUpPullErrorOf(tag),
+              ...this.clearFollowUpPullErrorOf(tag, entityName, id),
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
             );
@@ -1335,11 +1345,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
   /**
    * Clears `state.error` when it is the follow-up pull error recorded with
-   * `tag` (by `dropConfirmedCommits` of the same operation, whose pull
-   * failed): the push of the same tag has been applied, and its result
-   * caught origin up. Any other error is kept. Empty otherwise.
+   * `tag` for this entity by `dropConfirmedCommits` (whose pull failed): the
+   * push of the same tag and entity has been applied, and its result caught
+   * origin up. Any other error is kept (e.g. that of another entry of the
+   * same repush). Empty otherwise.
    */
-  private clearFollowUpPullErrorOf(tag: string): GeneralUpdateOperation[] {
+  private clearFollowUpPullErrorOf(
+    tag: string,
+    entityName: EntityNameOf<TM>,
+    id: string
+  ): GeneralUpdateOperation[] {
+    if (this.dropPullFailures.get(tag) !== entityKey(entityName, id)) {
+      return [];
+    }
+    this.dropPullFailures.delete(tag);
     // `LocalStateUpdater.error` stores the tag next to the error fields.
     const error = this.state.error as
       | { actionTag?: string; message?: unknown }
