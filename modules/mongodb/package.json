@@ -29,7 +29,7 @@
     "@phenyl/central-state": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
-    "mongodb": "^5.9.2",
+    "mongodb": "^6.22.0",
     "sp2": "^1.6.3"
   },
   "devDependencies": {

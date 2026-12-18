@@ -33,7 +33,6 @@ import {
   ChangeStream,
   ChangeStreamOptions,
   Collection,
-  Document,
   ObjectId,
   UpdateFilter,
 } from "mongodb";
@@ -327,7 +326,8 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const coll = this.conn.collection(entityName);
     const result = await coll.updateOne(
       filter,
-      toMongoUpdateOperation(operation)
+      // sp2's UpdateOperation is not typed against the driver's UpdateFilter.
+      toMongoUpdateOperation(operation) as UpdateFilter<PhenylMongoDocument>
     );
     const { matchedCount } = result;
     if (matchedCount === 0) {
@@ -351,7 +351,8 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const coll = this.conn.collection(entityName);
     const result = await coll.updateOne(
       filter,
-      toMongoUpdateOperation(operation)
+      // sp2's UpdateOperation is not typed against the driver's UpdateFilter.
+      toMongoUpdateOperation(operation) as UpdateFilter<PhenylMongoDocument>
     );
     const { matchedCount } = result;
     if (matchedCount === 0) {
@@ -379,7 +380,7 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
       filterFindOperation(where),
       // TODO: to resolve below 'as' casting, we need to extend return type of
       // toMongoUPdateOperation method belonging to sp2
-      updateOperation as UpdateFilter<Document>
+      updateOperation as UpdateFilter<PhenylMongoDocument>
     );
 
     const result = await this.getByIds({

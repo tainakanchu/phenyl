@@ -74,9 +74,12 @@ describe("filterFindOperation", () => {
       $and: [
         { _id: { $eq: null } },
         { _id: { $eq: "bar" } },
-        { _id: new ObjectId("222222222222222222222222") },
+        // bson >= 6 gives ObjectId an own enumerable property (`buffer`), so
+        // sp2 wraps it in $eq like any other value; with bson 4 and 5 it had
+        // no own keys and was passed through bare. Both match the same.
+        { _id: { $eq: new ObjectId("222222222222222222222222") } },
         { _id: { $eq: "000123456789abcdefABCDEF" } },
-        { _id: new ObjectId("000123456789abcdefabcdef") },
+        { _id: { $eq: new ObjectId("000123456789abcdefabcdef") } },
         { _id: { $eq: new ObjectId("000000000011111111112222") } },
         { _id: { $not: { $eq: new ObjectId("000000000011111111112222") } } },
         {

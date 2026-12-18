@@ -94,6 +94,11 @@ describe("ids", () => {
     expect(byIds.map((e) => e.id).sort()).toEqual([HEX_A, HEX_B, "plain"]);
     const found = await client.find({ entityName, where: { id: HEX_B } });
     expect(found).toEqual([{ id: HEX_B, name: "b", n: 0, tags: [] }]);
+    const inIds = await client.find({
+      entityName,
+      where: { id: { $in: [HEX_A, "plain"] } },
+    });
+    expect(inIds.map((e) => e.id).sort()).toEqual([HEX_A, "plain"]);
     const one = await client.findOne({ entityName, where: { name: "p" } });
     expect(one.id).toBe("plain");
   });
