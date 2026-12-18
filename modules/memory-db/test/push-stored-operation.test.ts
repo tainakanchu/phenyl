@@ -5,7 +5,10 @@
  * (`$unset: {"_PhenylMeta.locked": ""}`, D36).
  */
 import { describe, expect, it } from "vitest";
-import { createEntityClient } from "../src/create-entity-client";
+import {
+  createEntityClient,
+  PhenylMemoryDbEntityClient,
+} from "../src/create-entity-client";
 
 type M = { user: { id: string; name: string } };
 
@@ -18,7 +21,7 @@ async function setup() {
   return { client, entity, versionId };
 }
 
-function storedOps(client: ReturnType<typeof createEntityClient<M>>) {
+function storedOps(client: PhenylMemoryDbEntityClient<M>) {
   const stored = client.entityState.pool.user.u1 as any;
   return stored._PhenylMeta.versions.map((v: { op: string }) => v.op);
 }
