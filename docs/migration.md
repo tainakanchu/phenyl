@@ -38,6 +38,7 @@
 | `engines.node`（`@phenyl/mongodb` のみ） | `>=20` | **`>=20.19.0`**（ドライバ 7 の要件） | Node 20.0–20.18 はサポート外 |
 | 接続文字列（ドライバ 6 から） | 真偽値に `1` / `yes` / `TRUE` などを受け付け（`1` / `yes` は警告）、繰り返したオプションは最初の値を採用 | 真偽値は小文字の `true` / `false` のみ（`?retryWrites=1`、`?retryWrites=TRUE` は `MongoParseError`）。オプションの重複（`?w=majority&w=1`、`?appName=a&appName=b`）は `MongoInvalidArgumentError`。どちらも `MongoClient` 生成時＝`connect()` が reject し、アプリ起動時に失敗する。`?keepAliveInitialDelay=1000` は server selection timeout（既定 30 秒）まで待ってから接続失敗する（options に数値で渡す） | 本番・staging の接続文字列を確認する（Atlas が発行する `mongodb+srv://...?retryWrites=true&w=majority` はそのままでよい） |
 | `find` / `findOne` の `sort` に `id` を指定（バグ修正。ドライバと無関係） | `id` が保存先の `_id` に変換されず、存在しないフィールドでの並べ替え＝**並べ替えなし**（自然順）になっていた | `_id` で並べ替える（`{ id: -1 }` は id の降順。キーの順序＝優先順位は保つ） | `sort: { id: ... }` を使っていた場合、結果の順序と `skip` / `limit` で取れる範囲が変わる。ObjectId の id と文字列 id が混在する場合は MongoDB の型順（文字列が ObjectId より前）になる |
+| `find` / `findOne` の `sort` に括弧記法のパス（`items[0].n` など）を指定（バグ修正。ドライバと無関係） | `where` と違ってドット記法に変換されず、**並べ替えなし**（自然順）になっていた | `items.0.n` に変換して並べ替える | 括弧記法の `sort` を使っていた場合、結果の順序と `skip` / `limit` で取れる範囲が変わる |
 | MONGODB-AWS 認証 | URI・オプションで認証情報を渡せた | `@aws-sdk/credential-providers` が必須、認証情報は AWS SDK から取得 | Atlas の AWS IAM 認証を使っている場合のみ。`@aws-sdk/credential-providers` を追加し、URI を `?authMechanism=MONGODB-AWS` だけにする |
 
 **Atlas を 8.0 に上げる前に、ドライバ 6.9 以上（この更新）をデプロイすること**。7.10 は MongoDB 6.0 / 7.0 / 8.0 に対応するため、デプロイ後に Atlas を 1 メジャーずつ上げればよい。途中で止める場合の各段階（5.9 / 6.22 / 7.10）は ADR-0013 を参照。
