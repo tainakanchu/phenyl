@@ -48,6 +48,16 @@ pnpm test              # includes @phenyl/mongodb
 ```
 
 MongoDB Community Server is SSPL-licensed, so it is unfree in nixpkgs; the flake allows only that package. It is not in the public binary cache, so the first `nix develop` downloads the official binaries from fastdl.mongodb.org.
+
+`nix develop` comes with the newest MongoDB in nixpkgs (8.3). To run the `@phenyl/mongodb` tests against the release series MongoDB Atlas runs, use the dev shell of that series (pinned official binaries, see `mongodbSeries` in `flake.nix` and [ADR-0013](docs/adr/0013-staged-mongodb-driver-upgrade.md)):
+
+```bash
+nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 7.0.x
+nix develop .#mongodb-8_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 8.0.x
+nix develop .#mongodb-8_3 --command pnpm turbo run test --filter=@phenyl/mongodb   # same as `nix develop`
+```
+
+Each shell sets `PHENYL_EXPECTED_MONGODB_VERSION`, and the tests fail if the `mongod` they talk to is another version (e.g. one already listening on port 27017). To move a series to a newer patch release, take the version and the sha256 of each `fastdl.mongodb.org` tarball from <https://downloads.mongodb.org/full.json> and convert it with `nix hash convert --hash-algo sha256 --to sri <hex>`.
 Supported systems: x86_64-linux, aarch64-linux, aarch64-darwin (nixpkgs 26.11 dropped x86_64-darwin).
 
 ### Install the dependencies
@@ -71,13 +81,13 @@ pnpm test
 ```
 `@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead, set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`; the script then starts no `mongod`.
 
-CI runs these tests the same way as the Nix dev shell: the `test (@phenyl/mongodb, Nix)` job installs Nix, enters `nix develop` (Node.js, pnpm and mongodb-ce pinned by `flake.lock`) and runs
+CI runs these tests the same way as the Nix dev shell: the `test (@phenyl/mongodb, MongoDB <series>, Nix)` jobs (a matrix over MongoDB 7.0, 8.0 and 8.3) install Nix, enter the dev shell of their series (Node.js, pnpm and mongodb-ce pinned by `flake.nix` / `flake.lock`) and run
 
 ```bash
-nix develop --command pnpm turbo run test --filter=@phenyl/mongodb
+nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenyl/mongodb
 ```
 
-with `MONGODB_URL` unset, so the test script starts `mongod` from the flake. The Nix store is cached between runs (mongodb-ce is unfree and not in the public binary cache). The other packages are tested by the regular Node.js matrix jobs.
+with `MONGODB_URL` unset, so the test script starts `mongod` from the flake. The Nix store is cached between runs, one cache per series (mongodb-ce is unfree and not in the public binary cache). The other packages are tested by the regular Node.js matrix jobs.
 
 When your test failed, in most cases it's because you don't have `mongod` command.
 Use the Nix development shell above, or install it like the following way and retry the test.

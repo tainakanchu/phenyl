@@ -63,8 +63,21 @@ jobs:
     # Same toolchain as local development: Node.js, pnpm and MongoDB
     # (mongodb-ce + mongosh) all come from flake.nix / flake.lock, and the
     # test script starts its own single-node replica set (MONGODB_URL unset).
-    name: test (@phenyl/mongodb, Nix)
+    # One job per MongoDB release series (ADR-0013): 7.0 and 8.0 are the
+    # series MongoDB Atlas runs, 8.3 is nixpkgs' mongodb-ce (the default
+    # dev shell).
+    name: test (@phenyl/mongodb, MongoDB ${{ matrix.mongodb }}, Nix)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mongodb: "7.0"
+            shell: mongodb-7_0
+          - mongodb: "8.0"
+            shell: mongodb-8_0
+          - mongodb: "8.3"
+            shell: mongodb-8_3
     steps:
       - uses: actions/checkout@v4
       # Single-user Nix, which nix-community/cache-nix-action requires to
@@ -75,12 +88,15 @@ jobs:
             experimental-features = nix-command flakes
       # Caches /nix/store: mongodb-ce is unfree, so it is not in
       # cache.nixos.org and would otherwise be fetched from fastdl.mongodb.org
-      # on every run.
+      # on every run. One cache per series, so that the jobs do not restore
+      # (and then save) each other's stores.
       - uses: nix-community/cache-nix-action@v6
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          primary-key: nix-${{ runner.os }}-mongodb-${{ matrix.mongodb }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-mongodb-${{ matrix.mongodb }}-
       - run: nix flake check
-      - run: nix develop --command bash -c 'node -v && pnpm -v && mongod --version | head -1'
-      - run: nix develop --command pnpm install --frozen-lockfile
-      - run: nix develop --command pnpm turbo run test --filter=@phenyl/mongodb
+      # The test suite also checks that the running mongod is the dev
+      # shell's (PHENYL_EXPECTED_MONGODB_VERSION).
+      - run: nix develop .#${{ matrix.shell }} --command bash -c 'node -v && pnpm -v && mongod --version | head -1'
+      - run: nix develop .#${{ matrix.shell }} --command pnpm install --frozen-lockfile
+      - run: nix develop .#${{ matrix.shell }} --command pnpm turbo run test --filter=@phenyl/mongodb
