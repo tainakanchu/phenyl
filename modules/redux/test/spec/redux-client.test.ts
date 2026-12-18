@@ -442,6 +442,45 @@ describe("createReduxPhenylClient: dispatched actions", () => {
   });
 });
 
+describe("createReduxPhenylClient: setSession", () => {
+  it("passes the user's versionId on in the dispatched action (as PhenylClient.setSession)", async () => {
+    const env = await createEnv();
+    const session = {
+      id: "s1",
+      entityName: ENTITY,
+      userId: env.id,
+      expiredAt: "2100-01-01T00:00:00.000Z",
+    };
+    await env.client.setSession({
+      session,
+      user: env.inserted.entity,
+      versionId: env.inserted.versionId,
+    } as any);
+    expect(env.before.actions.map((a) => a.payload)).toEqual([
+      {
+        session,
+        user: env.inserted.entity,
+        versionId: env.inserted.versionId,
+      },
+    ]);
+  });
+
+  it("without a versionId, the action has no versionId key (as before)", async () => {
+    const env = await createEnv();
+    const session = {
+      id: "s1",
+      entityName: ENTITY,
+      userId: env.id,
+      expiredAt: "2100-01-01T00:00:00.000Z",
+    };
+    await env.client.setSession({ session } as any);
+    expect(env.before.actions[0].payload).toStrictEqual({
+      session,
+      user: undefined,
+    });
+  });
+});
+
 describe("createReduxPhenylClient: outcomes", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

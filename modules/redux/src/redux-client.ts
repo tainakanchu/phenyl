@@ -300,7 +300,9 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
   setSession<UN extends UserEntityNameOf<TM>>(
     payload: SetSessionActionOf<TM, UN>["payload"]
   ): Promise<void> {
-    return this.run(this.actions.setSession(payload.session, payload.user));
+    return this.run(
+      this.actions.setSession(payload.session, payload.user, payload.versionId)
+    );
   }
 
   unsetSession(): Promise<void> {

@@ -76,16 +76,22 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     };
   }
 
+  /**
+   * `versionId` (of `user`) makes the middleware re-follow the user entity
+   * (see `SetSessionAction`). The payload has the key `versionId` only when
+   * it is given.
+   */
   setSession<UN extends UserEntityNameOf<TM>>(
     session: Session<UN, AuthSessionOf<TM, UN>>,
-    user?: ResponseEntityOf<TM, UN>
+    user?: ResponseEntityOf<TM, UN>,
+    versionId?: string
   ): SetSessionActionOf<TM, UN> {
     return {
       type: "phenyl/setSession",
-      payload: {
-        session,
-        user
-      },
+      payload:
+        versionId === undefined
+          ? { session, user }
+          : { session, user, versionId },
       tag: randomStringWithTimeStamp()
     };
   }
