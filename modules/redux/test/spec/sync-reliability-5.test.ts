@@ -268,6 +268,38 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     expect(env.state().network.requests).toEqual([]);
   });
 
+  // The push's session is derived from the lineage it captured, not read
+  // when the request is sent: a reset dispatched by a store subscriber while
+  // the push registers its network request tag (after the commits and the
+  // lineage were read) is a boundary for that push.
+  it("a reset (and re-follow) by a subscriber during the push's tag registration: the discarded response is not caught up", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    let resetDone = false;
+    const unsubscribe = env.store.subscribe(() => {
+      if (resetDone || env.state().network.requests.length === 0) return;
+      resetDone = true;
+      env.store.dispatch(env.actions.reset());
+      env.store.dispatch(env.actions.useEntities([ENTITY]));
+      env.follow(); // v0, same entity
+    });
+    const p = env.push();
+    unsubscribe();
+    expect(resetDone).toBe(true);
+    const push = env.take("push");
+    expect(push.payload.operations).toEqual([A]);
+    await push.deliver(); // succeeds on the server (n = 1)
+    await p;
+    await flush();
+    expect(pullCalls(env)).toHaveLength(0);
+    expect(env.controllable.pending).toHaveLength(0);
+    expect(env.state().error).toBeUndefined();
+    expect(env.state().network.requests).toEqual([]);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin.n).toBe(0); // the response is not brought across the reset
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
   it("logout during an N1 follow-up pull that fails: nothing is recorded", async () => {
     const env = await createSyncEnv();
     env.commit(A);

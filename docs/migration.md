@@ -93,6 +93,23 @@
   `@phenyl/client` からの再 export になり、`@phenyl/redux` は `@phenyl/client` に依存する。
 - deep import の注意: `@phenyl/redux/lib/keyed-queue`、`lib/sync-core-adapter`、`lib/utils` は無くなった
   （内部モジュール。`lib/local-state-updater`、`lib/local-state-finder`、`lib/middleware` は残る）。
+- deep import の注意（`@phenyl/redux/lib/middleware` の `MiddlewareHandler`）: `MiddlewareHandler` は index から export されていないため、
+  影響を受けるのは deep import して使っている場合だけである。
+  - 各メソッドの戻り値の型が `Promise<AnyAction>` に広がった（値は従来どおり）。
+  - private メンバー（`pushNow`、`runPush`、`generations` など）は `SyncEngine` に移り、handler には無い。
+  - 内部の書き込みは handler の `assignToState` / `resetState` / `sessionId` を経由しなくなった（engine が直接 `next` に dispatch する）。
+    サブクラスでのオーバーライドや spy は、アプリケーションから直接呼んだ場合しか観測できない。
+- `createInitialState` は `@phenyl/client` に移り、`@phenyl/redux` は再 export する（`@phenyl/redux` の export と `lib/reducer` からの import は従来どおり使える）。
+- `@phenyl/sync-core` と `fast-deep-equal` は `@phenyl/redux` の実行時依存ではなくなった（`@phenyl/client` 経由で使われる）。
+- 新 API: `@phenyl/client` の `createClient` / `createLocalStore`（Redux を使わない front-end。同じ `SyncEngine` を使う）。
+  使い方は `modules/client/README.md`、設計は `architecture.md` §4–§5 と ADR-0008。
+
+### リリース時の注意
+
+- `@phenyl/client` と `@phenyl/sync-core` は未公開のパッケージである。次に `@phenyl/redux` を公開するときは、
+  同じ lerna の実行でこの二つも公開する（`@phenyl/redux` が `workspace:^` で依存しているため）。
+- 公開前に `pnpm clean` を実行してから build する。`tsc` は削除済みのソースに対応する出力を消さないため、
+  そのままでは `modules/redux/lib` に古い `keyed-queue.js`、`utils.js`、`sync-core-adapter.js` が残って公開されてしまう。
 
 ## 将来の移行（構想）
 

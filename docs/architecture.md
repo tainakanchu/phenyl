@@ -153,7 +153,7 @@ await user.push()
 
 - ✅ `createClient` は Redux アダプターと同じ `SyncEngine` を `createLocalStore` に書き込ませるだけで、同期ロジックを持たない。
   メソッドは engine の操作（Redux の action と同じ集合）を payload で受け取り、tag は内部で生成する。戻り値は操作完了で resolve する `Promise<void>`（`W` は外に出さない）。
-- ✅ 同期の信頼性シナリオ（`modules/redux/test/spec/sync-reliability*.test.ts` の H/N/R、116 件）のうち 94 件を Redux 経由と
+- ✅ 同期の信頼性シナリオ（`modules/redux/test/spec/sync-reliability*.test.ts` の H/N/R、117 件）のうち 95 件を Redux 経由と
   `createClient` + `createLocalStore` 経由の両方で流し、最終 LocalState・サーバー状態・送信リクエスト列が一致することを検証している
   （`modules/redux/test/sync-helper.ts` の `it`。id / versionId / tag は出現順のプレースホルダーに正規化）。残り 22 件は dispatch の戻り値
   （`phenyl/assign` action 等）や `phenyl/replace` を検証する Redux 固有のテストで、Redux 経由のみ（`itReduxOnly`）。

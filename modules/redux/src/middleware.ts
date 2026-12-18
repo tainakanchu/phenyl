@@ -25,7 +25,7 @@ import {
   PullActionOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
-import { SyncEngine, SyncTransport } from "@phenyl/client";
+import { SyncEngine } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
 
 // Moved to @phenyl/client with the sync engine; re-exported from this module
@@ -165,7 +165,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
         login: (command, sessionId) => this.client.login(command, sessionId),
         logout: (command, sessionId) => this.client.logout(command, sessionId),
         delete: (command, sessionId) => this.client.delete(command, sessionId),
-      } as SyncTransport<TM>,
+      },
       writer: {
         apply: (ops) => this.next(this.actions.assign(ops)),
         reset: () => this.next(this.actions.reset()),

@@ -110,6 +110,9 @@ This command generates `lib/**/*.js` and `lib/**/*.d.ts` from `src/**/*.ts`.
 ```
 npm whoami # Print your npm account that has already joined organization
 git checkout master
+pnpm clean # tsc does not remove the outputs of deleted sources from lib/
 pnpm build
 pnpm run publish
 ```
+
+Packages first published with a release (e.g. `@phenyl/client` and `@phenyl/sync-core`, which `@phenyl/redux` depends on) must be published in the same run (see `docs/migration.md`).
