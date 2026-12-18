@@ -9,6 +9,15 @@ import deepEqual from "fast-deep-equal";
  *
  * Invariant I1: `head === null` iff `commits.length === 0`; otherwise
  * `head` deep-equals `update(origin, ...commits)`.
+ *
+ * Operation ids (ADR-0007): `commitIds`, when present and of the same length
+ * as `commits`, holds a client-generated id per commit. The ids are generated
+ * by the caller (this module is pure) and passed in (`commit`, `SentPush.ids`).
+ * Every transition keeps them aligned with `commits`; a state without ids
+ * stays without ids ("no ids in, no `commitIds` out"). Ids starting with
+ * `LEGACY_OPERATION_ID_PREFIX` were assigned after the fact (`ensureCommitIds`)
+ * and are not trusted for identity: comparisons involving them fall back to
+ * reference / deep equality, as without ids.
  */
 export type EntitySyncState<E> = {
   /** Last state confirmed by the server at `versionId`. */
@@ -19,12 +28,19 @@ export type EntitySyncState<E> = {
   commits: GeneralUpdateOperation[];
   /** `update(origin, ...commits)`, or `null` when `commits` is empty. */
   head: E | null;
+  /** Operation ids of `commits` (same length and order), when known. */
+  commitIds?: string[];
 };
 
 /** A push request derived from a state (see `planPush`). */
 export type PushPlan = {
   baseVersionId: string | null | undefined;
   operations: GeneralUpdateOperation[];
+  /**
+   * Operation ids of `operations` (same length), when the state had them.
+   * Client-internal: not part of the wire `PushCommand`.
+   */
+  ids?: string[];
 };
 
 /** What was sent with a push request. */
@@ -88,6 +104,58 @@ export type Transition<E, O> = {
 };
 
 const APPLIED: AppliedOutcome = { type: "applied" };
+
+/**
+ * Prefix of operation ids assigned after the fact to commits that had none
+ * (`ensureCommitIds`). Such ids are unique, but the same commit normalized
+ * twice gets two different ids, so they are never used to decide that two
+ * commits are different: comparisons fall back to deep equality.
+ */
+export const LEGACY_OPERATION_ID_PREFIX = "legacy-";
+
+/** Whether `id` may be used to tell two commits apart (see ADR-0007). */
+export function isTrustedOperationId(id: string | null | undefined): boolean {
+  return typeof id === "string" && !id.startsWith(LEGACY_OPERATION_ID_PREFIX);
+}
+
+/**
+ * The operation ids of `s.commits`, or `undefined` when they are unknown
+ * (missing, or not of the same length as `commits`). A state with no commits
+ * and no `commitIds` has the ids `[]`.
+ */
+export function commitIdsOf<E>(
+  s: EntitySyncState<E>
+): string[] | undefined {
+  if (s.commitIds == null) return s.commits.length === 0 ? [] : undefined;
+  return s.commitIds.length === s.commits.length ? s.commitIds : undefined;
+}
+
+/**
+ * Returns `s` when its operation ids are known (`commitIdsOf`), otherwise a
+ * copy with a fresh legacy id (`LEGACY_OPERATION_ID_PREFIX + makeId()`) per
+ * commit. Used for states written by older versions (no `commitIds`) or
+ * changed without keeping the ids aligned (e.g. the public
+ * `LocalStateUpdater.revert`). A change that keeps the length but not the
+ * alignment cannot be detected.
+ */
+export function ensureCommitIds<E>(
+  s: EntitySyncState<E>,
+  makeId: () => string
+): EntitySyncState<E> {
+  if (commitIdsOf(s) !== undefined) return s;
+  return {
+    ...s,
+    commitIds: s.commits.map(() => LEGACY_OPERATION_ID_PREFIX + makeId()),
+  };
+}
+
+/** `ids` when they have `length` elements, else `undefined`. */
+function alignedIds(
+  ids: string[] | undefined,
+  length: number
+): string[] | undefined {
+  return ids != null && ids.length === length ? ids : undefined;
+}
 const STALE: StaleOutcome = { type: "stale", needsPull: true };
 
 /** Applies operations with sp2. Returns `entity` itself for no operations. */
@@ -120,14 +188,24 @@ function withParts<E>(
   s: EntitySyncState<E>,
   origin: E,
   versionId: string | null | undefined,
-  commits: GeneralUpdateOperation[]
+  commits: GeneralUpdateOperation[],
+  commitIds: string[] | undefined = s.commitIds
 ): EntitySyncState<E> {
   const sameOrigin = origin === s.origin;
   const sameCommits = commits === s.commits;
-  if (sameOrigin && sameCommits && versionId === s.versionId) return s;
+  if (
+    sameOrigin &&
+    sameCommits &&
+    versionId === s.versionId &&
+    commitIds === s.commitIds
+  ) {
+    return s;
+  }
   const head =
     sameOrigin && sameCommits ? s.head : computeHead(origin, commits);
-  return { origin, versionId, commits, head };
+  return commitIds === undefined
+    ? { origin, versionId, commits, head }
+    : { origin, versionId, commits, head, commitIds };
 }
 
 function isSameOperation(
@@ -135,6 +213,26 @@ function isSameOperation(
   b: GeneralUpdateOperation
 ): boolean {
   return a === b || deepEqual(a, b);
+}
+
+/**
+ * Whether a local commit is the sent one. With an id on both sides: equal
+ * ids mean the same commit; different ids mean different commits when both
+ * are trusted (an equal operation committed again, e.g. after a re-follow,
+ * is a new intent). Otherwise (no ids, or a legacy id involved): reference
+ * or deep equality.
+ */
+function isSameCommit(
+  op: GeneralUpdateOperation,
+  id: string | undefined,
+  sentOp: GeneralUpdateOperation,
+  sentId: string | undefined
+): boolean {
+  if (id !== undefined && sentId !== undefined) {
+    if (id === sentId) return true;
+    if (isTrustedOperationId(id) && isTrustedOperationId(sentId)) return false;
+  }
+  return isSameOperation(op, sentOp);
 }
 
 function hasFullEntity<E>(
@@ -154,7 +252,10 @@ export function getHead<E>(s: EntitySyncState<E>): E {
   return s.head ?? s.origin;
 }
 
-/** Creates a fresh state following `entity` at `versionId`, with no commits. */
+/**
+ * Creates a fresh state following `entity` at `versionId`, with no commits
+ * (and no `commitIds`: no commits have the ids `[]`, see `commitIdsOf`).
+ */
 export function follow<E>(
   entity: E,
   versionId: string | null | undefined
@@ -162,17 +263,30 @@ export function follow<E>(
   return { origin: entity, versionId, commits: [], head: null };
 }
 
-/** Appends a local operation and recomputes `head` incrementally. */
+/**
+ * Appends a local operation and recomputes `head` incrementally.
+ *
+ * `id`: the operation id of `op`. Appended to the ids of `s`, which must be
+ * known (`commitIdsOf`; call `ensureCommitIds` first), otherwise this throws.
+ * Without `id` the result has no `commitIds` (the ids of `s` could no longer
+ * be aligned).
+ */
 export function commit<E>(
   s: EntitySyncState<E>,
-  op: GeneralUpdateOperation
+  op: GeneralUpdateOperation,
+  id?: string
 ): EntitySyncState<E> {
-  return {
-    origin: s.origin,
-    versionId: s.versionId,
-    commits: [...s.commits, op],
-    head: applyOps(getHead(s), [op]),
-  };
+  const commits = [...s.commits, op];
+  const head = applyOps(getHead(s), [op]);
+  const { origin, versionId } = s;
+  if (id === undefined) return { origin, versionId, commits, head };
+  const ids = commitIdsOf(s);
+  if (ids === undefined) {
+    throw new Error(
+      "commit(): the operation ids of the state are not aligned with its commits; call ensureCommitIds() first."
+    );
+  }
+  return { origin, versionId, commits, head, commitIds: [...ids, id] };
 }
 
 /** Replaces `origin` / `versionId`, keeps all commits and recomputes `head`. */
@@ -187,36 +301,73 @@ export function rebaseOnto<E>(
 /**
  * Returns `pushed.length` when `pushed` is a prefix of `commits`, else -1.
  *
- * Operations are compared by reference first and then with fast-deep-equal,
- * because the commits array may have been rehydrated or copied (e.g. persisted
- * store, structured clone) after the push was planned, so references alone are
- * not reliable.
+ * With the operation ids of both sides (`commitIds`, `pushedIds`, each of the
+ * same length as its operations; otherwise ignored), commits are compared by
+ * id (see `isSameCommit`: trusted ids decide; legacy ids fall back).
+ * Without ids, operations are compared by reference first and then with
+ * fast-deep-equal, because the commits array may have been rehydrated or
+ * copied (e.g. persisted store, structured clone) after the push was planned,
+ * so references alone are not reliable.
  */
 export function findConfirmedPrefixLength(
   commits: readonly GeneralUpdateOperation[],
-  pushed: readonly GeneralUpdateOperation[]
+  pushed: readonly GeneralUpdateOperation[],
+  commitIds?: string[],
+  pushedIds?: string[]
 ): number {
   if (pushed.length > commits.length) return -1;
-  for (let i = 0; i < pushed.length; i++) {
-    if (!isSameOperation(commits[i], pushed[i])) return -1;
-  }
-  return pushed.length;
+  return countLeadingMatches(commits, pushed, commitIds, pushedIds) ===
+    pushed.length
+    ? pushed.length
+    : -1;
 }
 
 /**
  * Number of leading commits that match `pushed` in order (same comparison as
  * `findConfirmedPrefixLength`). Used when `pushed` is not a full prefix: only
- * the in-order matching front is considered confirmed, nothing after the first
- * mismatch is touched.
+ * the in-order matching front is considered confirmed by comparison (see
+ * `applyPushResult` for the commits removed by id).
  */
 function countLeadingMatches(
   commits: readonly GeneralUpdateOperation[],
-  pushed: readonly GeneralUpdateOperation[]
+  pushed: readonly GeneralUpdateOperation[],
+  commitIds?: string[],
+  pushedIds?: string[]
 ): number {
+  const ids = alignedIds(commitIds, commits.length);
+  const sentIds = alignedIds(pushedIds, pushed.length);
   const max = Math.min(commits.length, pushed.length);
   let i = 0;
-  while (i < max && isSameOperation(commits[i], pushed[i])) i++;
+  while (
+    i < max &&
+    isSameCommit(commits[i], ids?.[i], pushed[i], sentIds?.[i])
+  ) {
+    i++;
+  }
   return i;
+}
+
+/**
+ * Removes the commits whose operation id is in `ids` (order of the others
+ * kept) and recomputes `head`. Returns `s` when the ids of `s` are unknown
+ * (`commitIdsOf`) or none matches. Used for commits known to be applied on
+ * the server already (e.g. a push response that could not be applied to the
+ * local state).
+ */
+export function removeCommitsByIds<E>(
+  s: EntitySyncState<E>,
+  ids: ReadonlySet<string>
+): EntitySyncState<E> {
+  const stateIds = commitIdsOf(s);
+  if (stateIds === undefined || !stateIds.some((id) => ids.has(id))) return s;
+  const keep = stateIds.map((id) => !ids.has(id));
+  return withParts(
+    s,
+    s.origin,
+    s.versionId,
+    s.commits.filter((_, i) => keep[i]),
+    stateIds.filter((_, i) => keep[i])
+  );
 }
 
 /**
@@ -227,10 +378,13 @@ export function planPush<E>(
   s: EntitySyncState<E>,
   until?: number
 ): PushPlan | null {
-  const operations =
-    until != null && until >= 0 ? s.commits.slice(0, until) : s.commits;
+  const partial = until != null && until >= 0;
+  const operations = partial ? s.commits.slice(0, until) : s.commits;
   if (operations.length === 0) return null;
-  return { baseVersionId: s.versionId, operations };
+  const stateIds = commitIdsOf(s);
+  if (stateIds === undefined) return { baseVersionId: s.versionId, operations };
+  const ids = partial ? stateIds.slice(0, until) : stateIds;
+  return { baseVersionId: s.versionId, operations, ids };
 }
 
 /**
@@ -243,44 +397,77 @@ export function planPush<E>(
  *
  * Stale path (versionId moved since the push was sent, or the commits were
  * replaced): the server has applied `sent.operations`, but the diff cannot be
- * placed on the current origin safely. The confirmed commits are removed (only
- * those matching `sent.operations` in order from the front), origin and
- * versionId stay unchanged, and `needsPull` is reported. Keeping the commits
- * would apply them twice on the next push; applying the diff could apply ops
- * twice on origin. A pull from the unchanged versionId resolves the gap.
+ * placed on the current origin safely. The confirmed commits are removed
+ * (those matching `sent.operations` in order from the front, and, with
+ * operation ids, any other commit whose trusted id is in `sent.ids`), origin
+ * and versionId stay unchanged, and `needsPull` is reported. Keeping the
+ * commits would apply them twice on the next push; applying the diff could
+ * apply ops twice on origin. A pull from the unchanged versionId resolves the
+ * gap.
+ *
+ * Commits are matched by operation id when both `s` and `sent` have them
+ * (see `findConfirmedPrefixLength`), otherwise by reference / deep equality.
  *
  * Lineage requirement: `s` must descend from the state the push was planned
  * from (only commits appended and push / pull / version-diff results applied
- * since). The stale path matches `sent.operations` against the current
- * commits by deep equality, so if the application replaced the state meanwhile
- * (re-follow, reset) an equal but new commit would be taken as confirmed and
- * dropped. The caller must discard responses of an older lineage instead of
- * calling this function (`@phenyl/redux` keeps a generation per entity).
+ * since). Without trusted ids the stale path matches `sent.operations` against
+ * the current commits by deep equality, so if the application replaced the
+ * state meanwhile (re-follow, reset) an equal but new commit would be taken as
+ * confirmed and dropped. The caller must discard responses of an older
+ * lineage instead of calling this function (`@phenyl/client`'s engine keeps a
+ * generation per entity). With trusted ids on both sides such a commit is
+ * never taken as confirmed.
  */
 export function applyPushResult<E>(
   s: EntitySyncState<E>,
   sent: SentPush,
   result: PushResult<E>
 ): Transition<E, PushOutcome> {
-  const prefixLength = findConfirmedPrefixLength(s.commits, sent.operations);
-  if (s.versionId === sent.baseVersionId && prefixLength >= 0) {
-    const commits =
-      prefixLength === 0 ? s.commits : s.commits.slice(prefixLength);
+  const stateIds = commitIdsOf(s);
+  const sentIds = alignedIds(sent.ids, sent.operations.length);
+  // Ids that are not aligned with the commits can no longer be kept aligned.
+  const keptIds = (ids: string[] | undefined) =>
+    s.commitIds === undefined ? undefined : ids;
+  const leading = countLeadingMatches(
+    s.commits,
+    sent.operations,
+    stateIds,
+    sentIds
+  );
+  if (
+    s.versionId === sent.baseVersionId &&
+    leading === sent.operations.length
+  ) {
+    const commits = leading === 0 ? s.commits : s.commits.slice(leading);
+    const commitIds =
+      leading === 0 ? s.commitIds : keptIds(stateIds?.slice(leading));
     const origin = hasFullEntity(result)
       ? result.entity
       : applyOps(s.origin, [...result.operations, ...sent.operations]);
     return {
-      state: withParts(s, origin, result.versionId, commits),
+      state: withParts(s, origin, result.versionId, commits, commitIds),
       outcome: APPLIED,
     };
   }
-  const confirmed =
-    prefixLength >= 0
-      ? prefixLength
-      : countLeadingMatches(s.commits, sent.operations);
-  const commits = confirmed === 0 ? s.commits : s.commits.slice(confirmed);
+  // Stale: the leading matches, plus (with ids) every commit whose trusted
+  // id was sent.
+  const sentTrusted = new Set(
+    (sentIds ?? []).filter((id) => isTrustedOperationId(id))
+  );
+  const confirmed = s.commits.map(
+    (_, i) =>
+      i < leading ||
+      (stateIds !== undefined &&
+        isTrustedOperationId(stateIds[i]) &&
+        sentTrusted.has(stateIds[i]))
+  );
+  if (!confirmed.some((c) => c)) {
+    return { state: s, outcome: STALE };
+  }
+  const commits = s.commits.filter((_, i) => !confirmed[i]);
+  const commitIds = keptIds(stateIds?.filter((_, i) => !confirmed[i]));
   return {
-    state: withParts(s, s.origin, s.versionId, commits),
+    state: withParts(s, s.origin, s.versionId, commits, commitIds),
     outcome: STALE,
   };
 }

@@ -13,6 +13,12 @@
  * a discarded push response to check its safety properties (stale, origin and
  * versionId untouched), which is how the non-prefix stale branch is reached,
  * and then throws the result away.
+ *
+ * Operation ids (ADR-0007): every commit gets the id `id:<token>`, so the
+ * ids must stay aligned with the commits through every transition. A
+ * "rehydrate" event drops the ids and structured-clones the state (as a
+ * restore by an older version would), after which legacy ids are assigned
+ * (`ensureCommitIds`) and matching falls back to deep equality.
  */
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
@@ -27,8 +33,11 @@ import {
   applyPushResult,
   applyVersionDiff,
   commit,
+  commitIdsOf,
+  ensureCommitIds,
   findConfirmedPrefixLength,
   follow,
+  isTrustedOperationId,
   planPush,
 } from "../src";
 
@@ -46,6 +55,9 @@ const branchCounts = new Map<Branch, number>();
 const hit = (branch: Branch) =>
   branchCounts.set(branch, (branchCounts.get(branch) ?? 0) + 1);
 
+/** A deep copy that shares no references (as a persisted / restored state). */
+const jsonClone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
 type Doc = { id: string; count: number; tokens: string[] };
 
 /** Every op increments count and pushes a unique token, so double application is detectable. */
@@ -56,6 +68,9 @@ const tokenOp = (token: string): GeneralUpdateOperation => ({
 
 const tokenOf = (op: GeneralUpdateOperation): string =>
   (op.$push as { tokens: string }).tokens;
+
+/** The operation id of the commit of `token`. */
+const idOf = (token: string): string => `id:${token}`;
 
 const versionIndex = (v: string | null | undefined): number =>
   Number(String(v).slice(1));
@@ -177,6 +192,7 @@ type Event =
   | { type: "master" }
   | { type: "masterMulti" }
   | { type: "refollow" }
+  | { type: "rehydrate" }
   | { type: "push"; until: number; full: boolean }
   | { type: "pull"; full: boolean }
   | { type: "deliver"; index: number }
@@ -187,6 +203,7 @@ const eventArb: fc.Arbitrary<Event> = fc.oneof(
   { arbitrary: fc.constant<Event>({ type: "master" }), weight: 2 },
   { arbitrary: fc.constant<Event>({ type: "masterMulti" }), weight: 1 },
   { arbitrary: fc.constant<Event>({ type: "refollow" }), weight: 1 },
+  { arbitrary: fc.constant<Event>({ type: "rehydrate" }), weight: 1 },
   {
     arbitrary: fc.record({
       type: fc.constant<"push">("push"),
@@ -235,6 +252,8 @@ type World = {
   /** Caller's lineage, bumped by re-follow. */
   generation: number;
   nextToken: number;
+  /** Source of legacy ids. */
+  nextLegacyId: number;
 };
 
 function createWorld(): World {
@@ -249,6 +268,7 @@ function createWorld(): World {
     abandonedTokens: new Set(),
     generation: 0,
     nextToken: 0,
+    nextLegacyId: 0,
   };
 }
 
@@ -260,6 +280,13 @@ function checkInvariants(w: World) {
   } else {
     expect(s.head).toEqual(update(s.origin, ...s.commits));
   }
+  // The operation ids stay aligned with the commits: each is the commit's
+  // own id, or a legacy id after a rehydration.
+  const ids = commitIdsOf(s);
+  expect(ids).toBeDefined();
+  ids!.forEach((id, i) => {
+    if (isTrustedOperationId(id)) expect(id).toBe(idOf(tokenOf(s.commits[i])));
+  });
   // origin always equals the server snapshot at versionId
   const version = w.server.versions.find((v) => v.id === s.versionId);
   expect(version).toBeDefined();
@@ -280,7 +307,12 @@ function deliver(w: World, message: Message) {
   if (message.kind === "push") {
     w.pushInFlight = false;
     const isPrefix =
-      findConfirmedPrefixLength(prev.commits, message.sent.operations) >= 0;
+      findConfirmedPrefixLength(
+        prev.commits,
+        message.sent.operations,
+        prev.commitIds,
+        message.sent.ids
+      ) >= 0;
     const { state, outcome } = applyPushResult(
       prev,
       message.sent,
@@ -334,7 +366,15 @@ function step(w: World, event: Event) {
     case "commit": {
       const token = `c${w.nextToken++}`;
       w.committedTokens.push(token);
-      w.state = commit(w.state, tokenOp(token));
+      w.state = commit(w.state, tokenOp(token), idOf(token));
+      break;
+    }
+    case "rehydrate": {
+      // Persisted and restored without the ids (e.g. by an older version):
+      // references are lost and legacy ids are assigned.
+      const restored = jsonClone(w.state);
+      delete restored.commitIds;
+      w.state = ensureCommitIds(restored, () => String(w.nextLegacyId++));
       break;
     }
     case "master": {
@@ -518,6 +558,51 @@ describe("entity sync properties", () => {
         hit: true,
       });
     }
+  });
+
+  it("with operation ids, an equal operation committed after a re-follow is never taken as confirmed", () => {
+    fc.assert(
+      fc.property(
+        fc.array(eventArb, { maxLength: 40 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.nat(),
+        (events, sameVersion, full, extra) => {
+          const w = createWorld();
+          // Without rehydration, so that every id is trusted (legacy ids
+          // fall back to deep equality, see the unit tests).
+          for (const event of events) {
+            if (event.type !== "rehydrate") step(w, event);
+          }
+          // Settle what is in flight, then send a push of at least one commit.
+          while (w.inbox.length > 0) deliver(w, w.inbox.shift()!);
+          step(w, { type: "commit" });
+          const plan = planPush(w.state)!;
+          expect(plan.ids).toHaveLength(plan.operations.length);
+          expect(plan.ids!.every(isTrustedOperationId)).toBe(true);
+          const baseEntity = w.state.origin;
+          const { result } = serverPush(w.server, plan, full);
+          // Re-follow (from the snapshot the push was based on, or from the
+          // server after the push), then commit the same operations again:
+          // new intents with new ids.
+          const refollowed = sameVersion
+            ? follow(baseEntity, plan.baseVersionId)
+            : follow(w.server.entity, currentVersion(w.server));
+          const again = plan.operations.slice(
+            0,
+            1 + (extra % plan.operations.length)
+          );
+          let state = refollowed;
+          again.forEach((op, i) => {
+            state = commit(state, jsonClone(op), `again:${i}`);
+          });
+          const after = applyPushResult(state, plan, result).state;
+          expect(after.commits).toEqual(again);
+          expect(after.commitIds).toEqual(again.map((_, i) => `again:${i}`));
+        }
+      ),
+      { numRuns: 300 }
+    );
   });
 
   it("a pull response for an older base version never changes the state", () => {

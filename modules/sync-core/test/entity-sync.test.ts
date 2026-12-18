@@ -331,11 +331,13 @@ describe("applyPushResult", () => {
     });
   });
 
-  it("KNOWN RISK: deep-equal fallback treats an identical new commit as confirmed", () => {
+  it("KNOWN RISK (without operation ids): deep-equal fallback treats an identical new commit as confirmed", () => {
     // findConfirmedPrefixLength compares by reference, then deep equality (to
     // support rehydrated commits). If commits are reset at the same versionId
     // while a push is in flight and an identical op is committed again, that
     // new op is considered confirmed and removed although it was never sent.
+    // With operation ids it is not (see entity-sync.ids.test.ts); without
+    // them the caller's lineage rule is still required.
     const a1: GeneralUpdateOperation = { $inc: { count: 1 } };
     const s = commit(follow(entity, "v1"), a1);
     const plan = planPush(s)!;
