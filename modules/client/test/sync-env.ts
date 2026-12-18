@@ -141,6 +141,8 @@ export type SyncEnvOptions = {
   lenientPush?: boolean;
   /** Collects the VersionDiffs the server publishes (as a websocket server would). */
   publishedDiffs?: any[];
+  /** Receives the VersionDiffs the server publishes (with `publishedDiffs`, both). */
+  versionDiffPublisher?: { publishVersionDiff(versionDiff: any): void };
 };
 
 /**
@@ -160,13 +162,15 @@ export async function createSyncServer(options: SyncEnvOptions = {}) {
     } as any,
     {
       entityClient: dbClient as any,
-      versionDiffPublisher: options.publishedDiffs
-        ? {
-            publishVersionDiff: (d: any) => {
-              options.publishedDiffs!.push(d);
-            },
-          }
-        : undefined,
+      versionDiffPublisher:
+        options.publishedDiffs || options.versionDiffPublisher
+          ? {
+              publishVersionDiff: (d: any) => {
+                options.publishedDiffs?.push(d);
+                options.versionDiffPublisher?.publishVersionDiff(d);
+              },
+            }
+          : undefined,
     }
   );
   const server: any = restApi.createDirectClient();

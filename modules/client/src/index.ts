@@ -25,3 +25,8 @@ export {
   PhenylInMemoryTransport,
 } from "./in-memory-transport";
 export type { InMemoryTransportOptions } from "./in-memory-transport";
+export { subscribeVersionDiffs } from "./version-diff-subscription";
+export type {
+  SubscribeVersionDiffsOptions,
+  VersionDiffTarget,
+} from "./version-diff-subscription";
