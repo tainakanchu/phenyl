@@ -30,12 +30,12 @@
   },
   "dependencies": {
     "@phenyl/api-explorer-client": "^4.2.0",
+    "@phenyl/interfaces": "workspace:^",
     "ejs": "^3.1.6"
   },
   "devDependencies": {
     "@phenyl/http-client": "workspace:^",
     "@phenyl/http-server": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
     "@phenyl/lambda-adapter": "workspace:^",
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",

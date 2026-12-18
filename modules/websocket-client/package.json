@@ -28,11 +28,11 @@
     "watch": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
+    "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
     "ws": "^7.5.0"
   },
   "devDependencies": {
-    "@phenyl/interfaces": "workspace:^",
     "@types/node": "^20.19.0",
     "@types/ws": "^7.4.5",
     "babel-register": "^6.26.0"

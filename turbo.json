@@ -7,18 +7,30 @@
   ],
   "tasks": {
     "build": {
-      "outputs": ["./build/**", "./lib/**"],
-      "dependsOn": ["^build"]
+      "outputs": [
+        "./build/**",
+        "./lib/**"
+      ],
+      "dependsOn": [
+        "^build"
+      ]
     },
     "test": {
-      "dependsOn": ["build"]
+      "dependsOn": [
+        "build"
+      ],
+      "env": [
+        "MONGODB_URL"
+      ]
     },
     "lint": {},
     "clean": {
       "cache": false
     },
     "type-check": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
     },
     "lint:fix": {
       "cache": false
