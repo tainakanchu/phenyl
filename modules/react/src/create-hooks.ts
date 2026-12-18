@@ -14,7 +14,13 @@ import {
   useSyncStatus,
 } from "./local-hooks";
 import type { SyncStatus, UseEntityResult } from "./local-hooks";
-import { useCommand, useDelete, usePush, useQuery } from "./network-hooks";
+import {
+  useCommand,
+  useDelete,
+  usePush,
+  useQuery,
+  useResolveUnknown,
+} from "./network-hooks";
 import type { OperationOutcome } from "@phenyl/client";
 import type {
   CommandResult,
@@ -69,6 +75,13 @@ export interface PhenylHooks<
     entityName: EN,
     id: string
   ): [() => Promise<CommandResult<OperationOutcome>>, OutcomeCommandState];
+  useResolveUnknown<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ): [
+    (mode: "retry" | "discard") => Promise<CommandResult<void>>,
+    CommandState<void>
+  ];
 }
 
 /**
@@ -100,5 +113,6 @@ export function createPhenylHooks<
     useCommand,
     usePush,
     useDelete,
+    useResolveUnknown,
   };
 }

@@ -217,10 +217,13 @@ function selectSession(state: LocalStateOf<any>) {
  * - `"pushResultWriteUnknown"`: the push succeeded but whether its result
  *   was written is unknown (`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`). Do
  *   not re-commit.
- * - `"pushResultUnknown"`: the push timed out (or was refused because an
- *   earlier one did) and the server may have applied it
+ * - `"pushResultUnknown"`: the push timed out, or the server answered
+ *   without telling whether it applied it (or a push was refused because
+ *   of such a push), and the server may have applied it
  *   (`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`). The commits are kept and are not
- *   pushed until its response arrives. Do not re-commit.
+ *   pushed until its result is known (its response, or a pull that shows
+ *   it was not applied), `useResolveUnknown` or a new follow. Do not
+ *   re-commit.
  * - `"deleteResultUnknown"`: the same for a delete
  *   (`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`).
  * - `"timeout"`: a request (e.g. a pull) timed out

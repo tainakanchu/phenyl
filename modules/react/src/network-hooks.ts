@@ -423,11 +423,50 @@ export function usePush(
  * Deletes one entity from an event handler and tells what happened
  * (`deleteWithOutcome`; see `usePush`): `confirmed` (deleted and
  * unfollowed), `failed`, or `unknown` (it may have been deleted; its pushes
- * are refused until it is followed again).
+ * are refused until a pull tells, `useResolveUnknown`, or it is followed
+ * again).
  */
 export function useDelete(
   entityName: string,
   id: string
 ): [() => Promise<CommandResult<OperationOutcome>>, OutcomeCommandState] {
   return useOutcomeCommand("deleteWithOutcome", entityName, id);
+}
+
+type ResolveUnknownClient = AnyPhenylReactClient & {
+  resolveUnknown?(
+    payload: { entityName: string; id: string },
+    mode: "retry" | "discard"
+  ): Promise<void>;
+};
+
+/**
+ * The explicit exit from a push / delete of one entity whose result is
+ * unknown (ADR-0009): `const [resolve, state] = useResolveUnknown("memo", id)`,
+ * then `resolve("retry")` (unblock: the commits may be pushed again, and
+ * may then be applied twice) or `resolve("discard")` (also remove the
+ * commits that were sent, then pull). A `useCommand` over the client's
+ * `resolveUnknown`: `resolve` never rejects, is stable for a given client
+ * and acts on the entity of the latest render. Needs a client with
+ * `resolveUnknown` (`PhenylClient` of `@phenyl/client`); with another
+ * client, a call ends in `error`. Use it when `useSyncStatus` reports
+ * `pushResultUnknown` / `deleteResultUnknown` for the entity.
+ */
+export function useResolveUnknown(
+  entityName: string,
+  id: string
+): [
+  (mode: "retry" | "discard") => Promise<CommandResult<void>>,
+  CommandState<void>
+] {
+  return useCommand(
+    async (client: ResolveUnknownClient, mode: "retry" | "discard") => {
+      if (typeof client.resolveUnknown !== "function") {
+        throw new Error(
+          "useResolveUnknown: the client has no resolveUnknown (use PhenylClient of @phenyl/client)."
+        );
+      }
+      await client.resolveUnknown({ entityName, id }, mode);
+    }
+  );
 }

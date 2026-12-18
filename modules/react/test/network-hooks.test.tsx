@@ -614,3 +614,53 @@ describe("usePush / useDelete", () => {
     expect(client.entity("user", "u1").info()).toBeUndefined();
   });
 });
+
+describe("useResolveUnknown", () => {
+  const { usePush, useResolveUnknown, useSyncStatus } = hooks;
+
+  it('unblocks an entity whose push result is unknown ("retry"): the error is cleared, the commits are kept', async () => {
+    const { transport } = createTransport({ manual: true });
+    const client = createClient<TestTypeMap>({ transport, requestTimeoutMs: 5 });
+    await client.useEntities(["user", "memo"]);
+    await client.entity("user", "u1").follow(alice, "v1");
+    await client.entity("user", "u1").commit({ $set: { name: "A2" } });
+    const { result } = renderHook(
+      () => ({
+        push: usePush("user", "u1"),
+        resolve: useResolveUnknown("user", "u1"),
+        status: useSyncStatus("user", "u1"),
+      }),
+      { wrapper: wrapper(client) }
+    );
+    await act(async () => {
+      await result.current.push[0]();
+    });
+    expect(result.current.status.errorKind).toBe("pushResultUnknown");
+    let r: any;
+    await act(async () => {
+      r = await result.current.resolve[0]("retry");
+    });
+    expect(r).toEqual({ ok: true, data: undefined });
+    expect(result.current.resolve[1].status).toBe("success");
+    expect(result.current.status.error).toBeUndefined();
+    expect(result.current.status.pendingCommits).toBe(1);
+  });
+
+  it("a client without resolveUnknown is an error", async () => {
+    const { client } = await createTestClient();
+    const minimal = {
+      getState: client.getState,
+      subscribe: client.subscribe,
+      entity: client.entity.bind(client),
+    };
+    const { result } = renderHook(() => useResolveUnknown("user", "u1"), {
+      wrapper: wrapper(minimal as any),
+    });
+    let r: any;
+    await act(async () => {
+      r = await result.current[0]("retry");
+    });
+    expect(r.ok).toBe(false);
+    expect(result.current[1].status).toBe("error");
+  });
+});

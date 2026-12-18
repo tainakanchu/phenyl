@@ -10,7 +10,13 @@ export {
   useSyncStatus,
 } from "./local-hooks";
 export type { SyncErrorKind, SyncStatus, UseEntityResult } from "./local-hooks";
-export { useCommand, useDelete, usePush, useQuery } from "./network-hooks";
+export {
+  useCommand,
+  useDelete,
+  usePush,
+  useQuery,
+  useResolveUnknown,
+} from "./network-hooks";
 export type {
   CommandResult,
   CommandState,
