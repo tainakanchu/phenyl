@@ -258,6 +258,40 @@ describe("[M] a downstream Redux middleware changes the state, then throws befor
     expect(env.controllable.pending).toEqual([]);
   });
 
+  // F1 residual (docs/synchronization.md §7): the server applied the push,
+  // but its result never reached the LocalState, so the commit stayed local
+  // and the next push sent it again (A applied twice). The engine now
+  // remembers the operation ids of every push the server applied, and the
+  // next push drops such commits and pulls instead of sending them.
+  itReduxOnly("fixed (was BUG, F1 residual): push result write not applied: a later push does not send the confirmed commit again; it pulls instead", async () => {
+    const failure = new Error("middleware failed");
+    const hostile = hostileDownstream(removesTag, failure);
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    const p = env.push();
+    hostile.arm();
+    await env.take("push").deliver();
+    await p;
+    expect(hostile.thrown).toBe(true);
+    expect(env.info().commits).toEqual([A]);
+    env.commit(B);
+
+    const action = env.actions.push({ entityName: ENTITY, id: env.id });
+    const p2 = env.store.dispatch(action);
+    await flush();
+    await env.take("pull").deliver();
+    await flush();
+    const c2 = env.take("push");
+    expect(c2.payload.operations).toEqual([B]);
+    await c2.deliver();
+    await p2;
+    expect(env.controllable.all.filter((c: any) => c.method === "push")).toHaveLength(2);
+    expect((await env.serverEntity()).n).toBe(11);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+    expect(env.state().network.requests).toEqual([]);
+  });
+
   itReduxOnly("push tag write: not applied; the push rejects with the middleware's error and sends nothing (no leaked tag); a later push applies the commit once", async () => {
     const failure = new Error("middleware failed");
     const hostile = hostileDownstream(addsTag, failure);

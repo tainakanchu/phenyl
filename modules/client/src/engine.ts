@@ -25,10 +25,13 @@ import { createError } from "@phenyl/utils";
 import {
   applyPullResult,
   applyPushResult,
+  commitIdsOf,
   EntitySyncState,
+  isTrustedOperationId,
   planPush,
   PullResult,
   PushResult,
+  removeCommitsByIds,
 } from "@phenyl/sync-core";
 import { LocalStateUpdater } from "./local-state-updater";
 import { LocalStateFinder } from "./local-state-finder";
@@ -41,6 +44,7 @@ import {
 import { Lineages, SessionMark } from "./lineage";
 import {
   commitWithId,
+  ConfirmedOperationIds,
   defaultCreateOperationId,
   readWithIds,
 } from "./operation-ids";
@@ -126,6 +130,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   private entityQueue = new KeyedQueue();
   /** Generations and epoch (see the class comment). */
   private lineages = new Lineages();
+  /**
+   * Trusted operation ids of the pushes the server applied (see
+   * `dropConfirmedCommits`). Not reset by logout / reset: see
+   * `ConfirmedOperationIds`.
+   */
+  private confirmedIds = new ConfirmedOperationIds();
 
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
@@ -148,6 +158,119 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       entityName,
       id,
       this.createOperationId
+    );
+  }
+
+  /** Records the trusted ids of a push the server applied. */
+  private recordConfirmed(sentIds: string[] | undefined): void {
+    this.confirmedIds.add(sentIds?.filter((id) => isTrustedOperationId(id)));
+  }
+
+  /** The commits of the entity whose ids are in the confirmed-ids registry. */
+  private confirmedCommitIdsOf<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ): Set<string> {
+    // Only ids aligned with the commits identify them (`commitIdsOf`).
+    const commitIds = commitIdsOf(
+      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+    );
+    return this.confirmedIds.filter(commitIds ?? []);
+  }
+
+  /**
+   * Called by every push (push, commitAndPush, pushAndCommit, repush) in its
+   * queued task, before it reads the commits to send. Local commits whose
+   * operation id the server is known to have applied (a push response that
+   * could not be brought into the LocalState: discarded across a reset that
+   * was followed by `phenyl/replace` of a saved state (N3), or a response
+   * write that did not land (F1)) must not be sent again. They are removed
+   * and the entity is pulled (`pullUntilApplied`, as after a stale push
+   * response), in a single assign after the pull. If the pull fails, the
+   * commits are still removed and the failure is recorded with `tag` (a
+   * "push succeeded, but the follow-up pull failed" error). A writer
+   * exception is held (returned) and rethrown by the operation once it has
+   * finished; the operation does not send commits that are still confirmed
+   * (`hasConfirmedCommits`).
+   */
+  private async dropConfirmedCommits<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string,
+    tag: string
+  ): Promise<HeldWriteError> {
+    if (this.confirmedCommitIdsOf(entityName, id).size === 0) return undefined;
+    const base = () =>
+      removeCommitsByIds(
+        toSyncState(
+          LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+        ) as EntitySyncState<ResponseEntityOf<TM, EN>>,
+        this.confirmedCommitIdsOf(entityName, id)
+      );
+    try {
+      await this.pullUntilApplied(
+        entityName,
+        id,
+        this.lineages.generationOf(entityName, id),
+        base,
+        (outcome) => {
+          switch (outcome.type) {
+            case "discarded":
+              // Re-followed, unfollowed or reset meanwhile: the operation
+              // reads the new state (and checks it again).
+              return undefined;
+            case "applied":
+              return this.writer.apply([
+                entityInfoToOperation(entityName, id, outcome.state),
+              ]);
+            case "failed":
+              return this.writer.apply([
+                entityInfoToOperation(entityName, id, outcome.state),
+                LocalStateUpdater.error(followUpPullError(outcome.error), tag),
+              ]);
+          }
+        }
+      );
+      return undefined;
+    } catch (error) {
+      return { error };
+    }
+  }
+
+  /**
+   * The start of every push planner: when the entity has confirmed commits
+   * and the planner did not drop them yet (`afterDrop`), drops them
+   * (`dropConfirmedCommits`) and then runs the planner again (`again`, with
+   * `afterDrop`); a held writer exception is rethrown once it has finished.
+   * Otherwise returns `undefined` and the planner goes on synchronously, as
+   * before (so a push still starts synchronously in the call).
+   */
+  private dropConfirmedThen<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string,
+    tag: string,
+    afterDrop: boolean,
+    again: () => Promise<W>
+  ): Promise<W> | undefined {
+    if (afterDrop || !this.hasConfirmedCommits(entityName, id)) {
+      return undefined;
+    }
+    return this.dropConfirmedCommits(entityName, id, tag).then((held) =>
+      this.rethrowAfter(held, again())
+    );
+  }
+
+  /**
+   * Whether the entity (followed) has a commit the server is known to have
+   * applied. Checked again after `dropConfirmedCommits`: if its write did not
+   * land, such a push is not sent.
+   */
+  private hasConfirmedCommits<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ): boolean {
+    return (
+      this.isFollowed(entityName, id) &&
+      this.confirmedCommitIdsOf(entityName, id).size > 0
     );
   }
 
@@ -319,11 +442,22 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   private async pushCommitsNow<EN extends EntityNameOf<TM>>(
     payload: CommitAndPushActionOf<TM, EN>["payload"],
-    tag: string
-  ) {
+    tag: string,
+    afterDrop = false
+  ): Promise<W> {
     const { id, entityName } = payload;
     if (!this.isFollowed(entityName, id)) {
       // Unfollowed or reset (logout) while waiting.
+      return this.assignToState(
+        LocalStateUpdater.removeNetworkRequest(this.state, tag)
+      );
+    }
+    const dropping = this.dropConfirmedThen(entityName, id, tag, afterDrop, () =>
+      this.pushCommitsNow(payload, tag, true)
+    );
+    if (dropping) return dropping;
+    if (afterDrop && !this.isFollowed(entityName, id)) {
+      // Unfollowed or reset during the pull.
       return this.assignToState(
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
@@ -333,8 +467,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // ids only arise when the LocalState was replaced since the commit.
     const { state } = this.readEntity(entityName, id);
     const plan = planPush(state);
-    if (plan == null) {
-      // Already pushed by a previous queued push.
+    if (plan == null || this.hasConfirmedCommits(entityName, id)) {
+      // Already pushed by a previous queued push (or confirmed commits that
+      // could not be removed: not sent again).
       return this.assignToState(
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
@@ -412,9 +547,24 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   private async pushNow<EN extends EntityNameOf<TM>>(
     payload: PushActionPayloadOf<TM, EN>,
     tag: string,
-    notPushed: () => W
-  ) {
+    notPushed: () => W,
+    afterDrop = false
+  ): Promise<W> {
     const { id, entityName, until = -1 } = payload;
+    // `until` counts the commits left after the confirmed ones are dropped.
+    const dropping = this.dropConfirmedThen(entityName, id, tag, afterDrop, () =>
+      this.pushNow(payload, tag, notPushed, true)
+    );
+    if (dropping) return dropping;
+    if (
+      afterDrop &&
+      (!this.isFollowed(entityName, id) ||
+        this.hasConfirmedCommits(entityName, id))
+    ) {
+      // Unfollowed or reset during the pull, or confirmed commits that could
+      // not be removed (not sent again).
+      return notPushed();
+    }
     const generation = this.lineages.generationOf(entityName, id);
     const { state, persistIds } = this.readEntity(entityName, id);
     const plan = planPush(state, until);
@@ -496,8 +646,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   private async repushEntryNow(
     unreachedCommit: UnreachedCommit<EntityNameOf<TM>>,
-    tag: string
-  ) {
+    tag: string,
+    afterDrop = false
+  ): Promise<W> {
     const { entityName, id, commitCount } = unreachedCommit;
     if (!this.isFollowed(entityName, id)) {
       // The commits of an entity that is not in the LocalState cannot be
@@ -505,6 +656,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return this.assignToState(
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
+    }
+    const dropping = this.dropConfirmedThen(entityName, id, tag, afterDrop, () =>
+      this.repushEntryNow(unreachedCommit, tag, true)
+    );
+    if (dropping) return dropping;
+    if (afterDrop && this.hasConfirmedCommits(entityName, id)) {
+      // Confirmed commits that could not be removed: not sent again.
+      return this.assignToState();
     }
     const generation = this.lineages.generationOf(entityName, id);
     const { state, persistIds } = this.readEntity(entityName, id);
@@ -726,12 +885,21 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const { operation, id, entityName } = payload;
     // Throws for an entity that is not followed or an inapplicable operation.
     LocalStateUpdater.commit(this.state, payload);
-    const held = await this.writeAheadAsync(
+    let held = await this.writeAheadAsync(
       tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
-    if (!this.isFollowed(entityName, id)) {
-      // Unfollowed or reset while the tag was being registered.
+    if (this.hasConfirmedCommits(entityName, id)) {
+      const dropHeld = await this.dropConfirmedCommits(entityName, id, tag);
+      held ??= dropHeld;
+    }
+    if (
+      !this.isFollowed(entityName, id) ||
+      this.hasConfirmedCommits(entityName, id)
+    ) {
+      // Unfollowed or reset while the tag was being registered (or during
+      // the pull of `dropConfirmedCommits`), or confirmed commits that could
+      // not be removed (not sent again).
       return this.rethrowAfter(
         held,
         this.assignToState(
@@ -897,6 +1065,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             removeTag()
           );
     }
+    // A successful response: the server applied the sent operations (see
+    // `applyPushResponse` for a response that is not discarded).
+    if (discarded) this.recordConfirmed(task.sent.ids);
     try {
       return await (discarded
         ? this.catchUpAfterDiscardedPush(
@@ -948,6 +1119,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     };
 
     const pushed = applyToCurrent();
+    // The response could be applied (a malformed one throws above): the
+    // server applied the sent operations. Recorded before any write, so
+    // that it holds even if the write does not land (F1).
+    this.recordConfirmed(task.sent.ids);
     if (pushed.outcome.type !== "stale") {
       return this.assignPushResult(
         tag,
