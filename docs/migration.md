@@ -322,6 +322,16 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
   `useCommand((c) => c.entity(...).push())` の `success` は push の成功を意味しない。`usePush(name, id)` / `useDelete(name, id)` を使う
   （`state.status` が `confirmed` / `failed` / `unknown` / `nothing`）。
 
+## Phase 5: サーバー（HTTP 応答が変わるバグ修正）
+
+サーバー（`@phenyl/rest-api` / `@phenyl/central-state`）のバグ修正のうち、HTTP 応答の内容が変わるもの。
+ステータスコード、エラーの `type`、成功応答の形（キー）は変わらない。現行の HTTP 応答は
+`modules/express/test/wire-protocol.golden.test.ts`（`compatibility.md` §4）で固定しており、下表の変化はそのテストの期待値の変更として現れる。
+
+| ケース | 旧挙動 | 新挙動 | 利用者への影響 |
+|---|---|---|---|
+| `validate` が throw したリクエストのエラーメッセージ（D7） | 常に `"Validation Failed. undefined"`（`mesage` の typo）。throw した Error の `message` を書き換えていた。文字列など object 以外を throw すると `TypeError` になり、`InternalServer`（500）で応答 | `"Validation Failed. " + 投げた値の message`（object 以外は `String(値)`）。投げた Error は書き換えない（同じ instance を再度投げても接頭辞は重ならない）。object 以外を投げた場合も `BadRequest`（400） | メッセージ文字列 `"Validation Failed. undefined"` で分岐していた場合は見直す。`type`・ステータス・`detail`（`writeResult` を含む）は従来どおり |
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。

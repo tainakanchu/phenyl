@@ -882,8 +882,7 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
-  // ODDITY (D7): the message reads "Validation Failed. undefined" (typo
-  // `mesage` in PhenylRestApi).
+  // Before the D7 fix, the message read "Validation Failed. undefined".
   "BadRequest (validate throws)": [
     {
       request: {
@@ -902,7 +901,7 @@ export const expected: { [name: string]: Exchange[] } = {
             ok: 0,
             at: "server",
             type: "BadRequest",
-            message: "Validation Failed. undefined",
+            message: "Validation Failed. title is required",
             stack: "<stack>",
             detail: {
               writeResult: "notApplied",

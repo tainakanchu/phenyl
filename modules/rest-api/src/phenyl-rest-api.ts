@@ -18,7 +18,8 @@ import {
   GeneralRestApiHandler,
   GeneralFunctionalGroup,
   GeneralSessionClient,
-  GeneralEntityClient
+  GeneralEntityClient,
+  ServerErrorType
 } from "@phenyl/interfaces";
 import {
   PhenylRestApiDirectClient,
@@ -65,6 +66,28 @@ function errorResponse(e: unknown, writeResult: WriteResult): ErrorResponseData 
 /** The error response of a request that failed before its execution. */
 function notApplied(e: unknown): ErrorResponseData {
   return errorResponse(e, "notApplied");
+}
+
+/**
+ * The error of a request whose `validate` threw `e`: "Validation Failed. "
+ * and the message of `e`, of the type of `e` if it has one (BadRequest
+ * otherwise), with its detail and stack. A new error: `e` is left as it is,
+ * so that an instance thrown again is not prefixed twice.
+ */
+function validationFailed(e: unknown): Error {
+  const thrown =
+    e != null && typeof e === "object"
+      ? (e as { message?: unknown; type?: unknown; detail?: unknown; stack?: unknown })
+      : {};
+  const message =
+    typeof thrown.message === "string" ? thrown.message : String(e);
+  const error = createServerError(
+    `Validation Failed. ${message}`,
+    typeof thrown.type === "string" ? (thrown.type as ServerErrorType) : "BadRequest"
+  ) as Error & { detail?: unknown };
+  if (thrown.detail) error.detail = thrown.detail;
+  if (typeof thrown.stack === "string") error.stack = thrown.stack;
+  return error;
 }
 
 type DefinitionExecutorMap = {
@@ -157,11 +180,8 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
 
       try {
         await executor.validate(normalizedReqData, session);
-      } catch (validationError: any) {
-        validationError.message = `Validation Failed. ${
-          validationError.mesage
-        }`;
-        return notApplied(createServerError(validationError, "BadRequest"));
+      } catch (validationError: unknown) {
+        return notApplied(validationFailed(validationError));
       }
     } catch (e: any) {
       return notApplied(e);
