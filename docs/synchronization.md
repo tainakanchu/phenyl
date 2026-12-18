@@ -111,7 +111,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - `pull` / `logout` は失敗時に dispatch が reject し、`state.error` に記録されない（他の action と非対称）。互換性のため維持。
 - repush 成功後も `network.isOnline` が true に戻らない。
 - pushAndCommit の NetworkFailed は offline / unreachedCommits を設定しない。
-- `ActionCreator.setSession(session, user)` は versionId を渡せないため user を follow しない。
+- `ActionCreator.setSession(session, user)` は versionId を渡さないため user を follow しない（Phase 3 で第 3 引数 `versionId` を追加。渡せば follow する）。
 
 ## 5. 通信障害の扱い（現行プロトコルでの方針）
 
@@ -130,13 +130,16 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 
 | 仕様 | テスト | 状態 |
 |---|---|---|
-| I1 head 整合 | sync-core property test（全ステップで検査） | ✅ |
+| I1 head 整合 | sync-core property test（全ステップで検査） / redux ランダム操作列（middleware レベル、全ステップ） | ✅ |
 | I2 commit 消失なし | sync-core property（再 follow を含むイベント列。全応答配送と最終 pull の後、未送信のまま再 follow で破棄されたもの以外の全 commit がローカル head とサーバーの両方にちょうど 1 回ずつ存在することを検査） / redux H1', H5, H9, [A] | ✅（注: property はトークンが一意なため同一内容 commit の誤認は扱わない。これは redux [A] で検証） |
-| I3 二重適用なし（クライアント） | sync-core property（一意トークンの `$push`） / redux H4, H11 | ✅ |
+| I3 二重適用なし（クライアント） | sync-core property（一意トークンの `$push`） / redux ランダム操作列（サーバー・head のトークン） / redux H4, H11 | ✅ |
 | I3 二重適用なし（サーバー、並行 push） | redux H3 | ✅ |
 | I3 二重適用なし（応答消失） | redux H7 | ❌ プロトコル制約 |
-| I4 origin = サーバースナップショット | sync-core property | ✅ |
+| I4 origin = サーバースナップショット | sync-core property / redux ランダム操作列（実サーバーの versionId ごとのスナップショットと照合） | ✅ |
 | I5 巻き戻りなし | sync-core property / redux H11 | ✅ |
+| I2 commit 消失なし・収束（middleware レベル） | redux ランダム操作列（`random-operation-sequences.test.ts`。実 in-memory サーバー・2 Entity・応答の任意順配送・保留・NetworkFailed・他者更新・patch・再 follow / unfollow。各ステップで「サーバーかローカルのどちらかにある」、出し切った後で「サーバーにちょうど 1 回」。再 follow / unfollow で破棄された commit・失敗した pushAndCommit の operation は除外。適用後に応答が消えた push（H7）は生成しない） | ✅ |
+| 3 経路の一致（ランダム操作列） | redux ランダム操作列（Redux / `createClient` / Redux-backed client の各ステップの LocalState・settle・サーバー・リクエスト列） | ✅ |
+| v4.2.0 との食い違いが既知のバグ分類に限られること | redux ランダム操作列（凍結した v4.2.0 middleware と並走。最初の食い違いまでに H2・H3/H4/H11・H6・H8・H9 の前提が成立していなければ失敗。H1'・H5 は in-memory サーバーが全体応答を返さないため未到達） | 🟡 H1'・H5 は未到達 |
 | 遷移の各分岐の到達 | sync-core property（正常 diff / 正常 full / stale prefix / stale non-prefix / pull stale を手書き例 + 計数で必ず 1 回以上通る） | ✅ |
 | stale push で中間状態を見せない | redux [C]（store subscriber が A を含まない状態を一度も観測しない） | ✅ |
 | セッション間・系譜間の混入なし | redux H6, [A]（follow / followAll / setSession / logout / reset の各契機）, [B] | 🟡 push / pull の応答・失敗と delete の失敗は ✅（generation 規則）。`phenyl/replace` での置き換え、login 失敗の記録は対象外 |

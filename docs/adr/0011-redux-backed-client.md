@@ -38,7 +38,13 @@ client は生成時に内部 action `{ type: "phenyl/@@connect", payload: { stor
 - `next` を非同期に遅らせる middleware（`await` の後で `next` を呼ぶ）では、dispatch が戻った時点で登録がない。このとき client の生成は、
   「phenyl middleware より前の middleware が `phenyl/@@connect` を同期的に渡さなかった」と原因を示して throw する（非同期の `connect` は
   用意しない。`PhenylProvider` に渡す client は同期的に作れる必要があるため）。遅れて届いた probe は、閉じた `token` には登録せず、`next` にも渡さない。
-- 登録も戻り値もなければ（phenyl middleware がない・storeKey が違う）throw する。接続できても `state[storeKey]` に phenyl の状態
+- dispatch の戻り値が同じ storeKey の connection（brand つき）なら、登録簿より戻り値を優先する。phenyl より前の middleware が probe を
+  同じ storeKey の phenyl middleware を持つ別の store へ同期的に転送してから `next` に渡す（`b.dispatch(a); return next(a)`）と、
+  別の store の connection が先に登録されるため（先勝ちの登録簿だけでは別の engine で outcome を追跡し、`*WithOutcome` が黙って `nothing` になる）。
+  戻り値がなく、同じ `token` に異なる connection が 2 つ以上登録された場合は「ambiguous connection」として throw する。
+- `globalThis` の登録簿の slot に書き込めない環境（凍結された globals・SES 等）では登録簿を使わず、戻り値だけで接続する（TypeError で失敗しない）。
+- 登録も戻り値もなければ（phenyl middleware がない・storeKey が違う・前の middleware が `next` を遅らせて何も返さない）throw する。
+  メッセージは遅延（batching enhancer・`setTimeout(next)`）の可能性にも触れる。接続できても `state[storeKey]` に phenyl の状態
   （`entities` を持つ object）がなければ（reducer を別の key に置いた等）、最初の読み取りではなく生成時に throw する。
 - connection の判定は `instanceof` ではなく `Symbol.for("phenyl.reduxConnection")` の brand で行う（`@phenyl/redux` が二重に読み込まれても、
   登録簿と brand は共有される）。

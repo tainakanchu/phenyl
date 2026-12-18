@@ -60,7 +60,7 @@ middleware に dispatch した各操作の戻り値の形（Promise か、resolv
 | `useEntities(entityNames[])` :51 | `{type:"phenyl/useEntities", payload: entityNames, tag}` | must keep |
 | `reset()` :61 | `{type:"phenyl/reset", tag}` | must keep |
 | `assign(ops[])` :68 | `{type:"phenyl/assign", payload: ops, tag}` (`ops` = sp2 `GeneralUpdateOperation[]`) | must keep (reducer の唯一の状態更新窓口) |
-| `setSession(session, user?, versionId?)` :76 | `{type:"phenyl/setSession", payload:{session, user}, tag}`。Phase 3 で第 3 引数 `versionId` を追加: 渡したときだけ payload に `versionId` キーが入る（渡さなければ従来と同じ形） | should keep (§1.8 の問題あり) |
+| `setSession(session, user?, versionId?)` :76 | `{type:"phenyl/setSession", payload:{session, user}, tag}`。Phase 3 で第 3 引数 `versionId` を追加: 渡したときだけ payload に `versionId` キーが入る（渡さない・`undefined`・`null` なら従来と同じ形） | should keep (§1.8 の問題あり) |
 | `unsetSession()` :90 | `{type:"phenyl/unsetSession", tag}` | must keep |
 | `follow(entityName, entity, versionId)` :97 | `{type:"phenyl/follow", payload:{entityName, entity, versionId}, tag}` | must keep |
 | `followAll(entityName, entities, versionsById)` :113 | `{type:"phenyl/followAll", payload:{entityName, entities, versionsById}, tag}` | must keep |

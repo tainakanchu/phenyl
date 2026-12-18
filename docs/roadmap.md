@@ -51,7 +51,7 @@
 - ✅ クライアント内部の Operation ID（`commitIds`、ADR-0007）。commit の同一性を ID で判定し、確定済み ID レジストリで N3・F1（push 応答の書き込みが着地しない場合）の再送を防ぎ、unreachedCommits を ID ベースにして H8/N4 を解消。レジストリはメモリのみ（アプリ再起動をまたぐ再送は H7 と同じく Phase 6）
 - ✅ Transport: 既存 `RestApiClient` の部分集合 `SyncTransport`（`PhenylHttpClient` はそのまま満たす。型テスト）。`createInMemoryTransport`（テスト・オフラインデモ用。HTTP と同じ符号化と JSON 往復、`PhenylHttpClient` + 実 HTTP サーバーとの一致を検証）。opt-in の `requestTimeoutMs` で head-of-line blocking を解消し、タイムアウトした push は「結果不明」として再送しない（ADR-0009）。`subscribeVersionDiffs`（VersionDiff を `patch` に流し、opt-in で pull）
 
-## Phase 3 — Redux 互換 🟡
+## Phase 3 — Redux 互換 ✅
 
 - ✅ Redux store を状態保持先とする client `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）。
   `PhenylClient` と同じ公開 API（`PhenylReactClient` を満たし、`*WithOutcome` / `resolveUnknown` も持つ）で、Hooks をそのまま使える
@@ -62,10 +62,22 @@
 - ✅ 既存の action 形式・dispatch 戻り値・LocalState は変更なし（API は追加のみ）
 - ✅ 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納。`compatibility-golden.test.ts`）
 - ✅ 同期シナリオを 3 経路目（Redux-backed client 経由）でも実行し、Redux 経由の結果（最終 LocalState・サーバー状態・リクエスト列）と一致を検証。
-  Redux 固有でないシナリオ 129 件すべてが 3 経路で一致（Redux 固有の `itReduxOnly` 40 件は Redux 経由のみ）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
+  Redux 固有でないシナリオ 129 件すべてが全経路で一致（Redux 固有の `itReduxOnly` 40 件は Redux 経由のみ）。
+  Redux-backed client は 2 通りで流す: action の tag をシナリオの tag に置き換える経路と、client 自身の tag のまま流し、tag の対応表で
+  LocalState・リクエスト列を読み替えて比較する経路（request や `state.error.actionTag` が別の action の tag になる不具合を検出できる）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
 - ✅ 接続の頑健化: phenyl より前の middleware が `next` の戻り値を捨てる・async でも接続できる（`next` を遅らせる場合は原因を示して throw）、
-  reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenyl/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし
-- 新旧 differential test の拡充（シナリオ・ランダム操作列）
+  reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenyl/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし。
+  dispatch の戻り値の connection を登録簿より優先（probe を別の store に転送する middleware があっても自分の engine に繋がる）、
+  戻り値がなく登録が食い違えば「ambiguous connection」で throw、`globalThis` に書けない環境では戻り値だけで接続
+- ✅ 新旧 differential test の拡充（シナリオ・ランダム操作列。`redux/test/differential/random-operation-sequences.test.ts`）
+  - fast-check で、実 in-memory サーバー上の 2 Entity に対する commit / push / commitAndPush / pushAndCommit / pull / repush / 再 follow（サーバーが持っていたスナップショット）/
+    unfollow / patch（サーバーが作った VersionDiff）/ サーバー側の他者更新 / 応答の配送・保留（任意順）・NetworkFailed のランダム操作列を生成
+  - (a) Redux・`createClient`・Redux-backed client（client 自身の tag）の 3 経路で、各ステップの LocalState・各操作の settle・サーバー状態・リクエスト列が一致
+  - (b) 各ステップで不変条件（origin = versionId のサーバースナップショット、head = update(origin, ...commits)、トークンの二重適用なし、commit の消失なし）、
+    最後に通信を出し切って収束（commits なし、origin / versionId がサーバーと一致、全トークンがサーバーにちょうど 1 回）
+  - (c) 凍結した v4.2.0 middleware と同じ操作列を並走させ、最初に食い違ったステップまでに既知のバグ分類（H2・H3/H4/H11・H6・H8・H9）の前提が
+    成立していることを検査（成立していない食い違いは失敗）。約 8 割の操作列は前提が成立せず、全ステップで一致する
+  - 既定 100 回（数秒）。`PHENYL_PROPERTY_RUNS` / `PHENYL_PROPERTY_SEED` で回数・seed を指定（seed はログに出る）
 
 ## Phase 4 — React Integration 🟡
 
