@@ -112,7 +112,7 @@ function createEntityHandle<
     info: readInfo,
     get: () => {
       const info = readInfo();
-      return info ? (info.head ?? info.origin) : undefined;
+      return info ? info.head ?? info.origin : undefined;
     },
     follow: (entity, versionId) => {
       if (entity.id !== id) {

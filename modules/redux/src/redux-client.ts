@@ -1,0 +1,341 @@
+import {
+  CommitActionPayload,
+  CommitAndPushActionPayloadOf,
+  DeleteActionOf,
+  EntityNameOf,
+  FollowActionOf,
+  FollowAllActionOf,
+  GeneralTypeMap,
+  LocalStateOf,
+  LoginActionOf,
+  LogoutActionOf,
+  PatchAction,
+  PullActionPayloadOf,
+  PushActionPayloadOf,
+  PushAndCommitActionPayloadOf,
+  SetSessionActionOf,
+  UnfollowAction,
+  UserEntityNameOf,
+} from "@phenyl/interfaces";
+import { createEntityHandles } from "@phenyl/client";
+import type {
+  EntityHandle,
+  EntityHandleTarget,
+  OperationOutcome,
+  Store,
+} from "@phenyl/client";
+import { ActionCreator } from "./action-creator";
+import { CONNECT_ACTION_TYPE, PhenylReduxConnection } from "./connection";
+import type { ConnectAction } from "./connection";
+
+/**
+ * The part of a Redux store the Redux-backed client uses (a `Store` of
+ * `redux` satisfies it). `redux` is not a runtime dependency.
+ */
+export interface ReduxStoreLike {
+  getState(): any;
+  dispatch(action: any): any;
+  subscribe(listener: () => void): () => void;
+}
+
+export type ReduxPhenylClientOptions = {
+  /**
+   * The key of the phenyl state in the Redux state, as given to
+   * `createRedux` / `createMiddleware` (default `"phenyl"`). The client
+   * connects to the phenyl middleware of this key.
+   */
+  storeKey?: string;
+};
+
+/**
+ * A client over a Redux store with the phenyl middleware (`createRedux`):
+ * the same API as `PhenylClient` of `@phenyl/client` (and so a
+ * `PhenylReactClient` for `@phenyl/react`), with the Redux store as the
+ * only place the LocalState is kept (ADR-0011).
+ *
+ * - Reads: `getState()` is `reduxStore.getState()[storeKey]` (the reducer
+ *   keeps its reference while no phenyl action changed it). `subscribe`
+ *   calls the listener only when that reference changed: actions of other
+ *   reducers do not call it. `entity(name, id)` returns the same handle for
+ *   the same entity; its `subscribe` is called only when the entity's info
+ *   changed.
+ * - Writes: every operation dispatches the action of `ActionCreator` to
+ *   `reduxStore.dispatch` (so other middleware, logging and Redux DevTools
+ *   see it, exactly as when the application dispatches it), and resolves
+ *   when the dispatched action's promise has settled. Operations resolve
+ *   with `undefined` (not the dispatched result) and fail as the dispatched
+ *   actions do (see `PhenylClient`).
+ * - The `*WithOutcome` methods dispatch the same action and read its
+ *   outcome from the middleware's engine by the action's tag. They need the
+ *   middleware placed before the phenyl middleware to pass the action on
+ *   with its tag and to return what the rest of the chain returns (as
+ *   redux-thunk, redux-saga and redux-logger do); otherwise the outcome is
+ *   `nothing`.
+ *
+ * The sync logic is that of the middleware's engine: this client holds none.
+ */
+export class ReduxPhenylClient<TM extends GeneralTypeMap>
+  implements EntityHandleTarget<TM>
+{
+  readonly reduxStore: ReduxStoreLike;
+  readonly storeKey: string;
+  /**
+   * A read-only view of the phenyl state (`getState` / `subscribe`), as
+   * `PhenylClient.store`.
+   */
+  readonly store: Store<LocalStateOf<TM>>;
+  private readonly connection: PhenylReduxConnection;
+  private readonly actions = new ActionCreator<TM>();
+  private readonly handles: <EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ) => EntityHandle<TM, EN>;
+
+  constructor(
+    reduxStore: ReduxStoreLike,
+    options: ReduxPhenylClientOptions = {}
+  ) {
+    const storeKey = options.storeKey ?? "phenyl";
+    const probe: ConnectAction = {
+      type: CONNECT_ACTION_TYPE,
+      payload: { storeKey },
+    };
+    const connection = reduxStore.dispatch(probe);
+    if (!(connection instanceof PhenylReduxConnection)) {
+      throw new Error(
+        `createReduxPhenylClient: no phenyl middleware with the storeKey "${storeKey}" in this store (apply createRedux(...).middleware with applyMiddleware).`
+      );
+    }
+    this.reduxStore = reduxStore;
+    this.storeKey = storeKey;
+    this.connection = connection;
+    this.store = Object.freeze({
+      getState: () => this.getState(),
+      subscribe: (listener: () => void) => this.subscribe(listener),
+    });
+    this.handles = createEntityHandles<TM>(this);
+  }
+
+  getState = (): LocalStateOf<TM> => this.reduxStore.getState()[this.storeKey];
+
+  /** Calls `listener` after each dispatch that replaced the phenyl state. */
+  subscribe = (listener: () => void): (() => void) => {
+    let last = this.getState();
+    return this.reduxStore.subscribe(() => {
+      const current = this.getState();
+      if (current === last) return;
+      last = current;
+      listener();
+    });
+  };
+
+  /**
+   * The handle on the entity `id` of `entityName` (the same handle for the
+   * same entity; see `PhenylClient.entity`).
+   */
+  entity<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ): EntityHandle<TM, EN> {
+    return this.handles(entityName, id);
+  }
+
+  /** Dispatches `action`; resolves with `undefined` when it has finished. */
+  private run(action: object): Promise<void> {
+    try {
+      return Promise.resolve(this.reduxStore.dispatch(action)).then(
+        () => undefined
+      );
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  /**
+   * Dispatches `action` with its tag tracked by the middleware's engine,
+   * then takes the outcome (as `PhenylClient`'s `*WithOutcome`).
+   */
+  private async runWithOutcome(action: {
+    tag: string;
+  }): Promise<OperationOutcome> {
+    this.connection.trackOutcome(action.tag);
+    try {
+      await this.reduxStore.dispatch(action);
+    } catch (e) {
+      this.connection.takeOutcome(action.tag);
+      throw e;
+    }
+    return this.connection.takeOutcome(action.tag);
+  }
+
+  useEntities(entityNames: EntityNameOf<TM>[]): Promise<void> {
+    return this.run(this.actions.useEntities(entityNames));
+  }
+
+  follow<EN extends EntityNameOf<TM>>(
+    payload: FollowActionOf<TM, EN>["payload"]
+  ): Promise<void> {
+    return this.run(
+      this.actions.follow(payload.entityName, payload.entity, payload.versionId)
+    );
+  }
+
+  followAll<EN extends EntityNameOf<TM>>(
+    payload: FollowAllActionOf<TM, EN>["payload"]
+  ): Promise<void> {
+    return this.run(
+      this.actions.followAll(
+        payload.entityName,
+        payload.entities,
+        payload.versionsById
+      )
+    );
+  }
+
+  unfollow<EN extends EntityNameOf<TM>>(
+    payload: UnfollowAction<EN>["payload"]
+  ): Promise<void> {
+    return this.run(this.actions.unfollow(payload.entityName, payload.id));
+  }
+
+  commit<EN extends EntityNameOf<TM>>(
+    payload: CommitActionPayload<EN>
+  ): Promise<void> {
+    return this.run(this.actions.commit(payload));
+  }
+
+  push<EN extends EntityNameOf<TM>>(
+    payload: PushActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.run(this.actions.push(payload));
+  }
+
+  pull<EN extends EntityNameOf<TM>>(
+    payload: PullActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.run(this.actions.pull(payload));
+  }
+
+  commitAndPush<EN extends EntityNameOf<TM>>(
+    payload: CommitAndPushActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.run(this.actions.commitAndPush(payload));
+  }
+
+  pushAndCommit<EN extends EntityNameOf<TM>>(
+    payload: PushAndCommitActionPayloadOf<TM, EN>
+  ): Promise<void> {
+    return this.run(this.actions.pushAndCommit(payload));
+  }
+
+  /** `push` with the outcome of the push (see `PhenylClient.pushWithOutcome`). */
+  pushWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: PushActionPayloadOf<TM, EN>
+  ): Promise<OperationOutcome> {
+    return this.runWithOutcome(this.actions.push(payload));
+  }
+
+  /** `commitAndPush` with the outcome of its push. */
+  commitAndPushWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: CommitAndPushActionPayloadOf<TM, EN>
+  ): Promise<OperationOutcome> {
+    return this.runWithOutcome(this.actions.commitAndPush(payload));
+  }
+
+  /** `pushAndCommit` with the outcome of its push. */
+  pushAndCommitWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: PushAndCommitActionPayloadOf<TM, EN>
+  ): Promise<OperationOutcome> {
+    return this.runWithOutcome(this.actions.pushAndCommit(payload));
+  }
+
+  /** `delete` with its outcome. */
+  deleteWithOutcome<EN extends EntityNameOf<TM>>(
+    payload: DeleteActionOf<TM, EN>["payload"]
+  ): Promise<OperationOutcome> {
+    return this.runWithOutcome(this.actions.delete(payload));
+  }
+
+  /** `login` with its outcome (`confirmed` or `failed`). */
+  loginWithOutcome<UN extends UserEntityNameOf<TM>>(
+    payload: LoginActionOf<TM, UN>["payload"]
+  ): Promise<OperationOutcome> {
+    return this.runWithOutcome(this.actions.login(payload));
+  }
+
+  repush(): Promise<void> {
+    return this.run(this.actions.repush());
+  }
+
+  delete<EN extends EntityNameOf<TM>>(
+    payload: DeleteActionOf<TM, EN>["payload"]
+  ): Promise<void> {
+    return this.run(this.actions.delete(payload));
+  }
+
+  login<UN extends UserEntityNameOf<TM>>(
+    payload: LoginActionOf<TM, UN>["payload"]
+  ): Promise<void> {
+    return this.run(this.actions.login(payload));
+  }
+
+  logout<UN extends UserEntityNameOf<TM>>(
+    payload: LogoutActionOf<TM, UN>["payload"]
+  ): Promise<void> {
+    return this.run(this.actions.logout(payload));
+  }
+
+  setSession<UN extends UserEntityNameOf<TM>>(
+    payload: SetSessionActionOf<TM, UN>["payload"]
+  ): Promise<void> {
+    return this.run(this.actions.setSession(payload.session, payload.user));
+  }
+
+  unsetSession(): Promise<void> {
+    return this.run(this.actions.unsetSession());
+  }
+
+  patch<EN extends EntityNameOf<TM>>(
+    versionDiff: PatchAction<EN>["payload"]
+  ): Promise<void> {
+    return this.run(this.actions.patch(versionDiff));
+  }
+
+  resolveError(): Promise<void> {
+    return this.run(this.actions.resolveError());
+  }
+
+  /** See `PhenylClient.resolveUnknown` (dispatches `phenyl/resolveUnknown`). */
+  resolveUnknown<EN extends EntityNameOf<TM>>(
+    payload: { entityName: EN; id: string },
+    mode: "retry" | "discard"
+  ): Promise<void> {
+    return this.run(this.actions.resolveUnknown(payload, mode));
+  }
+
+  online(): Promise<void> {
+    return this.run(this.actions.online());
+  }
+
+  offline(): Promise<void> {
+    return this.run(this.actions.offline());
+  }
+
+  /** Dispatches `phenyl/reset` (synchronously). */
+  reset(): void {
+    this.reduxStore.dispatch(this.actions.reset());
+  }
+}
+
+/**
+ * A `ReduxPhenylClient` over `reduxStore`, which must have the phenyl
+ * middleware of `options.storeKey` applied (throws otherwise). Pass it to
+ * `PhenylProvider` of `@phenyl/react` to use the hooks with the Redux store
+ * as the state (see `ReduxPhenylClient` and ADR-0011).
+ */
+export function createReduxPhenylClient<TM extends GeneralTypeMap>(
+  reduxStore: ReduxStoreLike,
+  options: ReduxPhenylClientOptions = {}
+): ReduxPhenylClient<TM> {
+  return new ReduxPhenylClient<TM>(reduxStore, options);
+}

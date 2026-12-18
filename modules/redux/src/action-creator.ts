@@ -37,7 +37,9 @@ import {
   LoginCommandOf,
   LoginActionOf,
   LogoutCommandOf,
-  LogoutActionOf
+  LogoutActionOf,
+  PatchAction,
+  VersionDiff
 } from "@phenyl/interfaces";
 
 export class ActionCreator<TM extends GeneralTypeMap> {
@@ -226,6 +228,17 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/logout",
       payload,
+      tag: randomStringWithTimeStamp()
+    };
+  }
+
+  /** Applies a VersionDiff (e.g. received through WebSocket). */
+  patch<EN extends EntityNameOf<TM>>(
+    versionDiff: VersionDiff<EN>
+  ): PatchAction<EN> {
+    return {
+      type: "phenyl/patch",
+      payload: versionDiff,
       tag: randomStringWithTimeStamp()
     };
   }

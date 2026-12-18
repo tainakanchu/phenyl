@@ -2,6 +2,11 @@ import { GeneralTypeMap } from "@phenyl/interfaces";
 import { createMiddleware, MiddlewareOptions } from "./middleware";
 import { createReducer, PhenylReducerFunction } from "./reducer";
 import { ActionCreator } from "./action-creator";
+import {
+  createReduxPhenylClient,
+  ReduxPhenylClient,
+  ReduxStoreLike,
+} from "./redux-client";
 
 export function createPhenylRedux<TM extends GeneralTypeMap>(
   options: MiddlewareOptions<TM>
@@ -10,6 +15,12 @@ export function createPhenylRedux<TM extends GeneralTypeMap>(
     middleware: createMiddleware(options),
     reducer: createReducer<TM>(),
     actions: new ActionCreator<TM>(),
+    /**
+     * The Redux-backed client (`createReduxPhenylClient`) of `reduxStore`,
+     * over the phenyl middleware of this `storeKey` (ADR-0011).
+     */
+    connect: (reduxStore: ReduxStoreLike): ReduxPhenylClient<TM> =>
+      createReduxPhenylClient<TM>(reduxStore, { storeKey: options.storeKey }),
   };
 }
 

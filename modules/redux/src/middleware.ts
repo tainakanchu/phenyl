@@ -26,8 +26,9 @@ import {
   PullActionOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
-import { SyncEngine } from "@phenyl/client";
+import { OperationOutcome, SyncEngine } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
+import { isConnectAction, PhenylReduxConnection } from "./connection";
 
 // Moved to @phenyl/client with the sync engine; re-exported from this module
 // path, where they were defined before.
@@ -83,9 +84,16 @@ export function createMiddleware<TM extends GeneralTypeMap>(
       options.createOperationId,
       options.requestTimeoutMs
     );
+    const connection = new PhenylReduxConnection(storeKey, handler);
     return <EN extends EntityNameOf<TM>, UN extends UserEntityNameOf<TM>>(
       action: ActionWithTypeMap<TM, EN, UN>
-    ): Promise<AnyAction> | AnyAction => {
+    ): Promise<AnyAction> | AnyAction | PhenylReduxConnection => {
+      // The probe of `createReduxPhenylClient` (ADR-0011): answered by the
+      // middleware of its storeKey, never passed to `next`.
+      const probe: unknown = action;
+      if (isConnectAction(probe)) {
+        return probe.payload.storeKey === storeKey ? connection : next(probe);
+      }
       switch (action.type) {
         case "phenyl/useEntities":
           return handler.useEntities(action);
@@ -217,6 +225,22 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
   get state(): LocalStateOf<TM> {
     return this.engine.state;
+  }
+
+  /**
+   * Records the outcome of the operation whose action has `tag` (push,
+   * commitAndPush, pushAndCommit, delete, login), to be read with
+   * `takeOutcome` once the dispatched action's promise has settled (see
+   * `SyncEngine.trackOutcome` of `@phenyl/client`). Used by the Redux-backed
+   * client (`createReduxPhenylClient`, ADR-0011).
+   */
+  trackOutcome(tag: string): void {
+    this.engine.trackOutcome(tag);
+  }
+
+  /** The outcome of a tracked `tag`, and stops tracking it. */
+  takeOutcome(tag: string): OperationOutcome {
+    return this.engine.takeOutcome(tag);
   }
 
   /**

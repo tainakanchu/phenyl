@@ -1,0 +1,451 @@
+/**
+ * The Redux-backed client (`createReduxPhenylClient`, ADR-0011): a
+ * `PhenylClient`-like API over a Redux store with the phenyl middleware,
+ * where operations are dispatched as the usual actions and outcomes are read
+ * from the middleware's engine by the action's tag.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  AnyAction,
+  applyMiddleware,
+  combineReducers,
+  createStore,
+  Middleware,
+  Store,
+} from "redux";
+import { createServerError } from "@phenyl/utils";
+import { isPushResultUnknownError } from "@phenyl/client";
+import {
+  ActionCreator,
+  CONNECT_ACTION_TYPE,
+  createRedux,
+  createReduxPhenylClient,
+  ReduxPhenylClient,
+} from "../../src";
+import {
+  createSyncServer,
+  ENTITY,
+  flush,
+  networkFailed,
+} from "../../../client/test/sync-env";
+
+const A = { $inc: { n: 1 } };
+const TIMEOUT = 1000;
+
+function counterReducer(state = 0, action: AnyAction) {
+  return action.type === "counter/inc" ? state + 1 : state;
+}
+
+/** Records the actions that reach it (`before` / `after` the phenyl middleware). */
+function recorder() {
+  const actions: AnyAction[] = [];
+  const middleware: Middleware = () => (next) => (action) => {
+    actions.push(action);
+    return next(action);
+  };
+  return { actions, middleware };
+}
+
+function createReduxStore(
+  transport: any,
+  options: { storeKey?: string; requestTimeoutMs?: number } = {}
+) {
+  const storeKey = options.storeKey ?? "phenyl";
+  const phenylRedux = createRedux<any>({
+    client: transport,
+    storeKey,
+    requestTimeoutMs: options.requestTimeoutMs,
+  });
+  const before = recorder();
+  const after = recorder();
+  const reducerSeen: AnyAction[] = [];
+  const store: Store<any> = createStore(
+    combineReducers({
+      [storeKey]: (state: any, action: AnyAction) => {
+        reducerSeen.push(action);
+        return phenylRedux.reducer(state, action as any);
+      },
+      counter: counterReducer,
+    }),
+    applyMiddleware(before.middleware, phenylRedux.middleware, after.middleware)
+  );
+  return { store, phenylRedux, before, after, reducerSeen };
+}
+
+async function createEnv(requestTimeoutMs?: number) {
+  const base = await createSyncServer();
+  const redux = createReduxStore(base.controllable.client, {
+    requestTimeoutMs,
+  });
+  const client = createReduxPhenylClient<any>(redux.store);
+  await client.useEntities([ENTITY]);
+  const counter = client.entity(ENTITY, base.id);
+  await counter.follow(base.inserted.entity, base.inserted.versionId);
+  redux.before.actions.length = 0;
+  const sent = (method: string) =>
+    base.controllable.all.filter((c) => c.method === method).length;
+  return { ...base, ...redux, client, counter, sent };
+}
+
+describe("createReduxPhenylClient: connecting", () => {
+  it("connects to the phenyl middleware without the probe reaching reducers or later middleware", async () => {
+    const { server } = await createSyncServer();
+    const { store, before, after, reducerSeen } = createReduxStore(server);
+    reducerSeen.length = 0;
+    const client = createReduxPhenylClient<any>(store);
+    expect(client).toBeInstanceOf(ReduxPhenylClient);
+    expect(client.storeKey).toBe("phenyl");
+    // Middleware before the phenyl middleware sees the probe once.
+    expect(before.actions.map((a) => a.type)).toEqual([CONNECT_ACTION_TYPE]);
+    expect(after.actions).toEqual([]);
+    expect(reducerSeen).toEqual([]);
+  });
+
+  it("throws without a phenyl middleware of the storeKey", async () => {
+    const { server } = await createSyncServer();
+    const plain = createStore(combineReducers({ counter: counterReducer }));
+    expect(() => createReduxPhenylClient<any>(plain)).toThrow(
+      /no phenyl middleware with the storeKey "phenyl"/
+    );
+    const { store } = createReduxStore(server, { storeKey: "sync" });
+    expect(() => createReduxPhenylClient<any>(store)).toThrow(
+      /storeKey "phenyl"/
+    );
+    const client = createReduxPhenylClient<any>(store, { storeKey: "sync" });
+    expect(client.getState()).toBe(store.getState().sync);
+  });
+
+  it("phenylRedux.connect(store) uses the storeKey of createRedux", async () => {
+    const { server } = await createSyncServer();
+    const { store, phenylRedux } = createReduxStore(server, {
+      storeKey: "sync",
+    });
+    const client = phenylRedux.connect(store);
+    expect(client.storeKey).toBe("sync");
+    await client.useEntities([ENTITY]);
+    expect(store.getState().sync.entities).toEqual({ [ENTITY]: {} });
+  });
+});
+
+describe("createReduxPhenylClient: reading and subscribing", () => {
+  it("getState is the phenyl slice, with the same reference across unrelated actions", async () => {
+    const env = await createEnv();
+    const state = env.client.getState();
+    expect(state).toBe(env.store.getState().phenyl);
+    env.store.dispatch({ type: "counter/inc" });
+    expect(env.store.getState().counter).toBe(1);
+    expect(env.client.getState()).toBe(state);
+    expect(env.client.store.getState()).toBe(state);
+  });
+
+  it("subscribe is not called for actions that leave the phenyl slice as it is", async () => {
+    const env = await createEnv();
+    const listener = vi.fn();
+    const unsubscribe = env.client.subscribe(listener);
+    env.store.dispatch({ type: "counter/inc" });
+    env.store.dispatch({ type: "counter/inc" });
+    expect(listener).not.toHaveBeenCalled();
+
+    await env.counter.commit(A);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    await env.counter.commit(A);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("each subscription compares with the state it last saw", async () => {
+    const env = await createEnv();
+    const first = vi.fn();
+    env.client.subscribe(first);
+    await env.counter.commit(A);
+    const second = vi.fn();
+    env.client.subscribe(second);
+    env.store.dispatch({ type: "counter/inc" });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    await env.counter.commit(A);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("entity() returns the same handle; its subscribe fires only when that entity's info changes", async () => {
+    const env = await createEnv();
+    expect(env.client.entity(ENTITY, env.id)).toBe(env.counter);
+    const info = env.counter.info();
+    expect(env.counter.get()).toEqual(env.inserted.entity);
+    const listener = vi.fn();
+    env.counter.subscribe(listener);
+    env.store.dispatch({ type: "counter/inc" });
+    await env.client.setSession({
+      session: { id: "s1", entityName: "user", userId: "u1", expiredAt: "" },
+    } as any);
+    expect(listener).not.toHaveBeenCalled();
+    expect(env.counter.info()).toBe(info);
+    await env.counter.commit(A);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(env.counter.get()!.n).toBe(1);
+  });
+});
+
+/** The actions as dispatched, with their random tags replaced. */
+function normalize(actions: AnyAction[]) {
+  const tags = new Map<string, string>();
+  const tagOf = (tag: string) => {
+    if (!tags.has(tag)) tags.set(tag, `tag${tags.size}`);
+    return tags.get(tag);
+  };
+  return actions.map((a) => {
+    const json = JSON.parse(JSON.stringify(a));
+    if (typeof json.tag === "string") json.tag = tagOf(json.tag);
+    return json;
+  });
+}
+
+describe("createReduxPhenylClient: dispatched actions", () => {
+  it("dispatches the same actions as dispatching ActionCreator's actions directly", async () => {
+    const run = async (viaClient: boolean) => {
+      const base = await createSyncServer();
+      const { store, before, after } = createReduxStore(base.server);
+      const actions = new ActionCreator<any>();
+      const client = createReduxPhenylClient<any>(store);
+      before.actions.length = 0;
+      const { entity, versionId } = base.inserted;
+      if (viaClient) {
+        const counter = client.entity(ENTITY, base.id);
+        await client.useEntities([ENTITY]);
+        await counter.follow(entity, versionId);
+        await counter.commit(A);
+        await counter.push();
+        await counter.pull();
+        await client.commitAndPush({
+          entityName: ENTITY,
+          id: base.id,
+          operation: A,
+        });
+        await client.pushWithOutcome({ entityName: ENTITY, id: base.id });
+      } else {
+        await store.dispatch(actions.useEntities([ENTITY]));
+        await store.dispatch(actions.follow(ENTITY, entity, versionId));
+        await store.dispatch(
+          actions.commit({ entityName: ENTITY, id: base.id, operation: A })
+        );
+        await store.dispatch(actions.push({ entityName: ENTITY, id: base.id }));
+        await store.dispatch(actions.pull({ entityName: ENTITY, id: base.id }));
+        await store.dispatch(
+          actions.commitAndPush({
+            entityName: ENTITY,
+            id: base.id,
+            operation: A,
+          })
+        );
+        await store.dispatch(actions.push({ entityName: ENTITY, id: base.id }));
+      }
+      return {
+        before: normalize(before.actions),
+        after: normalize(after.actions).map((a) =>
+          // The versionIds / ids of the server differ between the two runs.
+          a.type === "phenyl/assign"
+            ? { type: a.type, n: a.payload.length }
+            : { ...a, payload: { ...a.payload, id: "id" } }
+        ),
+        state: (await base.serverEntity()).n,
+      };
+    };
+    const viaClient = await run(true);
+    const direct = await run(false);
+    expect(viaClient.before.map((a) => a.type)).toEqual([
+      "phenyl/useEntities",
+      "phenyl/follow",
+      "phenyl/commit",
+      "phenyl/push",
+      "phenyl/pull",
+      "phenyl/commitAndPush",
+      "phenyl/push",
+    ]);
+    expect(viaClient.before[3]).toMatchObject({
+      payload: { entityName: ENTITY, until: -1 },
+    });
+    // The server-generated id / versionId / entity differ between the runs.
+    const withoutServerValues = (actions: AnyAction[]) =>
+      actions.map((a) => ({
+        ...a,
+        payload: { ...a.payload, id: "id", entity: "entity", versionId: "v" },
+      }));
+    expect(withoutServerValues(viaClient.before)).toEqual(
+      withoutServerValues(direct.before)
+    );
+    expect(viaClient.after).toEqual(direct.after);
+    expect(viaClient.state).toBe(2);
+    expect(direct.state).toBe(2);
+  });
+});
+
+describe("createReduxPhenylClient: outcomes", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("confirmed: the tag is that of the dispatched phenyl/push", async () => {
+    const env = await createEnv(TIMEOUT);
+    await env.counter.commit(A);
+    env.before.actions.length = 0;
+    const p = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    await env.take("push").deliver();
+    const outcome = await p;
+    const [push] = env.before.actions;
+    expect(push.type).toBe("phenyl/push");
+    expect(outcome).toEqual({ status: "confirmed", tag: push.tag });
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.counter.info()!.commits).toEqual([]);
+  });
+
+  it("failed: a server error is recorded in state.error with the action's tag", async () => {
+    const env = await createEnv(TIMEOUT);
+    await env.counter.commit(A);
+    const p = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    env.take("push").fail(createServerError("Rejected", "BadRequest"));
+    const outcome = await p;
+    expect(outcome.status).toBe("failed");
+    expect(outcome.error).toMatchObject({ type: "BadRequest" });
+    expect(env.client.getState().error).toMatchObject({
+      actionTag: outcome.tag,
+    });
+    expect(env.counter.info()!.commits).toEqual([A]);
+  });
+
+  it("failed: a network failure (commitAndPushWithOutcome)", async () => {
+    const env = await createEnv(TIMEOUT);
+    const p = env.client.commitAndPushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
+    env.take("push").fail(networkFailed());
+    expect(await p).toMatchObject({
+      status: "failed",
+      error: { type: "NetworkFailed" },
+    });
+  });
+
+  it("unknown (timeout), then resolveUnknown('retry') dispatches phenyl/resolveUnknown and unblocks the push", async () => {
+    const env = await createEnv(TIMEOUT);
+    await env.counter.commit(A);
+    const p = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    env.take("push");
+    vi.advanceTimersByTime(TIMEOUT);
+    await flush();
+    const outcome = await p;
+    expect(outcome.status).toBe("unknown");
+    expect(isPushResultUnknownError(outcome.error)).toBe(true);
+
+    // Refused while unknown: nothing is sent.
+    const refused = await env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
+    expect(refused.status).toBe("unknown");
+    expect(env.sent("push")).toBe(1);
+
+    env.before.actions.length = 0;
+    await env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "retry"
+    );
+    expect(env.before.actions).toEqual([
+      {
+        type: "phenyl/resolveUnknown",
+        payload: { entityName: ENTITY, id: env.id, mode: "retry" },
+      },
+    ]);
+    const retried = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
+    await env.take("push").deliver();
+    expect((await retried).status).toBe("confirmed");
+    expect(env.sent("push")).toBe(2);
+  });
+
+  it("nothing: no commit to push (the action is forwarded to the reducers)", async () => {
+    const env = await createEnv(TIMEOUT);
+    const outcome = await env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
+    expect(outcome).toEqual({
+      status: "nothing",
+      tag: env.before.actions[0].tag,
+    });
+    expect(env.sent("push")).toBe(0);
+  });
+
+  it("deleteWithOutcome: confirmed", async () => {
+    const env = await createEnv(TIMEOUT);
+    const p = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    await env.take("delete").deliver();
+    expect((await p).status).toBe("confirmed");
+    expect(env.counter.info()).toBeUndefined();
+  });
+
+  it("rejects when the dispatch throws (an earlier middleware), and stops tracking the tag", async () => {
+    const base = await createSyncServer();
+    const phenylRedux = createRedux<any>({ client: base.server });
+    let throwOn: string | undefined;
+    const thrower: Middleware = () => (next) => (action) => {
+      if (action.type === throwOn) throw new Error("refused");
+      return next(action);
+    };
+    const store = createStore(
+      combineReducers({ phenyl: phenylRedux.reducer as any }),
+      applyMiddleware(thrower, phenylRedux.middleware)
+    );
+    const client = createReduxPhenylClient<any>(store);
+    throwOn = "phenyl/push";
+    await expect(
+      client.pushWithOutcome({ entityName: ENTITY, id: base.id })
+    ).rejects.toThrow("refused");
+    await expect(
+      client.push({ entityName: ENTITY, id: base.id })
+    ).rejects.toThrow("refused");
+  });
+});
+
+describe("createReduxPhenylClient: against the in-memory server", () => {
+  it("follow -> commit -> push -> pull; the Redux state holds the result", async () => {
+    const base = await createSyncServer();
+    const { store } = createReduxStore(base.server);
+    const client = createReduxPhenylClient<any>(store);
+    const other = createReduxPhenylClient<any>(
+      createReduxStore(base.server).store
+    );
+    for (const c of [client, other]) {
+      await c.useEntities([ENTITY]);
+      await c
+        .entity(ENTITY, base.id)
+        .follow(base.inserted.entity, base.inserted.versionId);
+    }
+    const counter = client.entity(ENTITY, base.id);
+    await counter.commit(A);
+    expect(store.getState().phenyl.entities[ENTITY][base.id].commits).toEqual([
+      A,
+    ]);
+    expect(
+      (await client.pushWithOutcome({ entityName: ENTITY, id: base.id })).status
+    ).toBe("confirmed");
+    expect((await base.serverEntity()).n).toBe(1);
+
+    await other.entity(ENTITY, base.id).pull();
+    expect(other.entity(ENTITY, base.id).get()!.n).toBe(1);
+    await other.entity(ENTITY, base.id).commit({ $inc: { n: 5 } });
+    await other.entity(ENTITY, base.id).push();
+    await counter.pull();
+    expect(counter.get()!.n).toBe(6);
+    expect(store.getState().phenyl.entities[ENTITY][base.id].versionId).toBe(
+      await base.serverVersionId()
+    );
+  });
+});
