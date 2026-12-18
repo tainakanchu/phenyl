@@ -89,6 +89,97 @@ describe("useQuery", () => {
     expect(result.current.data).toBe("B");
   });
 
+  it("never shows the previous key's result after a deps change (per-render trace)", async () => {
+    const { client } = await createTestClient();
+    const runs = new Map<string, Deferred<string>>();
+    const trace: [string, string, unknown, unknown][] = [];
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => {
+        const q = useQuery(() => {
+          const d = deferred<string>();
+          runs.set(id, d);
+          return d.promise;
+        }, [id]);
+        trace.push([id, q.status, q.data, q.error]);
+        return q;
+      },
+      { wrapper: wrapper(client), initialProps: { id: "a" } }
+    );
+    await act(async () => runs.get("a")!.resolve("A"));
+    expect(result.current.data).toBe("A");
+    trace.length = 0;
+
+    rerender({ id: "b" });
+    // Every render for "b" is loading without a's data until b settles.
+    expect(trace.length).toBeGreaterThan(0);
+    for (const entry of trace) {
+      expect(entry).toEqual(["b", "loading", undefined, undefined]);
+    }
+    trace.length = 0;
+    await act(async () => runs.get("b")!.reject(new Error("b failed")));
+    expect(trace).toEqual([["b", "error", undefined, new Error("b failed")]]);
+    trace.length = 0;
+
+    // An error of the previous key is not shown for the next one either.
+    rerender({ id: "c" });
+    expect(trace.length).toBeGreaterThan(0);
+    for (const entry of trace) {
+      expect(entry).toEqual(["c", "loading", undefined, undefined]);
+    }
+    await act(async () => runs.get("c")!.resolve("C"));
+    expect(trace[trace.length - 1]).toEqual(["c", "success", "C", undefined]);
+  });
+
+  it("keeps the data of the same key during a refetch (per-render trace)", async () => {
+    const { client } = await createTestClient();
+    const ds: Deferred<number>[] = [];
+    const trace: [string, unknown][] = [];
+    const { result } = renderHook(
+      () => {
+        const q = useQuery(() => {
+          const d = deferred<number>();
+          ds.push(d);
+          return d.promise;
+        }, []);
+        trace.push([q.status, q.data]);
+        return q;
+      },
+      { wrapper: wrapper(client) }
+    );
+    await act(async () => ds[0].resolve(1));
+    trace.length = 0;
+    let refetched!: Promise<void>;
+    act(() => {
+      refetched = result.current.refetch();
+    });
+    for (const entry of trace) expect(entry).toEqual(["loading", 1]);
+    await act(async () => {
+      ds[1].resolve(2);
+      await refetched;
+    });
+    expect(trace[trace.length - 1]).toEqual(["success", 2]);
+  });
+
+  it("is loading from the first render after being enabled (per-render trace)", async () => {
+    const { client } = await createTestClient();
+    const d = deferred<number>();
+    const trace: [boolean, string][] = [];
+    const { rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => {
+        const q = useQuery(() => d.promise, [], { enabled });
+        trace.push([enabled, q.status]);
+        return q;
+      },
+      { wrapper: wrapper(client), initialProps: { enabled: false } }
+    );
+    expect(trace).toEqual([[false, "idle"]]);
+    trace.length = 0;
+    rerender({ enabled: true });
+    expect(trace.length).toBeGreaterThan(0);
+    for (const entry of trace) expect(entry).toEqual([true, "loading"]);
+    await act(async () => d.resolve(1));
+  });
+
   it("does not run while disabled", async () => {
     const { client } = await createTestClient();
     const fn = vi.fn(async () => 1);

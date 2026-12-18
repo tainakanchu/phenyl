@@ -13,9 +13,13 @@ export type QueryStatus = "idle" | "loading" | "success" | "error";
 
 export type QueryResult<T> = {
   status: QueryStatus;
-  /** The result of the last successful run (kept while a refetch runs). */
+  /**
+   * The result of the last successful run for the current `deps` /
+   * `enabled` (kept while a refetch of the same deps runs; reset when they
+   * change: the previous deps' data is never shown for new deps).
+   */
   data: T | undefined;
-  /** The error of the last run, when it failed. */
+  /** The error of the last run for the current `deps`, when it failed. */
   error: unknown;
   isLoading: boolean;
   /**
@@ -42,6 +46,9 @@ export type UseQueryOptions = {
  *   `fn` runs twice on mount; the first run's result is ignored. `fn` must
  *   therefore be safe to repeat (pull / follow are).
  * - `fn` is read from the latest render; `deps` decide when it runs.
+ * - The result is derived during render for the current `deps` / `enabled`:
+ *   from the first render with new deps it is `loading` (or `idle` when
+ *   disabled) without data or error, never the previous deps' result.
  */
 export function useQuery<
   T,
@@ -57,61 +64,95 @@ export function useQuery<
   useEffect(() => {
     fnRef.current = fn;
   });
+  // The identity of what the query is about: a new object whenever the
+  // client, `enabled` or `deps` change. The stored state belongs to one key;
+  // a state of another key is never shown (see `derive`).
+  const key = useMemo((): QueryKey => ({}), [client, enabled, ...deps]);
+  const keyRef = useRef(key);
+  useEffect(() => {
+    keyRef.current = key;
+  }, [key]);
   const runId = useRef(0);
-  const [state, setState] = useState<{
-    status: QueryStatus;
-    data: T | undefined;
-    error: unknown;
-  }>(() => ({
-    status: enabled ? "loading" : "idle",
-    data: undefined,
-    error: undefined,
-  }));
+  const [state, setState] = useState<StoredQueryState<T>>(() =>
+    initialQueryState(key, enabled)
+  );
 
-  const run = useCallback(async (): Promise<void> => {
-    const current = ++runId.current;
-    setState((s) =>
-      s.status === "loading" && s.error === undefined
-        ? s
-        : { status: "loading", data: s.data, error: undefined }
-    );
-    try {
-      const data = await fnRef.current(client);
-      if (current === runId.current) {
-        setState({ status: "success", data, error: undefined });
+  const run = useCallback(
+    async (runKey: QueryKey): Promise<void> => {
+      const current = ++runId.current;
+      setState((s) =>
+        s.key === runKey && s.status === "loading"
+          ? s
+          : {
+              key: runKey,
+              status: "loading",
+              // Only a refetch of the same key keeps the data.
+              data: s.key === runKey ? s.data : undefined,
+              error: undefined,
+            }
+      );
+      try {
+        const data = await fnRef.current(client);
+        if (current === runId.current) {
+          setState({ key: runKey, status: "success", data, error: undefined });
+        }
+      } catch (error) {
+        if (current === runId.current) {
+          setState((s) => ({
+            key: runKey,
+            status: "error",
+            data: s.key === runKey ? s.data : undefined,
+            error,
+          }));
+        }
       }
-    } catch (error) {
-      if (current === runId.current) {
-        setState((s) => ({ status: "error", data: s.data, error }));
-      }
-    }
-  }, [client]);
+    },
+    [client]
+  );
+  const refetch = useCallback(() => run(keyRef.current), [run]);
 
   useEffect(() => {
-    if (enabled) {
-      void run();
-    } else {
-      // Disabled (possibly while a run was in flight, now ignored).
-      setState((s) =>
-        s.status === "loading"
-          ? { status: "idle", data: s.data, error: undefined }
-          : s
-      );
-    }
+    if (enabled) void run(key);
     return () => {
       // Ignore the results of the runs started so far.
       runId.current++;
     };
-  }, [run, enabled, ...deps]);
+  }, [run, key, enabled]);
 
+  // Derived during render: right after a key change (before the effect has
+  // started the new run), the state of the previous key is not shown.
+  const shown = state.key === key ? state : initialQueryState<T>(key, enabled);
   return useMemo(
     () => ({
-      ...state,
-      isLoading: state.status === "loading",
-      refetch: run,
+      status: shown.status,
+      data: shown.data,
+      error: shown.error,
+      isLoading: shown.status === "loading",
+      refetch,
     }),
-    [state, run]
+    [shown.status, shown.data, shown.error, refetch]
   );
+}
+
+type QueryKey = Record<string, never>;
+
+type StoredQueryState<T> = {
+  key: QueryKey;
+  status: QueryStatus;
+  data: T | undefined;
+  error: unknown;
+};
+
+function initialQueryState<T>(
+  key: QueryKey,
+  enabled: boolean
+): StoredQueryState<T> {
+  return {
+    key,
+    status: enabled ? "loading" : "idle",
+    data: undefined,
+    error: undefined,
+  };
 }
 
 export type CommandStatus = "idle" | "running" | "success" | "error";
