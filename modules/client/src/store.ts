@@ -29,12 +29,38 @@ export interface LocalStore<TM extends GeneralTypeMap>
    * are not notified.
    */
   apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM>;
-  /** Replaces the state with the initial state (same notification rule). */
+  /**
+   * Replaces the state with `createInitialState()` (same notification rule).
+   * This is the empty LocalState, not the `initial` state the store was
+   * created with.
+   */
   reset(): LocalStateOf<TM>;
 }
 
+export type LocalStoreOptions = {
+  /**
+   * Receives each exception thrown by a listener, once the notification has
+   * finished (see `createLocalStore`). Defaults to rethrowing it in a
+   * microtask (`queueMicrotask(() => { throw error })`), so that it reaches
+   * the host's unhandled-error reporting (`window.onerror`, Node's
+   * `uncaughtException`) without failing the write.
+   */
+  onListenerError?: (error: unknown) => void;
+};
+
+// Provided by every supported runtime (browsers, Node, React Native); not in
+// the ES lib this package compiles against.
+declare function queueMicrotask(callback: () => void): void;
+
+const rethrowAsynchronously = (error: unknown): void => {
+  queueMicrotask(() => {
+    throw error;
+  });
+};
+
 /**
- * Creates a `LocalStore` holding a LocalState in memory.
+ * Creates a `LocalStore` holding a LocalState in memory, starting from
+ * `initial` (default `createInitialState()`).
  *
  * - Writes are synchronous: `getState()` reflects a write as soon as
  *   `apply` / `reset` returns, and listeners are called after the state is
@@ -49,14 +75,27 @@ export interface LocalStore<TM extends GeneralTypeMap>
  *   notification it causes is deferred until the current notification pass
  *   ends, and another pass over all listeners follows. Every listener is
  *   therefore eventually called with the final state, without recursion.
+ *   A listener that writes a change on every call never lets the
+ *   notification end (an infinite loop, as with a Redux subscriber that
+ *   always dispatches): a listener must write only until its condition holds.
  * - A listener unsubscribed during a pass is not called afterwards; one
  *   subscribed during a pass is called from the next pass on.
- * - An exception thrown by a listener propagates to the writer (as a Redux
- *   store subscriber's would) and ends the pass.
+ * - Listener exceptions do not reach the writer: a listener that throws does
+ *   not stop the pass (the other listeners, and the passes caused by
+ *   re-entrant writes, still run, so every listener still sees the final
+ *   state), and `apply` / `reset` return normally. Once the notification has
+ *   finished, each exception is passed, in the order thrown, to
+ *   `options.onListenerError` (see `LocalStoreOptions`). This differs from a
+ *   Redux store, whose `dispatch` throws a subscriber's exception: the sync
+ *   engine writes from inside its operations, and an operation whose write
+ *   was applied must not fail because of a listener.
+ *   An exception thrown by `onListenerError` itself propagates to the writer.
  */
 export function createLocalStore<TM extends GeneralTypeMap>(
-  initial: LocalStateOf<TM> = createInitialState<TM>()
+  initial: LocalStateOf<TM> = createInitialState<TM>(),
+  options: LocalStoreOptions = {}
 ): LocalStore<TM> {
+  const onListenerError = options.onListenerError ?? rethrowAsynchronously;
   let state = initial;
   const listeners = new Set<() => void>();
   let notifying = false;
@@ -68,17 +107,24 @@ export function createLocalStore<TM extends GeneralTypeMap>(
       return;
     }
     notifying = true;
+    const errors: unknown[] = [];
     try {
       do {
         changedDuringNotification = false;
         for (const listener of Array.from(listeners)) {
-          if (listeners.has(listener)) listener();
+          if (!listeners.has(listener)) continue;
+          try {
+            listener();
+          } catch (error) {
+            errors.push(error);
+          }
         }
       } while (changedDuringNotification);
     } finally {
       notifying = false;
       changedDuringNotification = false;
     }
+    for (const error of errors) onListenerError(error);
   };
 
   const setState = (next: LocalStateOf<TM>): LocalStateOf<TM> => {
@@ -135,14 +181,24 @@ export function preserveReferences<T>(prev: T, next: T): T {
   if (isPlainObject(prev) && isPlainObject(next)) {
     const nextKeys = Object.keys(next);
     let same = nextKeys.length === Object.keys(prev).length;
-    const result: Record<string, unknown> = {};
+    // Same prototype as `next` (Object.prototype or null). Keys are defined,
+    // not assigned, so that an own "__proto__" key stays an own key.
+    const result = Object.create(Object.getPrototypeOf(next)) as Record<
+      string,
+      unknown
+    >;
     for (const key of nextKeys) {
       const hasPrev = Object.prototype.hasOwnProperty.call(prev, key);
       const shared = hasPrev
         ? preserveReferences(prev[key], next[key])
         : next[key];
       if (!hasPrev || shared !== prev[key]) same = false;
-      result[key] = shared;
+      Object.defineProperty(result, key, {
+        value: shared,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return (same ? prev : result) as T;
   }

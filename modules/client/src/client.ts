@@ -22,13 +22,19 @@ import {
 } from "@phenyl/interfaces";
 import { randomStringWithTimeStamp } from "@phenyl/utils";
 import { SyncEngine } from "./engine";
-import { createLocalStore, LocalStore } from "./store";
+import { createLocalStore, LocalStore, Store } from "./store";
 import { SyncTransport } from "./types";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
   /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */
   transport: SyncTransport<TM>;
-  /** Where the LocalState is kept. Defaults to a new `createLocalStore<TM>()`. */
+  /**
+   * Where the LocalState is kept. Defaults to a new `createLocalStore<TM>()`
+   * (pass your own, e.g. `createLocalStore<TM>(undefined, { onListenerError })`,
+   * to choose how listener exceptions are reported). The client must be its
+   * only writer: writing to it directly bypasses the engine's bookkeeping
+   * (e.g. the lineages that discard responses after a reset).
+   */
   store?: LocalStore<TM>;
   /**
    * Generates the network request tags (`network.requests`, `error.actionTag`).
@@ -40,7 +46,9 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
 
 /**
  * A handle on one entity of the LocalState. It holds no state: every method
- * reads the store or calls the client.
+ * reads the store or calls the client. `client.entity(entityName, id)`
+ * returns the same handle for the same entity, so its methods (e.g.
+ * `subscribe` for `useSyncExternalStore`) are stable references.
  */
 export interface EntityHandle<
   TM extends GeneralTypeMap,
@@ -52,6 +60,10 @@ export interface EntityHandle<
   get(): ResponseEntityOf<TM, EN> | undefined;
   /** The entity's sync info, or undefined when not followed. */
   info(): LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined;
+  /**
+   * Follows `entity`, which must be this handle's entity (`entity.id ===
+   * id`); otherwise throws.
+   */
   follow(entity: ResponseEntityOf<TM, EN>, versionId: string): Promise<void>;
   commit(operation: GeneralUpdateOperation): Promise<void>;
   push(): Promise<void>;
@@ -74,12 +86,24 @@ export interface EntityHandle<
  * - push / commitAndPush / pushAndCommit / repush / delete / login record
  *   failures in `state.error` and resolve;
  * - pull and logout reject with the transport's error;
- * - operations on an entity that was never followed reject.
+ * - commit / push / pull / commitAndPush / pushAndCommit on an entity that
+ *   was never followed reject; `patch` for such an entity is a no-op.
+ *
+ * Listener exceptions do not make an operation reject: the default store
+ * reports them separately (see `createLocalStore`).
  */
 export class PhenylClient<TM extends GeneralTypeMap> {
-  readonly store: LocalStore<TM>;
+  /**
+   * The store the client writes to, read-only: every write (including
+   * resetting the LocalState, `client.reset()`) goes through the client.
+   */
+  readonly store: Store<LocalStateOf<TM>>;
   private readonly engine: SyncEngine<TM, void>;
   private readonly createTag: () => string;
+  private readonly handles = new Map<
+    string,
+    Map<string, EntityHandle<TM, any>>
+  >();
 
   constructor(options: ClientOptions<TM>) {
     const store = options.store ?? createLocalStore<TM>();
@@ -104,7 +128,28 @@ export class PhenylClient<TM extends GeneralTypeMap> {
   subscribe = (listener: () => void): (() => void) =>
     this.store.subscribe(listener);
 
+  /**
+   * The handle on the entity `id` of `entityName`. The same handle is
+   * returned for the same entity (it is kept for the client's lifetime).
+   */
   entity<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ): EntityHandle<TM, EN> {
+    let byId = this.handles.get(entityName);
+    if (!byId) {
+      byId = new Map();
+      this.handles.set(entityName, byId);
+    }
+    let handle = byId.get(id);
+    if (!handle) {
+      handle = this.createEntityHandle(entityName, id);
+      byId.set(id, handle);
+    }
+    return handle;
+  }
+
+  private createEntityHandle<EN extends EntityNameOf<TM>>(
     entityName: EN,
     id: string
   ): EntityHandle<TM, EN> {
@@ -120,8 +165,14 @@ export class PhenylClient<TM extends GeneralTypeMap> {
         const info = readInfo();
         return info ? (info.head ?? info.origin) : undefined;
       },
-      follow: (entity, versionId) =>
-        this.follow({ entityName, entity, versionId }),
+      follow: (entity, versionId) => {
+        if (entity.id !== id) {
+          throw new Error(
+            `Cannot follow the entity "${entity.id}" through the handle of "${entityName}" "${id}".`
+          );
+        }
+        return this.follow({ entityName, entity, versionId });
+      },
       commit: (operation) => this.commit({ entityName, id, operation }),
       push: () => this.push({ entityName, id } as PushActionPayloadOf<TM, EN>),
       pull: () => this.pull({ entityName, id } as PullActionPayloadOf<TM, EN>),
@@ -166,15 +217,14 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     return this.engine.commit(payload);
   }
 
-  /** Pushes the commits (`until`: only the first `until` commits). */
+  /**
+   * Pushes the commits (`until`: only the first `until` commits; omitted or
+   * negative, all of them).
+   */
   push<EN extends EntityNameOf<TM>>(
     payload: PushActionPayloadOf<TM, EN>
   ): Promise<void> {
-    return this.engine.push(
-      { until: -1, ...payload },
-      this.createTag(),
-      () => {}
-    );
+    return this.engine.push(payload, this.createTag(), () => {});
   }
 
   pull<EN extends EntityNameOf<TM>>(

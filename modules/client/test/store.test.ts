@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createInitialState, createLocalStore, LocalStore } from "../src";
+import { preserveReferences } from "../src/store";
 
 const followOp = (id: string, n = 0) => ({
   $set: {
@@ -143,19 +144,145 @@ describe("createLocalStore", () => {
     expect(calls).toEqual(["a", "c", "c"]);
   });
 
-  it("a listener that throws does not leave the store in the notifying state", () => {
-    const store = createLocalStore<any>();
+  it("a listener that throws: the write returns normally, the other listeners run, the error is reported", () => {
+    const errors: unknown[] = [];
+    const store = createLocalStore<any>(undefined, {
+      onListenerError: (e) => errors.push(e),
+    });
+    const failure = new Error("listener failed");
     let fail = true;
     let calls = 0;
+    let after = 0;
     store.subscribe(() => {
       calls++;
-      if (fail) throw new Error("listener failed");
+      if (fail) throw failure;
     });
-    expect(() => store.apply([{ $set: { "network.isOnline": false } }])).toThrow(
-      "listener failed"
-    );
+    store.subscribe(() => after++);
+    const returned = store.apply([{ $set: { "network.isOnline": false } }]);
+    expect(returned).toBe(store.getState());
+    expect(store.getState().network.isOnline).toBe(false);
+    expect(after).toBe(1);
+    expect(errors).toEqual([failure]);
+    expect(errors[0]).toBe(failure);
+
+    // The store is not left in the notifying state.
     fail = false;
     store.apply([{ $set: { "network.isOnline": true } }]);
     expect(calls).toBe(2);
+    expect(after).toBe(2);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("A writes re-entrantly, B throws: C is still called with the final state; errors are reported after the notification, in order", () => {
+    const reported: { error: unknown; count: number; seenByC: number[] }[] = [];
+    const seenByC: number[] = [];
+    const count = () => store.getState().unreachedCommits.length;
+    const store = createLocalStore<any>(undefined, {
+      onListenerError: (error) =>
+        reported.push({ error, count: count(), seenByC: [...seenByC] }),
+    });
+    const entry = { entityName: "item", id: "x", commitCount: 1 };
+    store.subscribe(() => {
+      if (count() < 2) store.apply([{ $push: { unreachedCommits: entry } }]); // A
+    });
+    store.subscribe(() => {
+      throw new Error(`B failed at ${count()}`); // B
+    });
+    store.subscribe(() => seenByC.push(count())); // C
+    const returned = store.apply([{ $push: { unreachedCommits: entry } }]);
+    expect(count()).toBe(2);
+    expect(returned).toBe(store.getState());
+    // Pass 1 (A wrote during it) and pass 2 (final state).
+    expect(seenByC).toEqual([2, 2]);
+    expect(reported.map((r) => (r.error as Error).message)).toEqual([
+      "B failed at 2",
+      "B failed at 2",
+    ]);
+    // Reported once the notification has finished: C had seen the final state.
+    expect(reported.map((r) => r.count)).toEqual([2, 2]);
+    expect(reported.map((r) => r.seenByC)).toEqual([
+      [2, 2],
+      [2, 2],
+    ]);
+  });
+
+  it("by default, a listener error is rethrown in a microtask, not to the writer", () => {
+    const tasks: (() => void)[] = [];
+    vi.stubGlobal("queueMicrotask", (task: () => void) => tasks.push(task));
+    try {
+      const store = createLocalStore<any>();
+      const failure = new Error("listener failed");
+      store.subscribe(() => {
+        throw failure;
+      });
+      expect(() =>
+        store.apply([{ $set: { "network.isOnline": false } }])
+      ).not.toThrow();
+      expect(store.getState().network.isOnline).toBe(false);
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toThrow(failure);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("an exception of onListenerError itself reaches the writer, after the notification", () => {
+    const store = createLocalStore<any>(undefined, {
+      onListenerError: (e) => {
+        throw e;
+      },
+    });
+    let after = 0;
+    store.subscribe(() => {
+      throw new Error("listener failed");
+    });
+    store.subscribe(() => after++);
+    expect(() => store.apply([{ $set: { "network.isOnline": false } }])).toThrow(
+      "listener failed"
+    );
+    expect(after).toBe(1);
+    expect(store.getState().network.isOnline).toBe(false);
+  });
+
+  it("reset replaces the state with createInitialState(), not the initial argument", () => {
+    const initial = { ...createInitialState<any>(), session: null };
+    const store = createLocalStore<any>(initial);
+    store.apply([{ $set: { "network.isOnline": false } }]);
+    expect(store.reset()).toEqual(createInitialState());
+    expect(store.getState()).toEqual(createInitialState());
+  });
+});
+
+describe("preserveReferences", () => {
+  it("keeps an own \"__proto__\" key as an own key (not the prototype)", () => {
+    const prev = JSON.parse('{"a":{"__proto__":{"x":1}},"b":{"y":1}}');
+    const next = JSON.parse('{"a":{"__proto__":{"x":2}},"b":{"y":1}}');
+    const result: any = preserveReferences(prev, next);
+    expect(result).not.toBe(prev);
+    expect(result.b).toBe(prev.b);
+    expect(Object.getPrototypeOf(result.a)).toBe(Object.prototype);
+    expect(Object.keys(result.a)).toEqual(["__proto__"]);
+    expect(Object.getOwnPropertyDescriptor(result.a, "__proto__")).toEqual({
+      value: { x: 2 },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    expect(result.a).toEqual(next.a);
+    expect(JSON.stringify(result)).toBe(JSON.stringify(next));
+  });
+
+  it("returns prev when an own \"__proto__\" key is deep-equal", () => {
+    const prev = JSON.parse('{"a":{"__proto__":{"x":1}}}');
+    const next = JSON.parse('{"a":{"__proto__":{"x":1}}}');
+    expect(preserveReferences(prev, next)).toBe(prev);
+  });
+
+  it("keeps a null prototype", () => {
+    const prev = Object.assign(Object.create(null), { a: 1 });
+    const next = Object.assign(Object.create(null), { a: 2 });
+    const result = preserveReferences(prev, next);
+    expect(Object.getPrototypeOf(result)).toBeNull();
+    expect(result.a).toBe(2);
   });
 });

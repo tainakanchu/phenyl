@@ -8,6 +8,6 @@ export { LocalStateFinder } from "./local-state-finder";
 export { LocalStateUpdater } from "./local-state-updater";
 export { createInitialState } from "./initial-state";
 export { createLocalStore } from "./store";
-export type { Store, LocalStore } from "./store";
+export type { Store, LocalStore, LocalStoreOptions } from "./store";
 export { createClient, PhenylClient } from "./client";
 export type { ClientOptions, EntityHandle } from "./client";

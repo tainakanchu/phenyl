@@ -183,7 +183,92 @@ describe("createClient", () => {
       client.commit({ entityName: "unknown", id: "x", operation: {} });
       // @ts-expect-error the entity does not match the entity name
       client.entity("user", "u1").follow(memo, "v1");
+      // @ts-expect-error client.store is read-only (writes go through the client)
+      client.store.apply([]);
+      // @ts-expect-error client.store is read-only (use client.reset())
+      client.store.reset();
     };
     expect(typeof typeErrors).toBe("function");
+  });
+
+  it("entity() returns the same handle for the same entity", () => {
+    const { transport } = createTransport();
+    const client = createClient<TestTypeMap>({ transport });
+    const user = client.entity("user", "u1");
+    expect(client.entity("user", "u1")).toBe(user);
+    expect(client.entity("user", "u1").subscribe).toBe(user.subscribe);
+    expect(client.entity("user", "u1").get).toBe(user.get);
+    expect(client.entity("user", "u2")).not.toBe(user);
+    expect(client.entity("memo", "u1")).not.toBe(user);
+    expect(client.entity("memo", "u1")).toBe(client.entity("memo", "u1"));
+  });
+
+  it("handle.follow throws for an entity with another id", async () => {
+    const { transport } = createTransport();
+    const client = createClient<TestTypeMap>({ transport });
+    await client.useEntities(["user"]);
+    const before = client.getState();
+    expect(() =>
+      client.entity("user", "u2").follow(alice, "v1")
+    ).toThrow('Cannot follow the entity "u1" through the handle of "user" "u2".');
+    expect(client.getState()).toBe(before);
+  });
+
+  it("an entity that was never followed: commit / push / pull / commitAndPush / pushAndCommit reject, patch is a no-op", async () => {
+    const { transport, calls } = createTransport();
+    const client = createClient<TestTypeMap>({ transport, createTag: () => "t" });
+    await client.useEntities(["user"]);
+    const before = client.getState();
+    const id = { entityName: "user" as const, id: "u1" };
+    const operation = { $set: { name: "B" } };
+    await expect(client.commit({ ...id, operation })).rejects.toThrow();
+    await expect(client.push(id)).rejects.toThrow();
+    await expect(client.pull(id)).rejects.toThrow();
+    await expect(client.commitAndPush({ ...id, operation })).rejects.toThrow();
+    await expect(client.pushAndCommit({ ...id, operation })).rejects.toThrow();
+    expect(client.getState()).toEqual(before);
+    expect(
+      await client.patch({ ...id, prevVersionId: "v1", versionId: "v2", operation } as any)
+    ).toBeUndefined();
+    expect(client.getState()).toEqual(before);
+    expect(calls).toEqual([]);
+  });
+
+  it("a listener that throws does not make the operations reject; the state is consistent", async () => {
+    const { transport, calls } = createTransport();
+    const errors: unknown[] = [];
+    const store = createLocalStore<TestTypeMap>(undefined, {
+      onListenerError: (e) => errors.push(e),
+    });
+    const client = createClient<TestTypeMap>({ transport, store });
+    await client.useEntities(["user"]);
+    await client.follow({ entityName: "user", entity: alice, versionId: "v1" });
+    const failure = new Error("listener failed");
+    const seen: (string | undefined)[] = [];
+    const user = client.entity("user", "u1");
+    client.subscribe(() => {
+      throw failure;
+    });
+    user.subscribe(() => seen.push(user.get()?.name));
+
+    await expect(user.commit({ $set: { name: "Bob" } })).resolves.toBeUndefined();
+    expect(user.info()).toMatchObject({ commits: [{ $set: { name: "Bob" } }] });
+    expect(errors).toEqual([failure]);
+
+    await expect(user.push()).resolves.toBeUndefined();
+    expect(calls.map((c) => c.method)).toEqual(["push"]);
+    expect(user.info()).toEqual({
+      origin: { id: "u1", name: "Bob" },
+      versionId: "v2",
+      commits: [],
+      head: null,
+    });
+    expect(client.getState().network.requests).toEqual([]);
+    expect(client.getState().error).toBeUndefined();
+    // One per write: the commit, the network request, the push response.
+    expect(errors).toHaveLength(3);
+    expect(errors.every((e) => e === failure)).toBe(true);
+    // The other listener saw every change.
+    expect(seen).toEqual(["Bob", "Bob"]);
   });
 });

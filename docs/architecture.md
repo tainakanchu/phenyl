@@ -137,7 +137,15 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
 - ✅ 書き込みは同期的で、listener は状態設定後に呼ばれる。変化のない書き込み（operation なし・結果が deep equal）は
   同一参照のまま通知しない。書き込まれなかった部分は参照を保つ（structural sharing。sp2 の結果に対し deep equal な部分は前の参照を再利用する）。
 - ✅ listener からの再入書き込みを許す。通知は再帰せず、通知中に変化があれば全 listener をもう一巡する（通知の取りこぼしなし、ループが終わる限りスタックを消費しない）。
+  毎回変化を書き込む listener は通知を終わらせない（無限ループ。Redux で毎回 dispatch する subscriber と同じ）。
+- ✅ listener の例外は書き込み側に伝えない: 例外を投げた listener があっても残りの listener と後続の巡回は続き（全 listener が最終状態を見る）、
+  `apply` / `reset` は正常に戻る。例外は通知が終わってから投げられた順に `onListenerError`（`createLocalStore(initial, { onListenerError })`）へ渡す。
+  既定は `queueMicrotask` で非同期に再 throw（ホストの未処理例外として報告される）。engine は操作の途中で書き込むので、
+  書き込みが適用済みの操作（`client.commit()` 等）が listener の例外で reject しないようにするため。Redux 経由では
+  Redux 自身の契約どおり（subscriber の例外は `dispatch` に伝わる）で、変えていない。
+- ✅ `reset()` は `createInitialState()`（空の LocalState）に戻す。`createLocalStore(initial)` の `initial` ではない。
 - ✅ Entity 単位の購読は `subscribe` + 参照比較（`client.entity(name, id).subscribe` は info の参照が変わったときだけ呼ぶ）。専用の購読木は必要になるまで作らない。
+  `client.entity(name, id)` は同じ Entity に同じ handle を返す（`subscribe` 等が参照として安定）。
 - 🚧 Redux 互換期間は「Redux store を唯一の状態保持先とし、それを Store として包む」アダプターを提供する（Phase 3）。
   これにより新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
 

@@ -13,7 +13,7 @@ import {
   LocalStateOf,
   UseEntitiesActionOf,
   CommitAndPushActionOf,
-  PushActionOf,
+  PushActionPayloadOf,
   FollowActionOf,
   FollowAllActionOf,
   PullActionOf,
@@ -229,9 +229,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * `notPushed()` is called instead, at that point, and its result is the
    * result of the push (the Redux adapter forwards the push action to the
    * next middleware there).
+   *
+   * `until`: push only the first `until` commits; omitted or negative, all
+   * of them. (`@phenyl/redux`'s action creator still puts `until: -1` in the
+   * `phenyl/push` action payload, whose type requires it.)
    */
   async push<EN extends EntityNameOf<TM>>(
-    payload: PushActionOf<TM, EN>["payload"],
+    payload: PushActionPayloadOf<TM, EN>,
     tag: string,
     notPushed: () => W
   ) {
@@ -249,11 +253,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * The commits to push are read when the queued task starts.
    */
   private async pushNow<EN extends EntityNameOf<TM>>(
-    payload: PushActionOf<TM, EN>["payload"],
+    payload: PushActionPayloadOf<TM, EN>,
     tag: string,
     notPushed: () => W
   ) {
-    const { id, entityName, until } = payload;
+    const { id, entityName, until = -1 } = payload;
     const generation = this.lineages.generationOf(entityName, id);
     const { versionId, commits } = LocalStateFinder.getEntityInfo(this.state, {
       entityName,
