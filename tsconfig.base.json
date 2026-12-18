@@ -4,7 +4,12 @@
     "declaration": true,
     "esModuleInterop": true,
     "experimentalDecorators": true,
-    "lib": ["esnext", "dom", "es5"],
+    "isolatedModules": true,
+    "lib": [
+      "esnext",
+      "dom",
+      "es5"
+    ],
     "module": "commonjs",
     "moduleResolution": "Node",
     "noUnusedLocals": true,
