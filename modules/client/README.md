@@ -139,7 +139,8 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
   `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`）を記録し、commits は残す。`unreachedCommits` には入れない。
   **この error で再 commit しないこと**（二重適用になる）。
 - 遅れた応答を処理するまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
-  遅れた応答は時間内の応答と同じに処理する（成功なら commits が確定して除かれ、失敗なら commits を再び push できる）。
+  遅れた応答は時間内の応答と同じに処理する（成功なら commits が確定して除かれ、結果不明の error が残っていれば消える。失敗なら commits を再び push できる）。
+- Transport 自身のタイムアウト（`NetworkFailed` で reject）は通常の送信失敗として repush の対象になるため、タイムアウトは `requestTimeoutMs` で設定する。
 - 応答が来ない場合は、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる）。
 - pull はできるが、結果不明は解消しない。サーバーが適用済みだった場合、応答の処理までその操作は head に二重に見える。
 - pull のタイムアウトは reject（`type: "NetworkFailed"`、`REQUEST_TIMEOUT_ERROR_PREFIX`）。遅れた応答は無視する。

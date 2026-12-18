@@ -18,14 +18,15 @@
 
 「結果不明」を解消できるのは次の二つだけである。
 
-1. 元の `transport.push` の promise が（遅れて）settle すること。`SyncTransport` の契約では、resolve は「適用した」、reject は「適用していない」を意味する。
+1. 元の `transport.push` の promise が（遅れて）settle すること。`SyncTransport` の契約では resolve は「適用した」を意味する。reject は時間内の reject と同じく
+   「適用していない」として扱う（ただし、`NetworkFailed` の reject が実際には適用済みである可能性は、時間内の場合と同じく H7 として残る）。
 2. 系譜（lineage）が変わること（follow / followAll / setSession・login / unfollow / delete / logout / reset）。アプリが Entity を作り直した場合にあたり、
    その後は新しい系譜の commit を扱う。
 
 ## Decision
 
 `SyncEngineOptions.requestTimeoutMs`（`createClient` / `createRedux` の同名オプション）を opt-in で追加する。既定値は無し（従来どおり）。
-指定しない場合、transport の呼び出しは従来とまったく同じにする（タイマーも promise の段も増やさない）。正の有限数でなければ constructor が `RangeError` を投げる。
+指定しない場合はタイマーも競争（`Promise.race`）も使わず、transport を従来どおり呼ぶ（応答処理を関数に切り出したため、操作の promise の settle が数 microtask 遅れることはある。既存テストは無変更で通る）。正の有限数でなければ constructor が `RangeError` を投げる。
 
 対象は Entity のキューに入る request（push 系、pull、delete、push 後の追従 pull（N1 / N2 / drop-pull））。login / logout はキューに入らず
 head-of-line blocking を起こさないため、対象外とする。
@@ -49,6 +50,7 @@ head-of-line blocking を起こさないため、対象外とする。
   - 成功: 送った commit を ID で確定し（確定済み ID レジストリにも記録）、差分を origin に適用する。間に pull 等で versionId が動いていれば stale として扱い、
     commit を除いて pull する（ADR-0003）。系譜が変わっていれば応答を破棄し、ID だけ記録して N2 の追いつき pull をする。
   - 失敗: 時間内の失敗と同じく error を記録する（`NetworkFailed` なら `unreachedCommits` / offline も）。commits は再び push できる。
+  - 成功した場合、タイムアウト時に記録した結果不明の error（同じ tag）がまだ `state.error` に残っていれば消す（他の error は消さない）。
   - どちらの場合も、ブロックはその時点で解除される。tag は既に無いため、書き込みで writer が例外を投げた場合は既存の「tag が無い場合」の規則に従う
     （同じセッションなら `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` の error を記録し、logout / reset 後なら記録しない）。誰も await していないため、reject はしない。
 - 応答が永遠に来ない場合は、アプリが Entity を再取得して follow し直す（系譜が変わり、ブロックが外れる）まで push できない。
@@ -64,6 +66,11 @@ push 後の追従 pull がタイムアウトした場合は、追従 pull の失
 
 `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`InvalidData`）を記録し、Entity は follow したまま操作を終える。
 遅れた応答はキューのタスクとして処理する。系譜が同じなら、成功時は unfollow し、失敗時は error を記録する。
+
+### Transport 自身のタイムアウト
+
+この扱いは engine の `requestTimeoutMs` に限られる。Transport が自分のタイムアウトで reject した場合（特に `NetworkFailed` で）、engine からは通常の送信失敗に見え、
+`unreachedCommits` に入って repush で再送される（H7 の二重適用の危険）。タイムアウトは Transport ではなく `requestTimeoutMs` で設定すること。
 
 ## Consequences
 

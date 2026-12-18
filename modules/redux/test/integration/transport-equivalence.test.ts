@@ -4,7 +4,8 @@
  *   (type-checked by `tsc --noEmit`, see the first test).
  * - `createInMemoryTransport` behaves like `PhenylHttpClient` over a real
  *   HTTP server: the same scenario of push / pull / login / logout / delete
- *   (successes and server errors) gives the same results and leaves the same
+ *   (successes, and server errors of push, pull and login) gives the same
+ *   results and leaves the same
  *   server state, up to generated ids, versionIds and timestamps.
  */
 import { afterAll, describe, expect, it } from "vitest";
@@ -25,6 +26,8 @@ import { listenOnEphemeralPort } from "../helper";
 
 describe("SyncTransport implementations (types)", () => {
   it("PhenylHttpClient and the in-memory transport are SyncTransports", () => {
+    // For every type map.
+    const asTransport = <TM extends GeneralTypeMap>(c: PhenylHttpClient<TM>): SyncTransport<TM> => c;
     const http: SyncTransport<GeneralTypeMap> = new PhenylHttpClient<GeneralTypeMap>({
       url: "http://localhost",
     });
@@ -32,7 +35,7 @@ describe("SyncTransport implementations (types)", () => {
     const full: RestApiClient<GeneralTypeMap> = {} as PhenylInMemoryTransport<GeneralTypeMap>;
     // @ts-expect-error a SyncTransport needs push / pull / login / logout / delete
     const missing: SyncTransport<GeneralTypeMap> = { push: http.push, pull: http.pull };
-    expect([inMemory, full, missing]).toHaveLength(3);
+    expect([asTransport, inMemory, full, missing]).toHaveLength(4);
   });
 });
 
@@ -206,7 +209,7 @@ describe("createInMemoryTransport behaves like PhenylHttpClient", () => {
 
     expect(viaInMemory).toEqual(viaHttp);
 
-    // The scenario exercises successes and server errors of every method.
+    // The scenario exercises successes of every method, and server errors of push, pull and login.
     const steps = (viaHttp as any)[0].local;
     expect(steps.login.result).toBeDefined();
     expect(steps.loginFailure).toMatchObject({ error: true, isError: true, at: "server" });

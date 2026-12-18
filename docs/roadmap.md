@@ -38,7 +38,7 @@
 9. ⬜ ESM + CJS デュアル出力
 10. ⬜ api-explorer-client の扱い（Vite 移行するか、凍結のままか）
 
-## Phase 2 — Client 刷新 🟡
+## Phase 2 — Client 刷新 ✅
 
 変更理由: Phase 1 の結果、sync engine に当たる機能（通信直列化、系譜、stale 応答、N1/N2 の追従 pull）は Redux middleware 内に完成していた。
 新しいエンジンを別に書くと「Redux と新 API で同期ロジックを重複させない」要件に反するため、middleware から**抽出**する。
