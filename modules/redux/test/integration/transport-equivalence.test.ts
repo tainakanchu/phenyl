@@ -16,11 +16,11 @@ import PhenylRestApi from "@phenyl/rest-api";
 import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
 import { StandardUserDefinition } from "@phenyl/standards";
 import { GeneralTypeMap, RestApiClient } from "@phenyl/interfaces";
+import { SyncTransport } from "@phenyl/client";
 import {
   createInMemoryTransport,
   PhenylInMemoryTransport,
-  SyncTransport,
-} from "@phenyl/client";
+} from "@phenyl/client/in-memory";
 import { normalizeForComparison } from "@phenyl/client/test/sync-env";
 import { listenOnEphemeralPort } from "../helper";
 

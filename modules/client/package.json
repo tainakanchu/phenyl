@@ -16,6 +16,21 @@
   "main": "lib/index.js",
   "module": "lib/index.js",
   "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./in-memory": {
+      "types": "./lib/in-memory.d.ts",
+      "default": "./lib/in-memory.js"
+    },
+    "./package.json": "./package.json",
+    "./test/*": {
+      "types": "./test/*.ts",
+      "default": "./test/*.ts"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",

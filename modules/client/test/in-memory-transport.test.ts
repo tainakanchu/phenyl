@@ -6,12 +6,9 @@
  * packages as devDependencies.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createClient,
-  createInMemoryTransport,
-  PhenylInMemoryTransport,
-  SyncTransport,
-} from "../src";
+import * as root from "../src";
+import { createClient, SyncTransport } from "../src";
+import { createInMemoryTransport, PhenylInMemoryTransport } from "../src/in-memory";
 import { createSyncServer, ENTITY } from "./sync-env";
 
 const A = { $inc: { n: 1 } };
@@ -21,6 +18,11 @@ afterEach(() => {
 });
 
 describe("createInMemoryTransport", () => {
+  it("is exported from the entry @phenyl/client/in-memory only", () => {
+    expect("createInMemoryTransport" in root).toBe(false);
+    expect("PhenylInMemoryTransport" in root).toBe(false);
+  });
+
   it("is a RestApiClient (and a SyncTransport) over the given PhenylRestApi", async () => {
     const env = await createSyncServer();
     const transport = createInMemoryTransport<any>(env.restApi);
