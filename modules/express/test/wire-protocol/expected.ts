@@ -676,6 +676,188 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
+  // ADR-0012: the second push skips the recorded prefix (op-1, op-2) and
+  // applies op-3; the third applies nothing. A result with a skipped id is
+  // the full entity. prevVersionId of the first push: D12.
+  "push with operationIds, then the same push again (deduplicated: hasEntity 1)": [
+    {
+      request: {
+        method: "PUT",
+        url: "/api/diary/push",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"diary","id":"d2","versionId":"v-d2-1","operations":[{"$set":{"title":"a"}},{"$set":{"body":"b"}}],"operationIds":["op-1","op-2"]}',
+      },
+      response: {
+        status: 200,
+        body: {
+          type: "push",
+          payload: {
+            n: 1,
+            hasEntity: 0,
+            operations: [],
+            prevVersionId: "<id1>",
+            versionId: "<id2>",
+            appliedOperationIds: [
+              "op-1",
+              "op-2",
+            ],
+            duplicateOperationIds: [],
+          },
+        },
+      },
+    },
+    {
+      request: {
+        method: "PUT",
+        url: "/api/diary/push",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"diary","id":"d2","versionId":"v-d2-1","operations":[{"$set":{"title":"a"}},{"$set":{"body":"b"}},{"$set":{"title":"c"}}],"operationIds":["op-1","op-2","op-3"]}',
+      },
+      response: {
+        status: 200,
+        body: {
+          type: "push",
+          payload: {
+            n: 1,
+            hasEntity: 1,
+            entity: {
+              id: "d2",
+              title: "c",
+              body: "b",
+            },
+            prevVersionId: "<id2>",
+            versionId: "<id3>",
+            appliedOperationIds: [
+              "op-3",
+            ],
+            duplicateOperationIds: [
+              "op-1",
+              "op-2",
+            ],
+          },
+        },
+      },
+    },
+    {
+      request: {
+        method: "PUT",
+        url: "/api/diary/push",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"diary","id":"d2","versionId":"v-d2-1","operations":[{"$set":{"title":"a"}}],"operationIds":["op-1"]}',
+      },
+      response: {
+        status: 200,
+        body: {
+          type: "push",
+          payload: {
+            n: 1,
+            hasEntity: 1,
+            entity: {
+              id: "d2",
+              title: "c",
+              body: "b",
+            },
+            prevVersionId: "<id2>",
+            versionId: "<id3>",
+            appliedOperationIds: [],
+            duplicateOperationIds: [
+              "op-1",
+            ],
+          },
+        },
+      },
+    },
+  ],
+  // ADR-0012: a recorded id after a new one is refused, marked unknown.
+  "push with operationIds (not a prefix: BadRequest, unknown)": [
+    {
+      request: {
+        method: "PUT",
+        url: "/api/diary/push",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"diary","id":"d1","versionId":"v-d1-2","operations":[{"$set":{"title":"a"}}],"operationIds":["op-1"]}',
+      },
+      response: {
+        status: 200,
+        body: {
+          type: "push",
+          payload: {
+            n: 1,
+            hasEntity: 0,
+            operations: [],
+            prevVersionId: "v-d1-2",
+            versionId: "<id1>",
+            appliedOperationIds: [
+              "op-1",
+            ],
+            duplicateOperationIds: [],
+          },
+        },
+      },
+    },
+    {
+      request: {
+        method: "PUT",
+        url: "/api/diary/push",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"diary","id":"d1","versionId":"v-d1-2","operations":[{"$set":{"title":"b"}},{"$set":{"title":"a"}}],"operationIds":["op-2","op-1"]}',
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message: "Cannot deduplicate the push: the operation id \"op-1\" was already applied, but an operation before it was not.",
+            stack: "<stack>",
+            detail: {
+              writeResult: "unknown",
+            },
+          },
+        },
+      },
+    },
+  ],
+  "push with operationIds (invalid: BadRequest, notApplied)": [
+    {
+      request: {
+        method: "PUT",
+        url: "/api/diary/push",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: '{"entityName":"diary","id":"d1","versionId":"v-d1-2","operations":[{"$set":{"title":"a"}}],"operationIds":["op-1","op-2"]}',
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message: "Error in \"RequestData(method=push)\": PushCommand.operationIds must have as many ids as operations (1). 2 given.",
+            stack: "<stack>",
+            detail: {
+              writeResult: "notApplied",
+            },
+          },
+        },
+      },
+    },
+  ],
   // Before the D9 fix, the entity included _PhenylMeta.
   "push (custom validatePushCommand: hasEntity 1)": [
     {

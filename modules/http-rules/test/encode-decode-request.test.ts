@@ -313,6 +313,25 @@ describe("Check encode/decode deep equality: ", () => {
       assert(decodedReqData.sessionId === "foobar");
     });
   });
+  it("push with operationIds (ADR-0012): passed through as is", () => {
+    const reqData: GeneralRequestData = {
+      method: "push",
+      payload: {
+        id: "tokyo",
+        entityName: "hospital",
+        versionId: "abc123",
+        operations: [{ $set: { tel: "a" } }, { $set: { tel: "b" } }],
+        operationIds: ["op-1", "op-2"],
+      },
+      sessionId: "foobar",
+    };
+    const encodedHttpRequest = encodeRequest(reqData);
+    assert.deepStrictEqual(
+      JSON.parse(encodedHttpRequest.body as string).operationIds,
+      ["op-1", "op-2"]
+    );
+    assert.deepStrictEqual(decodeRequest(encodedHttpRequest), reqData);
+  });
   it("delete", () => {
     const reqData: GeneralRequestData = {
       method: "delete",

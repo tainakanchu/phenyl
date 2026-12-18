@@ -319,6 +319,100 @@ export const cases: Case[] = [
     ],
   },
   {
+    name: "push with operationIds, then the same push again (deduplicated: hasEntity 1)",
+    steps: [
+      {
+        reqData: {
+          method: "push",
+          payload: {
+            entityName: "diary",
+            id: "d2",
+            versionId: "v-d2-1",
+            operations: [{ $set: { title: "a" } }, { $set: { body: "b" } }],
+            operationIds: ["op-1", "op-2"],
+          },
+        },
+      },
+      {
+        reqData: {
+          method: "push",
+          payload: {
+            entityName: "diary",
+            id: "d2",
+            versionId: "v-d2-1",
+            operations: [
+              { $set: { title: "a" } },
+              { $set: { body: "b" } },
+              { $set: { title: "c" } },
+            ],
+            operationIds: ["op-1", "op-2", "op-3"],
+          },
+        },
+      },
+      {
+        reqData: {
+          method: "push",
+          payload: {
+            entityName: "diary",
+            id: "d2",
+            versionId: "v-d2-1",
+            operations: [{ $set: { title: "a" } }],
+            operationIds: ["op-1"],
+          },
+        },
+      },
+    ],
+  },
+  {
+    name: "push with operationIds (not a prefix: BadRequest, unknown)",
+    steps: [
+      {
+        reqData: {
+          method: "push",
+          payload: {
+            entityName: "diary",
+            id: "d1",
+            versionId: "v-d1-2",
+            operations: [{ $set: { title: "a" } }],
+            operationIds: ["op-1"],
+          },
+        },
+      },
+      {
+        reqData: {
+          method: "push",
+          payload: {
+            entityName: "diary",
+            id: "d1",
+            versionId: "v-d1-2",
+            operations: [{ $set: { title: "b" } }, { $set: { title: "a" } }],
+            operationIds: ["op-2", "op-1"],
+          },
+        },
+      },
+    ],
+  },
+  {
+    name: "push with operationIds (invalid: BadRequest, notApplied)",
+    steps: [
+      {
+        // Raw: PhenylHttpClient validates the request before sending it.
+        raw: {
+          method: "PUT",
+          url: "/api/diary/push",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entityName: "diary",
+            id: "d1",
+            versionId: "v-d1-2",
+            operations: [{ $set: { title: "a" } }],
+            operationIds: ["op-1", "op-2"],
+          }),
+        },
+      },
+    ],
+  },
+  {
     name: "push (custom validatePushCommand: hasEntity 1)",
     options: { validatePushCommand: () => undefined },
     steps: [
