@@ -191,9 +191,10 @@ export class Versioning {
    *   the others is recorded. `n` is 0 when no id is recorded.
    * - `{ refuse: reason }`: anything else (a recorded id after a new one,
    *   recorded ids in another order, a recorded id on another operation),
-   *   or a base `versionId` that is not among the stored versions (null, or
-   *   trimmed: the ids of older versions are gone, so their absence proves
-   *   nothing). Nothing must be applied.
+   *   or, once versions were trimmed (over 100), a base `versionId` that is
+   *   not among the stored versions (null, or trimmed: the ids of older
+   *   versions are gone, so their absence proves nothing). Nothing must be
+   *   applied.
    */
   public static planDeduplicatedPush<E extends Entity>(
     entity: EntityWithMetaInfo<E>,
@@ -202,7 +203,15 @@ export class Versioning {
     operationIds: string[]
   ): { skip: number } | { refuse: string } {
     const versions: EntityVersion[] = entity._PhenylMeta?.versions ?? [];
-    if (versionId == null || !versions.some((v) => v.id === versionId)) {
+    // The absence of an id is proven by the stored versions when none was
+    // ever trimmed (the first one is the creation of the entity, whose
+    // operation is ""), or for the operations applied since the base
+    // version, when it is stored.
+    const untrimmed = versions.length > 0 && versions[0].op === "";
+    if (
+      !untrimmed &&
+      (versionId == null || !versions.some((v) => v.id === versionId))
+    ) {
       return {
         refuse:
           "the base version of the push is not among the stored versions, so operations applied before it cannot be told apart",

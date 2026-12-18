@@ -234,7 +234,26 @@ describe("push with operationIds (memory-db)", () => {
     expect(stored(client)._PhenylMeta.locked).toBeUndefined();
   });
 
-  it("window: with operationIds, a base outside the stored versions (or null) is refused as unknown", async () => {
+  it("window: a null base with operationIds is accepted while no version was trimmed (lenient validator)", async () => {
+    const { client } = await setup({ lenient: true });
+    const command = {
+      entityName: "counter" as const,
+      id: "c1",
+      versionId: null,
+      operations: [inc("a")],
+      operationIds: ["op-a"],
+    };
+    expect(await client.push(command)).toMatchObject({
+      appliedOperationIds: ["op-a"],
+    });
+    expect(await client.push(command)).toMatchObject({
+      hasEntity: 1,
+      entity: { n: 1 },
+      duplicateOperationIds: ["op-a"],
+    });
+  });
+
+  it("window: once versions were trimmed, a base outside the stored versions (or null) with operationIds is refused as unknown", async () => {
     // Only reachable with a lenient validator: the default one already
     // refuses such a base.
     const { client, versionId } = await setup({ lenient: true });
