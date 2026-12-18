@@ -280,6 +280,9 @@ importers:
 
   modules/client:
     dependencies:
+      '@phenyl/http-rules':
+        specifier: workspace:^
+        version: link:../http-rules
       '@phenyl/interfaces':
         specifier: workspace:^
         version: link:../interfaces

@@ -20,3 +20,8 @@ export {
 export type { Store, LocalStore, LocalStoreOptions } from "./store";
 export { createClient, PhenylClient } from "./client";
 export type { ClientOptions, EntityHandle } from "./client";
+export {
+  createInMemoryTransport,
+  PhenylInMemoryTransport,
+} from "./in-memory-transport";
+export type { InMemoryTransportOptions } from "./in-memory-transport";
