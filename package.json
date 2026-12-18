@@ -29,8 +29,8 @@
   "scripts": {
     "build": "turbo build",
     "clean": "turbo clean",
-    "format": "prettier --write \"modules/!(api-explorer-client)/{src,test,type-test,examples}/**/*.ts\"",
-    "format:check": "prettier --check \"modules/!(api-explorer-client)/{src,test,type-test,examples}/**/*.ts\"",
+    "format": "prettier --write \"modules/!(api-explorer-client)/{src,test,type-test,examples}/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"modules/!(api-explorer-client)/{src,test,type-test,examples}/**/*.{ts,tsx}\"",
     "lint": "turbo lint",
     "lint:fix": "turbo lint:fix",
     "publish": "lerna publish",
