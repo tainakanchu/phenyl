@@ -26,6 +26,7 @@ import {
   applyPullResult,
   applyPushResult,
   commitIdsOf,
+  confirmedCommitIds,
   EntitySyncState,
   isTrustedOperationId,
   planPush,
@@ -46,7 +47,7 @@ import { Lineages, SessionMark } from "./lineage";
 import {
   addUnreachedCommitIds,
   commitWithId,
-  ConfirmedOperationIds,
+  ConfirmedOperations,
   defaultCreateOperationId,
   readWithIds,
 } from "./operation-ids";
@@ -138,11 +139,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /** Generations and epoch (see the class comment). */
   private lineages = new Lineages();
   /**
-   * Trusted operation ids of the pushes the server applied (see
-   * `dropConfirmedCommits`). Not reset by logout / reset: see
-   * `ConfirmedOperationIds`.
+   * Trusted operation ids (with their operations) of the pushes the server
+   * applied, per entity (see `dropConfirmedCommits`). Not reset by logout /
+   * reset: see `ConfirmedOperations`.
    */
-  private confirmedIds = new ConfirmedOperationIds();
+  private confirmed = new ConfirmedOperations();
 
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
@@ -168,21 +169,53 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
   }
 
-  /** Records the trusted ids of a push the server applied. */
-  private recordConfirmed(sentIds: string[] | undefined): void {
-    this.confirmedIds.add(sentIds?.filter((id) => isTrustedOperationId(id)));
+  /**
+   * Records the trusted ids (with their operations) of a push the server
+   * applied to the entity. The ids of the entity's current commits are
+   * never evicted (see `ConfirmedOperations`).
+   */
+  private recordConfirmed(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    sent: SentPush
+  ): void {
+    const { ids, operations } = sent;
+    if (ids === undefined || ids.length !== operations.length) return;
+    const trusted = ids
+      .map((opId, i) => [opId, operations[i]] as const)
+      .filter(([opId]) => isTrustedOperationId(opId));
+    const info = this.isFollowed(entityName, id)
+      ? LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      : undefined;
+    this.confirmed.add(
+      entityKey(entityName, id),
+      trusted.map(([opId]) => opId),
+      trusted.map(([, op]) => op),
+      info?.commitIds ?? []
+    );
   }
 
-  /** The commits of the entity whose ids are in the confirmed-ids registry. */
+  /** The confirmed operations of the entity (operation id -> operation). */
+  private confirmedOf(
+    entityName: EntityNameOf<TM>,
+    id: string
+  ): ReadonlyMap<string, GeneralUpdateOperation> {
+    return this.confirmed.of(entityKey(entityName, id));
+  }
+
+  /**
+   * The commits of the entity that the server is known to have applied: ids
+   * in the registry of the entity on the same operation (none when an id is
+   * on another operation: the ids are misaligned, see `confirmedCommitIds`).
+   */
   private confirmedCommitIdsOf<EN extends EntityNameOf<TM>>(
     entityName: EN,
     id: string
   ): Set<string> {
-    // Only ids aligned with the commits identify them (`commitIdsOf`).
-    const commitIds = commitIdsOf(
-      LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+    return confirmedCommitIds(
+      toSyncState(LocalStateFinder.getEntityInfo(this.state, { entityName, id })),
+      this.confirmedOf(entityName, id)
     );
-    return this.confirmedIds.filter(commitIds ?? []);
   }
 
   /**
@@ -211,7 +244,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         toSyncState(
           LocalStateFinder.getEntityInfo(this.state, { entityName, id })
         ) as EntitySyncState<ResponseEntityOf<TM, EN>>,
-        this.confirmedCommitIdsOf(entityName, id)
+        this.confirmedOf(entityName, id)
       );
     try {
       await this.pullUntilApplied(
@@ -1141,7 +1174,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     // A successful response: the server applied the sent operations (see
     // `applyPushResponse` for a response that is not discarded).
-    if (discarded) this.recordConfirmed(task.sent.ids);
+    if (discarded) this.recordConfirmed(entityName, id, task.sent);
     try {
       return await (discarded
         ? this.catchUpAfterDiscardedPush(
@@ -1196,7 +1229,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // The response could be applied (a malformed one throws above): the
     // server applied the sent operations. Recorded before any write, so
     // that it holds even if the write does not land (F1).
-    this.recordConfirmed(task.sent.ids);
+    this.recordConfirmed(entityName, id, task.sent);
     if (pushed.outcome.type !== "stale") {
       return this.assignPushResult(
         tag,
@@ -1414,7 +1447,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // is stale and must not roll the state back.
       return this.assignToState();
     }
-    return this.assignToState(originChangeToOperation(entityName, id, state));
+    // Commits the server is known to have applied (a push result write that
+    // did not land, F1) are in the pulled origin: removed, so that head does
+    // not count them twice.
+    const withoutConfirmed = removeCommitsByIds(
+      state,
+      this.confirmedOf(entityName, id)
+    );
+    return this.assignToState(
+      withoutConfirmed === state
+        ? originChangeToOperation(entityName, id, state)
+        : entityInfoToOperation(entityName, id, withoutConfirmed)
+    );
   }
 
   /**

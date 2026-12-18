@@ -1,0 +1,215 @@
+/// <reference types="node" />
+/**
+ * Sync-reliability tests (part 8): review findings on client operation ids
+ * (ADR-0007). See sync-reliability.test.ts for conventions.
+ * A = {$inc:{n:1}}, B = {$inc:{n:10}}, C = {$inc:{n:100}}.
+ *
+ * - R1: ids of the right length but misaligned (public
+ *   `LocalStateUpdater.revert` + `commit` while a push is in flight) never
+ *   confirm a commit that was not sent.
+ * - R3 / R4: the registry of confirmed ids is per entity and never forgets
+ *   the ids of the push it is adding (nor ids still present locally).
+ * - R5: a public pull applies the registry too.
+ */
+import { describe, expect } from "vitest";
+import type { Middleware } from "redux";
+import {
+  createSyncEnv,
+  A,
+  B,
+  C,
+  ENTITY,
+  flush,
+  itReduxOnly,
+} from "../sync-helper";
+import { LocalStateUpdater } from "../../src";
+
+const pushes = (env: any) =>
+  env.controllable.all.filter((c: any) => c.method === "push");
+
+const removesTag = (ops: any[]) =>
+  ops.some((op) => op.$set && "network.requests" in op.$set);
+
+/**
+ * A middleware placed after the phenyl middleware. Once armed, it throws
+ * `failure` instead of passing on the first `phenyl/assign` that removes a
+ * network request tag (a push result write that does not land, F1).
+ */
+function dropsNextResultWrite(failure: unknown = new Error("middleware failed")) {
+  let armed = false;
+  let thrown = false;
+  const middleware: Middleware = () => (next) => (action: any) => {
+    if (armed && !thrown && action.type === "phenyl/assign" && removesTag(action.payload)) {
+      thrown = true;
+      throw failure;
+    }
+    return next(action);
+  };
+  return {
+    middleware,
+    arm: () => {
+      armed = true;
+    },
+    get thrown() {
+      return thrown;
+    },
+  };
+}
+
+/** Pushes the current commits; the server applies them, the result write does not land. */
+async function pushNotLanded(env: any, hostile: ReturnType<typeof dropsNextResultWrite>, id = env.id) {
+  const p = env.store.dispatch(env.actions.push({ entityName: ENTITY, id }));
+  hostile.arm();
+  await env.take("push").deliver();
+  await p.catch(() => undefined);
+  expect(hostile.thrown).toBe(true);
+}
+
+describe("[R1] misaligned ids of the same length (public LocalStateUpdater.revert + commit during a push)", () => {
+  itReduxOnly("fixed (was BUG, LOSS): B, which carries A's id after the revert, is not removed as confirmed; it is pushed next", async () => {
+    const env = await createSyncEnv();
+    env.commit(A);
+    env.commit(B);
+    const p1 = env.push(1); // sends [A]
+    const call = env.take("push");
+    expect(call.payload.operations).toEqual([A]);
+    const target = { entityName: ENTITY, id: env.id };
+    env.store.dispatch(
+      env.actions.assign([LocalStateUpdater.revert(env.state(), { ...target, operations: [A] })])
+    );
+    env.store.dispatch(
+      env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: C })])
+    );
+    // [B, C] with the ids of [A, B]: same length, misaligned.
+    expect(env.info().commits).toEqual([B, C]);
+    expect(env.info().commitIds).toHaveLength(2);
+    await call.deliver();
+    await flush();
+    // Nothing is confirmed by id: the entity is pulled (A is on the server).
+    await env.take("pull").deliver();
+    await p1;
+    expect(env.info().commits).toEqual([B, C]);
+    expect(env.info().origin.n).toBe(1);
+
+    const p2 = env.push();
+    await flush();
+    const c2 = env.take("push");
+    expect(c2.payload.operations).toEqual([B, C]);
+    await c2.deliver();
+    await p2;
+    expect((await env.serverEntity()).n).toBe(111);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+    expect(env.state().error).toBeUndefined();
+  });
+});
+
+describe("[R1] misaligned ids against the confirmed-ids registry", () => {
+  itReduxOnly("fixed (was BUG, LOSS): a commit that carries a confirmed id after a revert + commit is pushed, not dropped as confirmed", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    await pushNotLanded(env, hostile); // the server applied A; A stays local
+    const target = { entityName: ENTITY, id: env.id };
+    env.store.dispatch(
+      env.actions.assign([LocalStateUpdater.revert(env.state(), { ...target, operations: [A] })])
+    );
+    env.store.dispatch(
+      env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: C })])
+    );
+    // [C] with A's id.
+    expect(env.info().commits).toEqual([C]);
+    expect(env.info().commitIds).toHaveLength(1);
+    const p = env.push();
+    await flush();
+    const c = env.take("push");
+    expect(c.payload.operations).toEqual([C]);
+    await c.deliver();
+    await p;
+    expect((await env.serverEntity()).n).toBe(101);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+  });
+});
+
+describe("[R3] the confirmed-ids registry never forgets the ids of the push it adds", () => {
+  itReduxOnly("fixed (was BUG, DOUBLE-APPLY): 1100 commits pushed, result write not applied: the next push sends none of them again", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    const target = { entityName: ENTITY, id: env.id };
+    const ops = Array.from({ length: 1100 }, () =>
+      env.actions.commit({ ...target, operation: A })
+    );
+    for (const action of ops) env.store.dispatch(action);
+    await pushNotLanded(env, hostile);
+    expect(env.info().commits).toHaveLength(1100);
+    expect((await env.serverEntity()).n).toBe(1100);
+
+    const p2 = env.push();
+    await flush();
+    await env.take("pull").deliver();
+    await flush();
+    // Fails fast (instead of waiting for a response) if a push was sent.
+    expect(env.controllable.pending).toEqual([]);
+    await p2;
+    expect(pushes(env)).toHaveLength(1);
+    expect((await env.serverEntity()).n).toBe(1100);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().origin).toEqual(await env.serverEntity());
+  }, 20_000);
+});
+
+describe("[R4] the confirmed-ids registry is per entity", () => {
+  itReduxOnly("fixed (was BUG, LOSS): commits copied to another entity (phenyl/replace) are pushed to it", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0, tags: [] } });
+    const otherId = other.entity.id;
+    env.store.dispatch(env.actions.follow(ENTITY, other.entity, other.versionId));
+    env.commit(A);
+    await pushNotLanded(env, hostile);
+    expect((await env.serverEntity()).n).toBe(1);
+    // The application copies the commits of e1 (with their ids) to e2.
+    const s = env.state();
+    const e1 = s.entities[ENTITY][env.id];
+    const e2 = s.entities[ENTITY][otherId];
+    env.store.dispatch(
+      env.actions.replace({
+        ...s,
+        entities: {
+          ...s.entities,
+          [ENTITY]: {
+            ...s.entities[ENTITY],
+            [otherId]: { ...e2, commits: e1.commits, commitIds: e1.commitIds, head: { ...e2.origin, n: 1 } },
+          },
+        },
+      })
+    );
+    const p = env.store.dispatch(env.actions.push({ entityName: ENTITY, id: otherId }));
+    await flush();
+    const c = env.take("push");
+    expect(c.payload.id).toBe(otherId);
+    expect(c.payload.operations).toEqual([A]);
+    await c.deliver();
+    await p;
+    expect((await env.server.get({ entityName: ENTITY, id: otherId })).entity.n).toBe(1);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+});
+
+describe("[R5] a public pull applies the confirmed-ids registry", () => {
+  itReduxOnly("fixed (was BUG): after a result write that did not land, a pull removes the confirmed commit (head no longer counts it twice)", async () => {
+    const hostile = dropsNextResultWrite();
+    const env = await createSyncEnv({ downstreamMiddleware: hostile.middleware });
+    env.commit(A);
+    await pushNotLanded(env, hostile);
+    expect(env.info().commits).toEqual([A]);
+    const p = env.pull();
+    await env.take("pull").deliver();
+    await p;
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().commits).toEqual([]);
+    expect(env.info().commitIds).toEqual([]);
+    expect(env.head().n).toBe(1);
+  });
+});

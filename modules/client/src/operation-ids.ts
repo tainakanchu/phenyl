@@ -133,39 +133,68 @@ export function addUnreachedCommitIds<
 
 /**
  * Operation ids the server is known to have applied (a successful push
- * response, whether or not it could be applied to the LocalState). Kept in
- * memory, bounded (the oldest ids are forgotten first): after a restart of the
- * application it is empty.
+ * response, whether or not it could be applied to the LocalState), with the
+ * operation each was sent with, per entity (`entityKey`: the same commits
+ * copied to another entity, e.g. with `phenyl/replace`, were not applied to
+ * that entity). Kept in memory: after a restart of the application it is
+ * empty.
+ *
+ * Bounded per entity (`capacityPerEntity`, the oldest ids are forgotten
+ * first), but an id is never forgotten while it is in the push being added
+ * or still present among the entity's commits (`present`): an entity may
+ * hold more ids than the capacity. Entries of other entities are never
+ * evicted by an addition.
  *
  * It is about server facts, so it survives logout / reset: an id is unique
- * (generated per commit), so a commit carrying it, wherever it comes from
- * (e.g. a state restored with `phenyl/replace` after a reset), is the very
- * commit the server applied, and must not be sent again.
+ * (generated per commit), so a commit of the same entity carrying it with
+ * the same operation, wherever it comes from (e.g. a state restored with
+ * `phenyl/replace` after a reset), is the very commit the server applied,
+ * and must not be sent again. A commit carrying it with another operation
+ * means the ids of that state are misaligned (`confirmedCommitIds` of
+ * `@phenyl/sync-core`).
  */
-export class ConfirmedOperationIds {
-  private readonly ids = new Set<string>();
+export class ConfirmedOperations {
+  private readonly byEntity = new Map<
+    string,
+    Map<string, GeneralUpdateOperation>
+  >();
 
-  constructor(readonly capacity = 1000) {}
+  constructor(readonly capacityPerEntity = 1000) {}
 
-  add(ids: readonly string[] | undefined): void {
-    if (!ids) return;
-    for (const id of ids) {
-      this.ids.delete(id);
-      this.ids.add(id);
+  /**
+   * Records the pairs (`ids[i]`, `operations[i]`) of a push the server
+   * applied to the entity `key`. `present`: ids of the entity's commits now,
+   * never evicted.
+   */
+  add(
+    key: string,
+    ids: readonly string[],
+    operations: readonly GeneralUpdateOperation[],
+    present: readonly string[] = []
+  ): void {
+    if (ids.length === 0) return;
+    let entries = this.byEntity.get(key);
+    if (!entries) {
+      entries = new Map();
+      this.byEntity.set(key, entries);
     }
-    // A Set iterates in insertion order: the first ones are the oldest.
-    for (const id of this.ids) {
-      if (this.ids.size <= this.capacity) break;
-      this.ids.delete(id);
+    ids.forEach((id, i) => {
+      entries!.delete(id);
+      entries!.set(id, operations[i]);
+    });
+    if (entries.size <= this.capacityPerEntity) return;
+    const kept = new Set([...ids, ...present]);
+    // A Map iterates in insertion order: the first ones are the oldest.
+    for (const id of entries.keys()) {
+      if (entries.size <= this.capacityPerEntity) break;
+      if (!kept.has(id)) entries.delete(id);
     }
   }
 
-  has(id: string): boolean {
-    return this.ids.has(id);
-  }
-
-  /** The registered ids among `ids`. */
-  filter(ids: readonly string[]): Set<string> {
-    return new Set(ids.filter((id) => this.ids.has(id)));
+  /** The confirmed operations of the entity `key` (operation id -> operation). */
+  of(key: string): ReadonlyMap<string, GeneralUpdateOperation> {
+    return this.byEntity.get(key) ?? EMPTY;
   }
 }
+
+const EMPTY: ReadonlyMap<string, GeneralUpdateOperation> = new Map();
