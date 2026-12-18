@@ -26,7 +26,11 @@ import {
   PullActionOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
-import { OperationOutcome, SyncEngine } from "@phenyl/client";
+import {
+  OperationIdDedup,
+  OperationOutcome,
+  SyncEngine,
+} from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
 import {
   isConnectAction,
@@ -71,6 +75,11 @@ export type MiddlewareOptions<TM extends GeneralTypeMap> = {
    * `SyncEngineOptions.requestTimeoutMs` of `@phenyl/client`, ADR-0009).
    */
   requestTimeoutMs?: number;
+  /**
+   * Sending operation ids for server-side deduplication (ADR-0012; default
+   * `"auto"`): see `SyncEngineOptions.operationIdDedup` of `@phenyl/client`.
+   */
+  operationIdDedup?: OperationIdDedup;
 };
 
 export function createMiddleware<TM extends GeneralTypeMap>(
@@ -87,7 +96,8 @@ export function createMiddleware<TM extends GeneralTypeMap>(
       client,
       next,
       options.createOperationId,
-      options.requestTimeoutMs
+      options.requestTimeoutMs,
+      options.operationIdDedup
     );
     const connection = new PhenylReduxConnection(storeKey, handler);
     return <EN extends EntityNameOf<TM>, UN extends UserEntityNameOf<TM>>(
@@ -207,7 +217,8 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     client: RestApiClient<TM>,
     next: Next,
     createOperationId?: () => string,
-    requestTimeoutMs?: number
+    requestTimeoutMs?: number,
+    operationIdDedup?: OperationIdDedup
   ) {
     this.getState = getState;
     this.client = client;
@@ -218,6 +229,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     this.engine = new SyncEngine<TM, AnyAction>({
       createOperationId,
       requestTimeoutMs,
+      operationIdDedup,
       getState: () => this.getState(),
       transport: {
         push: (command, sessionId) => this.client.push(command, sessionId),

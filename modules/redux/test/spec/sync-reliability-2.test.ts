@@ -87,11 +87,11 @@ describe("[H6] logout while a push is in flight", () => {
 });
 
 describe("[H7] NetworkFailed on a push that the server actually saved", () => {
-  // PROTOCOL LIMITATION: without an idempotency key / client-side op ids the
-  // client cannot know the push reached the server. Ideal: server.n === 1 after
-  // repush (repush recognised as duplicate) and local origin.n === 1.
-  it("current behavior (PROTOCOL LIMITATION): repush applies the op a second time on the server", async () => {
-    const env = await createSyncEnv();
+  // PROTOCOL LIMITATION without operation ids on the wire (operationIdDedup
+  // "off", or a server before ADR-0012): the client cannot know the push
+  // reached the server.
+  it("current behavior without operation ids on the wire (PROTOCOL LIMITATION): repush applies the op a second time on the server", async () => {
+    const env = await createSyncEnv({ operationIdDedup: "off" });
     const v0 = env.inserted.versionId;
     env.commit(A);
     const p = env.push();
@@ -117,6 +117,41 @@ describe("[H7] NetworkFailed on a push that the server actually saved", () => {
     expect(env.state().unreachedCommits).toEqual([]);
     // Note: repush does not set network.isOnline back to true.
     expect(env.state().network.isOnline).toBe(false);
+  });
+
+  it("fixed (Phase 6, ADR-0012): the repush carries the same operation ids and the server applies the op once", async () => {
+    const env = await createSyncEnv();
+    const v0 = env.inserted.versionId;
+    env.commit(A);
+    const [commitId] = env.info().commitIds;
+    const p = env.push();
+    const push = env.take("push");
+    expect(push.payload.operationIds).toEqual([commitId]);
+    await push.executeOnServer(); // saved: server n = 1
+    push.fail(networkFailed()); // ...but the response is lost
+    await p;
+    expect(env.info().commits).toEqual([A]);
+    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
+
+    const r = env.repush();
+    await flush();
+    const re = env.take("push");
+    expect(re.payload).toMatchObject({
+      versionId: v0,
+      operations: [A],
+      operationIds: [commitId],
+    });
+    await re.deliver();
+    expect(re.serverResult).toMatchObject({
+      hasEntity: 1,
+      appliedOperationIds: [],
+      duplicateOperationIds: [commitId],
+    });
+    await r;
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.info().origin.n).toBe(1);
+    expect(env.info().commits).toEqual([]);
+    expect(env.state().unreachedCommits).toEqual([]);
   });
 });
 

@@ -21,7 +21,7 @@ import { randomStringWithTimeStamp } from "@phenyl/utils";
 import { SyncEngine } from "./engine";
 import { createEntityHandles, EntityHandle } from "./entity-handle";
 import { createLocalStore, LocalStore, Store } from "./store";
-import { SyncTransport } from "./types";
+import { OperationIdDedup, SyncTransport } from "./types";
 import { OperationOutcome } from "./outcome";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
@@ -54,6 +54,11 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
    * `SyncEngineOptions.requestTimeoutMs` and ADR-0009.
    */
   requestTimeoutMs?: number;
+  /**
+   * Sending operation ids for server-side deduplication (ADR-0012; default
+   * `"auto"`): see `SyncEngineOptions.operationIdDedup`.
+   */
+  operationIdDedup?: OperationIdDedup;
 };
 
 /**
@@ -107,6 +112,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
       transport: options.transport,
       createOperationId: options.createOperationId,
       requestTimeoutMs: options.requestTimeoutMs,
+      operationIdDedup: options.operationIdDedup,
       getState: () => store.getState(),
       writer: {
         apply: (ops) => {

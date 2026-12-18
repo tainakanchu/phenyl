@@ -82,7 +82,12 @@ export type ReduxSyncEnvOptions = SyncEnvOptions & {
    * engine's writes (`phenyl/assign`) pass through it before the reducer.
    */
   downstreamMiddleware?: Middleware;
+  /** The engine's `operationIdDedup` (ADR-0012), on every front-end. */
+  operationIdDedup?: "auto" | "on" | "off";
 };
+
+/** Engine options passed to every front-end. */
+export type FrontEndOptions = { operationIdDedup?: "auto" | "on" | "off" };
 
 export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
   const base = await createSyncServer(options);
@@ -93,12 +98,17 @@ export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
   const actions = new ActionCreator<any>();
   const frontEnd: FrontEndBuilt =
     currentFrontEnd === "redux"
-      ? createReduxFrontEnd(controllable.client, options.downstreamMiddleware)
+      ? createReduxFrontEnd(
+          controllable.client,
+          options.downstreamMiddleware,
+          options
+        )
       : currentFrontEnd === "client"
-        ? createClientFrontEnd(controllable.client)
+        ? createClientFrontEnd(controllable.client, options)
         : createReduxClientFrontEnd(
             controllable.client,
-            currentFrontEnd === "reduxClientOwnTags"
+            currentFrontEnd === "reduxClientOwnTags",
+            options
           );
   const { store } = frontEnd;
 
@@ -154,10 +164,15 @@ export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
   return env;
 }
 
-function createReduxFrontEnd(client: any, downstream?: Middleware) {
+function createReduxFrontEnd(
+  client: any,
+  downstream?: Middleware,
+  options: FrontEndOptions = {}
+) {
   const { reducer, middleware } = createRedux<any>({
     client,
     storeKey: "phenyl",
+    operationIdDedup: options.operationIdDedup,
   });
   const store: any = createStore(
     combineReducers({ phenyl: reducer as any }),
@@ -284,10 +299,11 @@ const CLIENT_TAGGED_TYPES = new Set([
  * `dispatch(action)` calls the client method of the action (its tag becomes
  * the network request tag) and returns what the method returns.
  */
-function createClientFrontEnd(transport: any) {
+function createClientFrontEnd(transport: any, options: FrontEndOptions = {}) {
   const slot = tagSlot();
   const client = createClient<any>({
     transport,
+    operationIdDedup: options.operationIdDedup,
     createTag: () => {
       const tag = slot.take();
       if (tag === undefined) throw new Error("No action tag to use");
@@ -319,11 +335,13 @@ function createClientFrontEnd(transport: any) {
  */
 function createReduxClientFrontEnd(
   transport: any,
-  ownTags: boolean
+  ownTags: boolean,
+  options: FrontEndOptions = {}
 ): FrontEndBuilt {
   const { reducer, middleware } = createRedux<any>({
     client: transport,
     storeKey: "phenyl",
+    operationIdDedup: options.operationIdDedup,
   });
   const reduxStore: any = createStore(
     combineReducers({ phenyl: reducer as any }),
@@ -422,17 +440,18 @@ function createReduxClientFrontEnd(
  */
 export function createFrontEnd(
   frontEnd: FrontEnd,
-  transport: any
+  transport: any,
+  options: FrontEndOptions = {}
 ): FrontEndBuilt {
   switch (frontEnd) {
     case "redux":
-      return createReduxFrontEnd(transport);
+      return createReduxFrontEnd(transport, undefined, options);
     case "client":
-      return createClientFrontEnd(transport);
+      return createClientFrontEnd(transport, options);
     case "reduxClient":
-      return createReduxClientFrontEnd(transport, false);
+      return createReduxClientFrontEnd(transport, false, options);
     case "reduxClientOwnTags":
-      return createReduxClientFrontEnd(transport, true);
+      return createReduxClientFrontEnd(transport, true, options);
   }
 }
 

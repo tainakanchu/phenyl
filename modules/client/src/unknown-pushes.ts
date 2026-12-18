@@ -37,6 +37,22 @@ export type UnknownPush = {
    * trusted id). False when some were legacy ids (or none was usable).
    */
   idsCoverSent: boolean;
+  /**
+   * Whether the request carried its ids on the wire (`operationIds`,
+   * ADR-0012): only then may a resend with the same ids resolve it on a
+   * deduplicating server.
+   */
+  operationIdsSent: boolean;
+  /**
+   * Whether it also sent an operation that is not in the commits (a
+   * pushAndCommit): a resend of the commits cannot include it.
+   */
+  extraOperation: boolean;
+  /**
+   * Set when a resend resolved it (ADR-0012): its own late response is then
+   * ignored.
+   */
+  resolvedByResend?: boolean;
 };
 
 /** The optional fields of a new entry (`UnknownPushes.add`). */
@@ -45,6 +61,8 @@ export type UnknownPushFields = {
   answered?: boolean;
   sentCommitCount?: number;
   idsCoverSent?: boolean;
+  operationIdsSent?: boolean;
+  extraOperation?: boolean;
 };
 
 /**
@@ -119,6 +137,8 @@ export class UnknownPushes {
       answered: fields.answered ?? false,
       sentCommitCount: fields.sentCommitCount ?? 0,
       idsCoverSent: fields.idsCoverSent ?? false,
+      operationIdsSent: fields.operationIdsSent ?? false,
+      extraOperation: fields.extraOperation ?? false,
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
     this.order.set(unknown, key);
@@ -175,6 +195,17 @@ export class UnknownPushes {
     return this.byEntity
       .get(key)
       ?.find((unknown) => blocksPush(unknown, generation, commitIds));
+  }
+
+  /** Every entry of the entity that blocks its pushes in this state. */
+  allBlocking(
+    key: string,
+    generation: string,
+    commitIds: readonly string[]
+  ): UnknownPush[] {
+    return (this.byEntity.get(key) ?? []).filter((unknown) =>
+      blocksPush(unknown, generation, commitIds)
+    );
   }
 
   /**

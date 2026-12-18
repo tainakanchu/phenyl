@@ -1,0 +1,395 @@
+/**
+ * Operation ids on the wire (ADR-0012): `@phenyl/client` sends the trusted
+ * operation ids of a push as `PushCommand.operationIds`, and, once the
+ * server has proven that it deduplicates (`appliedOperationIds` in a push
+ * result), resends a push of unknown result instead of blocking the entity.
+ * Over the real in-memory server (`./sync-env`) with a controllable
+ * transport; "old server": the same server behind a transport that drops
+ * `operationIds` (a server that ignores the field).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createClient,
+  createLocalStore,
+  PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
+} from "../src";
+import { createServerError, markWriteResult } from "@phenyl/utils";
+import {
+  createControllableClient,
+  createSyncServer,
+  ENTITY,
+  flush,
+  networkFailed,
+} from "./sync-env";
+
+const TIMEOUT = 1000;
+const A = { $inc: { n: 1 }, $push: { tags: "a" } };
+const B = { $inc: { n: 10 }, $push: { tags: "b" } };
+const C = { $inc: { n: 100 }, $push: { tags: "c" } };
+
+/** A server that does not know `operationIds` (it never sees them). */
+function oldServer(server: any) {
+  return new Proxy(server, {
+    get(target, prop) {
+      if (prop === "push") {
+        return (command: any) => {
+          const withoutIds = { ...command };
+          delete withoutIds.operationIds;
+          return target.push(withoutIds);
+        };
+      }
+      const v = target[prop];
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+async function createEnv(
+  options: {
+    old?: boolean;
+    requestTimeoutMs?: number;
+    operationIdDedup?: "auto" | "off" | "on";
+    createOperationId?: () => string;
+  } = {}
+) {
+  const base = await createSyncServer();
+  const controllable = options.old
+    ? createControllableClient(oldServer(base.server))
+    : base.controllable;
+  const client = createClient<any>({
+    transport: controllable.client,
+    requestTimeoutMs: options.requestTimeoutMs,
+    operationIdDedup: options.operationIdDedup,
+    createOperationId: options.createOperationId,
+  });
+  await client.useEntities([ENTITY]);
+  const counter = client.entity(ENTITY, base.id);
+  await counter.follow(base.inserted.entity, base.inserted.versionId);
+  const pushes = () =>
+    controllable.all.filter((c) => c.method === "push").map((c) => c.payload);
+  const ref = { entityName: ENTITY, id: base.id };
+  return { ...base, controllable, take: controllable.take, client, counter, pushes, ref };
+}
+
+type Env = Awaited<ReturnType<typeof createEnv>>;
+
+/** A push the client sends and the server answers (proves dedup when it does). */
+async function pushDelivered(env: Env, op: object) {
+  const push = env.client.commitAndPush({ ...env.ref, operation: op });
+  await flush();
+  await env.take("push").deliver();
+  await push;
+}
+
+async function timeOut() {
+  vi.advanceTimersByTime(TIMEOUT);
+  await flush();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("which pushes carry operationIds", () => {
+  it("a push of commits with trusted ids sends them, in order", async () => {
+    const env = await createEnv();
+    await env.counter.commit(A);
+    await env.counter.commit(B);
+    const ids = env.counter.info()!.commitIds;
+    const push = env.counter.push();
+    await flush();
+    expect(env.pushes()[0].operationIds).toEqual(ids);
+    await env.take("push").deliver();
+    await push;
+    expect(await env.serverEntity()).toMatchObject({ n: 11 });
+  });
+
+  it("pushAndCommit: the extra operation has its own id", async () => {
+    const env = await createEnv();
+    await env.counter.commit(A);
+    const [commitId] = env.counter.info()!.commitIds!;
+    const push = env.client.pushAndCommit({ ...env.ref, operation: B });
+    await flush();
+    const { operationIds, operations } = env.pushes()[0];
+    expect(operations).toEqual([A, B]);
+    expect(operationIds).toHaveLength(2);
+    expect(operationIds[0]).toBe(commitId);
+    expect(operationIds[1]).not.toBe(commitId);
+    expect(typeof operationIds[1]).toBe("string");
+    await env.take("push").deliver();
+    await push;
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 11 });
+  });
+
+  it("no ids when a commit has a legacy id (all or nothing)", async () => {
+    const base = await createSyncServer();
+    const store = createLocalStore<any>({
+      entities: {
+        [ENTITY]: {
+          [base.id]: {
+            origin: base.inserted.entity,
+            versionId: base.inserted.versionId,
+            commits: [A],
+            head: { ...base.inserted.entity, n: 1, tags: ["a"] },
+          },
+        },
+      },
+      network: { requests: [], isOnline: true },
+      unreachedCommits: [],
+    } as any);
+    const client = createClient<any>({ transport: base.controllable.client, store });
+    const counter = client.entity(ENTITY, base.id);
+    await counter.commit(B);
+    expect(counter.info()!.commitIds![0].startsWith("legacy-")).toBe(true);
+    const push = counter.push();
+    await flush();
+    expect(base.controllable.all[0].payload).not.toHaveProperty("operationIds");
+    await base.take("push").deliver();
+    await push;
+  });
+
+  it('operationIdDedup "off": no ids', async () => {
+    const env = await createEnv({ operationIdDedup: "off" });
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    expect(env.pushes()[0]).not.toHaveProperty("operationIds");
+    await env.take("push").deliver();
+    await push;
+  });
+
+  it('a custom createOperationId: no ids unless operationIdDedup is "on"', async () => {
+    let n = 0;
+    const auto = await createEnv({ createOperationId: () => `op${++n}` });
+    const p1 = auto.client.commitAndPush({ ...auto.ref, operation: A });
+    await flush();
+    expect(auto.pushes()[0]).not.toHaveProperty("operationIds");
+    await auto.take("push").deliver();
+    await p1;
+    const on = await createEnv({
+      createOperationId: () => `op${++n}`,
+      operationIdDedup: "on",
+    });
+    const p2 = on.client.commitAndPush({ ...on.ref, operation: A });
+    await flush();
+    expect(on.pushes()[0].operationIds).toEqual([`op${n}`]);
+    await on.take("push").deliver();
+    await p2;
+  });
+
+  it("no Web Crypto (only the Math.random fallback): no ids", async () => {
+    vi.stubGlobal("crypto", undefined);
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    expect(env.counter.info()!.commitIds).toHaveLength(1);
+    expect(env.pushes()[0]).not.toHaveProperty("operationIds");
+    await env.take("push").deliver();
+    await push;
+  });
+});
+
+describe("lost after apply (H7) with a deduplicating server", () => {
+  it("NetworkFailed after the server applied: repush resends the same ids, applied once", async () => {
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    const call = env.take("push");
+    await call.executeOnServer();
+    call.fail(networkFailed());
+    await push;
+    expect(env.client.getState().unreachedCommits).toHaveLength(1);
+
+    const repush = env.client.repush();
+    await flush();
+    expect(env.pushes()[1].operationIds).toEqual(env.pushes()[0].operationIds);
+    await env.take("push").deliver();
+    await repush;
+    expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 1, tags: ["a"] });
+    expect(env.client.getState().unreachedCommits).toEqual([]);
+  });
+
+  it("after an app restart (a new client over a JSON copy of the LocalState): applied once", async () => {
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    const call = env.take("push");
+    await call.executeOnServer();
+    call.fail(networkFailed());
+    await push;
+
+    const saved = JSON.parse(JSON.stringify(env.client.getState()));
+    const controllable = createControllableClient(env.server);
+    const restarted = createClient<any>({
+      transport: controllable.client,
+      store: createLocalStore<any>(saved),
+    });
+    const counter = restarted.entity(ENTITY, env.id);
+    const again = counter.push();
+    await flush();
+    await controllable.take("push").deliver();
+    await again;
+    expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+    expect(counter.info()!.commits).toEqual([]);
+    expect(counter.get()).toMatchObject({ n: 1, tags: ["a"] });
+    // No new error (the NetworkFailed of the first client was saved).
+    expect(restarted.getState().error).toEqual(saved.error);
+    expect(restarted.getState().unreachedCommits).toEqual([]);
+  });
+
+  it("partially applied: a resend with a new commit applies only the new one", async () => {
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    const call = env.take("push");
+    await call.executeOnServer();
+    call.fail(networkFailed());
+    await push;
+    await env.counter.commit(B);
+    const again = env.counter.push();
+    await flush();
+    await env.take("push").deliver();
+    await again;
+    expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(env.counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(env.counter.info()!.commits).toEqual([]);
+  });
+});
+
+describe("a push of unknown result", () => {
+  async function timedOutPush(env: Env, op: object) {
+    const push = env.client.commitAndPush({ ...env.ref, operation: op });
+    await flush();
+    const call = env.take("push");
+    await call.executeOnServer();
+    await timeOut();
+    await push;
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    return call;
+  }
+
+  it("with proven dedup: the next push resends it with the same ids and resolves it (applied once)", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    const original = await timedOutPush(env, B);
+    const outcome = env.client.pushWithOutcome(env.ref);
+    await flush();
+    const resent = env.pushes()[2];
+    expect(resent.operationIds).toEqual(env.pushes()[1].operationIds);
+    await env.take("push").deliver();
+    expect(await outcome).toMatchObject({ status: "confirmed" });
+    expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(env.counter.get()).toMatchObject({ n: 11 });
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.client.getState().error).toBeFalsy();
+    // The late response of the original changes nothing.
+    original.release();
+    await flush();
+    expect(env.client.getState().error).toBeFalsy();
+    expect(env.counter.get()).toMatchObject({ n: 11 });
+    // Not blocked any more.
+    await pushDelivered(env, C);
+    expect(await env.serverEntity()).toMatchObject({ n: 111 });
+  });
+
+  it("with proven dedup, an unknown server error: resent on the next push", async () => {
+    const env = await createEnv();
+    await pushDelivered(env, A);
+    const push = env.client.commitAndPush({ ...env.ref, operation: B });
+    await flush();
+    const call = env.take("push");
+    await call.executeOnServer();
+    call.fail(
+      markWriteResult(createServerError("lost", "InternalServer"), "unknown")
+    );
+    await flush();
+    // The verifying pull finds another versionId: unknown.
+    await env.take("pull").deliver();
+    await push;
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    const again = env.counter.push();
+    await flush();
+    await env.take("push").deliver();
+    await again;
+    expect(await env.serverEntity()).toMatchObject({ n: 11 });
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.client.getState().error).toBeFalsy();
+  });
+
+  it("an error on the resend does not resolve it: the original's late failure still reports an unknown result", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    const original = await timedOutPush(env, B);
+    const again = env.counter.push();
+    await flush();
+    env
+      .take("push")
+      .fail(markWriteResult(createServerError("busy", "BadRequest"), "notApplied"));
+    await again;
+    expect(env.client.getState().error).toMatchObject({ message: "busy" });
+    expect(env.counter.info()!.commits).toEqual([B]);
+    original.fail(networkFailed());
+    await flush();
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    // A later resend resolves it.
+    const third = env.counter.push();
+    await flush();
+    await env.take("push").deliver();
+    await third;
+    expect(await env.serverEntity()).toMatchObject({ n: 11 });
+    expect(env.counter.info()!.commits).toEqual([]);
+  });
+
+  it("without proven dedup (no push answered yet): blocked as before", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await timedOutPush(env, A);
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(1);
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+  });
+
+  it("an old server (ignores operationIds): ids are sent, nothing is resent, blocked as before", async () => {
+    const env = await createEnv({ old: true, requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    expect(env.pushes()[0].operationIds).toHaveLength(1);
+    await timedOutPush(env, B);
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(2);
+    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+  });
+
+  it("the proof is revoked by an id-carrying push answered without appliedOperationIds (e.g. a rolling deploy)", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    // Answered by an old server node.
+    const push = env.client.commitAndPush({ ...env.ref, operation: B });
+    await flush();
+    const call = env.take("push");
+    const command = { ...call.payload };
+    delete command.operationIds;
+    call.respondWith(await env.server.push(command));
+    await push;
+    await timedOutPush(env, C);
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(3);
+  });
+
+  it("pushAndCommit of unknown result: not resent (its operation is not in the commits), blocked as before", async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    await pushDelivered(env, A);
+    const push = env.client.pushAndCommit({ ...env.ref, operation: B });
+    await flush();
+    await env.take("push").executeOnServer();
+    await timeOut();
+    await push;
+    await env.counter.commit(C);
+    await env.counter.push();
+    expect(env.pushes()).toHaveLength(2);
+  });
+});

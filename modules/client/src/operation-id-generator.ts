@@ -44,3 +44,19 @@ export function defaultCreateOperationId(): string {
   // The lengths make the concatenation unambiguous within a process.
   return `${time}${counter.length.toString(36)}${counter}${randomString(16)}`;
 }
+
+/**
+ * Whether `defaultCreateOperationId` generates ids from Web Crypto
+ * (`randomUUID` or `getRandomValues`) on this platform, i.e. ids random
+ * enough to be sent to the server for deduplication (ADR-0012). The
+ * `Math.random()` fallback is not: two clients could produce the same id,
+ * and the server would then skip an operation it never applied.
+ */
+export function hasStrongDefaultOperationIds(): boolean {
+  const cryptoObject = (globalThis as { crypto?: CryptoLike }).crypto;
+  return (
+    cryptoObject != null &&
+    (typeof cryptoObject.randomUUID === "function" ||
+      typeof cryptoObject.getRandomValues === "function")
+  );
+}

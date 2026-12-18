@@ -237,6 +237,8 @@ const GENERATED_VALUE_KEYS = new Set([
   "prevVersionId",
   "tag",
   "actionTag",
+  // The client operation id stored with a pushed version (ADR-0012).
+  "opId",
 ]);
 
 /** Generated values are random strings of at least this length. */
@@ -249,6 +251,11 @@ const GENERATED_ELEMENT_KEYS = new Set([
   // LocalEntityInfo.commitIds and UnreachedCommit.commitIds: operation ids
   // (ADR-0007), e.g. UUIDs or "legacy-..." ids.
   "commitIds",
+  // The same ids on the wire (ADR-0012): PushCommand.operationIds and the
+  // ids of a push result.
+  "operationIds",
+  "appliedOperationIds",
+  "duplicateOperationIds",
 ]);
 
 /**

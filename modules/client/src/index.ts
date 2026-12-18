@@ -1,7 +1,12 @@
 export { SyncEngine } from "./engine";
 export { writeResultOf } from "@phenyl/utils";
 export type { WriteResult } from "@phenyl/utils";
-export type { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
+export type {
+  OperationIdDedup,
+  SyncEngineOptions,
+  SyncTransport,
+  SyncWriter,
+} from "./types";
 export {
   DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
   FOLLOW_UP_PULL_ERROR_PREFIX,

@@ -73,4 +73,21 @@ export type SyncEngineOptions<TM extends GeneralTypeMap, W> = {
    * timeout. Must be a positive finite number.
    */
   requestTimeoutMs?: number;
+  /**
+   * Server-side deduplication by operation id (ADR-0012).
+   * - `"auto"` (default): a push carries `PushCommand.operationIds` when
+   *   every operation it sends has a trusted id (no legacy id) and the ids
+   *   come from the default generator with Web Crypto. Once a push result
+   *   proves that the server deduplicates (`appliedOperationIds`), a push
+   *   of unknown result is resent (with the same ids) by the next push of
+   *   its entity instead of blocking it.
+   * - `"on"`: as `"auto"`, also with a custom `createOperationId` or
+   *   without Web Crypto (the application vouches that its ids are unique
+   *   across clients: a collision makes the server skip an operation).
+   * - `"off"`: no ids are sent (the behaviour before ADR-0012).
+   */
+  operationIdDedup?: OperationIdDedup;
 };
+
+/** See `SyncEngineOptions.operationIdDedup`. */
+export type OperationIdDedup = "auto" | "on" | "off";

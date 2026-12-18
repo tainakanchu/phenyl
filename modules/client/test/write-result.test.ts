@@ -23,13 +23,17 @@ const TIMEOUT = 1000;
 class DriverError extends Error {}
 
 async function createEnv(
-  options: Parameters<typeof createSyncServer>[0] & { requestTimeoutMs?: number } = {}
+  options: Parameters<typeof createSyncServer>[0] & {
+    requestTimeoutMs?: number;
+    operationIdDedup?: "auto" | "off";
+  } = {}
 ) {
-  const { requestTimeoutMs, ...serverOptions } = options;
+  const { requestTimeoutMs, operationIdDedup, ...serverOptions } = options;
   const base = await createSyncServer(serverOptions);
   const client = createClient<any>({
     transport: base.controllable.client,
     requestTimeoutMs,
+    operationIdDedup,
   });
   await client.useEntities([ENTITY]);
   const counter = client.entity(ENTITY, base.id);
@@ -565,8 +569,8 @@ describe("wrapExecution failing without a write, the client behind the server: f
 });
 
 describe("resolveUnknown", () => {
-  async function blocked() {
-    const env = await createEnv();
+  async function blocked(options: { operationIdDedup?: "auto" | "off" } = {}) {
+    const env = await createEnv(options);
     env.counter.commit(A);
     const push = env.counter.push();
     await flush();
@@ -580,8 +584,9 @@ describe("resolveUnknown", () => {
     return env;
   }
 
-  it('"retry": the block and its error are cleared, the commits can be pushed again', async () => {
-    const env = await blocked();
+  it('"retry" without operation ids on the wire: the block and its error are cleared, the commits can be pushed again', async () => {
+    // operationIdDedup "off": the behaviour before ADR-0012.
+    const env = await blocked({ operationIdDedup: "off" });
     await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
     expect(env.client.getState().error).toBeUndefined();
     expect(env.counter.info()!.commits).toEqual([A]);
@@ -590,6 +595,19 @@ describe("resolveUnknown", () => {
     await push;
     // The application accepted the risk: applied twice.
     expect((await env.serverEntity()).n).toBe(2);
+  });
+
+  it('"retry" with operation ids on the wire (ADR-0012): the commits pushed again are deduplicated by the server', async () => {
+    const env = await blocked();
+    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
+    expect(env.client.getState().error).toBeUndefined();
+    expect(env.counter.info()!.commits).toEqual([A]);
+    const push = env.counter.push();
+    await env.take("push").deliver();
+    await push;
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 1 });
   });
 
   it('"discard": the sent commits are dropped and the entity is pulled', async () => {

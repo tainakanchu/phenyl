@@ -282,6 +282,9 @@ type LineageCheck = {
   unreachedBefore: string[];
 };
 
+/** `dedup`: the engines send operation ids (ADR-0012; else "off"). */
+type RunOptions = { dedup?: boolean };
+
 /**
  * Runs `commands` through `frontEnd` on a fresh server, checking the
  * invariants after every step (`check: true`), and returns its outcome.
@@ -289,8 +292,10 @@ type LineageCheck = {
 export async function runSequence(
   frontEnd: Leg,
   commands: Command[],
-  check = true
+  check = true,
+  options: RunOptions = {}
 ): Promise<RunOutcome> {
+  const dedup = options.dedup === true;
   const base = await createSyncServer();
   const { server, controllable } = base;
   const second = await server.insertAndGet({
@@ -301,7 +306,11 @@ export async function runSequence(
   const built =
     frontEnd === "legacy"
       ? createLegacyStore(controllable.client)
-      : createFrontEnd(frontEnd, controllable.client);
+      : createFrontEnd(frontEnd, controllable.client, {
+          // Without dedup: no ids on the wire, as before ADR-0012 (and as
+          // the v4.2.0 middleware it is compared with).
+          operationIdDedup: dedup ? "auto" : "off",
+        });
   const { store } = built;
   const actions = new ActionCreator<any>();
 
@@ -484,7 +493,11 @@ export async function runSequence(
           for (const token of tokensOfCall(call)) {
             const t = tokens.get(token);
             if (t) {
-              t.max += 1;
+              // H7: sent again, applied again; with dedup (ADR-0012) the
+              // server skips it: still at most once on the server. Head may
+              // show it twice either way (pulled into origin while still
+              // in the commits, until the resend is answered).
+              if (!dedup) t.max += 1;
               t.relaxed = true;
             }
           }
@@ -515,6 +528,9 @@ export async function runSequence(
     if (how === "deliver") {
       count(`delivered ${call.method}`);
       const result = call.serverResult;
+      if (call.method === "push" && result?.duplicateOperationIds?.length > 0) {
+        count("deduplicated push");
+      }
       if (call.method === "push" && result?.hasEntity) {
         count("full-entity push response");
         meet("H1'", en);
@@ -1051,11 +1067,11 @@ const DIFFERENTIAL_FRONT_ENDS: FrontEnd[] = [
   "reduxClientOwnTags",
 ];
 
-async function checkSequence(commands: Command[]) {
+async function checkSequence(commands: Command[], options: RunOptions = {}) {
   const outcomes: RunOutcome[] = [];
   for (const frontEnd of DIFFERENTIAL_FRONT_ENDS) {
     try {
-      outcomes.push(await runSequence(frontEnd, commands));
+      outcomes.push(await runSequence(frontEnd, commands, true, options));
     } catch (error: any) {
       if (error && typeof error.message === "string") {
         error.message = `[${frontEnd} front-end] ${error.message}`;
@@ -1349,7 +1365,7 @@ describe("random operation sequences: front-ends agree and the invariants hold",
       );
       resetReached();
       try {
-        await fc.assert(fc.asyncProperty(sequenceArb(false), checkSequence), {
+        await fc.assert(fc.asyncProperty(sequenceArb(false), (commands) => checkSequence(commands)), {
           numRuns: NUM_RUNS,
           seed: SEED,
         });
@@ -1371,3 +1387,4 @@ describe("random operation sequences: front-ends agree and the invariants hold",
     TIMEOUT
   );
 });
+

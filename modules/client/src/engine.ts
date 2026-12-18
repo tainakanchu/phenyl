@@ -85,6 +85,7 @@ import {
 } from "./settle";
 import { blocksPush, UnknownPush, UnknownPushes } from "./unknown-pushes";
 import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
+import { hasStrongDefaultOperationIds } from "./operation-id-generator";
 import { OperationOutcome } from "./outcome";
 
 /**
@@ -201,6 +202,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   );
 
   /**
+   * Whether pushes carry `operationIds` (ADR-0012; `operationIdDedup`, and
+   * the strength of the id generator): see `operationIdsToSend`.
+   */
+  readonly sendsOperationIds: boolean;
+  /**
+   * Whether the server has proven that it deduplicates pushes by operation
+   * id: the latest push result for a push with `operationIds` reported
+   * them (`appliedOperationIds` / `duplicateOperationIds`). Revoked by a
+   * result without them (e.g. a node of an older server). Only then is a
+   * push of unknown result resent (`pushBlockerFor`).
+   */
+  private serverDeduplicates = false;
+
+  /**
    * The outcomes of the operations whose tag is tracked (`trackOutcome`);
    * `undefined` until one is reported.
    */
@@ -222,6 +237,119 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       );
     }
     this.requestTimeoutMs = ms;
+    const dedup = options.operationIdDedup ?? "auto";
+    if (dedup !== "auto" && dedup !== "on" && dedup !== "off") {
+      throw new RangeError(
+        `operationIdDedup must be "auto", "on" or "off", got ${String(dedup)}`
+      );
+    }
+    this.sendsOperationIds =
+      dedup === "on" ||
+      (dedup === "auto" &&
+        options.createOperationId === undefined &&
+        hasStrongDefaultOperationIds());
+  }
+
+  /**
+   * The `operationIds` a push of `sent` carries (ADR-0012), or `undefined`
+   * (none sent): ids are sent only when the engine sends ids at all
+   * (`sendsOperationIds`) and every sent operation has a trusted id (all or
+   * nothing: a legacy id may be shared by two commits, e.g. the output of
+   * the public `LocalStateUpdater.commit` dispatched twice, and the server
+   * would then skip one of them), unique and of at most 128 characters,
+   * and none of them is confirmed already: confirmed commits are dropped
+   * before a push (`dropConfirmedCommits`), so a confirmed id among the
+   * sent ones is on another operation (the ids are misaligned, e.g. the
+   * application rewrote the commits): the server would skip that
+   * operation (or refuse the push) by its id.
+   */
+  private operationIdsToSend(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    sent: SentPush | null
+  ): string[] | undefined {
+    if (!this.sendsOperationIds || sent == null) return undefined;
+    const { ids, operations } = sent;
+    if (
+      ids === undefined ||
+      operations.length === 0 ||
+      ids.length !== operations.length ||
+      new Set(ids).size !== ids.length ||
+      !ids.every(
+        (opId) => isTrustedOperationId(opId) && opId.length <= 128
+      )
+    ) {
+      return undefined;
+    }
+    const confirmed = this.confirmedOf(entityName, id);
+    if (ids.some((opId) => confirmed.has(opId))) return undefined;
+    return ids;
+  }
+
+  /**
+   * `pushBlocker`, except that once the server has proven that it
+   * deduplicates (`serverDeduplicates`), a push that resends every unknown
+   * push blocking the entity is not blocked (ADR-0012): each of them sent
+   * its ids on the wire, has no operation outside the commits (not a
+   * pushAndCommit) and only trusted ids, all of which this push (`sent`)
+   * sends again with ids. The server skips what it already applied; a
+   * successful result then resolves them (`noteDeduplication`). Any other
+   * blocker (a delete, a push sent without ids) blocks as before.
+   */
+  private pushBlockerFor(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    sent: SentPush | null
+  ): UnknownPush | undefined {
+    const blocker = this.pushBlocker(entityName, id);
+    if (blocker === undefined || !this.serverDeduplicates) return blocker;
+    const ids = this.operationIdsToSend(entityName, id, sent);
+    if (ids === undefined) return blocker;
+    const sending = new Set(ids);
+    return this.unknownPushes
+      .allBlocking(
+        entityKey(entityName, id),
+        this.lineages.generationOf(entityName, id),
+        commitIdsOf(
+          LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+        ) ?? []
+      )
+      .find((unknown) => !isResendable(unknown, sending));
+  }
+
+  /**
+   * After a successful push result of a push that carried `operationIds`:
+   * the server proves (or no longer proves) that it deduplicates, and the
+   * unknown pushes of the entity whose ids it reports as applied (by this
+   * request or before) are resolved: their operations are applied exactly
+   * once (ADR-0012).
+   */
+  private noteDeduplication<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>,
+    result: unknown
+  ): void {
+    const sentIds = task.command.operationIds;
+    if (sentIds === undefined) return;
+    const { appliedOperationIds: applied, duplicateOperationIds: duplicates } =
+      result as { appliedOperationIds?: unknown; duplicateOperationIds?: unknown };
+    if (
+      !isStringArray(applied) ||
+      !isStringArray(duplicates) ||
+      duplicates.length + applied.length !== sentIds.length ||
+      ![...duplicates, ...applied].every((opId, i) => opId === sentIds[i])
+    ) {
+      this.serverDeduplicates = false;
+      return;
+    }
+    this.serverDeduplicates = true;
+    const covered = new Set(sentIds);
+    const key = entityKey(task.entityName, task.id);
+    for (const unknown of [...this.unknownPushes.entriesOf(key)]) {
+      if (isResendable(unknown, covered)) {
+        unknown.resolvedByResend = true;
+        this.unknownPushes.remove(key, unknown);
+      }
+    }
   }
 
   /**
@@ -805,7 +933,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
-    const blocker = this.pushBlocker(entityName, id);
+    const generation = this.lineages.generationOf(entityName, id);
+    // The ids are not persisted here (no write before the request): legacy
+    // ids only arise when the LocalState was replaced since the commit.
+    const { state } = this.readEntity(entityName, id);
+    const plan = planPush(state);
+    const blocker = this.pushBlockerFor(entityName, id, plan);
     if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): nothing is sent.
       return this.assignToState(
@@ -813,11 +946,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
-    const generation = this.lineages.generationOf(entityName, id);
-    // The ids are not persisted here (no write before the request): legacy
-    // ids only arise when the LocalState was replaced since the commit.
-    const { state } = this.readEntity(entityName, id);
-    const plan = planPush(state);
     if (plan == null || this.hasConfirmedCommits(entityName, id)) {
       // Already pushed by a previous queued push (or confirmed commits that
       // could not be removed: not sent again).
@@ -925,7 +1053,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (plan == null) {
       return notPushed();
     }
-    const blocker = this.pushBlocker(entityName, id);
+    const blocker = this.pushBlockerFor(entityName, id, plan);
     if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): nothing is sent.
       return this.assignToState(
@@ -1049,7 +1177,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeUnreachedCommits(this.state, unreachedCommit)
       );
     }
-    const blocker = this.pushBlocker(entityName, id);
+    const blocker = this.pushBlockerFor(entityName, id, plan);
     if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): the entry is kept
       // and nothing is sent.
@@ -1544,7 +1672,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
     }
-    const blocker = this.pushBlocker(entityName, id);
+    // Read in the same synchronous stretch as the request is sent.
+    const generation = this.lineages.generationOf(entityName, id);
+    // Legacy ids are not persisted here (the tag write is done): they only
+    // arise for a LocalState without ids, and fall back to deep equality.
+    const { state } = this.readEntity(entityName, id);
+    const { versionId, commits } = state;
+    const idsAtSend = state.commitIds ?? [];
+    const operationId = this.createOperationId();
+    const operations = [...commits, operation];
+    const blocker = this.pushBlockerFor(entityName, id, {
+      baseVersionId: versionId,
+      operations,
+      ids: [...idsAtSend, operationId],
+    });
     if (blocker !== undefined) {
       // An earlier push's result is unknown (ADR-0009): the operation is
       // neither sent nor committed.
@@ -1556,15 +1697,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
     }
-    // Read in the same synchronous stretch as the request is sent.
-    const generation = this.lineages.generationOf(entityName, id);
-    // Legacy ids are not persisted here (the tag write is done): they only
-    // arise for a LocalState without ids, and fall back to deep equality.
-    const { state } = this.readEntity(entityName, id);
-    const { versionId, commits } = state;
-    const idsAtSend = state.commitIds ?? [];
-    const operationId = this.createOperationId();
-    const operations = [...commits, operation];
     return this.rethrowAfter(
       held,
       this.runPush({
@@ -1760,8 +1892,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * Everything derived from the state is computed right before the assign.
    */
   private async runPush<EN extends EntityNameOf<TM>>(
-    task: PushTask<TM, EN>
+    pushTask: PushTask<TM, EN>
   ): Promise<W> {
+    // The ids go on the wire with the command (ADR-0012), when sendable.
+    const operationIds = this.operationIdsToSend(
+      pushTask.entityName,
+      pushTask.id,
+      pushTask.sent
+    );
+    const task: PushTask<TM, EN> =
+      operationIds === undefined
+        ? pushTask
+        : { ...pushTask, command: { ...pushTask.command, operationIds } };
     const { generation } = task;
 
     // The epoch the lineage was captured in, so a matching lineage implies
@@ -1827,6 +1969,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     void late
       .then((response) =>
         this.entityQueue.run(key, async () => {
+          if (unknown.resolvedByResend) {
+            // A resend with the same ids was answered by a deduplicating
+            // server (ADR-0012): the result is known, whatever this says.
+            return undefined;
+          }
           if (!resolvesUnknownPush(response)) {
             // The response tells nothing about the push (a failure made on
             // the client, e.g. NetworkFailed or an undecodable body, or a
@@ -1886,6 +2033,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         // A pushAndCommit (`toBase`) also sent its operation, which is not
         // in the commits.
         sentCommitCount: operations.length - (task.toBase ? 1 : 0),
+        operationIdsSent: task.command.operationIds !== undefined,
+        extraOperation: task.toBase !== undefined,
       }
     );
   }
@@ -2074,6 +2223,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // A successful response of the expected shape: the server applied the
     // sent operations (`SyncTransport`), whether or not it can be brought
     // into the LocalState.
+    this.noteDeduplication(task, response.result);
     if (discarded) this.recordConfirmed(entityName, id, task.sent);
     // Overwritten with a `followUpError` where one is recorded below.
     this.report(tag, "confirmed");
@@ -2759,5 +2909,29 @@ function malformedNotAppliedError(): Error {
   return createError(
     "The push response is malformed; a pull showed that the push was not applied.",
     "InvalidData"
+  );
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/**
+ * Whether a resend of the ids `sending` (on a deduplicating server)
+ * settles `unknown` (ADR-0012): a push that carried its ids on the wire,
+ * every sent operation with a trusted id, none outside the commits, all
+ * of them among `sending`.
+ */
+function isResendable(
+  unknown: UnknownPush,
+  sending: ReadonlySet<string>
+): boolean {
+  return (
+    unknown.kind === "push" &&
+    unknown.operationIdsSent &&
+    !unknown.extraOperation &&
+    unknown.idsCoverSent &&
+    unknown.ids.size > 0 &&
+    [...unknown.ids].every((opId) => sending.has(opId))
   );
 }
