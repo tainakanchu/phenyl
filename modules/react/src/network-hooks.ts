@@ -447,7 +447,9 @@ type ResolveUnknownClient = AnyPhenylReactClient & {
  * may then be applied twice) or `resolve("discard")` (also remove the
  * commits that were sent, then pull). A `useCommand` over the client's
  * `resolveUnknown`: `resolve` never rejects, is stable for a given client
- * and acts on the entity of the latest render. Needs a client with
+ * and acts on the entity of the latest render. The state is keyed by the
+ * entity (as `usePush`): after `entityName` / `id` change, it is `idle`
+ * until `resolve` is called for the new entity. Needs a client with
  * `resolveUnknown` (`PhenylClient` of `@phenyl/client`); with another
  * client, a call ends in `error`. Use it when `useSyncStatus` reports
  * `pushResultUnknown` / `deleteResultUnknown` for the entity.
@@ -459,14 +461,42 @@ export function useResolveUnknown(
   (mode: "retry" | "discard") => Promise<CommandResult<void>>,
   CommandState<void>
 ] {
-  return useCommand(
-    async (client: ResolveUnknownClient, mode: "retry" | "discard") => {
+  const key = outcomeKey(entityName, id);
+  const target = useRef({ entityName, id, key });
+  useEffect(() => {
+    target.current = { entityName, id, key };
+  });
+  // The entity of the latest call: the state of another entity is never
+  // shown (as `usePush`).
+  const [callKey, setCallKey] = useState<string | undefined>(undefined);
+  const [run, state] = useCommand(
+    async (
+      client: ResolveUnknownClient,
+      mode: "retry" | "discard",
+      payload: { entityName: string; id: string }
+    ) => {
       if (typeof client.resolveUnknown !== "function") {
         throw new Error(
           "useResolveUnknown: the client has no resolveUnknown (use PhenylClient of @phenyl/client)."
         );
       }
-      await client.resolveUnknown({ entityName, id }, mode);
+      await client.resolveUnknown(payload, mode);
     }
   );
+  const resolve = useCallback(
+    (mode: "retry" | "discard") => {
+      const { entityName: name, id: entityId, key: k } = target.current;
+      setCallKey(k);
+      return run(mode, { entityName: name, id: entityId });
+    },
+    [run]
+  );
+  const shown = useMemo(
+    (): CommandState<void> =>
+      callKey === key
+        ? state
+        : { ...IDLE, isRunning: false, reset: state.reset },
+    [callKey, key, state]
+  );
+  return [resolve, shown];
 }

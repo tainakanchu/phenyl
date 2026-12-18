@@ -646,6 +646,21 @@ describe("useResolveUnknown", () => {
     expect(result.current.status.pendingCommits).toBe(1);
   });
 
+  it("the state is keyed by the entity: idle after the entity changes", async () => {
+    const { client } = await createTestClient();
+    await client.entity("user", "u1").follow(alice, "v1");
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useResolveUnknown("user", id),
+      { wrapper: wrapper(client), initialProps: { id: "u1" } }
+    );
+    await act(async () => {
+      await result.current[0]("retry");
+    });
+    expect(result.current[1].status).toBe("success");
+    rerender({ id: "u2" });
+    expect(result.current[1].status).toBe("idle");
+  });
+
   it("a client without resolveUnknown is an error", async () => {
     const { client } = await createTestClient();
     const minimal = {
