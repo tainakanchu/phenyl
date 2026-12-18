@@ -339,19 +339,19 @@ describe("golden: what dispatching each operation returns", () => {
     await record("repush (nothing to push)", () =>
       env.dispatch(actions.repush())
     );
-    await record("patch", async () => {
-      const versionId = env.store.getState().phenyl.entities[ENTITY][id]
-        .versionId;
-      return env.dispatch(
+    const prevVersionId = env.store.getState().phenyl.entities[ENTITY][id]
+      .versionId;
+    await record("patch", () =>
+      env.dispatch(
         actions.patch({
           entityName: ENTITY,
           id,
           versionId: "patched-version-id-0000",
-          prevVersionId: versionId,
+          prevVersionId,
           operation: op,
         } as any)
-      );
-    });
+      )
+    );
     await record("setSession", () =>
       env.dispatch(actions.setSession(session as any))
     );
@@ -388,6 +388,44 @@ describe("golden: what dispatching each operation returns", () => {
       )
     );
     await record("logout (no such user entity)", () =>
+      env.dispatch(
+        actions.logout({
+          entityName: "user",
+          sessionId: "s1",
+          userId: "u1",
+        } as any)
+      )
+    );
+    const respond = async (
+      name: string,
+      method: string,
+      response: unknown,
+      run: () => any
+    ) => {
+      const p = settle(run);
+      await new Promise((r) => setImmediate(r));
+      env.take(method).respondWith(response);
+      await env.deliverAll();
+      results[name] = await p;
+    };
+    await respond(
+      "login (confirmed)",
+      "login",
+      {
+        ok: 1,
+        session,
+        user: { id: "u1", name: "a" },
+        versionId: "user-version-id-000000",
+      },
+      () =>
+        env.dispatch(
+          actions.login({
+            entityName: "user",
+            credentials: { email: "a", password: "b" },
+          } as any)
+        )
+    );
+    await respond("logout (confirmed)", "logout", { ok: 1 }, () =>
       env.dispatch(
         actions.logout({
           entityName: "user",
@@ -485,6 +523,18 @@ describe("golden: what dispatching each operation returns", () => {
             "type": "phenyl/assign",
           },
         },
+        "login (confirmed)": {
+          "promise": true,
+          "resolved": {
+            "keys": [
+              "payload",
+              "tag",
+              "type",
+            ],
+            "payload": "ops[2]",
+            "type": "phenyl/assign",
+          },
+        },
         "login (no such user entity)": {
           "promise": true,
           "resolved": {
@@ -495,6 +545,16 @@ describe("golden: what dispatching each operation returns", () => {
             ],
             "payload": "ops[2]",
             "type": "phenyl/assign",
+          },
+        },
+        "logout (confirmed)": {
+          "promise": true,
+          "resolved": {
+            "keys": [
+              "tag",
+              "type",
+            ],
+            "type": "phenyl/reset",
           },
         },
         "logout (no such user entity)": {
