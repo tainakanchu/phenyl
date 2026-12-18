@@ -176,15 +176,30 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
   /**
    * Publish entity version diffs.
    */
+  /**
+   * Called after the request was executed (and so applied): a failure here
+   * is thrown as `InternalServer` whatever was thrown, since `@phenyl/client`
+   * reads any other server error type as "not applied" and would send a
+   * push again (ADR-0009).
+   */
   private publishVersionDiff(
     reqData: GeneralRequestData,
     resData: GeneralResponseData
   ) {
     if (this.versionDiffPublisher == null) return;
-    const versionDiffs = createVersionDiff(reqData, resData);
+    try {
+      const versionDiffs = createVersionDiff(reqData, resData);
 
-    for (const versionDiff of versionDiffs) {
-      this.versionDiffPublisher.publishVersionDiff(versionDiff);
+      for (const versionDiff of versionDiffs) {
+        this.versionDiffPublisher.publishVersionDiff(versionDiff);
+      }
+    } catch (e: any) {
+      const message =
+        e != null && typeof e.message === "string" ? e.message : String(e);
+      throw createServerError(
+        `The request was applied, but publishing its VersionDiff failed: ${message}`,
+        "InternalServer"
+      );
     }
   }
 

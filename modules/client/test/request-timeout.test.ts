@@ -877,6 +877,28 @@ describe("InternalServer: the server may have applied the request (result unknow
     expect(env.sent("push")).toBe(0);
   });
 
+  it("a VersionDiff publisher that throws after the push was applied: InternalServer, not sent again", async () => {
+    const base = await createSyncServer({
+      versionDiffPublisher: {
+        publishVersionDiff: () => {
+          throw new Error("publisher failed");
+        },
+      },
+    });
+    const client = createClient<any>({ transport: base.controllable.client });
+    await client.useEntities([ENTITY]);
+    const counter = client.entity(ENTITY, base.id);
+    await counter.follow(base.inserted.entity, base.inserted.versionId);
+    counter.commit(A);
+    const push = counter.push();
+    await base.take("push").deliver();
+    await push;
+    expect(isPushResultUnknownError(client.getState().error)).toBe(true);
+    await counter.push();
+    expect(base.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    expect((await base.serverEntity()).n).toBe(1);
+  });
+
   it("other server error types still mean 'not applied' (the commits are pushable)", async () => {
     const env = await createEnv({});
     env.counter.commit(A);
