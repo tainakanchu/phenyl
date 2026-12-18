@@ -19,6 +19,11 @@ const FORBIDDEN: [string, RegExp][] = [
   ["navigator", /\bnavigator\b/],
   ["HTMLElement", /\bHTML\w*Element\b/],
   ["localStorage", /\b(local|session)Storage\b/],
+  ["location", /\blocation\b/],
+  // Host globals reached through the global object (globalThis.window,
+  // globalThis["document"], self.location, ...): the global object itself
+  // is not used in src.
+  ["globalThis", /\b(globalThis|self)\b/],
 ];
 
 /** Code only: comments are allowed to mention these names. */
@@ -60,6 +65,17 @@ describe("React Native compatibility", () => {
       findViolations("const w = window.innerWidth; document.body;")
     ).toEqual(["window", "document"]);
     expect(findViolations("// window and document in a comment")).toEqual([]);
+    expect(findViolations("const href = globalThis.location.href;")).toEqual([
+      "location",
+      "globalThis",
+    ]);
+    expect(findViolations('const w = (globalThis as any)["win" + "dow"];')).toEqual([
+      "globalThis",
+    ]);
+    expect(findViolations("const d = self.document;")).toEqual([
+      "document",
+      "globalThis",
+    ]);
     for (const code of [
       'import "react-dom";',
       'export { flushSync } from "react-dom";',

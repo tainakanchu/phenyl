@@ -40,7 +40,16 @@
           "document",
           "navigator",
           "localStorage",
-          "sessionStorage"
+          "sessionStorage",
+          "location",
+          {
+            "name": "globalThis",
+            "message": "@phenyl/react must run on React Native: no host globals in src (e.g. globalThis.window / globalThis.location)."
+          },
+          {
+            "name": "self",
+            "message": "@phenyl/react must run on React Native: no host globals in src (e.g. self.document)."
+          }
         ]
       }
     }
