@@ -285,47 +285,110 @@ type OutcomeClient = AnyPhenylReactClient & {
   }): Promise<OperationOutcome>;
 };
 
+type StoredOutcomeState = {
+  /** The entity the call was about (`outcomeKey`). */
+  key: string;
+  status: OutcomeCommandStatus;
+  outcome: OperationOutcome | undefined;
+  error: unknown;
+};
+
+/** The identity of what an outcome command is about. */
+function outcomeKey(entityName: string, id: string): string {
+  return JSON.stringify([entityName, id]);
+}
+
 /**
- * `useCommand` over an outcome method of the client: the state carries the
- * outcome's status (`OutcomeCommandState`).
+ * `useCommand` over an outcome method of the client, keyed by the entity
+ * (as `useQuery` by its deps): the state shown is that of the latest call
+ * for the current `entityName` / `id`; after they change it is `idle` until
+ * a call for the new entity is made, and a call for the previous entity
+ * that settles later is not shown.
  */
 function useOutcomeCommand(
   method: "pushWithOutcome" | "deleteWithOutcome",
   entityName: string,
   id: string
 ): [() => Promise<CommandResult<OperationOutcome>>, OutcomeCommandState] {
-  const [run, state] = useCommand((client: OutcomeClient) => {
-    const call = client[method];
-    if (typeof call !== "function") {
-      return Promise.reject(
-        new TypeError(
-          `The client has no ${method} (a PhenylClient of @phenyl/client has it).`
-        )
-      );
-    }
-    return call.call(client, { entityName, id });
+  const client = usePhenylClient<OutcomeClient>();
+  const key = outcomeKey(entityName, id);
+  const target = useRef({ entityName, id, key });
+  useEffect(() => {
+    target.current = { entityName, id, key };
   });
-  const { status, data, error, isRunning, reset } = state;
-  const outcomeState = useMemo((): OutcomeCommandState => {
-    if (status === "success" && data !== undefined) {
-      return {
-        status: data.status,
-        outcome: data,
-        error: data.error,
-        isRunning,
-        reset,
-      };
+  const callId = useRef(0);
+  const [state, setState] = useState<StoredOutcomeState>(() => ({
+    key,
+    ...IDLE_OUTCOME,
+  }));
+
+  const run = useCallback(async (): Promise<
+    CommandResult<OperationOutcome>
+  > => {
+    const current = ++callId.current;
+    const { entityName: name, id: entityId, key: callKey } = target.current;
+    const isLatest = () => current === callId.current;
+    setState((s) => ({
+      key: callKey,
+      status: "running",
+      outcome: s.key === callKey ? s.outcome : undefined,
+      error: undefined,
+    }));
+    try {
+      const call = client[method];
+      if (typeof call !== "function") {
+        throw new TypeError(
+          `The client has no ${method} (a PhenylClient of @phenyl/client has it).`
+        );
+      }
+      const outcome = await call.call(client, { entityName: name, id: entityId });
+      if (isLatest()) {
+        setState({
+          key: callKey,
+          status: outcome.status,
+          outcome,
+          error: outcome.error,
+        });
+      }
+      return { ok: true, data: outcome };
+    } catch (error) {
+      if (isLatest()) {
+        setState((s) => ({
+          key: callKey,
+          status: "error",
+          outcome: s.key === callKey ? s.outcome : undefined,
+          error,
+        }));
+      }
+      return { ok: false, error };
     }
-    return {
-      status: status === "success" ? "idle" : status,
-      outcome: data,
-      error,
-      isRunning,
+  }, [client, method]);
+
+  const reset = useCallback(() => {
+    callId.current++;
+    setState({ key: target.current.key, ...IDLE_OUTCOME });
+  }, []);
+
+  // Derived during render: the state of another entity is never shown.
+  const shown = state.key === key ? state : { key, ...IDLE_OUTCOME };
+  const outcomeState = useMemo(
+    (): OutcomeCommandState => ({
+      status: shown.status,
+      outcome: shown.outcome,
+      error: shown.error,
+      isRunning: shown.status === "running",
       reset,
-    };
-  }, [status, data, error, isRunning, reset]);
+    }),
+    [shown.status, shown.outcome, shown.error, reset]
+  );
   return [run, outcomeState];
 }
+
+const IDLE_OUTCOME = Object.freeze({
+  status: "idle" as const,
+  outcome: undefined,
+  error: undefined,
+});
 
 /**
  * Pushes the commits of one entity from an event handler and tells what
@@ -341,6 +404,9 @@ function useOutcomeCommand(
  * - As `useCommand`: `state` follows the latest call; calls made before
  *   `reset()` or finished after unmount do not update it. `push` is stable
  *   for a given client and pushes the entity of the latest render.
+ * - The state is keyed by `entityName` / `id` (as `useQuery` by its deps):
+ *   after they change, it is `idle` until `push` is called for the new
+ *   entity; a call for the previous entity is never shown for the new one.
  * - The failure is also recorded in the LocalState's `state.error`, as for
  *   `push` (`useSyncStatus`).
  * - Needs a client with `pushWithOutcome` (`PhenylClient` of

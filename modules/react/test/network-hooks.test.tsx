@@ -567,6 +567,40 @@ describe("usePush / useDelete", () => {
     expect(String(r.error)).toMatch(/pushWithOutcome/);
   });
 
+  it("usePush: the state is keyed by the entity (a call for the previous id is not shown)", async () => {
+    const { client, pending } = await createTestClient({ manual: true });
+    await client.entity("user", "u1").follow(alice, "v1");
+    await client.entity("user", "u2").follow({ id: "u2", name: "Bob" }, "v1");
+    await client.entity("user", "u1").commit({ $set: { name: "A2" } });
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => usePush("user", id),
+      { wrapper: wrapper(client), initialProps: { id: "u1" } }
+    );
+    let first!: Promise<any>;
+    act(() => {
+      first = result.current[0]();
+    });
+    expect(result.current[1].status).toBe("running");
+    rerender({ id: "u2" });
+    expect(result.current[1].status).toBe("idle");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const push = pending.find((p) => p.method === "push")!;
+      push.resolve({ n: 1, hasEntity: 0, operations: push.command.operations, versionId: "v2" });
+      await first;
+    });
+    expect((await first).data.status).toBe("confirmed");
+    // The u1 outcome is not shown for u2.
+    expect(result.current[1].status).toBe("idle");
+    expect(result.current[1].outcome).toBeUndefined();
+    await act(async () => {
+      await result.current[0]();
+    });
+    expect(result.current[1].status).toBe("nothing");
+    rerender({ id: "u1" });
+    expect(result.current[1].status).toBe("idle");
+  });
+
   it("useDelete: confirmed", async () => {
     const { client } = await createTestClient();
     await client.entity("user", "u1").follow(alice, "v1");
