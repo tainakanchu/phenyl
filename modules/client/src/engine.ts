@@ -189,9 +189,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   readonly requestTimeoutMs: number | undefined;
   /**
-   * Pushes that timed out and whose response has not arrived yet: their
-   * result is unknown, and the entity is not pushed meanwhile
-   * (`pushBlocker`, ADR-0009).
+   * Pushes / deletes whose result is unknown (timed out and not answered
+   * yet, or answered without telling: see `UnknownPush`): the entity is
+   * not pushed meanwhile (`pushBlocker`, ADR-0009). An entry is removed by
+   * a response that resolves it, a pull that verifies it
+   * (`verifyAnswered`), or `resolveUnknown`.
    */
   private unknownPushes = new UnknownPushes((key, unknown) =>
     this.stillBlocks(key, unknown)
@@ -1383,37 +1385,47 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       tag,
       LocalStateUpdater.networkRequest(this.state, tag)
     );
-    let ops = [];
+    let ops: GeneralUpdateOperation[] = [];
 
-    try {
-      const result = await this.transport.login(command, this.sessionId);
-      this.lineages.bumpUser(
-        result.session.entityName,
-        result.user,
-        result.versionId
-      );
-      ops.push(
-        LocalStateUpdater.setSession(
-          this.state,
-          result.session,
-          result.user as ResponseEntityOf<TM, UN>, // TODO Remove "as"
-          result.versionId
-        ),
-        ...this.clearUnreachedOfUser(
+    const response = await settle(() =>
+      this.transport.login(command, this.sessionId)
+    );
+    if (!response.ok) {
+      this.report(tag, "failed", { error: response.error });
+      ops.push(LocalStateUpdater.error(response.error, tag));
+    } else {
+      // The server logged in: the outcome is `confirmed` whatever happens
+      // next. A failure to build the writes of its result (e.g. a malformed
+      // response) is recorded and reported as its `followUpError`, never
+      // as `failed` (as for a push the server applied).
+      const result = response.result as any;
+      try {
+        this.lineages.bumpUser(
           result.session.entityName,
           result.user,
           result.versionId
-        )
-      );
-      // Reported once its writes are computed: a throw above is `failed`
-      // (recorded below), never `confirmed` then `failed`.
-      this.report(tag, "confirmed");
-    } catch (e: any) {
-      this.report(tag, "failed", { error: toError(e) });
-      ops.push(LocalStateUpdater.error(toError(e), tag));
-    } finally {
-      ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
+        );
+        ops.push(
+          LocalStateUpdater.setSession(
+            this.state,
+            result.session,
+            result.user as ResponseEntityOf<TM, UN>, // TODO Remove "as"
+            result.versionId
+          ),
+          ...this.clearUnreachedOfUser(
+            result.session.entityName,
+            result.user,
+            result.versionId
+          )
+        );
+        this.report(tag, "confirmed");
+      } catch (e: any) {
+        const followUpError = toError(e);
+        this.report(tag, "confirmed", { followUpError });
+        ops = [LocalStateUpdater.error(followUpError, tag)];
+      }
     }
+    ops.push(LocalStateUpdater.removeNetworkRequest(this.state, tag));
 
     return this.rethrowAfter(held, this.assignToState(...ops));
   }
@@ -1787,10 +1799,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * commits are kept, and nothing is added to unreachedCommits (repush must
    * not re-send them). Until the late response is processed, the entity is
    * not pushed (`pushBlocker`). The late response is processed in the
-   * entity's queue exactly as a timely one would be (`handlePushResponse`):
-   * success confirms the sent commits (by id; stale path / N2 catch-up
-   * included), failure records the error (by the `SyncTransport` contract,
-   * the server did not apply it) and the commits become pushable again.
+   * entity's queue exactly as a timely one would be (`handlePushResponse`)
+   * when it resolves the result (`resolvesUnknownPush`): success confirms
+   * the sent commits (by id; stale path / N2 catch-up included), an error
+   * that proves it was not applied (`isServerRejection`) records the error
+   * and the commits become pushable again. Any other late response keeps
+   * the block (`lateUnresolvedPush`; a server answer is then verified by a
+   * pull).
    */
   private async pushTimedOut<EN extends EntityNameOf<TM>>(
     task: PushTask<TM, EN>,
@@ -1892,20 +1907,25 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * After a pull of the entity (sent when the entries `answered` were
    * already answered) settled with `pulled`: the entries it proves not
-   * applied are removed, and so are the deletes it proves applied
-   * (returned: the entity must be unfollowed).
+   * applied are removed, and so are the deletes it proves applied.
+   * `deleted`: one of those deletes was sent in the lineage `generation`
+   * (the entity must be unfollowed; a delete of an older lineage never
+   * unfollows the entity followed again since, as a delete response).
    */
   private settleAnsweredByPull(
     key: string,
     answered: readonly UnknownPush[],
-    pulled: Settled<unknown>
+    pulled: Settled<unknown>,
+    generation: string
   ): { deleted: boolean } {
     let deleted = false;
     for (const unknown of answered) {
       const verdict = verdictOf(unknown, pulled);
       if (verdict === "unknown") continue;
       this.unknownPushes.remove(key, unknown);
-      if (verdict === "deleted") deleted = true;
+      if (verdict === "deleted" && unknown.generation === generation) {
+        deleted = true;
+      }
     }
     return { deleted };
   }
@@ -2354,7 +2374,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         ? this.transport.pull(pullQuery, this.sessionId)
         : this.sendPull(pullQuery)
     );
-    const { deleted } = this.settleAnsweredByPull(key, answered, pulled);
+    const { deleted } = this.settleAnsweredByPull(
+      key,
+      answered,
+      pulled,
+      generation
+    );
     if (deleted && this.isSameLineage(entityName, id, generation)) {
       // An unknown delete was applied (NotFound): the entity is unfollowed,
       // as after a successful delete.

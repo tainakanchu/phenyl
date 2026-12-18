@@ -237,4 +237,23 @@ describe("deleteWithOutcome / loginWithOutcome", () => {
     env.take("login").fail(networkFailed("login failed"));
     expect(await p).toMatchObject({ status: "failed", error: { message: "login failed" } });
   });
+
+  it("login: the server logged in but the result cannot be written: confirmed with a followUpError (not flipped to failed)", async () => {
+    const env = await createEnv();
+    const p = env.client.loginWithOutcome({ entityName: "user", credentials: {} } as any);
+    await flush();
+    const [tag] = env.client.getState().network.requests;
+    // A user without an id: building the follow of the user throws.
+    env.take("login").respondWith({
+      ok: 1,
+      session: { id: "s1", entityName: "user", expiredAt: "", userId: "u1" },
+      user: { name: "no id" },
+      versionId: "v1",
+    });
+    const outcome = await p;
+    expect(outcome.status).toBe("confirmed");
+    expect(outcome.followUpError).toBeInstanceOf(Error);
+    expect(env.client.getState().error).toMatchObject({ actionTag: tag });
+    expect(env.client.getState().network.requests).toEqual([]);
+  });
 });

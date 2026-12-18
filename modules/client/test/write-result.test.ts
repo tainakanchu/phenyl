@@ -109,6 +109,32 @@ describe("the server's mark", () => {
     expect((await env.serverEntity()).n).toBe(1);
   });
 
+  it("a plain Error thrown by wrapExecution after the execution: unknown (not a not-applied BadRequest), blocked", async () => {
+    let calls = 0;
+    const env = await createEnv({
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) => {
+          const res = await execute(reqData, session);
+          if (reqData.method === "push" && calls++ === 0) {
+            throw new Error("after execution");
+          }
+          return res;
+        },
+      },
+    });
+    env.counter.commit(A);
+    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    await env.take("push").deliver();
+    await flush();
+    await env.deliverAll("pull");
+    const result = await outcome;
+    expect(result.status).toBe("unknown");
+    expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+    await env.counter.push();
+    expect(env.sent("push")).toBe(1);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
   it("a failed rollback after an operation was written: unknown, blocked (the pull finds another versionId)", async () => {
     const env = await createEnv();
     const db = env.dbClient.dbClient;
@@ -288,6 +314,28 @@ describe("an unknown delete", () => {
     expect(env.counter.info()).toBeUndefined();
     expect(env.client.getState().error).toBeUndefined();
   });
+
+  it("a later pull answering NotFound does not unfollow an entity followed again since the delete", async () => {
+    const env = await createEnv();
+    const del = env.client.delete({ entityName: ENTITY, id: env.id });
+    await flush();
+    const call = env.take("delete");
+    await call.executeOnServer();
+    call.fail(internal());
+    await flush();
+    env.take("pull").fail(networkFailed());
+    await del;
+    // Followed again (e.g. from a cached copy): a new lineage.
+    await env.counter.follow(env.inserted.entity, env.inserted.versionId);
+    env.counter.commit(A);
+    const pull = env.counter.pull().then(
+      () => "resolved",
+      (e) => e
+    );
+    await env.take("pull").deliver();
+    expect(await pull).toMatchObject({ type: "NotFound" });
+    expect(env.counter.info()!.commits).toEqual([A]);
+  });
 });
 
 describe("resolveUnknown", () => {
@@ -355,6 +403,30 @@ describe("resolveUnknown", () => {
     expect(env.sent("push")).toBe(1);
     expect(env.counter.info()!.commits).toEqual([]);
     expect(env.counter.get()!.n).toBe(1);
+    expect((await env.serverEntity()).n).toBe(1);
+  });
+
+  it('"discard" with a late success still outstanding: the commit is applied once, not sent again', async () => {
+    const env = await createEnv({ requestTimeoutMs: TIMEOUT });
+    env.counter.commit(A);
+    const push = env.counter.push();
+    const late = env.take("push");
+    vi.advanceTimersByTime(TIMEOUT);
+    await flush();
+    await push;
+    const resolve = env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "discard");
+    await flush();
+    await env.take("pull").deliver();
+    await resolve;
+    expect(env.counter.info()!.commits).toEqual([]);
+    // The server applies it now: its late success is caught up by a pull.
+    await late.deliver();
+    await flush();
+    await env.deliverAll("pull");
+    expect(env.counter.get()!.n).toBe(1);
+    expect(env.counter.info()!.commits).toEqual([]);
+    await env.counter.push();
+    expect(env.sent("push")).toBe(1);
     expect((await env.serverEntity()).n).toBe(1);
   });
 

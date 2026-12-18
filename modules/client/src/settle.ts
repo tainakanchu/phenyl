@@ -230,11 +230,18 @@ export function isServerRejection(error: unknown): boolean {
 }
 
 /**
- * Public name of `isServerRejection`: whether `error` (e.g. a `failed`
- * outcome's error, or `state.error`) is an error the server sent that
- * proves the request was not applied, by its `detail.writeResult` mark
- * ("notApplied") or, unmarked, by its type (anything but `InternalServer`).
- * Its operations may be pushed again.
+ * Public name of `isServerRejection`: whether `error` (a `failed` outcome's
+ * error, or a rejection) is an error the server sent that proves the
+ * request was not applied, by its `detail.writeResult` mark ("notApplied")
+ * or, unmarked, by its type (anything but `InternalServer`). Its
+ * operations may be pushed again.
+ *
+ * Not for `state.error`: the LocalState keeps `{ type, at, message,
+ * actionTag }` only, so the mark is lost there (a marked `InternalServer`
+ * reads as unmarked). In `state.error`, a server error recorded for a push
+ * / delete always means "not applied" (an unknown result is recorded as a
+ * result-unknown error instead: `isPushResultUnknownError` /
+ * `isDeleteResultUnknownError`).
  */
 export function isNotAppliedError(error: unknown): boolean {
   return isServerRejection(error);
