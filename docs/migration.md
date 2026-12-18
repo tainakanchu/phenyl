@@ -177,9 +177,43 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 - 公開前に `pnpm clean` を実行してから build する。`tsc` は削除済みのソースに対応する出力を消さないため、
   そのままでは `modules/redux/lib` に古い `keyed-queue.js`、`utils.js`、`sync-core-adapter.js` が残って公開されてしまう。
 
+## Phase 4: React Hooks（`@phenyl/react`）
+
+新パッケージ。既存パッケージの挙動は変わらない。使い方は `modules/react/README.md`、設計は `architecture.md` §6 と ADR-0010。
+
+### 新規に使う場合（`createClient`）
+
+```tsx
+const client = createClient<TypeMap>({ transport })
+export const { PhenylProvider, useEntity, useQuery } = createPhenylHooks<TypeMap, PhenylClient<TypeMap>>()
+// <PhenylProvider client={client}> の配下で useEntity('user', id) など
+```
+
+### Redux からの段階的移行（方針）
+
+Redux store を状態保持先にしたまま、Hooks を併用しながら画面単位で移行する。
+
+1. **Phase 3（未実装）**: Redux store を包み `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）を実装するアダプターを用意する。
+   `getState` は Redux store の `getState().<phenyl の state のキー>`、`subscribe` は `store.subscribe`、
+   `entity(name, id)` は同じ Entity に同じ handle を返し、handle の `commit` / `push` / `pull` / `follow` は従来の action を dispatch する。
+   `handle.subscribe` は info の参照が変わったときだけ listener を呼ぶ（Redux の reducer は変化のない書き込みでも参照を保つとは限らないため、参照比較はアダプター側で行う）。
+2. `<Provider store={store}>`（react-redux）と `<PhenylProvider client={reduxBackedClient}>` を並べる。状態は Redux store の一つだけなので、
+   `connect` / react-redux の `useSelector` と `useEntity` は同じ状態を見る（同期ロジックも `SyncEngine` 一つ）。
+3. 画面単位で `connect` / `useSelector` + action の dispatch を `useEntity` / `useEntities` / `useSyncStatus` と `commit` / `push` に置き換える。
+   取得（`phenyl/pull`・follow を dispatch していた箇所）は `useQuery` に移す。
+4. すべての画面が Hooks に移ったら、Redux アダプターを `createClient` + `createLocalStore` に差し替えて Redux を外す。
+   LocalState の形式は同じ（ADR-0008）なので、redux-persist 等で保存した状態は `createLocalStore(initial)` の `initial` として引き継げる。
+
+注意:
+
+- 一つの LocalState に書き込む engine は一つにする（Redux の middleware と `createClient` を同じ状態に対して同時に使わない）。
+- `useQuery` は StrictMode（開発時）ではマウント時に 2 回実行される。取得処理は繰り返してよいもの（pull / follow）にする。
+- `useSyncStatus` の `requests` / `error` は client 全体の値（Entity ごとではない）。`errorKind` が `"followUpPull"` / `"pushResultUnknown"`
+  （`pushSucceeded: true`）のときは push 自体は成功しているので、再 commit しない。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
-- Phase 4: Redux store を状態保持先にしたまま、新しい React Hooks を併用できるようにする。
+- Phase 3–4: Redux store を状態保持先にしたまま、新しい React Hooks を併用できるようにする（Hooks は ✅ Phase 4、Redux アダプターは Phase 3。上記「Redux からの段階的移行」）。
   画面単位で `connect` / `useSelector` から `useEntity` へ移行し、最後に Redux を外す。
 - Phase 6: Operation ID を含む新プロトコルはサーバー・クライアントの双方が対応した時点で有効化する（optional フィールドとして追加）。

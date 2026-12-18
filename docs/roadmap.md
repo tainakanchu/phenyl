@@ -57,11 +57,15 @@
 - 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納）
 - 新旧 differential test の拡充（シナリオ・ランダム操作列）
 
-## Phase 4 — React Integration ⬜
+## Phase 4 — React Integration 🟡
 
-- `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus` / `useQuery` / `useCommand`
-- React Native での動作確認
-- Redux からの段階的移行ガイド
+- ✅ `@phenyl/react`: `PhenylProvider` / `usePhenylClient` / `createPhenylHooks<TM, C>()`（型付き。未知の Entity 名は型エラー）
+- ✅ `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`（購読のみ、`useSyncExternalStore`、キャッシュ済み snapshot と等価比較で余分な再 render なし）
+- ✅ `useQuery` / `useCommand`（通信は明示的。effect 内で実行、古い結果は捨てる）
+- ✅ Hooks は最小の client インターフェース `PhenylReactClient` に依存（ADR-0010）。Redux アダプターは Phase 3 でこれを実装する
+- ✅ テスト: 再 render 回数、StrictMode、console.error で失敗、in-memory サーバーとの follow → commit → push → pull、型テスト
+- 🟡 React Native: DOM 非依存を build・lint・テストで検査。実機 / RN renderer での動作確認は未実施
+- ✅ Redux からの段階的移行ガイド（`migration.md`。Redux アダプターの実装は Phase 3）
 
 ## Phase 5 — Server 刷新 ⬜
 

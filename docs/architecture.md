@@ -21,7 +21,7 @@ graph TD
     engine["✅ @phenyl/client SyncEngine<br/>per-entity queue / side effects"]
     store["✅ Store interface<br/>createLocalStore"]
     client["✅ createClient / entity()"]
-    react["🚧 @phenyl/react hooks"]
+    react["✅ @phenyl/react hooks"]
     redux["@phenyl/redux<br/>(adapter)"]
     transport["🚧 Transport<br/>HTTP / WS / in-memory"]
   end
@@ -184,9 +184,25 @@ await user.push()
 - WebSocket は VersionDiff の受信経路として扱う。現行の VersionDiff は push / id update の場合 `operation` を含まないため、
   受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
 
-## 6. React Integration（🚧 Phase 4）
+## 6. React Integration（✅ Phase 4 `@phenyl/react`。Redux アダプター経由の利用は 🚧 Phase 3）
 
-- `useEntity(name, id)` はローカル状態の購読のみ。ネットワーク取得は `useQuery` / 明示的な `pull()` で行う。
+```tsx
+const { PhenylProvider, useEntity, useQuery } = createPhenylHooks<TypeMap, PhenylClient<TypeMap>>()
+const user = useEntity('user', userId)          // 購読のみ
+useQuery(c => fetchAndFollow(c, userId), [userId]) // 取得は明示的
+if (!user.data) return <Loading />
+<TextInput value={user.data.name} onChangeText={name => user.commit({ $set: { name } })} onBlur={() => user.push()} />
+```
+
+- ✅ 購読（通信しない）: `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`。すべて `useSyncExternalStore`。
+  `useEntity` は `client.entity(name, id)` の handle（同じ Entity に同じ handle）の `subscribe` / `info` を使い、その Entity の info の参照が変わったときだけ再 render する。
+  selector 系は snapshot を状態の参照ごとにキャッシュし、結果が `isEqual` なら前回の参照を返す（`useEntities` は構造共有した配列）。
+- ✅ 通信（明示的）: `useQuery(fn, deps)`（effect 内で実行、古い実行の結果は捨てる）/ `useCommand(fn)`（`[run, state]`、`run` は reject しない）。
+  `SyncTransport` に find / customQuery が無く client も transport を公開しないので、`fn` は client を受け取る利用者の関数とする。
+- ✅ Hooks が依存するのは `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）だけ（ADR-0010）。`PhenylClient` はこれを満たし、
+  Redux store を包むアダプター（§4、Phase 3）も同じインターフェースを実装すれば Hooks を使える。
+- ✅ `createPhenylHooks<TM, C>()` で Entity 名の検査と Entity 型の推論（型テストあり）。
+- ✅ React Native 互換: `src` は DOM API / `react-dom` を使わない（DOM 型なしの build、oxlint、テストで検査）。実機での確認は 🚧。
 - 購読と取得を分けることで、オフライン時・Redux 併用時の挙動を単純に保つ。
 
 ## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）
