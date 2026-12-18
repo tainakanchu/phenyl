@@ -20,7 +20,8 @@
         "build"
       ],
       "env": [
-        "MONGODB_URL"
+        "MONGODB_URL",
+        "PHENYL_EXPECTED_MONGODB_VERSION"
       ]
     },
     "lint": {},
