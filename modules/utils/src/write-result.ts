@@ -12,6 +12,8 @@
  */
 export type WriteResult = "unknown" | "notApplied";
 
+import { createServerError } from "./create-error";
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value == null || typeof value !== "object" || Array.isArray(value)) {
     return false;
@@ -37,11 +39,14 @@ export function writeResultOf(error: unknown): WriteResult | undefined {
  * Marks `error` with `writeResult` (`detail.writeResult`), merged into its
  * `detail`, and returns it. The type and the message are not changed, so
  * that a client unaware of the mark reads the error as before. An error
- * that is already marked keeps its mark (the code nearest to the writes
- * knows best). A thrown value that is not an object (e.g. a string, or
- * `null`) is replaced by an Error with its text. An error whose `detail` is
- * not a plain object (it cannot be merged), or that cannot be modified
- * (frozen), is returned unmarked.
+ * already marked `"unknown"` keeps its mark; one marked `"notApplied"` is
+ * marked `"unknown"` when asked to (an error instance shared by several
+ * failures must never read "not applied" for a failure after a write). A
+ * thrown value that is not an object (e.g. a string, or `null`) is replaced
+ * by an Error with its text. An error whose `detail` is not a plain object
+ * (it cannot be merged), or that cannot be modified (frozen), is returned
+ * unmarked: a server sends the error with `markedServerErrorJSON`, which
+ * marks a copy.
  */
 export function markWriteResult<E>(
   error: E,
@@ -53,7 +58,8 @@ export function markWriteResult<E>(
       writeResult
     );
   }
-  if (writeResultOf(error) !== undefined) return error;
+  const current = writeResultOf(error);
+  if (current === "unknown" || current === writeResult) return error;
   const { detail } = error as { detail?: unknown };
   if (detail != null && !isPlainObject(detail)) return error;
   try {
@@ -62,4 +68,75 @@ export function markWriteResult<E>(
     // A frozen error (strict mode): left unmarked.
   }
   return error;
+}
+
+/**
+ * The error response payload of a server for `error`, marked with
+ * `writeResult` (ADR-0009): a plain object in the wire format of a
+ * ServerError (`ok`, `at: "server"`, `type`, `message`, `stack`, `detail`),
+ * whatever `error` is, so that the mark survives `JSON.stringify`:
+ *
+ * - the fields of the error's JSON (its own `toJSON` included) are kept,
+ *   with `type` and `message` of the error (`createServerError`);
+ * - `detail` is the JSON of the error's detail with `writeResult` set
+ *   (any mark it had is replaced); a detail that is not an object once
+ *   serialized (e.g. an array or a string) is kept as `detail.value`, and
+ *   one that cannot be serialized (e.g. circular) is dropped.
+ *
+ * `error` itself is not marked, so an instance thrown by several requests
+ * carries no mark from one of them to another. (`createServerError` still
+ * sets the `type` of an Error that has none, as before.)
+ */
+export function markedServerErrorJSON(
+  error: unknown,
+  writeResult: WriteResult
+): Record<string, unknown> & {
+  ok: 0;
+  at: "server";
+  type: string;
+  message: string;
+  detail: Record<string, unknown> & { writeResult: WriteResult };
+} {
+  const serverError = createServerError(
+    error != null && typeof error === "object"
+      ? (error as Error)
+      : new Error(error == null ? "Request failed" : String(error))
+  ) as Error & { type: string; detail?: unknown };
+  const json = toJSONSafely(serverError);
+  const fields = isPlainObject(json) ? json : {};
+  const detail =
+    fields.detail === undefined && !("detail" in fields)
+      ? toJSONSafely(serverError.detail)
+      : fields.detail;
+  return {
+    ...fields,
+    ok: 0,
+    at: "server",
+    type: serverError.type,
+    message: String(serverError.message),
+    ...(typeof fields.stack === "string"
+      ? {}
+      : typeof serverError.stack === "string"
+      ? { stack: serverError.stack }
+      : {}),
+    detail: {
+      ...(isPlainObject(detail)
+        ? detail
+        : detail === undefined || detail === null
+        ? {}
+        : { value: detail }),
+      writeResult,
+    },
+  };
+}
+
+/** `value` as `JSON.stringify` sends it, or undefined if it cannot be. */
+function toJSONSafely(value: unknown): unknown {
+  if (value === undefined) return undefined;
+  try {
+    const text = JSON.stringify(value);
+    return text === undefined ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
