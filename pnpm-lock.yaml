@@ -330,6 +330,9 @@ importers:
       '@phenyl/http-client':
         specifier: workspace:^
         version: link:../http-client
+      '@phenyl/http-server':
+        specifier: workspace:^
+        version: link:../http-server
       '@phenyl/memory-db':
         specifier: workspace:^
         version: link:../memory-db

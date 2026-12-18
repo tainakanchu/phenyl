@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@phenyl/http-client": "workspace:^",
+    "@phenyl/http-server": "workspace:^",
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
     "@types/express": "^4.17.12",
