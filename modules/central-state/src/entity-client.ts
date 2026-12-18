@@ -32,7 +32,7 @@ import {
 } from "@phenyl/interfaces";
 
 import { GeneralUpdateOperation, mergeUpdateOperations } from "sp2";
-import { createServerError } from "@phenyl/utils";
+import { createServerError, markWriteResult } from "@phenyl/utils";
 import { PhenylSessionClient, PhenylSessionEntityMap } from "./session-client";
 import { Versioning } from "./versioning";
 
@@ -68,21 +68,23 @@ async function exponentialBackOff<R>(
 
 /**
  * The error of a push that failed after its operations may have been
- * written (ending the transaction failed, or the rollback failed): always
- * `InternalServer`, whatever the DbClient threw. `@phenyl/client` takes
- * `InternalServer` as "the result of the push is unknown" and any other
- * server error as "not applied" (ADR-0009), so a plain Error (which the
- * REST layer would send as `BadRequest`) must not leak from here.
+ * written (ending the transaction failed, or the rollback failed):
+ * `InternalServer`, whatever the DbClient threw, marked
+ * `detail.writeResult: "unknown"` (`markWriteResult`). `@phenyl/client`
+ * blocks the entity's pushes on it (ADR-0009).
  */
 function appliedOrUnknownError(what: string, e: unknown): Error {
   const message =
     e != null && typeof (e as { message?: unknown }).message === "string"
       ? (e as { message: string }).message
       : String(e);
-  return createServerError(
-    `The push may have been applied, but ${what}: ${message}`,
-    "InternalServer"
-  );
+  return markWriteResult(
+    createServerError(
+      `The push may have been applied, but ${what}: ${message}`,
+      "InternalServer"
+    ),
+    "unknown"
+  ) as Error;
 }
 
 /**
@@ -293,10 +295,19 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
     const { entityName, id, versionId, operations } = command;
-    const { isSucceeded, result: entity } = await this.acquireLock(command);
+    // Nothing is written until the lock is acquired: any failure up to
+    // there (NotFound, the lock timeout) is marked "notApplied".
+    const { isSucceeded, result: entity } = await this.acquireLock(
+      command
+    ).catch((e) => {
+      throw markWriteResult(e, "notApplied");
+    });
     if (!isSucceeded || entity == null) {
-      throw new Error(
-        `Operation timed out. Cannot acquire lock.\nentityName: ${entityName}\nid: ${id}`
+      throw markWriteResult(
+        new Error(
+          `Operation timed out. Cannot acquire lock.\nentityName: ${entityName}\nid: ${id}`
+        ),
+        "notApplied"
       );
     }
     const masterOperations = Versioning.getOperationDiffsByVersion(
@@ -359,7 +370,9 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
         // unknown (see `appliedOrUnknownError`).
         throw appliedOrUnknownError("the rollback failed", rollbackError);
       }
-      throw e;
+      // Rolled back (or nothing was written, e.g. the validation failed):
+      // the push was not applied, whatever the error is.
+      throw markWriteResult(e, "notApplied");
     }
 
     // Every operation is written from here on: a failure must not read as
@@ -388,7 +401,17 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
   async delete<EN extends Key<M>>(
     command: DeleteCommand<EN>
   ): Promise<DeleteCommandResult> {
-    return { n: await this.dbClient.delete(command) };
+    try {
+      return { n: await this.dbClient.delete(command) };
+    } catch (e: any) {
+      // NotFound: there was nothing to delete. Any other failure of the
+      // DbClient may follow the delete (e.g. a connection lost before its
+      // acknowledgement): whether it was applied is unknown (ADR-0009).
+      throw markWriteResult(
+        e,
+        e != null && e.type === "NotFound" ? "notApplied" : "unknown"
+      );
+    }
   }
 
   /**

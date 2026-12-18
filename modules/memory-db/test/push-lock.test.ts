@@ -274,3 +274,138 @@ describe("PhenylEntityClient#push errors after the operations may have been writ
     expect(error.type).not.toBe("InternalServer");
   });
 });
+
+describe("PhenylEntityClient#push / #delete: detail.writeResult", () => {
+  const setup = async () => {
+    vi.useRealTimers();
+    const client = createEntityClient<M>({ validatePushCommand: () => true });
+    const { entity, versionId } = await client.insertAndGet({
+      entityName: "user",
+      value: { name: "a" },
+    });
+    return { client, id: entity.id, versionId };
+  };
+  class DriverError extends Error {}
+
+  it("ending the transaction failed: unknown", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    const original = db.updateAndGet.bind(db);
+    db.updateAndGet = (async (command: any) => {
+      if (command.filter == null) throw new Error("after the write");
+      return original(command);
+    }) as any;
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
+        versionId,
+      })
+      .catch((e) => e);
+    expect(error.detail).toEqual({ writeResult: "unknown" });
+  });
+
+  it("the rollback failed: unknown", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    db.updateById = (async () => {
+      throw new Error("write failed");
+    }) as any;
+    db.replaceOne = (async () => {
+      throw new Error("rollback failed");
+    }) as any;
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
+        versionId,
+      })
+      .catch((e) => e);
+    expect(error.detail).toEqual({ writeResult: "unknown" });
+  });
+
+  it("a single-op push whose write throws a driver-class error and is rolled back: notApplied", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    const original = db.updateAndGet.bind(db);
+    let thrown = false;
+    db.updateAndGet = (async (command: any) => {
+      // The write of the operation only (the rollback may use updateAndGet).
+      if (command.filter == null && !thrown) {
+        thrown = true;
+        throw new DriverError("connection reset");
+      }
+      return original(command);
+    }) as any;
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }],
+        versionId,
+      })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(DriverError);
+    expect(error.detail).toEqual({ writeResult: "notApplied" });
+    db.updateAndGet = original;
+    const after = await client.get({ entityName: "user", id });
+    expect(after.versionId).toBe(versionId);
+  });
+
+  it("a push to a nonexistent id: notApplied", async () => {
+    vi.useRealTimers();
+    const client = createEntityClient<M>();
+    const error: any = await client
+      .push({
+        entityName: "user",
+        id: "missing",
+        operations: [{ $set: { name: "x" } }],
+        versionId: null,
+      } as any)
+      .catch((e) => e);
+    expect(error).toMatchObject({ type: "NotFound" });
+    expect(error.detail).toMatchObject({ writeResult: "notApplied" });
+  });
+
+  it("a lock that cannot be acquired: notApplied", async () => {
+    const { client, id, versionId } = await setup();
+    const db = client.dbClient;
+    db.updateAndGet = (async () => {
+      throw new Error("locked");
+    }) as any;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const settled = client
+      .push({ entityName: "user", id, operations: [{ $set: { name: "x" } }], versionId })
+      .catch((e) => e);
+    for (let i = 0; i < 10; i++) {
+      await flush();
+      vi.runAllTimers();
+    }
+    const error: any = await settled;
+    expect(error.message).toMatch(/Cannot acquire lock/);
+    expect(error.detail).toEqual({ writeResult: "notApplied" });
+  });
+
+  it("a delete whose DbClient call throws: unknown; NotFound: notApplied", async () => {
+    const { client, id } = await setup();
+    const db = client.dbClient;
+    const original = db.delete.bind(db);
+    db.delete = (async () => {
+      throw new DriverError("connection reset");
+    }) as any;
+    const error: any = await client.delete({ entityName: "user", id }).catch((e) => e);
+    expect(error).toBeInstanceOf(DriverError);
+    expect(error.detail).toEqual({ writeResult: "unknown" });
+    db.delete = (async () => {
+      const e: any = new Error("not found");
+      e.type = "NotFound";
+      throw e;
+    }) as any;
+    const missing: any = await client.delete({ entityName: "user", id }).catch((e) => e);
+    db.delete = original;
+    expect(missing).toMatchObject({ type: "NotFound" });
+    expect(missing.detail).toMatchObject({ writeResult: "notApplied" });
+  });
+});
