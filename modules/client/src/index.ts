@@ -28,7 +28,9 @@ export {
 } from "./store";
 export type { Store, LocalStore, LocalStoreOptions } from "./store";
 export { createClient, PhenylClient } from "./client";
-export type { ClientOptions, EntityHandle } from "./client";
+export type { ClientOptions } from "./client";
+export { createEntityHandles } from "./entity-handle";
+export type { EntityHandle, EntityHandleTarget } from "./entity-handle";
 export type { OperationOutcome, OperationStatus } from "./outcome";
 // The in-memory transport is in the entry `@phenyl/client/in-memory`.
 export { subscribeVersionDiffs } from "./version-diff-subscription";

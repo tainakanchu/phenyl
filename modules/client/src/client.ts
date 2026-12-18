@@ -1,4 +1,3 @@
-import { GeneralUpdateOperation } from "sp2";
 import {
   CommitActionPayload,
   CommitAndPushActionPayloadOf,
@@ -7,7 +6,6 @@ import {
   FollowActionOf,
   FollowAllActionOf,
   GeneralTypeMap,
-  LocalEntityInfo,
   LocalStateOf,
   LoginActionOf,
   LogoutActionOf,
@@ -15,14 +13,13 @@ import {
   PullActionPayloadOf,
   PushActionPayloadOf,
   PushAndCommitActionPayloadOf,
-  ResponseEntityOf,
   SetSessionActionOf,
   UnfollowAction,
   UserEntityNameOf,
 } from "@phenyl/interfaces";
 import { randomStringWithTimeStamp } from "@phenyl/utils";
 import { SyncEngine } from "./engine";
-import { LocalStateFinder } from "./local-state-finder";
+import { createEntityHandles, EntityHandle } from "./entity-handle";
 import { createLocalStore, LocalStore, Store } from "./store";
 import { SyncTransport } from "./types";
 import { OperationOutcome } from "./outcome";
@@ -60,37 +57,6 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
 };
 
 /**
- * A handle on one entity of the LocalState. It holds no state: every method
- * reads the store or calls the client. `client.entity(entityName, id)`
- * returns the same handle for the same entity, so its methods (e.g.
- * `subscribe` for `useSyncExternalStore`) are stable references.
- */
-export interface EntityHandle<
-  TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
-> {
-  readonly entityName: EN;
-  readonly id: string;
-  /** The local entity (`head ?? origin`), or undefined when not followed. */
-  get(): ResponseEntityOf<TM, EN> | undefined;
-  /** The entity's sync info, or undefined when not followed. */
-  info(): LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined;
-  /**
-   * Follows `entity`, which must be this handle's entity (`entity.id ===
-   * id`); otherwise the returned promise rejects (nothing is written).
-   */
-  follow(entity: ResponseEntityOf<TM, EN>, versionId: string): Promise<void>;
-  commit(operation: GeneralUpdateOperation): Promise<void>;
-  push(): Promise<void>;
-  pull(): Promise<void>;
-  /**
-   * Called after a write that replaced this entity's info (followed, changed,
-   * or unfollowed); writes to other parts of the state do not call it.
-   */
-  subscribe(listener: () => void): () => void;
-}
-
-/**
  * The framework-independent front-end of the sync engine: the same
  * `SyncEngine` the Redux middleware uses, writing to a `LocalStore`.
  *
@@ -125,10 +91,10 @@ export class PhenylClient<TM extends GeneralTypeMap> {
   readonly store: Store<LocalStateOf<TM>>;
   private readonly engine: SyncEngine<TM, void>;
   private readonly createTag: () => string;
-  private readonly handles = new Map<
-    string,
-    Map<string, EntityHandle<TM, any>>
-  >();
+  private readonly handles: <EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id: string
+  ) => EntityHandle<TM, EN>;
 
   constructor(options: ClientOptions<TM>) {
     const store = options.store ?? createLocalStore<TM>();
@@ -151,6 +117,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
         },
       },
     });
+    this.handles = createEntityHandles<TM>(this);
   }
 
   getState = (): LocalStateOf<TM> => this.store.getState();
@@ -169,59 +136,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     entityName: EN,
     id: string
   ): EntityHandle<TM, EN> {
-    let byId = this.handles.get(entityName);
-    if (!byId) {
-      byId = new Map();
-      this.handles.set(entityName, byId);
-    }
-    let handle = byId.get(id);
-    if (!handle) {
-      handle = this.createEntityHandle(entityName, id);
-      byId.set(id, handle);
-    }
-    return handle;
-  }
-
-  private createEntityHandle<EN extends EntityNameOf<TM>>(
-    entityName: EN,
-    id: string
-  ): EntityHandle<TM, EN> {
-    // Own properties only (an id such as "constructor" is an id like any other).
-    const readInfo = () =>
-      LocalStateFinder.findEntityInfo(this.getState(), { entityName, id }) as
-        | LocalEntityInfo<ResponseEntityOf<TM, EN>>
-        | undefined;
-    return {
-      entityName,
-      id,
-      info: readInfo,
-      get: () => {
-        const info = readInfo();
-        return info ? (info.head ?? info.origin) : undefined;
-      },
-      follow: (entity, versionId) => {
-        if (entity.id !== id) {
-          return Promise.reject(
-            new Error(
-              `Cannot follow the entity "${entity.id}" through the handle of "${entityName}" "${id}".`
-            )
-          );
-        }
-        return this.follow({ entityName, entity, versionId });
-      },
-      commit: (operation) => this.commit({ entityName, id, operation }),
-      push: () => this.push({ entityName, id } as PushActionPayloadOf<TM, EN>),
-      pull: () => this.pull({ entityName, id } as PullActionPayloadOf<TM, EN>),
-      subscribe: (listener) => {
-        let last = readInfo();
-        return this.subscribe(() => {
-          const current = readInfo();
-          if (current === last) return;
-          last = current;
-          listener();
-        });
-      },
-    };
+    return this.handles(entityName, id);
   }
 
   /** Adds empty maps for the entity names not yet in the state. */
