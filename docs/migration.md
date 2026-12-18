@@ -122,12 +122,20 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
   長さを保ったまま整列が崩れる変更（旧バージョンの `LocalStateUpdater.revert` の後に commit した等）は長さでは検出できない。
   送信中の push や確定済み ID と矛盾すれば（同じ ID が別の操作に付いている）その state の ID を信用せず deep equal に戻るが、矛盾が観測されなければ
   ID が別の commit を指したまま残り得る。ダウングレードした状態を新バージョンに戻す場合は、push で commits を空にしてから戻すか、`commitIds` を取り除くこと。
-- `LocalStateUpdater`（公開 API）の各関数の出力は変わらない（`commit` は `commitIds` を更新しない）。アプリが `LocalStateUpdater.commit` 等で
-  直接 commits を変更した場合は ID が揃わなくなり、上記の legacy ID 補完の対象になる（push の送信中に変更した場合も、
-  応答の適用で揃わなくなった `commitIds` は捨てられ、別の commit に ID がずれて付くことはない）。長さを保ったまま整列を崩す変更
-  （`revert` の後に `LocalStateUpdater.commit` する等）は長さでは検出できないが、ID が一致する送信済み・確定済みの操作と commit の操作が違えば
-  その state の ID を信用せず、ID では何も確定しない（deep equal での照合に戻る。送っていない commit を確定済みとして捨てることはない）。
-  commits を直接変更する場合は `commitIds` も合わせて更新するか取り除くこと。
+- **`LocalStateUpdater.commit` / `revert`（公開 API）の出力に `$unset` が加わる**（追加のみの変更）: それぞれ従来の operation に
+  `$unset: { "entities.<entityName>.<id>.commitIds": "" }` を加える（`commit` は `$push` / `$set` に、`revert` は `$set` に並ぶ）。
+  ID を知らずに commits を変えるため、揃わなくなる `commitIds` を残さない（以前は `revert` → `commit` で長さだけが戻り、整列の崩れた ID が残った）。
+  ID の外れた commits は上記の legacy ID 補完の対象になり、従来どおり deep equal で照合される。他の関数の出力は変わらない
+  （`follow` / `followAll` / `setSession` / `synchronize` は Entity 情報ごと置き換えるので `commitIds` は残らない。`rebase` / `patch` は commits を変えない）。
+  operation を完全一致で比較しているテストやコードは、このキーの追加に合わせる必要がある。
+- アプリが `phenyl/assign` / `phenyl/replace` 等で commits を直接変更する場合は、`commitIds` も合わせて更新するか取り除くこと。
+  長さを保ったまま整列を崩す変更は長さでは検出できないが、ID が一致する送信済み・確定済みの操作と commit の操作が違えば
+  （参照一致・deep equal・JSON コピー同士の deep equal のいずれでも等しくなければ）その state の ID を信用せず、ID では何も確定しない
+  （deep equal での照合に戻る。送っていない commit を確定済みとして捨てることはない）。
+- LocalState の JSON コピー（redux-persist 等、`JSON.parse(JSON.stringify(state))` での `phenyl/replace`）は ID を保ったまま使える。
+  `undefined` の値や Date を含む操作が JSON コピーで変わっても、同じ ID の操作として扱う（確定済みの commit を再送しない）。
+- push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない（二重適用・消失があり得る。ID 導入前と同じ。
+  docs/synchronization.md §7）。
 - 挙動の変化:
 
 | ケース | 旧挙動 | 新挙動 |
@@ -140,11 +148,14 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 | 部分 push（`until`）の後の repush | 先頭から `commitCount` 件を送る（失敗していない commit も送り得る） | エントリの ID を持つ commit だけを送る（その最後の commit までの prefix） |
 
 - 確定済み ID レジストリ（上記 N3 / F1 の修正）はメモリのみで、アプリを再起動すると空になる（再起動をまたぐ二重適用は H7 と同じく Phase 6 で扱う）。
-  Entity ごとに保持し、追加中の push の ID とその Entity の commits に残っている ID は追い出さない。
+  Entity ごとに保持し、追加中の push の ID とその Entity の commits に残っている ID は追い出さない。Entity の数は既定 1000 までで、
+  記録が最も古い Entity から忘れる（追加中の Entity と commits のある Entity は忘れない）。
 - 形の正しくない push 応答（`hasEntity: 1` で `entity` が無い等）は、適用されたか不明として扱う（`InvalidData` の error を tag で記録し、commits を残す）。
   `SyncTransport.push` を自作する場合、resolve は「サーバーが適用した」ことを意味する（適用していなければ reject すること）。
-- push 応答の書き込み時に tag が既に無かった（送信中に `phenyl/replace` で置き換えた）場合、書き込みの例外は「着地しなかった」ものとして tag で `state.error` に記録する
-  （以前は着地したものとして push が reject していた）。logout / reset をまたいだ場合は従来どおり push が reject する。
+- push 応答の書き込み時に tag が既に無かった（送信中に `phenyl/replace` で置き換えた）場合、書き込みの例外は tag で `state.error` に記録する
+  （以前は着地したものとして push が reject していた）。着地したかは分からないため、`message` は `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`
+  （`@phenyl/client`・`@phenyl/redux/middleware` から export）で始まり、writer の例外の message が続く。push 自体はサーバーで適用済みなので、
+  この error で再 commit してはならない（未確定の commit が残っていれば `push` する）。logout / reset をまたいだ場合は従来どおり push が reject する。
 - 除去の pull が失敗して記録された「Push succeeded, but the follow-up pull failed」の error は、同じ tag・同じ Entity の push が適用されると消える（以前は残っていた）。
 
 ### リリース時の注意

@@ -64,9 +64,15 @@ commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.c
 - push 応答で確定した commit は ID で照合する（同一内容の別の commit を確定済みと誤認しない）。ID の無い状態（旧バージョンが永続化した状態）には
   `"legacy-"` で始まる ID を補完し、その場合は従来どおり deep equal で照合する。
 - engine はサーバーが適用した push の ID と操作を Entity ごとにメモリに覚えており（Entity ごとに直近 1000 件。ただし追加中の push の ID と commits に残っている ID は忘れない。
+  Entity は 1000 個までで、記録の古い Entity から忘れる（commits のある Entity は忘れない）。
   logout / reset でも消さない。アプリの再起動で空になる）、その ID を持ち同じ操作の commit が LocalState に戻ってきても（`phenyl/replace` での復元、
   push 応答の書き込みが着地しなかった等）送らずに除去して pull する。公開の `pull` も応答の適用時にそれらの commit を除く。
-- 同じ ID が別の操作に付いている（公開 `LocalStateUpdater` の `revert` → `commit` 等で整列が崩れた）場合、その state の ID は信用せず deep equal で照合する。
+- 公開 `LocalStateUpdater.commit` / `revert` は ID を知らずに commits を変えるため、`commitIds` を `$unset` する（以後は legacy ID・deep equal で照合）。
+- 同じ ID が別の操作に付いている（アプリが LocalState を直接書き換えて整列が崩れた）場合、その state の ID は信用せず deep equal で照合する。
+  JSON コピー（永続化・復元）で `undefined` の値や Date が変わった操作は、同じ操作として扱う。
+- push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない（二重適用・消失があり得る）。
+- `phenyl/replace` 等で tag が消えた後の push 応答の書き込みで writer が例外を投げると、`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` で始まる error を
+  push の tag で記録する。push はサーバーで適用済みなので、この error で再 commit しないこと。
 - push 応答の形が正しくない場合は、適用されたか不明として error（`InvalidData`）を記録し commits を残す。`transport.push` の resolve は「サーバーが適用した」ことを意味する。
 - `unreachedCommits` のエントリは届かなかった commit の ID（`commitIds`）を持ち、repush はその commit だけを送る。再 follow でその Entity のエントリは消える。
 - ID の生成は `createClient({ createOperationId })` / `new SyncEngine({ createOperationId })`（Redux では `createRedux({ client, createOperationId })`）で差し替えられる
