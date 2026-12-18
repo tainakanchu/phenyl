@@ -111,6 +111,7 @@ head-of-line blocking を起こさないため、対象外とする。
     `type` / `toJSON` を除き、投げられた error は変更しない）。direct client（`PhenylRestApiDirectClient`。`ServerLogic.restApiClient`、
     `PhenylRestApi#createDirectClient`）は、payload に（列挙されない symbol で）残した元の error から、同じクラス（`instanceof` が成り立つ）で
     独自のプロパティ（`code` など）を持つ、印を付けた複製を投げる（`errorOfResponsePayload`）。HTTP 経由では payload から作った `Error` のまま。
+    複製の制約: `stack` は元の値をそのまま持つ。`#private` フィールドに触れるメソッド・getter は複製では例外になり、`Error.isError` / `util.types.isNativeError` は false。`DOMException` など内部スロットを持つホストのエラーは複製できないため、payload から作った `Error` を投げる。
   - push / delete で `wrapExecution` が実行を待たずに失敗した場合、応答は実行が終わるまで返らない（タイムアウトを実装する wrapper は、
     そのタイムアウトでは応答を早められない）。それ以外の method は `wrapExecution` が失敗した時点で答える。
 - `markWriteResult` は `"unknown"` の印を保ち、`"notApplied"` の印は `"unknown"` で上書きする（共有された error のインスタンスが、書き込み後の

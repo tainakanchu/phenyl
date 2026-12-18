@@ -168,4 +168,22 @@ describe("errorOfResponsePayload", () => {
     expect(fromString.message).toBe("text");
     expect(writeResultOf(fromString)).toBe("notApplied");
   });
+
+  it("keeps the original's stack trace on the copy", () => {
+    class AppError extends Error {}
+    const thrown = new AppError("boom");
+    const copy: any = errorOfResponsePayload(markedServerErrorJSON(thrown, "unknown"));
+    expect(copy).toBeInstanceOf(AppError);
+    expect(typeof copy.stack).toBe("string");
+    expect(copy.stack).toBe(thrown.stack);
+  });
+
+  it("falls back to a plain server error for host errors whose copy is unusable (DOMException)", () => {
+    const thrown = new DOMException("timed out", "TimeoutError");
+    const copy: any = errorOfResponsePayload(markedServerErrorJSON(thrown as any, "unknown"));
+    expect(() => copy.message).not.toThrow();
+    expect(copy.message).toBe("timed out");
+    expect(() => String(copy)).not.toThrow();
+    expect(copy.detail.writeResult).toBe("unknown");
+  });
 });

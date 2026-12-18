@@ -148,6 +148,11 @@ export function markedServerErrorJSON(
  *   (e.g. `code`), with the mark of the payload in its `detail` (merged
  *   into it when it is a plain object, else the `detail` of the payload)
  *   and the payload as its JSON. The thrown Error is not changed.
+ *   Limits of the copy: `stack` is copied as a value; methods or getters
+ *   that touch `#private` fields throw on it; `Error.isError` /
+ *   `util.types.isNativeError` are false for it. A host error whose copy
+ *   does not read like the original (e.g. `DOMException`, whose state lives
+ *   in internal slots) falls back to `createServerError(payload)`.
  * - any other payload (e.g. one decoded from JSON over HTTP):
  *   `createServerError(payload)`.
  */
@@ -186,7 +191,42 @@ export function errorOfResponsePayload(payload: unknown): Error {
     writable: true,
     value: () => ({ ...marked, detail: { ...marked.detail } }),
   });
+  // On V8, `stack` is an own accessor of the original whose getter does not
+  // work on another object: copy its value as a data property.
+  const stack = readSafely(() => original.stack);
+  Object.defineProperty(copy, "stack", {
+    configurable: true,
+    writable: true,
+    enumerable: false,
+    value: typeof stack === "string" ? stack : undefined,
+  });
+  // Host objects (e.g. DOMException) keep their state in internal slots, so a
+  // copy of their class throws on `message` / `name`. Fall back to a plain
+  // server error whenever the copy does not read like the original.
+  if (!isUsableCopy(copy, original)) {
+    return createServerError(payload as Error);
+  }
   return copy;
+}
+
+function readSafely<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+function isUsableCopy(copy: Error, original: Error): boolean {
+  try {
+    return (
+      copy.message === original.message &&
+      copy.name === original.name &&
+      typeof String(copy) === "string"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** `value` as `JSON.stringify` sends it, or undefined if it cannot be. */
