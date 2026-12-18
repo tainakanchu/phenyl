@@ -52,6 +52,7 @@ MongoDB Community Server is SSPL-licensed, so it is unfree in nixpkgs; the flake
 `nix develop` comes with the newest MongoDB in nixpkgs (8.3). To run the `@phenyl/mongodb` tests against the release series MongoDB Atlas runs, use the dev shell of that series (pinned official binaries, see `mongodbSeries` in `flake.nix` and [ADR-0013](docs/adr/0013-staged-mongodb-driver-upgrade.md)):
 
 ```bash
+nix develop .#mongodb-6_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 6.0.x (Linux only)
 nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 7.0.x
 nix develop .#mongodb-8_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 8.0.x
 nix develop .#mongodb-8_3 --command pnpm turbo run test --filter=@phenyl/mongodb   # same as `nix develop`
@@ -81,7 +82,7 @@ pnpm test
 ```
 `@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead, set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`; the script then starts no `mongod`.
 
-CI runs these tests the same way as the Nix dev shell: the `test (@phenyl/mongodb, MongoDB <series>, Nix)` jobs (a matrix over MongoDB 7.0, 8.0 and 8.3) install Nix, enter the dev shell of their series (Node.js, pnpm and mongodb-ce pinned by `flake.nix` / `flake.lock`) and run
+CI runs these tests the same way as the Nix dev shell: the `test (@phenyl/mongodb, MongoDB <series>, Nix)` jobs (a matrix over MongoDB 6.0, 7.0, 8.0 and 8.3) install Nix, enter the dev shell of their series (Node.js, pnpm and mongodb-ce pinned by `flake.nix` / `flake.lock`) and run
 
 ```bash
 nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenyl/mongodb

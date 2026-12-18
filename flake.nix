@@ -33,8 +33,26 @@
       # derivation with the official binaries from fastdl.mongodb.org. The
       # hashes are the sha256 sums published in
       # https://downloads.mongodb.org/full.json.
-      # 7.0 has no Ubuntu 24.04 build; the 22.04 one is patched the same way.
+      # 6.0 and 7.0 have no Ubuntu 24.04 build; the 22.04 one is patched the
+      # same way. 6.0 (end of life on Atlas since 2025-07-31) has no macOS
+      # arm64 build, so its package and shell exist on Linux only; it is
+      # kept while a cluster may still run it during the upgrade.
       mongodbSeries = {
+        "6_0" = {
+          version = "6.0.30";
+          # 6.0 still links liblzma.
+          extraBuildInputs = pkgs: [ pkgs.xz ];
+          sources = {
+            "x86_64-linux" = {
+              url = "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2204-6.0.30.tgz";
+              hash = "sha256-Bz4+W5UV3qqp3pwKNXlPM+qUyG6xWK3mjGhmE3cIf60=";
+            };
+            "aarch64-linux" = {
+              url = "https://fastdl.mongodb.org/linux/mongodb-linux-aarch64-ubuntu2204-6.0.30.tgz";
+              hash = "sha256-DmDglCIEkp3MCDoiWngGuRsoeD0+zsG/liP+oxPHt4g=";
+            };
+          };
+        };
         "7_0" = {
           version = "7.0.50";
           sources = {
@@ -73,23 +91,27 @@
 
       mongodbPackages =
         pkgs:
-        nixpkgs.lib.mapAttrs' (
-          series: spec:
-          nixpkgs.lib.nameValuePair "mongodb-${series}" (
+        let
+          inherit (pkgs.stdenv.hostPlatform) system;
+          # A series without a binary for this system is left out.
+          available = nixpkgs.lib.filterAttrs (_: spec: spec.sources ? ${system}) mongodbSeries;
+          package =
+            spec:
             pkgs.mongodb-ce.overrideAttrs (
               finalAttrs: old: {
                 inherit (spec) version;
+                buildInputs = old.buildInputs ++ (spec.extraBuildInputs or (_: [ ])) pkgs;
                 # meta.platforms and the update script read passthru.sources.
                 passthru = old.passthru // {
                   sources = nixpkgs.lib.mapAttrs (_: pkgs.fetchurl) spec.sources;
                 };
-                src =
-                  finalAttrs.passthru.sources.${pkgs.stdenv.hostPlatform.system}
-                    or (throw "Unsupported platform for mongodb-${series}: ${pkgs.stdenv.hostPlatform.system}");
+                src = finalAttrs.passthru.sources.${system};
               }
-            )
-          )
-        ) mongodbSeries;
+            );
+        in
+        nixpkgs.lib.mapAttrs' (
+          series: spec: nixpkgs.lib.nameValuePair "mongodb-${series}" (package spec)
+        ) available;
 
       devShellWith =
         pkgs: mongod:
@@ -109,7 +131,8 @@
       packages = forAllSystems (pkgs: mongodbPackages pkgs // { mongodb-8_3 = pkgs.mongodb-ce; });
 
       # `nix develop` uses the newest MongoDB (nixpkgs' mongodb-ce, 8.3);
-      # `nix develop .#mongodb-7_0` / `.#mongodb-8_0` the Atlas series.
+      # `nix develop .#mongodb-7_0` / `.#mongodb-8_0` (and `.#mongodb-6_0` on
+      # Linux) the Atlas series.
       devShells = forAllSystems (
         pkgs:
         let

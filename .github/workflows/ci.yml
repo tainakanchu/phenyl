@@ -63,15 +63,19 @@ jobs:
     # Same toolchain as local development: Node.js, pnpm and MongoDB
     # (mongodb-ce + mongosh) all come from flake.nix / flake.lock, and the
     # test script starts its own single-node replica set (MONGODB_URL unset).
-    # One job per MongoDB release series (ADR-0013): 7.0 and 8.0 are the
-    # series MongoDB Atlas runs, 8.3 is nixpkgs' mongodb-ce (the default
-    # dev shell).
+    # One job per MongoDB release series (ADR-0013): 6.0, 7.0 and 8.0 are
+    # the series MongoDB Atlas runs or ran, 8.3 is nixpkgs' mongodb-ce (the
+    # default dev shell).
     name: test (@phenyl/mongodb, MongoDB ${{ matrix.mongodb }}, Nix)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
+          # 6.0 is end of life on Atlas; kept while a cluster may still run
+          # it during the upgrade (Linux only in the flake).
+          - mongodb: "6.0"
+            shell: mongodb-6_0
           - mongodb: "7.0"
             shell: mongodb-7_0
           - mongodb: "8.0"
