@@ -188,7 +188,7 @@ opt-in の `requestTimeoutMs`（`createClient` / `SyncEngine` / `createRedux`）
 | 時間内の push（push / commitAndPush / pushAndCommit / repush）が `InternalServer` で失敗した | error を記録し、commits は再び push できる（サーバーが適用済みなら二重適用） | **結果不明**: `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error（`InvalidData`。`isPushResultUnknownError`）を記録し、commits は残すが、**follow し直すまでその Entity の push を拒否する**（拒否した push も同じ prefix の error を記録）。`unreachedCommits` には入れない。pushAndCommit の操作は commit しない。アプリは再 commit せず、Entity を取り直して follow し直す |
 | 時間内の delete が `InternalServer` で失敗した | error を記録 | delete の結果不明（`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）として記録し、follow し直すまでその Entity の push を拒否する |
 | （`requestTimeoutMs` あり）タイムアウトした push / delete の遅れた応答が `InternalServer` | 結果が分かったとしてブロックを解除 | 結果不明のまま（ブロックを残す） |
-| 結果不明の error の消去 | 最初にブロックしていた記録の、最後の tag だけで判定（複数の記録があると、拒否の error が残り得た） | Entity ごとの tag の集合で判定し、その Entity をブロックするものが無くなったら消す。時間内に処理した push の応答の後も判定する（例: follow していない id の delete がタイムアウトした後、follow して push が成功すると delete の結果不明の error が消える） |
+| 結果不明の error の消去 | 最初にブロックしていた記録の、最後の tag だけで判定（複数の記録があると、拒否の error が残り得た） | Entity ごとの最新の結果不明の error の tag で判定し、その Entity をブロックするものが無くなったら消す。時間内に処理した push の応答の後も判定する（例: follow していない id の delete がタイムアウトした後、follow して push が成功すると delete の結果不明の error が消える） |
 | follow していない id の delete がタイムアウトし、遅れた応答がクライアント側の失敗 | 記録しない | 結果不明の error を記録する（時間内の失敗と同じ） |
 | サーバー（`@phenyl/central-state`）: 操作を書き始めた後の push の失敗（トランザクション終了・ロールバックの失敗） | DbClient が投げた error の型のまま（素の `Error` は `BadRequest`） | `InternalServer`（「適用されたか不明」としてクライアントに伝える） |
 | サーバー（`@phenyl/rest-api`）: request の実行後に `versionDiffPublisher.publishVersionDiff` が投げた | 投げた error の型のまま（素の `Error` は `BadRequest`。クライアントは「適用していない」と読み、再送して二重適用） | `InternalServer` |

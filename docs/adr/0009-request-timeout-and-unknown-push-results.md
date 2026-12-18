@@ -57,10 +57,10 @@ head-of-line blocking を起こさないため、対象外とする。
   - サーバーの error: 時間内の失敗と同じく error を記録する。commits は再び push できる。
   - 結果が分かった場合、その Entity について記録した結果不明の error（タイムアウト・その後に拒否した push・クライアント側の遅れた失敗のもの）が
     `state.error` に残っていれば、Entity が他の結果不明の push / delete でブロックされていない限り消す（他の error は消さない）。
-    どの error がその Entity についてのものかは、メッセージの部分一致ではなく、Entity ごとに持つ tag の集合で判定する（メモリのみ。どの記録が拒否の原因だったかは問わない。
+    どの error がその Entity についてのものかは、メッセージの部分一致ではなく、Entity ごとに持つ最新の結果不明の error の tag で判定する（メモリのみ。`state.error` は一つなので最新の tag で足りる。どの記録が拒否の原因だったかは問わない。
     例: push のタイムアウト → delete のタイムアウト → 拒否された push → push の遅れた成功 → delete の遅れた成功、では最後に拒否の error が消える）。
     時間内に処理した push の応答の後も同じ判定をする（push を送れた＝ブロックされていない。例: follow していない id の delete がタイムアウトした後に
-    その Entity を follow して push が成功すると、delete の結果不明の error が消える）。消したら、または Entity がブロックされていなければ、その tag の集合は忘れる。
+    その Entity を follow して push が成功すると、delete の結果不明の error が消える）。消したら、または Entity がブロックされていなければ、その tag は忘れる（ブロックしていない記録が上限で忘れられたときも、Entity の記録が無くなれば忘れる）。
   - どちらの場合も、ブロックはその時点で解除される。tag は既に無いため、書き込みで writer が例外を投げた場合は既存の「tag が無い場合」の規則に従う
     （同じセッションなら `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` の error を記録し、logout / reset 後なら記録しない）。誰も await していないため、reject はしない。
 - 結果を示さない遅れた応答（クライアント側で作られた失敗・形の不正な応答）は、ブロックを残し、`unreachedCommits` にも入れない（repush で再送しない）。
@@ -147,4 +147,4 @@ filter に合わないだけの場合にも `NotFound` を投げる `DbClient`�
   `modules/memory-db/test/push-lock.test.ts` / `modules/mongodb/test/push-lock.test.ts` はロック待ちと NotFound の区別を扱う。
   filter の不一致を NotFound で返す DbClient と、書き込み後の失敗が `InternalServer` になることは memory-db の方だけが扱う。
   VersionDiff の配信の失敗が `InternalServer` になることは `request-timeout.test.ts` が扱う。
-  `InternalServer` の扱いと Entity ごとの tag の集合は `request-timeout.test.ts` の `InternalServer: ...` と `stale result-unknown errors with several blockers (N2)` で扱う。
+  `InternalServer` の扱いと Entity ごとの tag は `request-timeout.test.ts` の `InternalServer: ...` と `stale result-unknown errors with several blockers (N2)` で扱う。
