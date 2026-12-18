@@ -83,9 +83,11 @@ describe("[R1] misaligned ids of the same length (public LocalStateUpdater.rever
     env.store.dispatch(
       env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: C })])
     );
-    // [B, C] with the ids of [A, B]: same length, misaligned.
+    // Was: [B, C] with the ids of [A, B] (same length, misaligned). The
+    // public commit / revert now unset the ids (see sync-reliability-9 for
+    // misaligned ids written by the application).
     expect(env.info().commits).toEqual([B, C]);
-    expect(env.info().commitIds).toHaveLength(2);
+    expect(env.info().commitIds).toBeUndefined();
     await call.deliver();
     await flush();
     // Nothing is confirmed by id: the entity is pulled (A is on the server).
@@ -120,9 +122,9 @@ describe("[R1] misaligned ids against the confirmed-ids registry", () => {
     env.store.dispatch(
       env.actions.assign([LocalStateUpdater.commit(env.state(), { ...target, operation: C })])
     );
-    // [C] with A's id.
+    // Was: [C] with A's id. The public commit / revert now unset the ids.
     expect(env.info().commits).toEqual([C]);
-    expect(env.info().commitIds).toHaveLength(1);
+    expect(env.info().commitIds).toBeUndefined();
     const p = env.push();
     await flush();
     const c = env.take("push");

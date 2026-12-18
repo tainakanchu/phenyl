@@ -30,6 +30,40 @@ type RevertCommand<N extends string> = {
   operations: Array<GeneralUpdateOperation>;
 };
 
+/** `$unset` of the operation ids (`commitIds`) of an entity info. */
+function commitIdsUnset(entityName: string, id: string) {
+  return {
+    [createDocumentPath("entities", entityName, id, "commitIds")]: "",
+  };
+}
+
+/**
+ * `LocalStateUpdater.commit` without unsetting `commitIds`: for callers that
+ * keep the operation ids aligned themselves (`commitWithId`). Internal.
+ * Error is thrown when no entity is registered.
+ */
+export function commitWithoutIds<
+  TM extends GeneralTypeMap,
+  EN extends EntityNameOf<TM>,
+>(state: LocalStateOf<TM>, command: IdUpdateCommand<EN>): GeneralUpdateOperation {
+  const { entityName, id, operation } = command;
+  if (!LocalStateFinder.hasEntity(state, { entityName, id })) {
+    throw new Error(
+      `LocalStateUpdater.commit(). No entity found. entityName: "${entityName}", id: "${id}".`
+    );
+  }
+  const entity = LocalStateFinder.getHeadEntity(state, { id, entityName });
+  const newEntity = update(entity, operation);
+  return {
+    $push: {
+      [createDocumentPath("entities", entityName, id, "commits")]: operation,
+    },
+    $set: {
+      [createDocumentPath("entities", entityName, id, "head")]: newEntity,
+    },
+  };
+}
+
 /**
  *
  */
@@ -50,43 +84,32 @@ export class LocalStateUpdater {
   /**
    * Commit the operation of entity to LocalState.
    * Error is thrown when no entity is registered.
+   *
+   * The operation has no operation id, so `commitIds` of the entity is
+   * unset (`$unset`): ids that are no longer aligned with the commits must
+   * not survive (ADR-0007). The sync engine relabels such commits with
+   * legacy ids, which compare by deep equality as before operation ids.
    */
 
   static commit<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
     state: LocalStateOf<TM>,
     command: IdUpdateCommand<EN>
   ): GeneralUpdateOperation {
-    const { entityName, id, operation } = command;
-
-    if (
-      !LocalStateFinder.hasEntity(state, {
-        entityName,
-        id,
-      })
-    ) {
-      throw new Error(
-        `LocalStateUpdater.commit(). No entity found. entityName: "${entityName}", id: "${id}".`
-      );
-    }
-
-    const entity = LocalStateFinder.getHeadEntity(state, {
-      id,
-      entityName,
-    });
-    const newEntity = update(entity, operation);
+    const { entityName, id } = command;
+    // Throws when no entity is registered.
     return {
-      $push: {
-        [createDocumentPath("entities", entityName, id, "commits")]: operation,
-      },
-      $set: {
-        [createDocumentPath("entities", entityName, id, "head")]: newEntity,
-      },
+      ...commitWithoutIds(state, command),
+      $unset: commitIdsUnset(entityName, id),
     };
   }
 
   /**
    * Revert the already applied commit.
    * Error is thrown when no entity is registered.
+   *
+   * `commitIds` of the entity is unset, as by `commit`. Reverting a commit
+   * while a push of the entity is in flight is unsupported (see
+   * docs/synchronization.md).
    */
   static revert<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
     state: LocalStateOf<TM>,
@@ -119,6 +142,7 @@ export class LocalStateUpdater {
         [createDocumentPath("entities", entityName, id, "commits")]: commits,
         [createDocumentPath("entities", entityName, id, "head")]: restoredHead,
       },
+      $unset: commitIdsUnset(entityName, id),
     };
   }
 

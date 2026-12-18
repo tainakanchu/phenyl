@@ -3,8 +3,9 @@
  * operations that keep `LocalEntityInfo.commitIds` aligned with `commits`,
  * and the registry of ids the server is known to have applied.
  *
- * The public `LocalStateUpdater` keeps its signatures and outputs; the engine
- * uses the builders here instead.
+ * The public `LocalStateUpdater` keeps its signatures; its `commit` / `revert`
+ * additionally unset `commitIds` (the ids could no longer be aligned). The
+ * engine uses the builders here instead.
  */
 import { createDocumentPath, GeneralUpdateOperation } from "sp2";
 import {
@@ -19,7 +20,7 @@ import {
   ensureCommitIds,
   EntitySyncState,
 } from "@phenyl/sync-core";
-import { LocalStateUpdater } from "./local-state-updater";
+import { commitWithoutIds } from "./local-state-updater";
 import { LocalStateFinder } from "./local-state-finder";
 import { toSyncState } from "./sync-core-adapter";
 
@@ -97,9 +98,9 @@ export function readWithIds<E>(
 }
 
 /**
- * `LocalStateUpdater.commit` that also records the operation id of the
- * commit: `$push`ed to `commitIds` when they are aligned with the commits
- * (or missing with no commits), otherwise the whole array is `$set`, with
+ * `LocalStateUpdater.commit` (without its `$unset` of `commitIds`) that also
+ * records the operation id of the commit: `$push`ed to `commitIds` when they
+ * are aligned with the commits (or missing with no commits), otherwise the whole array is `$set`, with
  * legacy ids for the existing commits. Throws as `LocalStateUpdater.commit`
  * for an entity that is not followed.
  */
@@ -112,7 +113,7 @@ export function commitWithId<
   operationId: string,
   makeId: () => string
 ): GeneralUpdateOperation {
-  const op = LocalStateUpdater.commit(state, command);
+  const op = commitWithoutIds(state, command);
   const { entityName, id } = command;
   const info = LocalStateFinder.getEntityInfo(state, { entityName, id });
   const path = createDocumentPath("entities", entityName, id, "commitIds");

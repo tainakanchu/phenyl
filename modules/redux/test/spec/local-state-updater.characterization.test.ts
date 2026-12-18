@@ -45,6 +45,8 @@ describe("LocalStateUpdater characterization", () => {
       expect(op).toEqual({
         $push: { "entities.counter.e1.commits": B },
         $set: { "entities.counter.e1.head": { id: "e1", n: 11 } },
+        // Added with operation ids (ADR-0007, see docs/migration.md).
+        $unset: { "entities.counter.e1.commitIds": "" },
       });
     });
     it("uses origin as head when head is null", () => {
@@ -52,6 +54,8 @@ describe("LocalStateUpdater characterization", () => {
       expect(op).toEqual({
         $push: { "entities.counter.e2.commits": C },
         $set: { "entities.counter.e2.head": { id: "e2", n: 105 } },
+        // Added with operation ids (ADR-0007, see docs/migration.md).
+        $unset: { "entities.counter.e2.commitIds": "" },
       });
     });
     it("throws for an unknown entity", () => {
@@ -71,6 +75,8 @@ describe("LocalStateUpdater characterization", () => {
           "entities.counter.e1.commits": [A, B],
           "entities.counter.e1.head": { id: "e1", n: 11 },
         },
+        // Added with operation ids (ADR-0007, see docs/migration.md).
+        $unset: { "entities.counter.e1.commitIds": "" },
       });
     });
   });

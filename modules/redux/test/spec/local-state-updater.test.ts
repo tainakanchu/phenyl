@@ -67,6 +67,8 @@ describe("LocalStateUpdater", () => {
             name: "user2",
           },
         },
+        // Added with operation ids (ADR-0007, see docs/migration.md).
+        $unset: { "entities.user.user1.commitIds": "" },
       });
     });
   });
@@ -102,6 +104,8 @@ describe("LocalStateUpdater", () => {
             name: "userHead1",
           },
         },
+        // Added with operation ids (ADR-0007, see docs/migration.md).
+        $unset: { "entities.user.user1.commitIds": "" },
       });
     });
   });
