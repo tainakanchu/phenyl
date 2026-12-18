@@ -94,18 +94,25 @@ head-of-line blocking を起こさないため、対象外とする。
   それ以外の method の実行の失敗（throw、または `wrapExecution` が返した `type: "error"` の応答）は、`DefinitionExecutor#run` が
   `wrapExecution` に渡す実行のコールバック（`executeOwn`）の呼び出しを追跡して判定する:
   - 一度も呼ばれなかった（`wrapExecution` が実行前に `Forbidden` などを投げた）: `"notApplied"`。
-  - 呼ばれた: 呼び出しがすべて終わるのを待ってから（まだ書き込み中の実行がある間に答えると、確認の pull がその書き込みより先に届き、
-    「適用していない」と誤って判定して二重適用になるため）、push / delete で、どの呼び出しも `"notApplied"` の印付きで失敗していれば `"notApplied"`
+  - 呼ばれた push / delete: 呼び出しがすべて終わるのを待ってから（まだ書き込み中の実行がある間に答えると、確認の pull がその書き込みより先に届き、
+    「適用していない」と誤って判定して二重適用になるため）、どの呼び出しも push / delete で、`"notApplied"` の印付きで失敗していれば `"notApplied"`
     （ロールバックされた push を `wrapExecution` が別の `Error` に包んで投げ直した場合など。push / delete は `PhenylEntityClient` が失敗のたびに
-    印を付け直すので、共有された error のインスタンスに残った古い印を信用せずに済む。他の method の印は信用しない）。それ以外は `"unknown"`（実行後の素の `Error` が
+    印を付け直すので、共有された error のインスタンスに残った古い印を信用せずに済む。印は呼び出しごとの method で判定し、push の `wrapExecution` が
+    `updateById` などを呼んだ場合、その error の印は信用しない）。それ以外は `"unknown"`（実行後の素の `Error` が
     「適用していない」`BadRequest` に読まれないため）。
+  - 呼ばれたそれ以外の method: 呼び出しの終わりを待たずに、すぐに `"unknown"` で答える（読み取り専用の method は `"notApplied"`）。
+    クライアントが pull で確認するのは push / delete だけなので、待つ必要がない。
   - 投げられた error 自体が `"unknown"` の印を持っていれば `"unknown"`。判定の後のコールバックの呼び出し（`wrapExecution` が遅らせた実行）は
-    実行せず、`"notApplied"` の error で reject する（成功を答えた後の呼び出しは拒否しない）。
+    実行せず、`"notApplied"` の error で reject する（成功を答えた後の呼び出しは拒否しない。`wrapExecution` がその reject を待たなくても
+    unhandled rejection にはならない）。
   - 印は投げられた error ではなく応答の payload（`markedServerErrorJSON` が作る wire 形式の複製）に付ける。独自の `toJSON` を持つ error や、
     `detail` が plain object でない error でも JSON を経て印が残り（`detail` が object にならない場合は `detail.value` に入れる）、
-    複数の request が同じ error のインスタンスを投げても、前の request の印は残らない。
-  - `wrapExecution` が実行を待たずに失敗した場合、応答は実行が終わるまで返らない（タイムアウトを実装する wrapper は、そのタイムアウトでは
-    応答を早められない）。
+    複数の request が同じ error のインスタンスを投げても、前の request の印は残らない（`createServerError` が従来どおり設定する `ok` / `at` /
+    `type` / `toJSON` を除き、投げられた error は変更しない）。direct client（`PhenylRestApiDirectClient`。`ServerLogic.restApiClient`、
+    `PhenylRestApi#createDirectClient`）は、payload に（列挙されない symbol で）残した元の error から、同じクラス（`instanceof` が成り立つ）で
+    独自のプロパティ（`code` など）を持つ、印を付けた複製を投げる（`errorOfResponsePayload`）。HTTP 経由では payload から作った `Error` のまま。
+  - push / delete で `wrapExecution` が実行を待たずに失敗した場合、応答は実行が終わるまで返らない（タイムアウトを実装する wrapper は、
+    そのタイムアウトでは応答を早められない）。それ以外の method は `wrapExecution` が失敗した時点で答える。
 - `markWriteResult` は `"unknown"` の印を保ち、`"notApplied"` の印は `"unknown"` で上書きする（共有された error のインスタンスが、書き込み後の
   失敗で「適用していない」と読まれないため）。
 - `PhenylEntityClient#push`: ロック取得までの失敗（`NotFound`、`Cannot acquire lock`）とロールバックに成功した失敗（検証の失敗を含む）は `"notApplied"`

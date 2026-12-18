@@ -117,15 +117,18 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
    *   session, unknown name, authorize, normalize, validate), a failure of
    *   a read-only method, and a failure of the execution that wrote
    *   nothing: `wrapExecution` failed without invoking the own execution,
-   *   or every invocation of it failed marked "notApplied" (e.g. by
-   *   `PhenylEntityClient#push`, which marks a push rolled back), whatever
-   *   `wrapExecution` then threw (see `DefinitionExecutor#run`).
+   *   or, for a push / delete, every invocation of it was a push / delete
+   *   that failed marked "notApplied" (e.g. by `PhenylEntityClient#push`,
+   *   which marks a push rolled back), whatever `wrapExecution` then threw
+   *   (see `DefinitionExecutor#run`).
    * - "unknown": any other failure of the execution of a write, including
    *   a failure of `wrapExecution` after the execution, and an error marked
-   *   "unknown". A failure is answered once every invocation of the own
-   *   execution has settled.
+   *   "unknown". A failed push / delete is answered once every invocation
+   *   of the own execution has settled; another method is answered at once.
    *
-   * The payload is a marked copy of the error (`markedServerErrorJSON`).
+   * The payload is a marked copy of the error (`markedServerErrorJSON`); a
+   * direct client throws a marked copy of the thrown error, of its class
+   * (`errorOfResponsePayload`).
    * The error type is unchanged. A VersionDiff publisher failure (after the
    * execution) does not fail the request: it is logged.
    */

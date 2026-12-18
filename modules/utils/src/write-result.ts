@@ -14,6 +14,9 @@ export type WriteResult = "unknown" | "notApplied";
 
 import { createServerError } from "./create-error";
 
+/** The thrown Error kept on a payload by `markedServerErrorJSON`. */
+const ORIGINAL_ERROR = Symbol.for("@phenyl/utils/markedServerErrorJSON/error");
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value == null || typeof value !== "object" || Array.isArray(value)) {
     return false;
@@ -85,7 +88,9 @@ export function markWriteResult<E>(
  *
  * `error` itself is not marked, so an instance thrown by several requests
  * carries no mark from one of them to another. (`createServerError` still
- * sets the `type` of an Error that has none, as before.)
+ * sets `ok`, `at`, `type` and `toJSON` on an Error that has none, as
+ * before.) An Error is kept on the payload under a non-enumerable symbol
+ * (not sent over JSON) for `errorOfResponsePayload`.
  */
 export function markedServerErrorJSON(
   error: unknown,
@@ -108,10 +113,10 @@ export function markedServerErrorJSON(
     fields.detail === undefined && !("detail" in fields)
       ? toJSONSafely(serverError.detail)
       : fields.detail;
-  return {
+  const payload = {
     ...fields,
-    ok: 0,
-    at: "server",
+    ok: 0 as const,
+    at: "server" as const,
     type: serverError.type,
     message: String(serverError.message),
     ...(typeof fields.stack === "string"
@@ -128,6 +133,60 @@ export function markedServerErrorJSON(
       writeResult,
     },
   };
+  if (serverError === error) {
+    Object.defineProperty(payload, ORIGINAL_ERROR, { value: error });
+  }
+  return payload;
+}
+
+/**
+ * The error a client throws for the payload of an error response:
+ *
+ * - a payload made by `markedServerErrorJSON` in this process (a direct
+ *   client, e.g. `PhenylRestApiDirectClient`): a copy of the thrown Error,
+ *   of the same class (`instanceof` holds) and with its own properties
+ *   (e.g. `code`), with the mark of the payload in its `detail` (merged
+ *   into it when it is a plain object, else the `detail` of the payload)
+ *   and the payload as its JSON. The thrown Error is not changed.
+ * - any other payload (e.g. one decoded from JSON over HTTP):
+ *   `createServerError(payload)`.
+ */
+export function errorOfResponsePayload(payload: unknown): Error {
+  const original =
+    payload != null && typeof payload === "object"
+      ? (payload as { [ORIGINAL_ERROR]?: unknown })[ORIGINAL_ERROR]
+      : undefined;
+  if (!(original instanceof Error)) {
+    return createServerError(payload as Error);
+  }
+  const marked = payload as ReturnType<typeof markedServerErrorJSON>;
+  const copy = Object.create(Object.getPrototypeOf(original)) as Error;
+  for (const key of Reflect.ownKeys(original)) {
+    const descriptor = Object.getOwnPropertyDescriptor(original, key);
+    if (descriptor == null) continue;
+    Object.defineProperty(
+      copy,
+      key,
+      "value" in descriptor
+        ? { ...descriptor, writable: true, configurable: true }
+        : { ...descriptor, configurable: true }
+    );
+  }
+  const { detail } = original as { detail?: unknown };
+  Object.assign(copy, {
+    ok: 0,
+    at: "server",
+    type: marked.type,
+    detail: isPlainObject(detail)
+      ? { ...detail, writeResult: marked.detail.writeResult }
+      : marked.detail,
+  });
+  Object.defineProperty(copy, "toJSON", {
+    configurable: true,
+    writable: true,
+    value: () => ({ ...marked, detail: { ...marked.detail } }),
+  });
+  return copy;
 }
 
 /** `value` as `JSON.stringify` sends it, or undefined if it cannot be. */

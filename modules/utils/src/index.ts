@@ -14,6 +14,7 @@ export {
 } from "./random-string";
 export { visitEntitiesInResponseData } from "./visit-entities-in-response-data";
 export {
+  errorOfResponsePayload,
   markWriteResult,
   markedServerErrorJSON,
   writeResultOf

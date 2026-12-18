@@ -56,7 +56,7 @@ import {
   CustomQueryExtraResultOf
 } from "@phenyl/interfaces";
 
-import { createServerError } from "./create-error";
+import { errorOfResponsePayload } from "./write-result";
 
 /**
  * @abstract
@@ -95,7 +95,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "find") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -116,7 +116,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "findOne") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -137,7 +137,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "get") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -158,7 +158,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "getByIds") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -179,7 +179,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "pull") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -201,7 +201,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "insertOne") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -223,7 +223,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "insertMulti") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -248,7 +248,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "insertAndGet") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -273,7 +273,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "insertAndGetMulti") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -289,7 +289,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "updateById") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -307,7 +307,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "updateMulti") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -328,7 +328,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "updateAndGet") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -352,7 +352,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "updateAndFetch") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -373,7 +373,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "push") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -389,7 +389,7 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "delete") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -416,7 +416,7 @@ export abstract class PhenylRestApiClient<
     });
     // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
     if (resData.type === "runCustomQuery") return resData.payload as any;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -443,7 +443,7 @@ export abstract class PhenylRestApiClient<
     });
     // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
     if (resData.type === "runCustomCommand") return resData.payload as any;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -471,7 +471,7 @@ export abstract class PhenylRestApiClient<
     });
     // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
     if (resData.type === "login") return resData.payload as any;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 
   /**
@@ -487,6 +487,6 @@ export abstract class PhenylRestApiClient<
       sessionId
     });
     if (resData.type === "logout") return resData.payload;
-    throw createServerError(resData.payload);
+    throw errorOfResponsePayload(resData.payload);
   }
 }

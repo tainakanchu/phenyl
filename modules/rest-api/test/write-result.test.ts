@@ -368,6 +368,173 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
   });
 });
 
+describe("PhenylRestApi: a wrapExecution timing out over a hanging execution", () => {
+  const never = () => new Promise<never>(() => {});
+  const timeoutWrapper = {
+    wrapExecution: (reqData: any, session: any, execute: any) =>
+      Promise.race([
+        execute(reqData, session),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(createServerError("Timed out.", "InternalServer")), 5)
+        ),
+      ]),
+  };
+  const within = (p: Promise<unknown>, ms: number) =>
+    Promise.race([
+      p.then(() => "answered"),
+      new Promise((r) => setTimeout(() => r("hanging"), ms)),
+    ]);
+
+  it("a read is answered when the wrapper times out (notApplied)", async () => {
+    const api = createApi({ entityClient: { get: never }, definition: timeoutWrapper });
+    const res = api.handleRequestData({
+      method: "get",
+      payload: { entityName: "counter", id: "x" },
+    } as any);
+    expect(await within(res, 100)).toBe("answered");
+    const error = JSON.parse(JSON.stringify(((await res) as any).payload));
+    expect(error.message).toBe("Timed out.");
+    expect(writeResultOf(error)).toBe("notApplied");
+  });
+
+  it("a write other than push / delete is answered when the wrapper times out (unknown)", async () => {
+    const api = createApi({ entityClient: { updateById: never }, definition: timeoutWrapper });
+    const res = api.handleRequestData({
+      method: "updateById",
+      payload: { entityName: "counter", id: "x", operation: { $set: { n: 1 } } },
+    } as any);
+    expect(await within(res, 100)).toBe("answered");
+    const error = JSON.parse(JSON.stringify(((await res) as any).payload));
+    expect(writeResultOf(error)).toBe("unknown");
+  });
+
+  it("a push waits for its execution (documented: the timeout cannot hasten the answer)", async () => {
+    const api = createApi({ entityClient: { push: never }, definition: timeoutWrapper });
+    const res = api.handleRequestData(push as any);
+    expect(await within(res, 50)).toBe("hanging");
+  });
+});
+
+describe("PhenylRestApi: the method of each invocation", () => {
+  it("a push wrapper delegating to updateById, which throws a stale notApplied mark: unknown", async () => {
+    let written = false;
+    const stale: any = new DriverError("stale");
+    stale.detail = { writeResult: "notApplied" };
+    const api = createApi({
+      entityClient: {
+        updateById: async () => {
+          written = true;
+          throw stale;
+        },
+      },
+      definition: {
+        wrapExecution: async (reqData: any, session: any, execute: any) =>
+          execute(
+            {
+              method: "updateById",
+              payload: { entityName: "counter", id: "x", operation: { $inc: { n: 1 } } },
+            },
+            session
+          ),
+      },
+    });
+    const error = await errorOf(api);
+    expect(written).toBe(true);
+    expect(writeResultOf(error)).toBe("unknown");
+  });
+});
+
+describe("PhenylRestApi: a refused late invocation not awaited by the wrapper", () => {
+  it("does not surface as an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let invoked!: Promise<void>;
+      const api = createApi({
+        definition: {
+          wrapExecution: async (reqData: any, session: any, execute: any) => {
+            invoked = new Promise<void>((r) =>
+              setTimeout(() => {
+                void execute(reqData, session);
+                r();
+              }, 5)
+            );
+            throw createServerError("Forbidden.", "Forbidden");
+          },
+        },
+      });
+      expect(writeResultOf(await errorOf(api))).toBe("notApplied");
+      await invoked;
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});
+
+describe("PhenylRestApi: the direct client throws a marked copy of the error", () => {
+  class AppError extends Error {
+    code = "E_APP";
+  }
+  const appErrorApi = () =>
+    createApi({
+      entityClient: {
+        push: async () => {
+          throw new AppError("app failure");
+        },
+      },
+    });
+
+  it("keeps the class and own properties, with the mark; the original is not marked", async () => {
+    const thrown = new AppError("app failure");
+    const api = createApi({
+      entityClient: {
+        push: async () => {
+          throw thrown;
+        },
+      },
+    });
+    const caught: any = await api
+      .createDirectClient()
+      .push(push.payload as any)
+      .then(
+        () => undefined,
+        (e) => e
+      );
+    expect(caught).toBeInstanceOf(AppError);
+    expect(caught).not.toBe(thrown);
+    expect(caught.code).toBe("E_APP");
+    expect(caught.message).toBe("app failure");
+    expect(caught.type).toBe("InternalServer");
+    expect(writeResultOf(caught)).toBe("unknown");
+    expect(writeResultOf(JSON.parse(JSON.stringify(caught)))).toBe("unknown");
+    expect((thrown as any).detail).toBeUndefined();
+  });
+
+  it("the payload stays a plain object; over JSON (HTTP) the client throws a plain Error, as before", async () => {
+    const api = appErrorApi();
+    const res: any = await api.handleRequestData(push as any);
+    expect(Object.getPrototypeOf(res.payload)).toBe(Object.prototype);
+    expect(Object.keys(res.payload).sort()).toEqual(
+      ["at", "detail", "message", "ok", "stack", "type"]
+    );
+    const overJSON = new (Object.getPrototypeOf(api.createDirectClient()).constructor)({
+      handleRequestData: async (reqData: any) =>
+        JSON.parse(JSON.stringify(await api.handleRequestData(reqData))),
+    });
+    const caught: any = await overJSON.push(push.payload).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(caught).not.toBeInstanceOf(AppError);
+    expect(Object.getPrototypeOf(caught)).toBe(Error.prototype);
+    expect(caught.code).toBeUndefined();
+    expect(writeResultOf(caught)).toBe("unknown");
+  });
+});
+
 describe("PhenylRestApi: the mark survives the wire", () => {
   it("an error with its own toJSON", async () => {
     class CustomError extends Error {
