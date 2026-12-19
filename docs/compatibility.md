@@ -289,14 +289,14 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > - `/api/` 以外のパス: express の 2 つの middleware は `next()`（express 既定の 404 HTML）、`@phenyl/http-server` は `ServerLogic` 既定の 404 テキスト。
 > - クエリ文字列の値はすべて単一の文字列でなければならない（D45。5.0.0 で変更、ワイヤの破壊的変更。`migration.md`「クエリ文字列の非文字列値の拒否」）。
 >   同じキーの繰り返し（`?sessionId=a&sessionId=b`。3 フロントと `@phenyl/lambda-adapter` で配列になる）は、どのキーでも 400 `BadRequest`（デコード失敗なので `writeResult` を持たない）。
->   express の qs が入れ子にする括弧付きキー（`?d[x]=1`）も express の 2 つの middleware では 400。`@phenyl/http-server`（Node の querystring）と API Gateway は入れ子にしないため、`"d[x]"` という名前の未知のキーとして無視される。
+>   express の qs が入れ子にする括弧付きキー（`?d[x]=1`、Phenyl が読まない `?x[]=1` も。繰り返していなくても）も express の 2 つの middleware では 400。`@phenyl/http-server`（Node の querystring）と API Gateway は入れ子にしないため、`"d[x]"` という名前の未知のキーとして無視される。
 >   `ServerLogic` 経由（`createPhenylMiddleware`・http-server・lambda-adapter）では `/api/` 以外のパスでも同じ 400 になる。`PhenylHttpClient` が送るクエリは `d` の 1 キーだけ（ゴールデンテストで確認）。
 
-エンコード: `http-rules/src/encode-request.ts`、デコード: `decode-request.ts`、ステータス: `get-status-code.ts`。全 API パスは `/api` 始まり (`isApiRequest` = `path.slice(0,5) === "/api/"`, `encode-request.ts:219-221`)。`ServerLogic`/`PhenylHttpClient` は `modifyPath` でプレフィックスを変換可能。パス深さは最大 `/api/<a>/<b>` (3 セグメント以上は throw, `decode-request.ts:370-374`)。
+エンコード: `http-rules/src/encode-request.ts`、デコード: `decode-request.ts`、ステータス: `get-status-code.ts`。全 API パスは `/api` 始まり (`isApiRequest` = `path.slice(0,5) === "/api/"`, `encode-request.ts:219-221`)。`ServerLogic`/`PhenylHttpClient` は `modifyPath` でプレフィックスを変換可能。パス深さは最大 `/api/<a>/<b>` (3 セグメント以上は throw, `decode-request.ts:374-378`)。
 
 共通事項:
 
-- セッション: クライアントは **`authorization: <sessionId>`** ヘッダ (`Bearer ` などのスキーム無し)。サーバーは `?sessionId=` クエリ優先、次にヘッダ (`decodeSessionId` `:340-349`)。
+- セッション: クライアントは **`authorization: <sessionId>`** ヘッダ (`Bearer ` などのスキーム無し)。サーバーは `?sessionId=` クエリ優先、次にヘッダ (`decodeSessionId` `:344-353`)。
 - GET/DELETE のペイロードは **クエリ文字列 `d=<JSON>`** (`createQsParams` `encode-request.ts:227-231`。`undefined` は `null` にシリアライズ)。`PhenylHttpClient` が `encodeURIComponent` する。POST/PUT のペイロードは JSON ボディ (`Content-Type: application/json`)。
 - 成功 JSON: `{type: <method>, payload: <Result>}`。エラー JSON: `{type: "error", payload: ServerError}` (`ErrorResponseData`)。ステータス: insert 系 (`insertOne`/`insertMulti`/`insertAndGet`/`insertAndGetMulti`) 201、エラーは BadRequest 400 / Unauthorized 401 / Forbidden 403 / NotFound 404 / その他 500、それ以外 200 (`get-status-code.ts`)。Phase 5 までは 201 の判定が存在しない type `"insert"` を見ていたため、`insertOne`/`insertMulti` は 200 だった (D35)。`PhenylHttpClient` はステータスを見ない (`decodeResponse` は本文だけを読む)。
 - レスポンスは `content-type: application/json` + `content-length` (`encode-response.ts`)。
@@ -305,12 +305,12 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 |---|---|---|---|
 | `find` | GET `/api/<entity>/find` | `d` = `WhereQuery` JSON | must keep |
 | `findOne` | GET `/api/<entity>/findOne` | `d` | must keep |
-| `get` | GET `/api/<entity>/<id>` | クエリ無し。**`d` が空 (キー無し) の GET は id 取得とみなす** (`decode-request.ts:82-90`) | must keep |
+| `get` | GET `/api/<entity>/<id>` | クエリ無し。**`d` が空 (キー無し) の GET は id 取得とみなす** (`decode-request.ts:86-94`) | must keep |
 | `getByIds` | GET `/api/<entity>/getByIds` | `d` = `{ids}` | must keep |
 | **`pull`** | GET `/api/<entity>/pull` | `d` = `PullQuery` JSON `{entityName,id,versionId,extra?}` | must keep |
-| `insertOne`/`insertMulti` | POST `/api/<entity>/insertOne` / `insertMulti` | ボディ `{entityName, value}` / `{values}`。パスが `/api/<entity>` のみの場合は `value`/`values` の有無で判定 (`:147-152`) | must keep |
+| `insertOne`/`insertMulti` | POST `/api/<entity>/insertOne` / `insertMulti` | ボディ `{entityName, value}` / `{values}`。パスが `/api/<entity>` のみの場合は `value`/`values` の有無で判定 (`:151-156`) | must keep |
 | `insertAndGet` / `insertAndGetMulti` | POST `/api/<entity>/insertAndGet` / `insertAndGetMulti` | ボディ | must keep |
-| `updateById` | PUT `/api/<entity>/updateById` (パス省略 `/api/<entity>` や `/api/<entity>/<id>` も可: 認識できない第 2 セグメントは id 扱いで `operation` 必須, `:228-257`) | ボディ `IdUpdateCommand` | must keep |
+| `updateById` | PUT `/api/<entity>/updateById` (パス省略 `/api/<entity>` や `/api/<entity>/<id>` も可: 認識できない第 2 セグメントは id 扱いで `operation` 必須, `:232-261`) | ボディ `IdUpdateCommand` | must keep |
 | `updateMulti` / `updateAndGet` / `updateAndFetch` | PUT `/api/<entity>/<method>` | ボディ | must keep |
 | **`push`** | PUT `/api/<entity>/push` | ボディ `PushCommand` JSON `{entityName,id,operations,versionId,operationIds?,extra?}`。応答 `{type:"push", payload: PushCommandResult}`（`operationIds` を送った場合だけ `appliedOperationIds` / `duplicateOperationIds` が付く。Phase 6、ADR-0012） | must keep（`operationIds` は追加のみ） |
 | `delete` (単一) | DELETE `/api/<entity>/<id>` | ボディ無し。`payload.id` を持つ command のみ | must keep |
@@ -323,7 +323,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 その他の取り決め:
 
 - **衝突する名前**: 第 2 セグメントが予約語 (`find`, `findOne`, `getByIds`, `pull`, `login`, ...) と同じ id の entity は、GET (`get`) や DELETE (単一) で曖昧になる。`/` を含む id もパス深さ制限で扱えない (推測)。
-- 非 API パス (`/api/` 以外) は `ServerLogic` の `customRequestHandler` (既定 404 テキスト) へ (`server-logic.ts:66-78`)。api-explorer は `/explorer` をここで受ける。
+- 非 API パス (`/api/` 以外) は `ServerLogic` の `customRequestHandler` (既定 404 テキスト) へ (`server-logic.ts:80-101`)。api-explorer は `/explorer` をここで受ける。
 - クエリ文字列: `EncodedHttpRequest.qsParams` は文字列値のみ。アダプタは HTTP フレームワークが解析したクエリを `UncheckedHttpRequest`（`qsParams: unknown`）として `ServerLogic#handleRequest` に渡し、`toQueryStringParams`（http-rules）が検査する。`decodeRequest` も最初に同じ検査をする。文字列以外の値は 400 `BadRequest`。
 - `express` ミドルウェアの既定 `pathRegex` は `^/api/.*$` (`createPhenylApiMiddleware`) / `^/api/.*$|^/explorer($|/.*$)` (`createPhenylMiddleware`)。ボディ上限は `6mb` (`express/src/index.ts:30,52`)。
 

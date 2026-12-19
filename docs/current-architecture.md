@@ -138,8 +138,8 @@ graph TD
 ==== HTTP ====
 [server]
   http-server (PhenylHttpServer.handleIncomingMessage) | express (createPhenylApiMiddleware) | lambda-adapter (createLambdaHandler)
-     └─ ServerLogic.handleRequest / decodeRequest      (@phenyl/http-rules server-logic.ts:66。クエリの値が文字列でなければ 400: D45)
-         ├─ "/api/" で始まらない -> customRequestHandler (既定 404, :129-135)
+     └─ ServerLogic.handleRequest / decodeRequest      (@phenyl/http-rules server-logic.ts:80。クエリの値が文字列でなければ 400: D45)
+         ├─ "/api/" で始まらない -> customRequestHandler (既定 404, :165-171)
          └─ decodeRequest -> GeneralRequestData -> restApiHandler.handleRequestData
              └─ PhenylRestApi.handleRequestData       (rest-api/src/phenyl-rest-api.ts:84-126)
                  1. assertValidRequestData                        :92
@@ -182,7 +182,7 @@ graph TD
 
 ### 3.3 セッション / 認証
 
-- セッション ID の運搬: クライアントは `authorization` ヘッダ (`encode-request.ts:17-22`)。サーバーは `qsParams.sessionId` を優先し、次に `headers.authorization` (`decode-request.ts:340-349`、`decodeSessionId`)。
+- セッション ID の運搬: クライアントは `authorization` ヘッダ (`encode-request.ts:17-22`)。サーバーは `qsParams.sessionId` を優先し、次に `headers.authorization` (`decode-request.ts:344-353`、`decodeSessionId`)。
 - `login`: `UserDefinitionExecutor.login` (`definition-executor.ts:224-238`) が `definition.authenticate` → `sessionClient.create(result.preSession)` → `{type:"login", payload:{user, versionId, session}}`。
 - `logout`: `sessionClient.delete(sessionId)` が false なら 400 `BadRequest` (`:244-248`)。`PhenylSessionClient#delete` は `sessionId` が null のときだけ false を返す（存在は確認しない）ので、未知の sessionId では 200（冪等。Phase 5 でこれを意図した挙動と決定）。
 - `PhenylSessionClient` (`central-state/src/session-client.ts`) は `_PhenylSession` という予約 entity 名で `DbClient` に保存。`get` は **全ての例外を握りつぶして undefined を返し** (`:50-53`)、期限切れ (`expiredAt <= now`) なら非同期で削除して undefined (`:45-48`)。つまり不正/期限切れ/DB 障害は全て「未ログイン」扱いになる。

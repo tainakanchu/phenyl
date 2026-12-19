@@ -527,15 +527,15 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 | 繰り返した `sessionId`（express の 2 つの middleware・`@phenyl/http-server`） | 配列のまま `PhenylRestApi` に届き 400（`"RequestData.sessionId must be null or string."`、`writeResult: "notApplied"`） | 400 `BadRequest`（クエリの検査で失敗。`writeResult` なし） | ステータスは同じ。メッセージと `detail` が変わる |
 | 繰り返した `d`（同上） | 値が `,` で連結されて `JSON.parse` に失敗し 500 `InternalServer` | 400 `BadRequest` | 500 を前提にした監視・リトライは見直す |
 | Phenyl が読まないキーの繰り返し（`?x=1&x=2`。同上） | 無視して通常どおり処理 | 400 `BadRequest` | 独自のクエリパラメータを繰り返して付けている呼び出し（プロキシや計測タグを含む）は 1 つにする |
-| express の括弧付きキー（`?d[x]=1`、`?sessionId[a]=1`） | object が届き、`d` は `JSON.parse` に失敗して 500、`sessionId` は 400（`PhenylRestApi` の検証） | 400 `BadRequest` | `@phenyl/http-server` と `@phenyl/lambda-adapter` では括弧付きキーは入れ子にならず、`"d[x]"` という名前の文字列キーとして従来どおり無視される |
-| `@phenyl/lambda-adapter` の繰り返したキー（API Gateway REST API のプロキシ統合） | `queryStringParameters` の**最後の値**だけを黙って使用 | `multiValueQueryStringParameters` があればそこから値を取り、繰り返しは 400 `BadRequest` | このアダプタが読むのはペイロード形式 1.0（REST API、または `payloadFormatVersion` 1.0 の HTTP API）のイベント。形式 2.0 は `httpMethod` / `path` を持たず、繰り返したキーを `,` で連結した 1 つの文字列にする（`multiValueQueryStringParameters` が無い）ため、従来どおり扱えない |
+| express の括弧付きキー（`?d[x]=1`、`?sessionId[a]=1`、Phenyl が読まないキーの `?x[]=1`・`?filter[a]=1` も。繰り返していなくても） | object（`x[]` は配列）が届き、`d` は `JSON.parse` に失敗して 500、`sessionId` は 400（`PhenylRestApi` の検証）。Phenyl が読まないキーは無視して通常どおり 200 など | 400 `BadRequest`（キーが 1 つだけでも） | express の 2 つの middleware で、独自の括弧付きクエリパラメータ（フィルタ・計測タグなど）を付けている呼び出しは失敗するようになる。括弧を使わない名前にするか付けない。`@phenyl/http-server` と `@phenyl/lambda-adapter` では括弧付きキーは入れ子にならず、`"d[x]"` という名前の文字列キーとして従来どおり無視される |
+| `@phenyl/lambda-adapter` の繰り返したキー（API Gateway REST API のプロキシ統合） | `queryStringParameters` の**最後の値**だけを黙って使用 | キーごとに `multiValueQueryStringParameters` に値があればそこから取り（無い・null・空なら `queryStringParameters` の値）、繰り返しは 400 `BadRequest` | このアダプタが読むのはペイロード形式 1.0（REST API、または `payloadFormatVersion` 1.0 の HTTP API）のイベント。形式 2.0 は `httpMethod` / `path` を持たず、繰り返したキーを `,` で連結した 1 つの文字列にする（`multiValueQueryStringParameters` が無い）ため、従来どおり扱えない |
 | `ServerLogic` 経由の `/api/` 以外のパス（`createPhenylMiddleware` の `/explorer`、`customRequestHandler`） | 配列・object が `customRequestHandler` に届く | 同じ 400 `BadRequest` の JSON 応答。`customRequestHandler` は呼ばれない | `customRequestHandler` が受け取る `qsParams` は型どおり文字列値だけになる |
 
 `PhenylHttpClient` が送るクエリは `d` の 1 キーだけなので、`PhenylHttpClient`・`@phenyl/redux`・`@phenyl/client` は影響を受けない。
 
 型の変更:
 
-- `@phenyl/http-rules`: `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined`（文字列でない値で BadRequest の `ServerError` を投げる）と `UncheckedHttpRequest`（`qsParams: unknown` の `EncodedHttpRequest`）を追加。`ServerLogic#handleRequest` は `EncodedHttpRequest | UncheckedHttpRequest` を受け取る（従来の呼び出しはそのまま通る）。`handleRequest` は受け取った request object を書き換えなくなった（`path` を書き換えた複製を使う）。
+- `@phenyl/http-rules`: `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined`（文字列でない値で BadRequest の `ServerError` を投げる）と `UncheckedHttpRequest`（`qsParams: unknown` の `EncodedHttpRequest`）を追加。`ServerLogic#handleRequest` の引数は `UncheckedHttpRequest`（`EncodedHttpRequest` はそのまま渡せる）。**コンパイルエラーになりうる例**: `Parameters<ServerLogic["handleRequest"]>[0]` 型の値を `EncodedHttpRequest` に代入するコードは、`qsParams` が `unknown` になったため TS2322 になる。`handleRequest` は受け取った request object を書き換えなくなった（以前は API リクエストの `path` を `modifyPath` 後の値で上書きしていた）。`customRequestHandler` は受け取った request の浅い複製（`qsParams` は検査済み、`headers` などは同じ object）を受け取る。
 - `@phenyl/lambda-adapter`: `LambdaEvent.queryStringParameters` が `QueryStringParams | null`（API Gateway はクエリが無いと `null` を送る）、`multiValueQueryStringParameters?: { [key: string]: string[] } | null` を追加。**コンパイルエラーになりうる例**: `event.queryStringParameters.d` を null 検査なしで読むコードは TS18047 になる。
 
 ## 将来の移行（構想）
