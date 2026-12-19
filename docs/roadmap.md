@@ -109,10 +109,10 @@
 - 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
 - ✅ MongoDB adapter のテストを CI で実行（ローカルと同じ Nix flake の dev shell で mongod を起動。`CONTRIBUTING.md`）
 - ✅ MongoDB Node.js ドライバ 4.17 → 7.10.1 を 1 メジャーずつ更新（ADR-0013。Atlas の 8.0 移行に必要な 6.9 以上を満たす。`@phenyl/mongodb` は `engines.node >=20.19.0`）。テストと CI を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix に（flake の `.#mongodb-<系列>`）
-- ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で扱う）、
+- ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で改めて検討し、現状維持と決定）、
   未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
 
-## Phase 6 — 次世代同期プロトコル 🟡
+## Phase 6 — 次世代同期プロトコル ✅
 
 - ✅ Operation ID の wire 対応とサーバー側重複排除（ADR-0012。ADR-0004 を実装）: `PushCommand.operationIds`（追加のみ）、`_PhenylMeta.versions[].opId`、
   既知の ID が先頭部分なら飛ばして残りを適用（それ以外・窓の外は `"unknown"` で拒否）、応答の `appliedOperationIds` / `duplicateOperationIds`。memory-db / mongodb でテスト、golden に追加
@@ -138,4 +138,5 @@
   `usePhenylDevtools`（RN 可）、`PhenylDevtoolsPanel`（`@phenyl/devtools/web`）。
   同期シナリオとランダム差分テストを全 client front-end に recorder（と例外を投げる listener・購読者・拡張）を付けて流し、計測しない Redux 経路と一致することを確認
   （タイムアウトの経路は recorder の有無で各ステップを比較する別テスト）。React 18 でもテスト
-- ⬜ 複数 op の push の中間 `prevVersionId`（D12。Phase 5 で Phase 6 に送ったもの: `compatibility.md` §5-10、`migration.md`「Phase 5 で変えないと決めたもの」）
+- ✅ 現状維持（決定済み）: 複数 op の push の中間 `prevVersionId`（D12。Phase 5 で Phase 6 に送ったもの: `compatibility.md` §5-10、`migration.md`「Phase 5 で変えないと決めたもの」）。
+  変えない理由: v4.2.0 のクライアントの patch のバグ（D4）が中間の版を前提にしており、push の VersionDiff は操作を運ばないので直しても新しいクライアントに得が無い
