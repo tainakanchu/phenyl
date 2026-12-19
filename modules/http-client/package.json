@@ -15,7 +15,8 @@
     "lib",
     "global-fetch.js",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

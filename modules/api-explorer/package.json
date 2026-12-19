@@ -15,7 +15,8 @@
   "files": [
     "lib",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "main": "lib/PhenylApiExplorer.js",
   "types": "lib/PhenylApiExplorer.d.ts",

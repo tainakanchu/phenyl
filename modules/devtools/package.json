@@ -16,7 +16,8 @@
     "web.js",
     "web.d.ts",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "main": "lib/index.js",
   "module": "lib/index.js",
