@@ -474,6 +474,22 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 - Redux DevTools へは読み取り専用で送る（time travel は使えない）。拡張の無い環境では何もしない（本番ビルドでは呼ばないことを勧める）。
 - 記録・送信する値はセッション ID を含まず、Entity の本文は `includeData: true` のときだけ含む。
 
+## 小さなバグ修正と公開型の厳格化（D39–D43）
+
+API の形は変わらない。挙動が変わるのは次のバグ修正だけ。
+
+| ケース | 旧挙動 | 新挙動 | 利用者への影響 |
+|---|---|---|---|
+| `switchByRequestMethod`（`@phenyl/utils`）の `notMatch`（D39） | 未知の method で `notMatch(reqData.payload)` | 型（`RequestDataHandlers.notMatch(reqData)`）どおり `notMatch(reqData)` | `notMatch` を実装して payload を読んでいた場合は `reqData.payload` を読む |
+| `@phenyl/mongodb` の `delete` で `where` が無く id が空文字・null・undefined（D41） | `TypeError` | 空文字の id は id として削除（該当が無ければ 0）。id が null / undefined なら問い合わせずに 0 | 正常な呼び出しは変わらない |
+| `@phenyl/memory-db` の id による `delete` の件数（D42） | Entity の有無にかかわらず 1 | 削除した件数（無ければ 0）。`DeleteCommandResult.n`（REST の `delete` 応答の `n`）も同じ | mongodb と同じ値になる。memory-db で `n === 1` を前提にしていたテスト等は見直す |
+
+型だけの変更（出力される JavaScript は変わらない）: 公開する宣言の `any` のうち、利用者が値を渡す側のものを `unknown` や具体的な型にした。
+
+- `@phenyl/utils`: `assertValid*` / `assertNonEmptyString` / `assertStringOrNull` の引数が `unknown`（どんな値も従来どおり渡せる）。
+- `@phenyl/client`: `ResumeTarget`（`getState(): LocalStateOf<GeneralTypeMap>`、`pushWithOutcome` の `entityName: string`）、`VersionDiffTarget`（`patch(versionDiff: VersionDiff)`、`pull` の `entityName: string`）、`ConflictResolutionTarget`（`follow` の `entity: ResponseEntityOf<TM, EntityNameOf<TM>>`）。`PhenylClient`・`SyncEngine`・`ReduxPhenylClient` は従来どおり渡せる（`modules/react/type-test/client-helper-targets.ts`）。これらの型の変数から `getState()` などの戻り値を `any` として読んでいたコードは型が付く。
+- `@phenyl/devtools`: `RecordableClient.getState(): unknown`、`sanitizeState(state: unknown, ...)`、`ReduxDevtoolsConnectionLike.subscribe` の listener の引数が `unknown`。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
