@@ -14,14 +14,37 @@
     "README.md",
     "CHANGELOG.md"
   ],
+  "sideEffects": false,
   "main": "lib/index.js",
-  "module": "lib/index.js",
-  "browser": {
-    "./src/websocket.js": "./src/websocket.browser.js"
+  "module": "lib/esm/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/index.d.ts",
+        "default": "./lib/esm/index.js"
+      },
+      "require": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      }
+    },
+    "./lib/*.js": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    },
+    "./lib/*": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    },
+    "./package.json": "./package.json"
   },
-  "types": "lib/esm/index.d.ts",
+  "browser": {
+    "./lib/websocket.js": "./lib/websocket.browser.js",
+    "./lib/esm/websocket.js": "./lib/esm/websocket.browser.js"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ../../scripts/build-package.mjs",
     "clean": "rm -rf lib",
     "lint": "oxlint src",
     "lint:fix": "oxlint --fix src",

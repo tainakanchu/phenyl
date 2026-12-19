@@ -8,7 +8,6 @@
     "node": ">=20"
   },
   "author": "Shin Suzuki <shinout310@gmail.com>",
-  "sideEffects": false,
   "files": [
     "lib",
     "react.js",
@@ -19,26 +18,45 @@
     "README.md",
     "CHANGELOG.md"
   ],
+  "sideEffects": false,
   "main": "lib/index.js",
-  "module": "lib/index.js",
+  "module": "lib/esm/index.js",
   "types": "lib/index.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/index.d.ts",
-      "default": "./lib/index.js"
+      "import": {
+        "types": "./lib/esm/index.d.ts",
+        "default": "./lib/esm/index.js"
+      },
+      "require": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      }
     },
     "./react": {
-      "types": "./lib/react.d.ts",
-      "default": "./lib/react.js"
+      "import": {
+        "types": "./lib/esm/react.d.ts",
+        "default": "./lib/esm/react.js"
+      },
+      "require": {
+        "types": "./lib/react.d.ts",
+        "default": "./lib/react.js"
+      }
     },
     "./web": {
-      "types": "./lib/web.d.ts",
-      "default": "./lib/web.js"
+      "import": {
+        "types": "./lib/esm/web.d.ts",
+        "default": "./lib/esm/web.js"
+      },
+      "require": {
+        "types": "./lib/web.d.ts",
+        "default": "./lib/web.js"
+      }
     },
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ../../scripts/build-package.mjs",
     "clean": "rm -rf lib",
     "lint": "oxlint -c .oxlintrc.json src test",
     "test": "vitest run && vitest run -c vitest.react.config.mts",

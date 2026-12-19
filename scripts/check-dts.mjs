@@ -16,11 +16,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const modules = join(root, "modules");
 
 const tsc = join(root, "node_modules", ".bin", "tsc");
-// Declared types entries that are known not to exist: a missing entry fails
-// the check unless listed here. websocket-client's `types` points to
-// lib/esm/index.d.ts, which its build never produced (D15 in
-// docs/current-architecture.md); remove the entry once that is fixed.
-const knownMissing = new Set(["modules/websocket-client/lib/esm/index.d.ts"]);
 let failed = false;
 let checked = 0;
 for (const dir of readdirSync(modules).sort()) {
@@ -31,11 +26,19 @@ for (const dir of readdirSync(modules).sort()) {
   if (pkg.private) continue;
   const entries = new Set();
   if (pkg.types) entries.add(pkg.types);
-  for (const value of Object.values(pkg.exports ?? {})) {
-    if (value && typeof value === "object" && value.types) {
-      entries.add(value.types);
+  // Every `types` of "exports", through nested conditions (`import` /
+  // `require`); patterns (`./lib/*`) are skipped.
+  const visit = (value) => {
+    if (!value || typeof value !== "object") return;
+    for (const [condition, target] of Object.entries(value)) {
+      if (condition === "types" && typeof target === "string") {
+        if (!target.includes("*")) entries.add(target);
+      } else {
+        visit(target);
+      }
     }
-  }
+  };
+  visit(pkg.exports);
   // Declaration files published at the package root (subpath shims for
   // resolvers without `exports` support).
   for (const file of pkg.files ?? []) {
@@ -47,8 +50,6 @@ for (const dir of readdirSync(modules).sort()) {
     const name = relative(root, file).split(sep).join("/");
     if (existsSync(file)) {
       files.push(file);
-    } else if (knownMissing.has(name)) {
-      console.warn(`check:dts: ${name} does not exist (known, D15)`);
     } else {
       console.error(
         `check:dts: ${name} (declared by ${pkg.name}) does not exist`

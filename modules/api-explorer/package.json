@@ -18,11 +18,34 @@
     "README.md",
     "CHANGELOG.md"
   ],
+  "sideEffects": false,
   "main": "lib/PhenylApiExplorer.js",
+  "module": "lib/esm/PhenylApiExplorer.js",
   "types": "lib/PhenylApiExplorer.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/PhenylApiExplorer.d.ts",
+        "default": "./lib/esm/PhenylApiExplorer.js"
+      },
+      "require": {
+        "types": "./lib/PhenylApiExplorer.d.ts",
+        "default": "./lib/PhenylApiExplorer.js"
+      }
+    },
+    "./lib/*.js": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    },
+    "./lib/*": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    },
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "clean": "rm -rf lib",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ../../scripts/build-package.mjs",
     "lint": "oxlint src && oxlint -c ../../.oxlintrc.ts-comments.json examples",
     "lint:fix": "oxlint --fix src",
     "start": "tsx watch examples/index.ts",

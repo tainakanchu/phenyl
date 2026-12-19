@@ -4,7 +4,9 @@
     "tsconfig.base.json",
     "vitest.shared.mts",
     ".oxlintrc.json",
-    ".oxlintrc.ts-comments.json"
+    ".oxlintrc.ts-comments.json",
+    "scripts/build-package.mjs",
+    "scripts/packages.mjs"
   ],
   "tasks": {
     "build": {

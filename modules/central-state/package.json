@@ -13,17 +13,39 @@
     "Jesse Katsumata<jesse.katsumata@gmail.com>"
   ],
   "main": "lib/index.js",
-  "module": "lib/index.js",
+  "module": "lib/esm/index.js",
   "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/index.d.ts",
+        "default": "./lib/esm/index.js"
+      },
+      "require": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      }
+    },
+    "./lib/*.js": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    },
+    "./lib/*": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "lib",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"
   ],
+  "sideEffects": false,
   "scripts": {
     "clean": "rm -rf lib",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ../../scripts/build-package.mjs",
     "lint": "oxlint -c ../../.oxlintrc.ts-comments.json src test",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
