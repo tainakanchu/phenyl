@@ -105,13 +105,13 @@ function decodeGETRequest(request: EncodedHttpRequest): GeneralRequestData {
         );
       }
 
+      // The payload is decoded from the query string and is not validated.
       return {
         method: methodName,
-        // @ts-ignore
         payload: Object.assign(payload, {
           entityName,
         }),
-      };
+      } as GeneralRequestData;
     }
 
     default:
@@ -182,7 +182,6 @@ function decodePOSTRequest(request: EncodedHttpRequest): GeneralRequestData {
         );
       }
 
-      // @ts-ignore
       return {
         method: methodName,
         payload: Object.assign(payload, {
@@ -262,13 +261,14 @@ function decodePUTRequest(request: EncodedHttpRequest): GeneralRequestData {
     );
   }
 
+  // The method name and payload are decoded from the path and the body and
+  // are not validated.
   return {
-    // @ts-ignore
     method: methodName,
     payload: Object.assign(payload, {
       entityName,
     }),
-  };
+  } as GeneralRequestData;
 }
 
 /**
@@ -280,13 +280,13 @@ function decodeDELETERequest(request: EncodedHttpRequest): GeneralRequestData {
   let { entityName, methodName } = parsePath(path); // multi deletion
 
   if (methodName === "delete" && Object.keys(payload).length > 0) {
+    // The payload is decoded from the query string and is not validated.
     return {
       method: "delete",
-      // @ts-ignore
       payload: Object.assign(payload, {
         entityName,
       }),
-    };
+    } as GeneralRequestData;
   }
 
   if (methodName != null) {
@@ -351,9 +351,7 @@ export function decodeSessionId(
 /**
  *
  */
-function parsePath(
-  path: string
-): {
+function parsePath(path: string): {
   entityName: string;
   methodName: string | undefined | null;
 } {

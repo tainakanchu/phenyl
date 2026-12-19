@@ -207,10 +207,11 @@ export default function encodeRequest(
       };
 
     default:
-      // @ts-ignore Property 'hasOwnProperty' does not exist on type 'never'
       if (Object.prototype.hasOwnProperty.call(reqData, "method")) {
-        // @ts-ignore Property 'method' does not exist on type 'never'.
-        throw new Error(`Invalid request method: "${reqData.method}"`);
+        // reqData is `never` for typed callers; this reports untyped input.
+        throw new Error(
+          `Invalid request method: "${(reqData as { method: unknown }).method}"`
+        );
       }
 
       throw new Error("Request method not given in RequestData.");

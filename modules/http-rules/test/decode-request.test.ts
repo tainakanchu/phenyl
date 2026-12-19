@@ -73,7 +73,6 @@ describe("GET request", () => {
       method: "GET",
     });
     assert(reqData.method === "find");
-    // @ts-ignore entityName exists.
     assert(reqData.payload.entityName === "user");
   });
   it('when no methodName is given and payload.where does not exist, regarded as "runCustomQuery"', () => {
@@ -83,7 +82,6 @@ describe("GET request", () => {
       method: "GET",
     });
     assert(reqData.method === "runCustomQuery");
-    // @ts-ignore name exists.
     assert(reqData.payload.name === "user");
   });
 });
@@ -104,7 +102,6 @@ describe("POST request", () => {
       method: "POST",
     });
     assert(reqData.method === "insertOne");
-    // @ts-ignore entityName exists.
     assert(reqData.payload.entityName === "user");
   });
   it('when no methodName is given and payload.values exists, regarded as "isnertMulti"', () => {
@@ -124,7 +121,6 @@ describe("POST request", () => {
       method: "POST",
     });
     assert(reqData.method === "insertMulti");
-    // @ts-ignore entityName exists.
     assert(reqData.payload.entityName === "user");
   });
   it('when no methodName is given and payload.value or payload.values does not exist, regarded as "runCustomCommand"', () => {
@@ -139,7 +135,6 @@ describe("POST request", () => {
       method: "POST",
     });
     assert(reqData.method === "runCustomCommand");
-    // @ts-ignore name exists.
     assert(reqData.payload.name === "user");
   });
   it("when body is given. and it parse into payload", () => {
@@ -153,7 +148,7 @@ describe("POST request", () => {
       path: "/api/user",
       method: "POST",
     });
-    // @ts-ignore params exists.
+    assert(reqData.method === "runCustomCommand");
     assert(reqData.payload.params.firstName === "John");
   });
   it("when parsedBody is given instead of body. and it set into payload", () => {
@@ -167,7 +162,7 @@ describe("POST request", () => {
       path: "/api/user",
       method: "POST",
     });
-    // @ts-ignore params exists.
+    assert(reqData.method === "runCustomCommand");
     assert(reqData.payload.params.firstName === "John");
   });
 });
@@ -191,7 +186,6 @@ describe("PUT request", () => {
       method: "PUT",
     });
     assert(reqData.method === "updateById");
-    // @ts-ignore entityName exists.
     assert(reqData.payload.entityName === "user");
   });
   it("when body is given and it parse into payload", () => {
@@ -212,7 +206,7 @@ describe("PUT request", () => {
       method: "PUT",
     });
 
-    // @ts-ignore id exists.
+    assert(reqData.method === "updateById");
     assert(reqData.payload.id === "john");
   });
 
@@ -233,7 +227,7 @@ describe("PUT request", () => {
       path: "/api/user",
       method: "PUT",
     });
-    // @ts-ignore id exists.
+    assert(reqData.method === "updateById");
     assert(reqData.payload.id === "john");
   });
 
@@ -254,7 +248,6 @@ describe("PUT request", () => {
       method: "PUT",
     });
     assert(reqData.method === "updateById");
-    // @ts-ignore id exists.
     assert(reqData.payload.id === "john");
   });
 
