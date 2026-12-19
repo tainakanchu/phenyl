@@ -217,11 +217,18 @@ export function resolutionsOf(
     case "deleted":
       return ["unfollow", "dismiss"];
     case "unauthorized":
+      // A refused pull changes nothing local: pull again (once logged in
+      // again), or stop following what may not be read.
+      if (source === "pull") {
+        return reason === "unauthenticated"
+          ? ["reauthenticate", "pull", "dismiss"]
+          : ["unfollow", "dismiss"];
+      }
       return reason === "unauthenticated"
         ? ["reauthenticate", "retryPush", "discardLocal", "dismiss"]
         : ["discardLocal", "retryPush", "dismiss"];
     case "invalid":
-      return ["discardLocal", "dismiss"];
+      return source === "pull" ? ["pull", "dismiss"] : ["discardLocal", "dismiss"];
     case "unknown":
       return reason === "pushResult" || reason === "deleteResult"
         ? ["resolveUnknown", "dismiss"]

@@ -105,6 +105,10 @@ engine は既に観測している結果を分類するだけで、同期のロ�
 
 - `client.onSyncEvent(listener)`: すべての事象（競合と `rebased`）。種類・Entity・tag・`paths`・`reason`・整形したエラー
   （`type` / `at` / `message` / `writeResult` だけ。stack と `detail` は含めない）・推奨する解決（`resolutions`）。
+  pull の失敗には pull 側の解決を勧める（`unauthorized`: `reauthenticate` → `pull`、forbidden なら `unfollow`。`invalid`: `pull`）。
+  pull の失敗の `unauthorized` / `invalid` は、その Entity の pull が成功すると消える。
+- 失敗の競合は追従中の Entity についてだけ保持する（追従していない Entity の delete の失敗などは、消す契機が無いので保持しない。
+  `state.error` には従来どおり記録する）。
 - `client.getConflicts(entityName?, id?)` / `subscribeConflicts(listener)`: 現在の競合。Entity と種類ごとに最新の一つ。
   変わるまで同じ凍結した配列を返す（`useSyncExternalStore` 用）。`dismissConflict(entity, kind?)` で消す。
 - 事象は、それに対応する LocalState の書き込みの**直後**に配る（engine が書き込みを計算する間はキューに積み、書き込みの後に

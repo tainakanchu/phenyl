@@ -764,7 +764,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /**
    * `LocalStateUpdater.error(error, tag)` for an error about the entity,
    * also queueing its conflict (`failureEvent`, ADR-0015), delivered with
-   * the write.
+   * the write. Only for a followed entity: the conflicts of an entity that
+   * is not followed would never be cleared (no push, pull or lineage of it
+   * follows); its error is still recorded.
    */
   private errorOf(
     entityName: EntityNameOf<TM>,
@@ -773,8 +775,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     error: unknown,
     tag: string
   ): GeneralUpdateOperation {
-    const event = failureEvent(entityName, id, source, error, tag);
-    if (event !== undefined) this.syncEvents.queue(event);
+    if (this.isFollowed(entityName, id)) {
+      const event = failureEvent(entityName, id, source, error, tag);
+      if (event !== undefined) this.syncEvents.queue(event);
+    }
     return LocalStateUpdater.error(error as any, tag);
   }
 
@@ -3674,13 +3678,17 @@ function isClearedByConfirmedPush(conflict: SyncConflict): boolean {
 
 /**
  * The conflicts that a successful pull of the entity proves gone: the
- * entity exists (`deleted`), and the pulls the LocalState needed have
+ * entity exists (`deleted`), the server let it be pulled (`unauthorized` /
+ * `invalid` of a pull), and the pulls the LocalState needed have
  * happened (`unknown` of a follow-up pull, a timed-out pull, a push result
  * write that may not have landed).
  */
 function isPullResolvedConflict(conflict: SyncConflict): boolean {
   return (
     conflict.kind === "deleted" ||
+    // A failure of a pull, which this pull's success makes obsolete.
+    (conflict.source === "pull" &&
+      (conflict.kind === "unauthorized" || conflict.kind === "invalid")) ||
     (conflict.kind === "unknown" &&
       (conflict.reason === "followUpPull" ||
         conflict.reason === "pullTimeout" ||

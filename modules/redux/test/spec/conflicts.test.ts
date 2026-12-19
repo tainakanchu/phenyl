@@ -484,6 +484,42 @@ for (const frontEnd of FRONT_ENDS) {
         expect(env.conflicts()).toEqual([]);
       });
 
+      it("a failed delete of an entity that is not followed keeps no conflict (nothing would clear it)", async () => {
+        const env = await createEnv(frontEnd, {
+          definition: { authorize: (req: any) => req.method !== "delete" },
+        });
+        const outcome: any = await settled(
+          env,
+          env.client.deleteWithOutcome({ entityName: ENTITY, id: "nope" })
+        );
+        expect(outcome.status).toBe("failed");
+        expect(env.client.getConflicts(ENTITY, "nope")).toEqual([]);
+        expect(env.client.getConflicts()).toEqual([]);
+      });
+
+      it("pull failures suggest pull-side resolutions, and a successful pull clears them", async () => {
+        let allow = false;
+        const env = await createEnv(frontEnd, {
+          definition: {
+            authorize: (req: any) => req.method !== "pull" || allow,
+          },
+        });
+        await expect(settled(env, env.counter.pull())).rejects.toMatchObject({
+          type: "Unauthorized",
+        });
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "unauthorized",
+            reason: "unauthenticated",
+            source: "pull",
+            resolutions: ["reauthenticate", "pull", "dismiss"],
+          }),
+        ]);
+        allow = true;
+        await settled(env, env.counter.pull());
+        expect(env.conflicts()).toEqual([]);
+      });
+
       it("a network failure is not a conflict", async () => {
         const env = await createEnv(frontEnd);
         await env.counter.commit({ $inc: { n: 1 } });
