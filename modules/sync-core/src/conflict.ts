@@ -1,4 +1,5 @@
 import {
+  allUpdateOperators,
   GeneralUpdateOperation,
   mergeUpdateOperations,
   normalizeUpdateOperation,
@@ -25,23 +26,27 @@ export type RebaseClassification =
 /**
  * The document paths an update operation changes, in dot notation with
  * array indices as segments (`a[0].b` is `a.0.b`), in the order of first
- * appearance and without duplicates.
+ * appearance and without duplicates. A segment that contains a dot or a
+ * backslash has it escaped with a backslash (`a\\.b` is the single key
+ * "a.b"), as in sp2's document paths.
  *
  * - A bare operand (no operator) is a `$set`.
- * - Every operator changes the paths of its operand keys (`$set`, `$inc`,
- *   `$push`, `$pull`, `$unset`, `$append`, ...; also operators sp2 may add
- *   later, as long as their keys are paths).
- * - `$rename: { "a.b": "c" }` changes `a.b` and the renamed field `a.c`
- *   (sp2's value is a field name, not a path).
+ * - Every sp2 update operator (`allUpdateOperators`: `$set`, `$inc`,
+ *   `$push`, `$pull`, `$unset`, `$append`, ...) changes the paths of its
+ *   operand keys. Other `$` keys (e.g. a query's `$and`) change nothing.
+ * - `$rename: { "a.b": "c" }` changes `a.b` and the renamed field `a.c`:
+ *   sp2's value is a literal key under the same parent, not a path
+ *   (`{ "a.b": "x.y" }` gives the key "x.y" of `a`, `a.x\\.y`).
  *
- * Malformed input (not an object, an operand that is not an object, a path
- * that cannot be parsed) contributes nothing; this never throws.
+ * Malformed input (not an object, an operand that is not a plain object,
+ * a path that cannot be parsed or has a non-numeric index) contributes
+ * nothing; this never throws.
  */
 export function changedPaths(operation: GeneralUpdateOperation): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  const add = (segments: (string | number)[]) => {
-    const path = segments.map(String).join(".");
+  const add = (segments: string[]) => {
+    const path = formatSegments(segments);
     if (path === "" || seen.has(path)) return;
     seen.add(path);
     out.push(path);
@@ -50,10 +55,13 @@ export function changedPaths(operation: GeneralUpdateOperation): string[] {
   const keys = Object.keys(operation);
   const hasOperator = keys.some((key) => key.startsWith("$"));
   const entries: [string, unknown][] = hasOperator
-    ? keys.map((key) => [key, (operation as Record<string, unknown>)[key]])
+    ? keys
+        .filter((key) => UPDATE_OPERATORS.has(key))
+        .map((key) => [key, (operation as Record<string, unknown>)[key]])
     : [["$set", operation]];
   for (const [operator, operand] of entries) {
     if (operand == null || typeof operand !== "object") continue;
+    if (Array.isArray(operand)) continue;
     for (const docPath of Object.keys(operand)) {
       const segments = segmentsOf(docPath);
       if (segments === undefined) continue;
@@ -69,23 +77,84 @@ export function changedPaths(operation: GeneralUpdateOperation): string[] {
   return out;
 }
 
-/** The segments of a document path, or `undefined` when unparsable. */
-function segmentsOf(docPath: string): (string | number)[] | undefined {
+const UPDATE_OPERATORS: ReadonlySet<string> = new Set(allUpdateOperators);
+
+/**
+ * The segments of a document path as sp2 reads it (`parseDocumentPath`),
+ * indices as strings, or `undefined` when unparsable (including a
+ * non-numeric index, which sp2 reads as `NaN`).
+ */
+function segmentsOf(docPath: string): string[] | undefined {
   try {
     const segments = parseDocumentPath(docPath);
-    return Array.isArray(segments) && segments.length > 0
-      ? segments
-      : undefined;
+    if (!Array.isArray(segments) || segments.length === 0) return undefined;
+    const out: string[] = [];
+    for (const segment of segments) {
+      if (typeof segment === "number") {
+        if (!Number.isInteger(segment) || segment < 0) return undefined;
+        out.push(String(segment));
+      } else if (typeof segment === "string") {
+        out.push(segment);
+      } else {
+        return undefined;
+      }
+    }
+    return out;
   } catch {
     return undefined;
   }
+}
+
+/** Dot notation of segments: dots and backslashes in a segment escaped. */
+function formatSegments(segments: readonly string[]): string {
+  return segments.map((s) => s.replace(/[\\.]/g, "\\$&")).join(".");
+}
+
+/**
+ * The segments of a path in dot notation (`formatSegments`; also a
+ * document path: `a[0]` is `a.0`): a backslash escapes the next character,
+ * an unescaped `.` separates segments. `undefined` when malformed (a
+ * non-numeric index, an unclosed bracket, text right after `]`).
+ */
+function parseDotted(path: string): string[] | undefined {
+  const out: string[] = [];
+  let current = "";
+  let i = 0;
+  while (i < path.length) {
+    const c = path[i];
+    if (c === "\\" && i + 1 < path.length) {
+      current += path[i + 1];
+      i += 2;
+    } else if (c === ".") {
+      out.push(current);
+      current = "";
+      i++;
+    } else if (c === "[") {
+      const end = path.indexOf("]", i);
+      if (end < 0) return undefined;
+      const index = path.slice(i + 1, end);
+      if (!/^\d+$/.test(index)) return undefined;
+      out.push(current);
+      current = String(Number(index));
+      i = end + 1;
+      if (i < path.length && path[i] !== "." && path[i] !== "[") {
+        return undefined;
+      }
+    } else {
+      current += c;
+      i++;
+    }
+  }
+  out.push(current);
+  return out;
 }
 
 /**
  * Whether two paths (dot notation, as returned by `changedPaths`; document
  * paths are normalized too) designate overlapping parts of a document: the
  * same path, or one is a prefix of the other by whole segments (`a.b`
- * overlaps `a.b.c` and `a`, but not `a.bc`).
+ * overlaps `a.b.c` and `a`, but not `a.bc`; the escaped `a\\.b` is one
+ * segment and overlaps neither `a` nor `a.b`).
  */
 export function pathsOverlap(a: string, b: string): boolean {
   const x = normalizedSegments(a);
@@ -98,7 +167,7 @@ export function pathsOverlap(a: string, b: string): boolean {
 }
 
 function normalizedSegments(path: string): string[] {
-  return (segmentsOf(path) ?? [path]).map(String);
+  return parseDotted(path) ?? [path];
 }
 
 /**

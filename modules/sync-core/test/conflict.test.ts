@@ -74,6 +74,45 @@ describe("changedPaths", () => {
     expect(changedPaths({ $set: null } as any)).toEqual([]);
     expect(changedPaths(null as any)).toEqual([]);
   });
+
+  it("$rename: the new name is a literal key under the same parent (sp2), dots included", () => {
+    // sp2 sets `parent[newName]`: `{ "a.b": "x.y" }` moves `a.b` to the key
+    // "x.y" of `a`, not to `a.x.y` (pinned in sp2-assumptions).
+    expect(changedPaths({ $rename: { "a.b": "x.y" } })).toEqual([
+      "a.b",
+      "a.x\\.y",
+    ]);
+    expect(
+      overlappingPaths(
+        [{ $rename: { "a.b": "x.y" } }],
+        [{ $set: { "a.x": 1 } }]
+      )
+    ).toEqual([]);
+    expect(
+      overlappingPaths(
+        [{ $rename: { "a.b": "x.y" } }],
+        [{ $set: { "a.x\\.y": 1 } }]
+      )
+    ).toEqual(["a.x\\.y"]);
+  });
+
+  it("an escaped dot stays inside its segment", () => {
+    expect(changedPaths({ $set: { "a\\.b": 1 } })).toEqual(["a\\.b"]);
+    expect(overlappingPaths([{ $set: { "a\\.b": 1 } }], [{ $set: { a: 1 } }])).toEqual([]);
+    expect(overlappingPaths([{ $set: { "a\\.b": 1 } }], [{ $set: { "a.b": 1 } }])).toEqual([]);
+    expect(pathsOverlap("a\\.b", "a")).toBe(false);
+    expect(pathsOverlap("a\\.b.c", "a\\.b")).toBe(true);
+  });
+
+  it("a non-numeric index contributes nothing (not a NaN segment)", () => {
+    expect(changedPaths({ $set: { "a[x]": 1, b: 1 } })).toEqual(["b"]);
+  });
+
+  it("keys that are not update operators, and array operands, contribute nothing", () => {
+    expect(changedPaths({ $and: [{ a: 1 }, { b: 2 }] } as any)).toEqual([]);
+    expect(changedPaths({ $where: { a: 1 }, $set: { b: 1 } } as any)).toEqual(["b"]);
+    expect(changedPaths({ $set: [1, 2] } as any)).toEqual([]);
+  });
 });
 
 describe("pathsOverlap", () => {

@@ -68,4 +68,17 @@ describe("sp2 assumptions", () => {
       )
     ).toEqual({ a: { x: 1 }, b: { y: [1, 2] }, c: 11 });
   });
+
+  it("$rename: the new name is a literal key under the same parent (changedPaths)", () => {
+    expect(
+      update({ a: { b: 1, x: { y: 0 } } } as any, { $rename: { "a.b": "x.y" } })
+    ).toEqual({ a: { "x.y": 1, x: { y: 0 } } });
+  });
+
+  it("an escaped dot in a document path is part of the key (changedPaths)", () => {
+    expect(update({ a: { b: 0 } } as any, { $set: { "a\\.b": 1 } })).toEqual({
+      a: { b: 0 },
+      "a.b": 1,
+    });
+  });
 });
