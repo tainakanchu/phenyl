@@ -483,7 +483,7 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 | `switchByRequestMethod`（`@phenyl/utils`）の `notMatch`（D39） | 未知の method で `notMatch(reqData.payload)` | 型（`RequestDataHandlers.notMatch(reqData)`）どおり `notMatch(reqData)` | `notMatch` を実装して payload を読んでいた場合は `reqData.payload` を読む |
 | `@phenyl/mongodb` の `delete` で id が空文字・null・undefined（D41） | `where` が無ければ `TypeError`、あれば `where` で削除 | 空文字の id は id として削除（該当が無ければ 0）。id が null / undefined なら何も削除せず 0 | id に空文字や null を入れ、`where` で削除させていた呼び出しは、何も削除しなくなる（`id` キーを付けない） |
 | `delete` で `id` と `where` の両方を持つコマンド（D44。memory-db / mongodb） | mongodb: 空文字でない id なら id で 1 件削除、memory-db: `where` で削除 | 両実装とも `id` キーがあれば id による削除（`where` は無視）。`id` キーが無いときだけ `where` で削除 | memory-db で両方を渡していた場合は id による削除になる |
-| memory-db の `.` / `[n]` を含む id の `delete`（D44） | パスとして解釈し、その位置の値を消す（`"a.name"` は Entity `a` のフィールド `name` を消していた） | insertOne が保存した位置に同じ id の Entity があるときだけ削除 | Entity でない値を id による削除で消すことはなくなる |
+| memory-db の `.` / `[n]` を含む id の `delete`（D44） | パスとして解釈し、その位置の値を消す（`"a.name"` は Entity `a` のフィールド `name` を消していた） | insertOne が保存した位置にあるオブジェクトの `id` が指定した id と一致するときだけ削除 | Entity でない値を id による削除で消すことはなくなる。ただし別 Entity の入れ子オブジェクトが同じ `id` を持つ場合（例: `{id:"a", child:{id:"a.child"}}` に対する `delete({id:"a.child"})`）はそれを消す（以前は無条件に消していた）。`.` を含む id の保存方法自体は未修正 |
 | `@phenyl/memory-db` の id による `delete` の件数（D42） | Entity の有無にかかわらず 1 | 削除した件数（無ければ 0）。`DeleteCommandResult.n`（REST の `delete` 応答の `n`）も同じ | mongodb と同じ値になる。memory-db で `n === 1` を前提にしていたテスト等は見直す |
 
 型だけの変更（出力される JavaScript は変わらない）: 公開する宣言の `any` のうち、利用者が値を渡す側のものを `unknown` や具体的な型にした。
