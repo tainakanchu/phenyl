@@ -17,11 +17,12 @@ import {
   UnfollowAction,
   UserEntityNameOf,
 } from "@phenyl/interfaces";
-import { createEntityHandles } from "@phenyl/client";
+import { createEntityHandles, resumePendingPushes } from "@phenyl/client";
 import type {
   EntityHandle,
   EntityHandleTarget,
   OperationOutcome,
+  ResumedPush,
   Store,
 } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
@@ -334,6 +335,15 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
 
   offline(): Promise<void> {
     return this.run(this.actions.offline());
+  }
+
+  /**
+   * See `PhenylClient.resume` (`resumePendingPushes`: dispatches a
+   * `phenyl/push` per entity with commits, then `phenyl/repush` to remove
+   * stale `unreachedCommits` entries when nothing would be sent).
+   */
+  resume(): Promise<ResumedPush[]> {
+    return resumePendingPushes(this);
   }
 
   /** Dispatches `phenyl/reset` (synchronously). */
