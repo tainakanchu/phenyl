@@ -423,20 +423,22 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
   async delete<N extends Key<M>>(command: DeleteCommand<N>): Promise<number> {
     const { entityName } = command;
     const coll = this.conn.collection(entityName);
-    // A command with `where` deletes many; any other is a delete by id, even
-    // with an empty id (as in memory-db, which also checks for `where`).
-    if ("where" in command) {
-      const { deletedCount } = await coll.deleteMany(
-        filterFindOperation(command.where)
-      );
+    // A command with an `id` key is a delete by id, whatever its `where`
+    // (also an empty id): a delete that names an id never deletes many
+    // (D44, as in memory-db).
+    if ("id" in command) {
+      // Without an id value, nothing matches. Never sent: with
+      // ignoreUndefined, { _id: undefined } would be the empty filter.
+      if (command.id == null) return 0;
+      const { deletedCount } = await coll.deleteOne({
+        _id: createObjectId(command.id),
+      });
       return deletedCount;
     }
-    // Without an id, nothing matches (as in memory-db). Never sent: with
-    // ignoreUndefined, { _id: undefined } would be the empty filter.
-    if (command.id == null) return 0;
-    const { deletedCount } = await coll.deleteOne({
-      _id: createObjectId(command.id),
-    });
+    if (!("where" in command)) return 0;
+    const { deletedCount } = await coll.deleteMany(
+      filterFindOperation(command.where)
+    );
     return deletedCount;
   }
 

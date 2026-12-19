@@ -422,6 +422,54 @@ describe("results and errors", () => {
   });
 });
 
+describe("delete: an id key makes a delete by id (D44)", () => {
+  // A delete that names an id never becomes a delete of many, whatever its
+  // `where` (a DELETE query string payload is not validated), with or
+  // without ignoreUndefined. Same results as memory-db.
+  let ignoring: MongoDbConnection;
+  beforeAll(async () => {
+    ignoring = await connect(url, dbName, { ignoreUndefined: true });
+  });
+  afterAll(() => ignoring.close());
+  const seed = async () => {
+    await client.delete({ entityName, where: {} });
+    await raw().insertMany([
+      { _id: "a", name: "p", n: 0, tags: [] },
+      { _id: "b", name: "p", n: 0, tags: [] },
+      { _id: "c", name: "p", n: 0, tags: [] },
+    ] as any[]);
+  };
+  const ids = async () =>
+    (await raw().find({}).toArray()).map((d) => String(d._id)).sort();
+
+  it("deletes only the entity of the id when where is also given", async () => {
+    for (const c of [client, new PhenylMongoDbClient<M>(ignoring)]) {
+      for (const where of [{ name: "p" }, null, undefined]) {
+        await seed();
+        const command = { entityName, id: "a", where };
+        expect(
+          await c.delete(command as unknown as DeleteCommand<"contract">)
+        ).toBe(1);
+        expect(await ids()).toEqual(["b", "c"]);
+      }
+    }
+  });
+
+  it("deletes nothing when the id key is null or undefined, even with where", async () => {
+    for (const c of [client, new PhenylMongoDbClient<M>(ignoring)]) {
+      for (const id of [null, undefined]) {
+        await seed();
+        const command = { entityName, id, where: { name: "p" } };
+        expect(
+          await c.delete(command as unknown as DeleteCommand<"contract">)
+        ).toBe(0);
+        expect(await ids()).toEqual(["a", "b", "c"]);
+      }
+    }
+    await client.delete({ entityName, where: {} });
+  });
+});
+
 describe("connection options removed from the driver (docs/adr/0013)", () => {
   // connect() rejects (the app fails at startup) instead of ignoring them;
   // JS and `as any` callers get no type error. Pinned for driver 7.10.
