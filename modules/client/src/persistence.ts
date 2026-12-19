@@ -173,13 +173,15 @@ export type RestoreOptions = {
  *   `offline()`), `error` is absent.
  * - Each entity info is validated: `origin` a plain object (with no `id`
  *   other than its key), `versionId` a string, `null` or missing (kept as
- *   `undefined`), `commits` an array. Otherwise the info is dropped
+ *   `undefined`), `commits` an array. Otherwise (or when `origin` cannot be
+ *   compared, see `isComparable`) the info is dropped
  *   (reported with the value). Commits are kept as they are (never
  *   rewritten: a resend is compared with what the server recorded).
  * - `head` is recomputed from `origin` and `commits` (a saved `head` is not
  *   trusted). The longest prefix of commits that are plain objects and can
  *   be applied in order is kept: from the first one that cannot (e.g. a
- *   RegExp turned into `{}` by a JSON storage), the commits and their
+ *   RegExp turned into `{}` by a JSON storage, or one that gives a head
+ *   sp2 cannot compare, such as `{ valueOf: false }`), the commits and their
  *   `commitIds` are dropped and reported (`dropped: { commits, commitIds? }`,
  *   `commitsDropped`).
  * - `commitIds` are kept (cut to the kept commits) when they are strings,
@@ -371,6 +373,32 @@ function restore<TM extends GeneralTypeMap>(
   };
 }
 
+/**
+ * Whether sp2 can write `value` over a copy of itself (it compares the old
+ * and the new value with fast-deep-equal, which calls an own `valueOf` /
+ * `toString`): a commit or a write of the entity info would throw on it
+ * later (e.g. `{ valueOf: false }`, a bare-operand commit that sets it).
+ */
+function isComparable(value: unknown): boolean {
+  try {
+    update({ v: value } as any, { $set: { v: deepCopy(value) } } as any);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A copy of the arrays and objects of `value` (other values shared). */
+function deepCopy(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(deepCopy);
+  if (value === null || typeof value !== "object") return value;
+  const copy = Object.create(Object.getPrototypeOf(value));
+  for (const key of Object.keys(value)) {
+    defineOwn(copy, key, deepCopy((value as Record<string, unknown>)[key]));
+  }
+  return copy;
+}
+
 function restoreEntityInfo(
   info: unknown,
   id: string,
@@ -398,6 +426,9 @@ function restoreEntityInfo(
   if (hasOwn(origin, "id") && origin.id !== id) {
     return drop("`origin.id` differs from its key");
   }
+  if (!isComparable(origin)) {
+    return drop("`origin` cannot be compared (e.g. an own `valueOf`)");
+  }
   // Missing (`undefined`, dropped by JSON) when the entity was followed
   // without one: kept as is (no base version, as before the restart).
   if (
@@ -424,12 +455,18 @@ function restoreEntityInfo(
       failure = "is not an operation";
       break;
     }
+    let next: unknown;
     try {
-      head = update(head as any, commit as any);
+      next = update(head as any, commit as any);
     } catch (error) {
       failure = `cannot be applied (${describe(error)})`;
       break;
     }
+    if (!isComparable(next)) {
+      failure = "gives a head that cannot be compared (e.g. an own `valueOf`)";
+      break;
+    }
+    head = next;
   }
   let validIds: string[] | undefined;
   let idsIssue: unknown;

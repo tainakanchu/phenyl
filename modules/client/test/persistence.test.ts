@@ -460,6 +460,58 @@ describe("restoreLocalState", () => {
     ]);
   });
 
+  it("a commit whose result cannot be compared (an own valueOf / toString) is not appliable; an origin like that drops the entity", async () => {
+    // sp2 and fast-deep-equal call `valueOf` / `toString` of the objects
+    // they compare: a head with `valueOf: false` made every later commit
+    // throw (PHENYL_PROPERTY_SEED=-1325478554).
+    const A = { $inc: { n: 1 } };
+    const bad = { valueOf: false };
+    const B = { $set: { label: "x" } };
+    const { state, report } = restoreLocalState<any>({
+      format: 1,
+      state: {
+        entities: {
+          memo: {
+            m: {
+              origin: { id: "m", n: 0, tags: [] },
+              versionId: "v",
+              commits: [A, bad, B],
+              commitIds: ["i0", "i1", "i2"],
+            },
+            t: {
+              origin: { id: "t", n: 0, tags: [] },
+              commits: [{ $set: { "deep.toString": 1 } }],
+            },
+            o: { origin: { id: "o", sub: { valueOf: 3 } }, commits: [] },
+          },
+        },
+        unreachedCommits: [],
+      },
+    });
+    expect(report.status).toBe("repaired");
+    expect(state.entities.memo.m).toEqual({
+      origin: { id: "m", n: 0, tags: [] },
+      versionId: "v",
+      commits: [A],
+      commitIds: ["i0"],
+      head: { id: "m", n: 1, tags: [] },
+    });
+    expect(state.entities.memo.t.commits).toEqual([]);
+    expect(state.entities.memo.o).toBeUndefined();
+    expect(report.issues.map((i) => i.path)).toEqual([
+      "state.entities.memo.m.commits",
+      "state.entities.memo.t.commits",
+      "state.entities.memo.o",
+    ]);
+    const client = createClient<any>({
+      transport: {} as any,
+      store: createLocalStore<any>(state),
+    });
+    for (const id of ["m", "t"]) {
+      await client.commit({ entityName: "memo", id, operation: { $set: { x: 1 } } });
+    }
+  });
+
   it("commitsDropped is false when no commit was dropped", () => {
     const { report } = restoreLocalState<any>({
       format: 1,
@@ -554,50 +606,104 @@ describe("restoreLocalState", () => {
   });
 
   it("never throws on a corrupted valid snapshot (one value replaced), is idempotent, and the state is usable", async () => {
-    const corrupted = localStateArb.chain((state) => {
-      const snapshot = JSON.parse(
-        JSON.stringify(toPersistedState(state, { session: true }))
-      );
-      const paths = pathsOf(snapshot);
-      return fc
-        .tuple(
-          fc.constantFrom(...paths),
-          fc.anything({ maxDepth: 2, withNullPrototype: true })
-        )
-        .map(([path, value]) => setAt(snapshot, path, value));
+    await fc.assert(fc.asyncProperty(corruptedSnapshotArb(), restoredAndUsable), {
+      ...params,
+      numRuns: Math.max(20, Math.floor(RUNS / 2)),
+      // PHENYL_PROPERTY_SEED=-1325478554 (shrunk): a commit `{ valueOf: false }`.
+      examples: [[VALUE_OF_COUNTEREXAMPLE]],
     });
-    await fc.assert(
-      fc.asyncProperty(corrupted, async (input) => {
-        const first = restoreLocalState<any>(input);
-        expectWellFormed(first.state);
-        expect(
-          restoreLocalState<any>(toPersistedState(first.state, { session: true }))
-            .state
-        ).toEqual(first.state);
-        // Usable: a client over it can commit, push and resume.
-        const failing = () => Promise.reject(networkError());
-        const client = createClient<any>({
-          transport: {
-            push: failing,
-            pull: failing,
-            login: failing,
-            logout: failing,
-            delete: failing,
-          } as any,
-          store: createLocalStore<any>(first.state),
-        });
-        for (const entityName of Object.keys(first.state.entities)) {
-          for (const id of Object.keys(first.state.entities[entityName])) {
-            await client.commit({ entityName, id, operation: { $set: { x: 1 } } });
-          }
-        }
-        await client.resume();
-        await client.repush();
-      }),
-      { ...params, numRuns: Math.max(20, Math.floor(RUNS / 2)) }
-    );
+  });
+
+  it("regression: PHENYL_PROPERTY_SEED=-1325478554 of the corrupted-snapshot property", async () => {
+    await fc.assert(fc.asyncProperty(corruptedSnapshotArb(), restoredAndUsable), {
+      seed: -1325478554,
+      numRuns: 60,
+    });
   });
 });
+
+/** A valid snapshot with one value (at any path) replaced by anything. */
+function corruptedSnapshotArb() {
+  return localStateArb.chain((state) => {
+    const snapshot = JSON.parse(
+      JSON.stringify(toPersistedState(state, { session: true }))
+    );
+    const paths = pathsOf(snapshot);
+    return fc
+      .tuple(
+        fc.constantFrom(...paths),
+        fc.anything({ maxDepth: 2, withNullPrototype: true })
+      )
+      .map(([path, value]) => setAt(snapshot, path, value));
+  });
+}
+
+/** Restores `input`: well formed, idempotent, and usable by a client. */
+async function restoredAndUsable(input: unknown): Promise<void> {
+  const first = restoreLocalState<any>(input);
+  expectWellFormed(first.state);
+  expect(
+    restoreLocalState<any>(toPersistedState(first.state, { session: true }))
+      .state
+  ).toEqual(first.state);
+  // Usable: a client over it can commit, push and resume.
+  const failing = () => Promise.reject(networkError());
+  const client = createClient<any>({
+    transport: {
+      push: failing,
+      pull: failing,
+      login: failing,
+      logout: failing,
+      delete: failing,
+    } as any,
+    store: createLocalStore<any>(first.state),
+  });
+  for (const entityName of Object.keys(first.state.entities)) {
+    for (const id of Object.keys(first.state.entities[entityName])) {
+      await client.commit({ entityName, id, operation: { $set: { x: 1 } } });
+    }
+  }
+  await client.resume();
+  await client.repush();
+}
+
+/** The counterexample of PHENYL_PROPERTY_SEED=-1325478554 (shrunk). */
+const VALUE_OF_COUNTEREXAMPLE = {
+  format: 1,
+  state: {
+    entities: {
+      memo: {
+        a: { origin: { id: "a", n: -3, tags: [] }, commits: [], commitIds: [] },
+        b: {
+          origin: { id: "b", n: -81, tags: [] },
+          versionId: "V/:",
+          commits: [
+            { $set: { label: "#1U" } },
+            { $inc: { n: -5 } },
+            { valueOf: false },
+          ],
+        },
+        c: { origin: { id: "c", n: 95, tags: [] }, commits: [] },
+        d: {
+          origin: { id: "d", n: -1, tags: [] },
+          versionId: "PNzDQ",
+          commits: [{ $push: { tags: "^" } }, { $set: { label: "" } }],
+        },
+      },
+      other: {},
+    },
+    unreachedCommits: [
+      { entityName: "memo", id: "b", commitCount: 3 },
+      { entityName: "memo", id: "d", commitCount: 2 },
+    ],
+    session: {
+      id: "s1",
+      entityName: "user",
+      userId: "u1",
+      expiredAt: "2030-01-01T00:00:00.000Z",
+    },
+  },
+};
 
 function networkError() {
   const e: any = new Error("offline");
