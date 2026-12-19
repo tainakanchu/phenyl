@@ -109,11 +109,11 @@ pnpm lint       # check
 pnpm lint:fix   # apply oxlint's automatic fixes
 ```
 
-Formatting uses Prettier:
+Formatting uses Prettier 3 (options in `.prettierrc.js`). It covers the TypeScript and JavaScript sources (`**/*.{ts,tsx,mts,cts,js,mjs,cjs}`) except the files in `.gitignore` (such as `lib/`) and `.prettierignore` (the frozen `modules/api-explorer-client`). Markdown, JSON and YAML files are not formatted.
 
 ```bash
-pnpm format:check
-pnpm format
+pnpm format:check   # check
+pnpm format         # rewrite
 ```
 
 ## Compilation

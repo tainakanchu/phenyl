@@ -32,7 +32,7 @@
 3. ✅ Vitest 5.1（`isolatedModules` 有効化、`"vitest"` から明示 import）
 4. ✅ Node 26（開発）/ 公開パッケージは `engines.node >=20`
 5. ✅ TypeScript 6.0（target ES2022、node16、CJS 出力維持、型のみの修正）→ ✅ TypeScript 7.0
-6. ✅ ESLint → oxlint（`lint` は検査のみ、`lint:fix` を追加）。🟡 Prettier 3 は未着手（2.3.1 のまま。ツリーが未整形のため一括整形は別 PR）
+6. ✅ ESLint → oxlint（`lint` は検査のみ、`lint:fix` を追加）。✅ Prettier 3（一括整形は設定変更と別のコミット）
 7. ✅ CI（GitHub Actions）: pnpm + `.node-version`、lint / type-check / test（Node 26 + 22）、mongodb は Nix flake の dev shell（mongodb-ce 8.3.17、Nix store キャッシュ）。Actions 上で全ジョブ成功を確認（キャッシュなし / ありの 2 回）
 8. ⬜ Changesets
 9. ⬜ ESM + CJS デュアル出力

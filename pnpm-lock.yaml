@@ -203,8 +203,8 @@ importers:
         specifier: ^1.98.0
         version: 1.98.0
       prettier:
-        specifier: 2.3.1
-        version: 2.3.1
+        specifier: 3.10.3
+        version: 3.10.3
       turbo:
         specifier: 2.11.14
         version: 2.11.14
@@ -2798,9 +2798,9 @@ packages:
   power-crypt@0.2.2:
     resolution: {integrity: sha512-w7M5xV7MnHg+3ySgk9Jxegzv6jIKXFVkfRmkR3i/lL0+jxos6oeOgdejl6oRHDaAtSWCJF7rPjju+gU+q/4fZw==}
 
-  prettier@2.3.1:
-    resolution: {integrity: sha512-p+vNbgpLjif/+D+DwAZAbndtRrR0md0MwfmOVN9N+2RgyACMT+7tfaRnT+WDPkqnuVwleyuBIG2XBxKDme3hPA==}
-    engines: {node: '>=10.13.0'}
+  prettier@3.10.3:
+    resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
+    engines: {node: '>=14'}
     hasBin: true
 
   pretty-format@27.5.1:
@@ -5230,7 +5230,7 @@ snapshots:
       buffer: 5.7.1
       sha.js: 2.4.12
 
-  prettier@2.3.1: {}
+  prettier@3.10.3: {}
 
   pretty-format@27.5.1:
     dependencies:

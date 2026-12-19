@@ -1,0 +1,4 @@
+# Prettier 3 also reads .gitignore (lib/, dist/, coverage/, .turbo/, ...).
+
+# Frozen (see pnpm-workspace.yaml); keeps the formatting it was written with.
+modules/api-explorer-client/
