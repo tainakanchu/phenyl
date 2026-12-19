@@ -1,12 +1,11 @@
 import {
   EncodedHttpResponse,
   HttpMethod,
-  QueryStringParams,
   GeneralServerParams,
 } from "@phenyl/interfaces";
 import http, { IncomingMessage, ServerResponse } from "http";
 
-import { ServerLogic } from "@phenyl/http-rules";
+import { ServerLogic, UncheckedHttpRequest } from "@phenyl/http-rules";
 import https from "https";
 import url from "url";
 
@@ -99,15 +98,17 @@ export default class PhenylHttpServer {
     response: ServerResponse
   ) {
     let path = "";
-    let qsParams: QueryStringParams = {};
+    // Node's querystring parses a repeated key (`?a=1&a=2`) into an array:
+    // ServerLogic checks the values (400 BadRequest for a non-string one).
+    let qsParams: unknown = {};
 
     if (request.url) {
       const requestUrl = url.parse(request.url, true);
       path = requestUrl.pathname || "";
-      qsParams = requestUrl.query as QueryStringParams;
+      qsParams = requestUrl.query;
     }
 
-    const encodedHttpRequest = {
+    const encodedHttpRequest: UncheckedHttpRequest = {
       method: request.method as HttpMethod,
       path,
       body: await this.getRequestBody(request),

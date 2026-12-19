@@ -1,5 +1,11 @@
 import getRawBody from "raw-body";
-import { decodeRequest, getStatusCode, ServerLogic } from "@phenyl/http-rules";
+import {
+  decodeRequest,
+  getStatusCode,
+  ServerLogic,
+  toQueryStringParams,
+  UncheckedHttpRequest,
+} from "@phenyl/http-rules";
 import { createServerError } from "@phenyl/utils";
 
 import {
@@ -44,13 +50,6 @@ export class PhenylExpressMiddlewareCreator {
         headers: headers as EncodedHttpRequest["headers"],
         path,
       };
-      if (query != null) {
-        // Known type mismatch: express parses repeated or bracketed keys
-        // (`?a=1&a=2`, `?a[b]=1`) into arrays / objects, while
-        // QueryStringParams only allows strings. Not handled here.
-        // @ts-expect-error ParsedQs values are not always strings
-        encodedHttpRequest.qsParams = query;
-      }
       if (!body) {
         encodedHttpRequest.body = await getRawBody(req, {
           encoding: true,
@@ -63,6 +62,10 @@ export class PhenylExpressMiddlewareCreator {
       }
       let responseData: GeneralResponseData;
       try {
+        // express parses a repeated or bracketed key (`?a=1&a=2`, `?a[b]=1`)
+        // into an array / object: toQueryStringParams() throws BadRequest.
+        const qsParams = toQueryStringParams(query);
+        if (qsParams !== undefined) encodedHttpRequest.qsParams = qsParams;
         const requestData = decodeRequest(encodedHttpRequest);
         responseData = await restApiHandler.handleRequestData(requestData);
       } catch (err: any) {
@@ -95,18 +98,14 @@ export class PhenylExpressMiddlewareCreator {
         return next();
       }
       const serverLogic = new ServerLogic(serverParams);
-      const encodedHttpRequest: EncodedHttpRequest = {
+      // The query as express parsed it: ServerLogic checks it (a repeated or
+      // bracketed key is an array / object: 400 BadRequest).
+      const encodedHttpRequest: UncheckedHttpRequest = {
         method,
         headers: headers as EncodedHttpRequest["headers"],
         path,
+        qsParams: query,
       };
-      if (query != null) {
-        // Known type mismatch: express parses repeated or bracketed keys
-        // (`?a=1&a=2`, `?a[b]=1`) into arrays / objects, while
-        // QueryStringParams only allows strings. Not handled here.
-        // @ts-expect-error ParsedQs values are not always strings
-        encodedHttpRequest.qsParams = query;
-      }
       if (!body) {
         encodedHttpRequest.body = await getRawBody(req, true);
       } else if (typeof body === "object") {
