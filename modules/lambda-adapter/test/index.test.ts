@@ -148,4 +148,42 @@ describe("createLambdaHandler", () => {
       { method: "get", payload: { entityName: "diary", id: "d1" } },
     ]);
   });
+
+  // Hand-made events (tests, other event sources) may fill only one of the
+  // two maps: a key missing from multiValueQueryStringParameters (or null
+  // there) keeps its value from queryStringParameters.
+  it("falls back to queryStringParameters for a key absent from the multi-value map", async () => {
+    for (const multi of [{}, { other: ["1"] }, { sessionId: null }]) {
+      const received: GeneralRequestData[] = [];
+      const response = await invoke(
+        createEvent({
+          queryStringParameters: { sessionId: "s1" },
+          multiValueQueryStringParameters: multi as unknown as {
+            [key: string]: string[];
+          },
+        }),
+        received
+      );
+      expect(response.statusCode).toBe(200);
+      expect(received[0]).toMatchObject({ sessionId: "s1" });
+    }
+  });
+
+  it("treats a null value in the multi-value map as absent", async () => {
+    const received: GeneralRequestData[] = [];
+    const response = await invoke(
+      createEvent({
+        path: "/api/diary/d1",
+        queryStringParameters: null,
+        multiValueQueryStringParameters: { x: null } as unknown as {
+          [key: string]: string[];
+        },
+      }),
+      received
+    );
+    expect(response.statusCode).toBe(200);
+    expect(received).toEqual([
+      { method: "get", payload: { entityName: "diary", id: "d1" } },
+    ]);
+  });
 });

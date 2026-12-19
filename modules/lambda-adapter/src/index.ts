@@ -79,19 +79,21 @@ export const createLambdaHandler = (
  * @private
  * The query string params of the event, as ServerLogic expects them
  * unchecked. queryStringParameters holds only the last value of a repeated
- * key, so the values come from multiValueQueryStringParameters when present:
- * a repeated key stays an array, which ServerLogic rejects (400 BadRequest)
- * like the other adapters do.
+ * key, so a key's values come from multiValueQueryStringParameters when it
+ * has them: a repeated key stays an array, which ServerLogic rejects (400
+ * BadRequest) like the other adapters do. A key missing there (or null or
+ * empty there, as in a hand-made event) keeps its queryStringParameters value.
  */
 function getQueryStringParams(event: LambdaEvent): unknown {
+  const single = event.queryStringParameters;
   const multi = event.multiValueQueryStringParameters;
   if (multi == null) {
-    return event.queryStringParameters;
+    return single;
   }
-  return Object.fromEntries(
-    Object.entries(multi).map(([key, values]) => [
-      key,
-      values.length === 1 ? values[0] : values,
-    ])
-  );
+  const params: { [key: string]: string | string[] } = { ...single };
+  for (const [key, values] of Object.entries(multi)) {
+    if (values == null || values.length === 0) continue;
+    params[key] = values.length === 1 ? values[0] : values;
+  }
+  return params;
 }
