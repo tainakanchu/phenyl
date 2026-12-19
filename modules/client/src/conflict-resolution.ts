@@ -1,8 +1,4 @@
-import {
-  EntityNameOf,
-  GeneralTypeMap,
-  LocalStateOf,
-} from "@phenyl/interfaces";
+import { EntityNameOf, GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
 import { OperationOutcome } from "./outcome";
 import { SyncConflict } from "./sync-events";
 
@@ -50,10 +46,16 @@ export async function discardLocal<TM extends GeneralTypeMap>(
   const info = (target.getState().entities as any)?.[entityName]?.[id];
   if (info == null) {
     throw new Error(
-      `discardLocal: the entity "${String(entityName)}" "${id}" is not followed.`
+      `discardLocal: the entity "${String(
+        entityName
+      )}" "${id}" is not followed.`
     );
   }
-  await target.follow({ entityName, entity: info.origin, versionId: info.versionId });
+  await target.follow({
+    entityName,
+    entity: info.origin,
+    versionId: info.versionId,
+  });
   await target.pull({ entityName, id });
 }
 
@@ -93,7 +95,12 @@ export async function retryPush<TM extends GeneralTypeMap>(
   ) {
     await target.resolveUnknown(payload, "retry");
   }
-  for (const kind of ["unauthorized", "invalid", "unknown", "deleted"] as const) {
+  for (const kind of [
+    "unauthorized",
+    "invalid",
+    "unknown",
+    "deleted",
+  ] as const) {
     target.dismissConflict(payload, kind);
   }
   return target.pushWithOutcome(payload);

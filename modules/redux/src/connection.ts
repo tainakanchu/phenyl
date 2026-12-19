@@ -70,9 +70,7 @@ const REGISTRY_KEY = Symbol.for("phenyl.reduxConnectRegistry");
  * for (e.g. a middleware before phenyl forwarded the probe into another
  * store with a phenyl middleware of the same storeKey).
  */
-export const AMBIGUOUS_CONNECTION = Symbol.for(
-  "phenyl.reduxConnectAmbiguous"
-);
+export const AMBIGUOUS_CONNECTION = Symbol.for("phenyl.reduxConnectAmbiguous");
 
 type RegistryEntry =
   | PhenylReduxConnectionLike

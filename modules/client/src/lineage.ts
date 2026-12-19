@@ -26,7 +26,10 @@ export class Lineages {
    * lineage (ADR-0015).
    */
   constructor(
-    private readonly onRenew: (entityName?: string, id?: string) => void = () => {}
+    private readonly onRenew: (
+      entityName?: string,
+      id?: string
+    ) => void = () => {}
   ) {}
 
   generationOf(entityName: string, id: string): string {

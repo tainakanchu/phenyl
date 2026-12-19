@@ -201,10 +201,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * reset: see `ConfirmedOperations`. Bounded in entities; an entity with
    * commits in the LocalState is never forgotten (`hasCommits`).
    */
-  private confirmed = new ConfirmedOperations(
-    undefined,
-    undefined,
-    (key) => this.hasCommits(key)
+  private confirmed = new ConfirmedOperations(undefined, undefined, (key) =>
+    this.hasCommits(key)
   );
   /**
    * The entity (`entityKey`) whose drop-pull failure was recorded with a
@@ -401,7 +399,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const sentIds = task.command.operationIds;
     if (sentIds === undefined) return;
     const { appliedOperationIds: applied, duplicateOperationIds: duplicates } =
-      result as { appliedOperationIds?: unknown; duplicateOperationIds?: unknown };
+      result as {
+        appliedOperationIds?: unknown;
+        duplicateOperationIds?: unknown;
+      };
     this.serverDeduplicates =
       isStringArray(applied) &&
       isStringArray(duplicates) &&
@@ -463,9 +464,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * out rejects with a `requestTimeoutError` (its late response is
    * ignored). Without a timeout, the transport is called exactly as before.
    */
-  private sendPull<EN extends EntityNameOf<TM>>(
-    query: { id: string; entityName: EN; versionId: string | null | undefined }
-  ): Promise<unknown> {
+  private sendPull<EN extends EntityNameOf<TM>>(query: {
+    id: string;
+    entityName: EN;
+    versionId: string | null | undefined;
+  }): Promise<unknown> {
     const ms = this.requestTimeoutMs;
     const send = () => this.transport.pull(query as any, this.sessionId);
     if (ms === undefined) return send();
@@ -505,7 +508,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return blocksPush(
       unknown,
       this.lineages.generationOf(name, id),
-      commitIdsOf(LocalStateFinder.getEntityInfo(this.state, { entityName: name, id })) ?? []
+      commitIdsOf(
+        LocalStateFinder.getEntityInfo(this.state, { entityName: name, id })
+      ) ?? []
     );
   }
 
@@ -607,8 +612,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const own: GeneralUpdateOperation[] = [];
     const unsent: GeneralUpdateOperation[] = [];
     s.commits.forEach((commit, i) => {
-      const sent =
-        i < sentPrefix || (ids !== undefined && sentIds.has(ids[i]));
+      const sent = i < sentPrefix || (ids !== undefined && sentIds.has(ids[i]));
       (sent ? own : unsent).push(commit);
     });
     return { own: [...own, ...extra], unsent };
@@ -731,7 +735,6 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return written;
   }
 
-
   /**
    * The entity info with known operation ids (legacy ids assigned when the
    * LocalState has none, see `ensureCommitIds`), and the operations that
@@ -819,7 +822,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     id: string
   ): Set<string> {
     return confirmedCommitIds(
-      toSyncState(LocalStateFinder.getEntityInfo(this.state, { entityName, id })),
+      toSyncState(
+        LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      ),
       this.confirmedOf(entityName, id)
     );
   }
@@ -1139,8 +1144,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       );
     }
-    const dropping = this.dropConfirmedThen(entityName, id, tag, afterDrop, () =>
-      this.pushCommitsNow(payload, tag, true)
+    const dropping = this.dropConfirmedThen(
+      entityName,
+      id,
+      tag,
+      afterDrop,
+      () => this.pushCommitsNow(payload, tag, true)
     );
     if (dropping) return dropping;
     if (afterDrop && !this.isFollowed(entityName, id)) {
@@ -1249,8 +1258,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ): Promise<W> {
     const { id, entityName, until = -1 } = payload;
     // `until` counts the commits left after the confirmed ones are dropped.
-    const dropping = this.dropConfirmedThen(entityName, id, tag, afterDrop, () =>
-      this.pushNow(payload, tag, notPushed, true)
+    const dropping = this.dropConfirmedThen(
+      entityName,
+      id,
+      tag,
+      afterDrop,
+      () => this.pushNow(payload, tag, notPushed, true)
     );
     if (dropping) return dropping;
     if (
@@ -1381,11 +1394,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     const generation = this.lineages.generationOf(entityName, id);
     const { state, persistIds } = this.readEntity(entityName, id);
-    const plan = this.planRepush(
-      state,
-      unreachedCommit,
-      persistIds.length > 0
-    );
+    const plan = this.planRepush(state, unreachedCommit, persistIds.length > 0);
     if (plan == null) {
       // Already pushed meanwhile (e.g. by a commitAndPush queued before), or
       // (by id, with aligned trusted ids) none of its commits is left.
@@ -1539,7 +1548,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
                     generation,
                     tag
                   )
-                : this.deleteResponseOps(response, entityName, id, generation, tag);
+                : this.deleteResponseOps(
+                    response,
+                    entityName,
+                    id,
+                    generation,
+                    tag
+                  );
             return this.clearResolvedAfter(
               entityName,
               id,
@@ -1573,7 +1588,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     return this.rethrowAfter(
       held,
       this.assignToState(
-        ...(recorded ? [this.unknownResultError(entityName, id, timedOut, tag)] : []),
+        ...(recorded
+          ? [this.unknownResultError(entityName, id, timedOut, tag)]
+          : []),
         LocalStateUpdater.removeNetworkRequest(this.state, tag)
       )
     );
@@ -1821,7 +1838,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       const { own, unsent } = this.ownAndUnsent(
         entityName,
         id,
-        toSyncState(LocalStateFinder.getEntityInfo(this.state, { entityName, id }))
+        toSyncState(
+          LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+        )
       );
       this.queueRebase(entityName, id, "patch", {
         local: unsent,
@@ -2140,7 +2159,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
     if (last >= 0) return planPush(state, last + 1);
     const trusted =
-      !relabelled && stateIds.every((commitId) => isTrustedOperationId(commitId));
+      !relabelled &&
+      stateIds.every((commitId) => isTrustedOperationId(commitId));
     return trusted ? null : planPush(state, commitCount);
   }
 
@@ -2294,7 +2314,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const timedOut = pushTimedOutError(ms);
     this.report(tag, "unknown", { error: timedOut }, true);
     return this.assignToState(
-      ...(discarded ? [] : [this.unknownResultError(entityName, id, timedOut, tag)]),
+      ...(discarded
+        ? []
+        : [this.unknownResultError(entityName, id, timedOut, tag)]),
       LocalStateUpdater.removeNetworkRequest(this.state, tag)
     );
   }
@@ -2420,9 +2442,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       entityName,
       id,
       await (this.isSameLineage(entityName, id, generation)
-        ? this.assignToState(
-            this.errorOf(entityName, id, "push", failure, tag)
-          )
+        ? this.assignToState(this.errorOf(entityName, id, "push", failure, tag))
         : this.assignToState())
     );
   }
@@ -2473,7 +2493,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     this.report(tag, "unknown", { error });
     return this.assignToState(
-      ...(discarded ? [] : [this.unknownResultError(entityName, id, error, tag)]),
+      ...(discarded
+        ? []
+        : [this.unknownResultError(entityName, id, error, tag)]),
       removeTag
     );
   }
@@ -2914,7 +2936,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     }
     // Result-unknown errors that the pull resolved (`settleAnsweredByPull`).
     const clear =
-      answered.length > 0 ? this.clearResolvedUnknownErrors(entityName, id) : [];
+      answered.length > 0
+        ? this.clearResolvedUnknownErrors(entityName, id)
+        : [];
     const current = toSyncState(
       LocalStateFinder.getEntityInfo(this.state, { entityName, id })
     );
@@ -3036,9 +3060,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           // removed in its lineage while it blocks the entity.
           next = removeCommitsByIds(
             next,
-            new Set(
-              (commitIdsOf(next) ?? []).slice(0, unknown.sentCommitCount)
-            )
+            new Set((commitIdsOf(next) ?? []).slice(0, unknown.sentCommitCount))
           );
         } else if (unknown.ids.size > 0) {
           next = removeCommitsByIds(next, unknown.ids);
@@ -3345,7 +3367,9 @@ function isPullResolvedConflict(conflict: SyncConflict): boolean {
 }
 
 /** The operations of a pull result, when it is a diff (`pulled: 1`). */
-function pulledOperationsOf(result: unknown): GeneralUpdateOperation[] | undefined {
+function pulledOperationsOf(
+  result: unknown
+): GeneralUpdateOperation[] | undefined {
   if (result == null || typeof result !== "object") return undefined;
   const r = result as { pulled?: unknown; operations?: unknown };
   return r.pulled && Array.isArray(r.operations)

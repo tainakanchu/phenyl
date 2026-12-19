@@ -6,7 +6,12 @@
  * engine).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AnyAction, applyMiddleware, combineReducers, createStore } from "redux";
+import {
+  AnyAction,
+  applyMiddleware,
+  combineReducers,
+  createStore,
+} from "redux";
 import { createServerError } from "@phenyl/utils";
 import { createClient } from "@phenyl/client";
 import type { SyncConflict, SyncEvent } from "@phenyl/client";
@@ -122,7 +127,10 @@ for (const frontEnd of FRONT_ENDS) {
         await env.otherPush({ $inc: { n: 1 } });
         await settled(env, env.counter.push());
         expect(env.events.map((e) => e.kind)).toEqual(["rebased"]);
-        expect(env.events[0]).toMatchObject({ source: "push", resolutions: [] });
+        expect(env.events[0]).toMatchObject({
+          source: "push",
+          resolutions: [],
+        });
         expect(env.conflicts()).toEqual([]);
         expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
       });
@@ -179,7 +187,11 @@ for (const frontEnd of FRONT_ENDS) {
         expect(diffs).toHaveLength(1);
         await env.client.patch(diffs[0]);
         expect(env.conflicts()).toEqual([
-          expect.objectContaining({ kind: "samePath", source: "patch", paths: ["n"] }),
+          expect.objectContaining({
+            kind: "samePath",
+            source: "patch",
+            paths: ["n"],
+          }),
         ]);
       });
 
@@ -248,7 +260,11 @@ for (const frontEnd of FRONT_ENDS) {
         await call.deliver();
         await settled(env, pushed);
         expect(env.conflicts()).toEqual([
-          expect.objectContaining({ kind: "samePath", source: "push", paths: ["n"] }),
+          expect.objectContaining({
+            kind: "samePath",
+            source: "push",
+            paths: ["n"],
+          }),
         ]);
       });
     });
@@ -301,7 +317,12 @@ for (const frontEnd of FRONT_ENDS) {
             kind: "unauthorized",
             reason: "unauthenticated",
             source: "push",
-            resolutions: ["reauthenticate", "retryPush", "discardLocal", "dismiss"],
+            resolutions: [
+              "reauthenticate",
+              "retryPush",
+              "discardLocal",
+              "dismiss",
+            ],
           }),
         ]);
         expect(env.counter.info()!.commits).toHaveLength(1);
@@ -328,7 +349,10 @@ for (const frontEnd of FRONT_ENDS) {
           expect.objectContaining({
             kind: "unauthorized",
             reason: "forbidden",
-            error: expect.objectContaining({ type: "Forbidden", message: "Not the owner" }),
+            error: expect.objectContaining({
+              type: "Forbidden",
+              message: "Not the owner",
+            }),
           }),
         ]);
       });
@@ -347,7 +371,10 @@ for (const frontEnd of FRONT_ENDS) {
         expect(conflict).toMatchObject({
           kind: "invalid",
           source: "push",
-          error: { type: "BadRequest", message: "Validation Failed. n is too large" },
+          error: {
+            type: "BadRequest",
+            message: "Validation Failed. n is too large",
+          },
           resolutions: ["discardLocal", "dismiss"],
         });
         expect(Object.keys(conflict.error!).sort()).toEqual([
@@ -407,7 +434,11 @@ for (const frontEnd of FRONT_ENDS) {
         vi.advanceTimersByTime(TIMEOUT);
         await expect(p).rejects.toThrow();
         expect(env.conflicts()).toEqual([
-          expect.objectContaining({ kind: "unknown", reason: "pullTimeout", source: "pull" }),
+          expect.objectContaining({
+            kind: "unknown",
+            reason: "pullTimeout",
+            source: "pull",
+          }),
         ]);
         env.take("pull");
         await settled(env, env.counter.pull());
@@ -433,7 +464,10 @@ for (const frontEnd of FRONT_ENDS) {
         expect(env.client.getConflicts("other")).toEqual([]);
         expect(Object.isFrozen(all)).toBe(true);
         // Re-following the entity renews its lineage: its conflicts go.
-        await env.counter.follow(await env.serverEntity(), await env.serverVersionId());
+        await env.counter.follow(
+          await env.serverEntity(),
+          await env.serverVersionId()
+        );
         expect(notified).toBe(2);
         expect(env.client.getConflicts()).toEqual([]);
         unsubscribe();

@@ -26,11 +26,7 @@ import {
   PullActionOf,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
-import {
-  OperationIdDedup,
-  OperationOutcome,
-  SyncEngine,
-} from "@phenyl/client";
+import { OperationIdDedup, OperationOutcome, SyncEngine } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
 import {
   isConnectAction,

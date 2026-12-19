@@ -125,7 +125,9 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
       slice.entities === null
     ) {
       throw new Error(
-        `createReduxPhenylClient: the Redux state has no phenyl state at the key "${storeKey}" (mount the reducer of createRedux(...) at "${storeKey}", e.g. combineReducers({ ${JSON.stringify(storeKey)}: phenylRedux.reducer })).`
+        `createReduxPhenylClient: the Redux state has no phenyl state at the key "${storeKey}" (mount the reducer of createRedux(...) at "${storeKey}", e.g. combineReducers({ ${JSON.stringify(
+          storeKey
+        )}: phenylRedux.reducer })).`
       );
     }
     this.reduxStore = reduxStore;
@@ -454,10 +456,7 @@ function connect(
       `createReduxPhenylClient: ambiguous connection: more than one phenyl middleware with the storeKey "${storeKey}" answered ${CONNECT_ACTION_TYPE} (a middleware before phenyl forwards actions into another store?), and the dispatch returned none of them. Let the middleware before phenyl return what next(action) returned.`
     );
   }
-  if (
-    isPhenylReduxConnection(registered) &&
-    registered.storeKey === storeKey
-  ) {
+  if (isPhenylReduxConnection(registered) && registered.storeKey === storeKey) {
     return registered;
   }
   if (isThenable(returned)) {

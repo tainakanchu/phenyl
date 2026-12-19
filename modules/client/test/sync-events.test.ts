@@ -25,38 +25,90 @@ const marked = (e: Error, mark: "notApplied" | "unknown") =>
 
 describe("classifySyncFailure", () => {
   it("result unknown first (the engine's errors and raw unknown server failures)", () => {
-    expect(classifySyncFailure(pushTimedOutError(1))).toEqual({ kind: "unknown", reason: "pushResult" });
-    expect(classifySyncFailure(pushRefusedError("delete"))).toEqual({ kind: "unknown", reason: "deleteResult" });
-    expect(classifySyncFailure(followUpPullError(networkFailed()))).toEqual({ kind: "unknown", reason: "followUpPull" });
-    expect(classifySyncFailure(pushResultWriteUnknownError(new Error("x")))).toEqual({ kind: "unknown", reason: "pushResultWrite" });
-    expect(classifySyncFailure(requestTimeoutError("pull", 1), "pull")).toEqual({ kind: "unknown", reason: "pullTimeout" });
-    expect(classifySyncFailure(createServerError("boom", "InternalServer"))).toEqual({ kind: "unknown", reason: "pushResult" });
-    expect(classifySyncFailure(marked(createServerError("x", "BadRequest"), "unknown"), "delete")).toEqual({ kind: "unknown", reason: "deleteResult" });
+    expect(classifySyncFailure(pushTimedOutError(1))).toEqual({
+      kind: "unknown",
+      reason: "pushResult",
+    });
+    expect(classifySyncFailure(pushRefusedError("delete"))).toEqual({
+      kind: "unknown",
+      reason: "deleteResult",
+    });
+    expect(classifySyncFailure(followUpPullError(networkFailed()))).toEqual({
+      kind: "unknown",
+      reason: "followUpPull",
+    });
+    expect(
+      classifySyncFailure(pushResultWriteUnknownError(new Error("x")))
+    ).toEqual({ kind: "unknown", reason: "pushResultWrite" });
+    expect(classifySyncFailure(requestTimeoutError("pull", 1), "pull")).toEqual(
+      { kind: "unknown", reason: "pullTimeout" }
+    );
+    expect(
+      classifySyncFailure(createServerError("boom", "InternalServer"))
+    ).toEqual({ kind: "unknown", reason: "pushResult" });
+    expect(
+      classifySyncFailure(
+        marked(createServerError("x", "BadRequest"), "unknown"),
+        "delete"
+      )
+    ).toEqual({ kind: "unknown", reason: "deleteResult" });
   });
 
   it("validation before the type: a validation error of any type is invalid", () => {
-    expect(classifySyncFailure(createServerError("Validation Failed. no", "Forbidden"))).toEqual({ kind: "invalid" });
-    expect(classifySyncFailure(createServerError("Validation Failed. no", "NotFound"))).toEqual({ kind: "invalid" });
+    expect(
+      classifySyncFailure(
+        createServerError("Validation Failed. no", "Forbidden")
+      )
+    ).toEqual({ kind: "invalid" });
+    expect(
+      classifySyncFailure(
+        createServerError("Validation Failed. no", "NotFound")
+      )
+    ).toEqual({ kind: "invalid" });
   });
 
   it("NotFound, Unauthorized, Forbidden, BadRequest", () => {
-    expect(classifySyncFailure(createServerError("gone", "NotFound"))).toEqual({ kind: "deleted" });
-    expect(classifySyncFailure(createServerError("Authorization Required.", "Unauthorized"))).toEqual({ kind: "unauthorized", reason: "unauthenticated" });
-    expect(classifySyncFailure(createServerError("no", "Forbidden"))).toEqual({ kind: "unauthorized", reason: "forbidden" });
-    expect(classifySyncFailure(createServerError("bad", "BadRequest"))).toEqual({ kind: "invalid" });
+    expect(classifySyncFailure(createServerError("gone", "NotFound"))).toEqual({
+      kind: "deleted",
+    });
+    expect(
+      classifySyncFailure(
+        createServerError("Authorization Required.", "Unauthorized")
+      )
+    ).toEqual({ kind: "unauthorized", reason: "unauthenticated" });
+    expect(classifySyncFailure(createServerError("no", "Forbidden"))).toEqual({
+      kind: "unauthorized",
+      reason: "forbidden",
+    });
+    expect(classifySyncFailure(createServerError("bad", "BadRequest"))).toEqual(
+      { kind: "invalid" }
+    );
   });
 
   it("not conflicts: network failures, client-side errors, an InternalServer proven not applied, a failed pull's InternalServer", () => {
     expect(classifySyncFailure(networkFailed())).toBeUndefined();
-    expect(classifySyncFailure(createLocalError("x", "InvalidData"))).toBeUndefined();
-    expect(classifySyncFailure({ type: "NotFound", message: "client-made" })).toBeUndefined();
-    expect(classifySyncFailure(marked(createServerError("x", "InternalServer"), "notApplied"))).toBeUndefined();
-    expect(classifySyncFailure(createServerError("x", "InternalServer"), "pull")).toBeUndefined();
+    expect(
+      classifySyncFailure(createLocalError("x", "InvalidData"))
+    ).toBeUndefined();
+    expect(
+      classifySyncFailure({ type: "NotFound", message: "client-made" })
+    ).toBeUndefined();
+    expect(
+      classifySyncFailure(
+        marked(createServerError("x", "InternalServer"), "notApplied")
+      )
+    ).toBeUndefined();
+    expect(
+      classifySyncFailure(createServerError("x", "InternalServer"), "pull")
+    ).toBeUndefined();
     expect(classifySyncFailure(undefined)).toBeUndefined();
   });
 
   it("summarizeSyncError keeps type, at, message and the mark only", () => {
-    const e = marked(createServerError("secret detail", "BadRequest"), "notApplied") as any;
+    const e = marked(
+      createServerError("secret detail", "BadRequest"),
+      "notApplied"
+    ) as any;
     e.detail.payload = { password: "x" };
     expect(summarizeSyncError(e)).toEqual({
       type: "BadRequest",
@@ -148,7 +200,9 @@ describe("SyncEventHub", () => {
     hub.onSyncEvent((e) => seen.push(e));
     hub.queue(conflict("invalid"));
     hub.flush();
-    expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: "listener" }));
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "listener" })
+    );
     expect(seen).toHaveLength(1);
   });
 });

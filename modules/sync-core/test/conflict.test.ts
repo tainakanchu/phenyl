@@ -44,7 +44,9 @@ describe("changedPaths", () => {
     };
     // The test lists every operator sp2 knows: a new one must be added here
     // (and to `changedPaths`).
-    expect(Object.keys(operands).sort()).toEqual([...allUpdateOperators].sort());
+    expect(Object.keys(operands).sort()).toEqual(
+      [...allUpdateOperators].sort()
+    );
     for (const op of allUpdateOperators) {
       const paths = changedPaths({ [op]: operands[op] } as any);
       expect(paths, op).toContain("a");
@@ -100,9 +102,9 @@ describe("overlappingPaths", () => {
   });
 
   it("is empty for disjoint paths", () => {
-    expect(overlappingPaths([{ $set: { a: 1 } }], [{ $set: { b: 1 } }])).toEqual(
-      []
-    );
+    expect(
+      overlappingPaths([{ $set: { a: 1 } }], [{ $set: { b: 1 } }])
+    ).toEqual([]);
   });
 });
 
@@ -123,7 +125,9 @@ describe("removeOwnOperations", () => {
 
   it("matches JSON copies and normalized forms (bare operand = $set)", () => {
     const own = [{ title: "x", at: new Date(0) } as any];
-    const incoming = [JSON.parse(JSON.stringify({ $set: { title: "x", at: new Date(0) } }))];
+    const incoming = [
+      JSON.parse(JSON.stringify({ $set: { title: "x", at: new Date(0) } })),
+    ];
     expect(removeOwnOperations(incoming, own)).toEqual([]);
   });
 
@@ -191,27 +195,35 @@ describe("property: disjoint paths commute", () => {
 
   it("when overlappingPaths is empty, either order gives the same document", () => {
     fc.assert(
-      fc.property(fc.array(op, { maxLength: 3 }), fc.array(op, { maxLength: 3 }), (local, remote) => {
-        if (overlappingPaths(local, remote).length > 0) return;
-        let ab: unknown;
-        let ba: unknown;
-        try {
-          ab = update(doc() as any, ...remote, ...local);
-          ba = update(doc() as any, ...local, ...remote);
-        } catch {
-          return; // An operation that sp2 refuses on this document.
+      fc.property(
+        fc.array(op, { maxLength: 3 }),
+        fc.array(op, { maxLength: 3 }),
+        (local, remote) => {
+          if (overlappingPaths(local, remote).length > 0) return;
+          let ab: unknown;
+          let ba: unknown;
+          try {
+            ab = update(doc() as any, ...remote, ...local);
+            ba = update(doc() as any, ...local, ...remote);
+          } catch {
+            return; // An operation that sp2 refuses on this document.
+          }
+          expect(deepEqual(ab, ba)).toBe(true);
         }
-        expect(deepEqual(ab, ba)).toBe(true);
-      }),
+      ),
       { numRuns: 500 }
     );
   });
 
   it("overlappingPaths is symmetric", () => {
     fc.assert(
-      fc.property(fc.array(op, { maxLength: 3 }), fc.array(op, { maxLength: 3 }), (a, b) => {
-        expect(overlappingPaths(a, b)).toEqual(overlappingPaths(b, a));
-      })
+      fc.property(
+        fc.array(op, { maxLength: 3 }),
+        fc.array(op, { maxLength: 3 }),
+        (a, b) => {
+          expect(overlappingPaths(a, b)).toEqual(overlappingPaths(b, a));
+        }
+      )
     );
   });
 });

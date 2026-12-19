@@ -174,7 +174,10 @@ export function classifySyncFailure(
     return unknown(source === "delete" ? "deleteResult" : "pushResult");
   }
   const { type, message } = error as { type: string; message?: unknown };
-  if (typeof message === "string" && message.startsWith(VALIDATION_FAILED_PREFIX)) {
+  if (
+    typeof message === "string" &&
+    message.startsWith(VALIDATION_FAILED_PREFIX)
+  ) {
     return { kind: "invalid" };
   }
   switch (type) {
@@ -316,7 +319,9 @@ export class SyncEventHub {
   private pending: (() => boolean)[] = [];
 
   constructor(
-    private readonly onListenerError: (error: unknown) => void = reportListenerError
+    private readonly onListenerError: (
+      error: unknown
+    ) => void = reportListenerError
   ) {}
 
   /** Queues an event (and the conflict it is, if any). */
@@ -395,8 +400,8 @@ export class SyncEventHub {
       entityName === undefined
         ? ""
         : id === undefined
-          ? "n" + entityName
-          : "e" + entityKey(entityName, id);
+        ? "n" + entityName
+        : "e" + entityKey(entityName, id);
     const cached = this.snapshots.get(cacheKey);
     if (cached !== undefined) return cached;
     let result: readonly SyncConflict[];
@@ -405,7 +410,10 @@ export class SyncEventHub {
     } else {
       const all: SyncConflict[] = [];
       for (const [key, list] of this.conflicts) {
-        if (entityName === undefined || fromEntityKey(key).entityName === entityName) {
+        if (
+          entityName === undefined ||
+          fromEntityKey(key).entityName === entityName
+        ) {
           all.push(...list);
         }
       }
@@ -420,7 +428,10 @@ export class SyncEventHub {
     const others = (this.conflicts.get(key) ?? EMPTY).filter(
       (c) => c.kind !== conflict.kind
     );
-    this.conflicts.set(key, Object.freeze([...others, Object.freeze(conflict)]));
+    this.conflicts.set(
+      key,
+      Object.freeze([...others, Object.freeze(conflict)])
+    );
     return true;
   }
 
