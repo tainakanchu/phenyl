@@ -264,10 +264,9 @@ describe("PhenylMemoryClient (test about versioning)", () => {
       const foo = client.entityState.pool.user.foo as EntityWithMetaInfo<
         TestEntityMap["user"]
       >;
-      // Known test bug: assert() takes the array below as its failure
-      // message, so only the truthiness of `versions` is checked.
-      // @ts-expect-error the second argument of assert() is a message
-      assert(foo._PhenylMeta.versions, [{ id: result.versionId, op: "" }]);
+      assert.deepStrictEqual(foo._PhenylMeta.versions, [
+        { id: result.versionId, op: "" },
+      ]);
     });
   });
 
