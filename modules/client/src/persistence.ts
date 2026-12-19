@@ -395,11 +395,23 @@ function isComparable(value: unknown): boolean {
   }
 }
 
-/** A copy of the arrays and objects of `value` (other values shared). */
+/**
+ * A copy of the arrays and plain (`Object.prototype`) objects of `value`;
+ * anything else (a `Date`, a null-prototype object, ...) is shared, as
+ * sp2 shares what an operation does not change. Comparing a shared value
+ * with itself never calls its methods, so only what a plain copy would be
+ * compared through is probed.
+ */
 function deepCopy(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(deepCopy);
-  if (value === null || typeof value !== "object") return value;
-  const copy = Object.create(Object.getPrototypeOf(value));
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  ) {
+    return value;
+  }
+  const copy = {};
   for (const key of Object.keys(value)) {
     defineOwn(copy, key, deepCopy((value as Record<string, unknown>)[key]));
   }

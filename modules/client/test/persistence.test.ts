@@ -512,6 +512,33 @@ describe("restoreLocalState", () => {
     }
   });
 
+  it("the comparison probe keeps Dates, $currentDate commits and null-prototype origins", async () => {
+    const nullProto = Object.create(null);
+    nullProto.id = "c";
+    nullProto.n = 1;
+    const { state, report } = restoreLocalState<any>({
+      format: 1,
+      state: {
+        entities: {
+          memo: {
+            a: {
+              origin: { id: "a" },
+              commits: [{ $currentDate: { at: true } }],
+            },
+            b: { origin: { id: "b", d: new Date(0) }, commits: [] },
+            c: { origin: nullProto, commits: [{ $set: { x: 1 } }] },
+          },
+        },
+        unreachedCommits: [],
+      },
+    });
+    expect(report.issues).toEqual([]);
+    expect(Object.keys(state.entities.memo)).toEqual(["a", "b", "c"]);
+    expect(state.entities.memo.a.commits).toHaveLength(1);
+    expect(state.entities.memo.a.head.at).toBeInstanceOf(Date);
+    expect(state.entities.memo.c.commits).toHaveLength(1);
+  });
+
   it("commitsDropped is false when no commit was dropped", () => {
     const { report } = restoreLocalState<any>({
       format: 1,
