@@ -217,7 +217,7 @@ describe("MongodbClient", () => {
         maxPoolSize: 10,
       });
 
-      // @ts-expect-error
+      // @ts-expect-error reads the driver's internal `s.options`
       expect(_conn.dbClient.s.options).toMatchObject({
         connectTimeoutMS: 8000,
         retryWrites: true,

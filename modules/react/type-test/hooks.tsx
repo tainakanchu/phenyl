@@ -73,9 +73,9 @@ export function Typed() {
   assertType<Equals<typeof memo.data, Memo | undefined>>();
 
   // Unknown entity names are rejected.
-  // @ts-expect-error
+  // @ts-expect-error: "unknown" is not an entity name
   hooks.useEntity("unknown", "x");
-  // @ts-expect-error
+  // @ts-expect-error: "unknown" is not an entity name
   hooks.useEntities("unknown");
 
   // Operations are sp2 update operations.
@@ -93,7 +93,7 @@ export function Typed() {
   hooks.useSyncStatus("user", null);
   // @ts-expect-error: an id without an entity name
   hooks.useSyncStatus(undefined, "u1");
-  // @ts-expect-error
+  // @ts-expect-error: "unknown" is not an entity name
   hooks.useSyncStatus("unknown");
 
   const online = hooks.useSelector((s) => s.network.isOnline);
