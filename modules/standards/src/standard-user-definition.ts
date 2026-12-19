@@ -4,7 +4,7 @@ import { createServerError } from "@phenyl/utils";
 import { encryptPasswordInRequestData } from "./encrypt-password-in-request-data";
 import {
   removePasswordFromResponseData,
-  removePasswordFromResponseEntity
+  removePasswordFromResponseEntity,
 } from "./remove-password-from-response-data";
 
 import {
@@ -14,7 +14,7 @@ import {
   GeneralUserEntityRequestData,
   GeneralUserEntityResponseData,
   GeneralEntityClient,
-  GeneralLoginCommand
+  GeneralLoginCommand,
 } from "@phenyl/interfaces";
 
 import { EncryptFunction } from "./decls";
@@ -43,7 +43,7 @@ export class StandardUserDefinition implements UserDefinition {
   }
 
   async authenticate(
-    loginCommand: GeneralLoginCommand,
+    loginCommand: GeneralLoginCommand
   ): Promise<GeneralAuthenticationResult> {
     const { accountPropName, passwordPropName, ttl } = this;
     const { credentials, entityName } = loginCommand;
@@ -54,10 +54,13 @@ export class StandardUserDefinition implements UserDefinition {
       );
     }
 
-    // @ts-ignore
-    const account: string = credentials[accountPropName];
-    // @ts-ignore
-    const password: string = credentials[passwordPropName];
+    // The credentials come from the request and are not validated here.
+    const account: string = (credentials as Record<string, string>)[
+      accountPropName
+    ];
+    const password: string = (credentials as Record<string, string>)[
+      passwordPropName
+    ];
 
     if (!account) {
       throw createServerError(
@@ -78,8 +81,8 @@ export class StandardUserDefinition implements UserDefinition {
         entityName,
         where: {
           [accountPropName]: account,
-          [passwordPropName]: this.encrypt(password)
-        }
+          [passwordPropName]: this.encrypt(password),
+        },
       });
       const user = removePasswordFromResponseEntity(
         result.entity,

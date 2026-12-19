@@ -1,5 +1,4 @@
 import { describe, it } from "vitest";
-// @ts-ignore
 import powerCrypt from "power-crypt";
 import assert from "assert";
 import { GeneralRequestData } from "@phenyl/interfaces";

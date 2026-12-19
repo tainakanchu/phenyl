@@ -2,7 +2,7 @@ import { $bind, update, getNestedValue } from "sp2";
 import {
   switchByRequestMethod,
   assertValidEntityName,
-  assertNonEmptyString
+  assertNonEmptyString,
 } from "@phenyl/utils";
 import {
   Entity,
@@ -17,7 +17,7 @@ import {
   EntitiesById,
   EntityClient,
   GeneralEntityMap,
-  GeneralUserEntityRequestData
+  GeneralUserEntityRequestData,
 } from "@phenyl/interfaces";
 
 import { RestApiExecution } from "./decls";
@@ -39,9 +39,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
   /**
    *
    */
-  async validation(
-    reqData: GeneralRequestData,
-  ): Promise<void> {
+  async validation(reqData: GeneralRequestData): Promise<void> {
     // eslint-disable-line no-unused-vars
     return switchByRequestMethod(reqData, {
       async find(query: ForeignWhereQuery<any, any>) {
@@ -59,7 +57,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
       async handleDefault() {
         // eslint-disable-line no-unused-vars
         return;
-      }
+      },
     });
   }
 
@@ -80,10 +78,11 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
           resData.payload.entities,
           query.foreign
         );
-        const { $set, $docPath } = $bind<typeof resData>();
+        const { $set, $docPath } = $bind<{
+          payload: { foreign: { entities: typeof foreignEntitiesById } };
+        }>();
         return update(
           resData,
-          // @ts-ignore: has no foreign key
           $set($docPath("payload", "foreign", "entities"), foreignEntitiesById)
         );
       },
@@ -94,10 +93,11 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
           resData.payload.entity,
           query.foreign
         );
-        const { $set, $docPath } = $bind<typeof resData>();
+        const { $set, $docPath } = $bind<{
+          payload: { foreign: { entity: typeof foreignEntity } };
+        }>();
         return update(
           resData,
-          // @ts-ignore: has no foreign key
           $set($docPath("payload", "foreign", "entity"), foreignEntity)
         );
       },
@@ -108,10 +108,11 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
           resData.payload.entity,
           query.foreign
         );
-        const { $set, $docPath } = $bind<typeof resData>();
+        const { $set, $docPath } = $bind<{
+          payload: { foreign: { entity: typeof foreignEntity } };
+        }>();
         return update(
           resData,
-          // @ts-ignore: has no foreign key
           $set($docPath("payload", "foreign", "entity"), foreignEntity)
         );
       },
@@ -123,10 +124,11 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
           resData.payload.entities,
           query.foreign
         );
-        const { $set, $docPath } = $bind<typeof resData>();
+        const { $set, $docPath } = $bind<{
+          payload: { foreign: { entities: typeof foreignEntitiesById } };
+        }>();
         return update(
           resData,
-          // @ts-ignore: has no foreign key
           $set($docPath("payload", "foreign", "entities"), foreignEntitiesById)
         );
       },
@@ -134,7 +136,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
       handleDefault: async () => {
         // eslint-disable-line no-unused-vars
         return resData;
-      }
+      },
     });
   }
 
@@ -148,12 +150,12 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
     const { documentPath, entityName } = foreign;
 
     try {
-      const foreignIds = entities.map(entity =>
+      const foreignIds = entities.map((entity) =>
         getNestedValue(entity, documentPath)
       );
       const result = await this.entityClient.getByIds({
         ids: foreignIds,
-        entityName
+        entityName,
       });
       const entitiesById: EntitiesById<M[FN]> = {};
       for (const entity of result.entities) {
@@ -161,9 +163,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
       }
       return entitiesById;
     } catch (e: any) {
-      e.message = `Error while getting entities "${entityName}" by foreign keys "${documentPath}".\n${
-        e.message
-      }`;
+      e.message = `Error while getting entities "${entityName}" by foreign keys "${documentPath}".\n${e.message}`;
       throw e;
     }
   }
@@ -182,9 +182,7 @@ export class ForeignQueryWrapper<M extends GeneralEntityMap> {
       const result = await this.entityClient.get({ id: foreignId, entityName });
       return result.entity;
     } catch (e: any) {
-      e.message = `Error while getting entities "${entityName}" by foreign keys "${documentPath}".\n${
-        e.message
-      }`;
+      e.message = `Error while getting entities "${entityName}" by foreign keys "${documentPath}".\n${e.message}`;
       throw e;
     }
   }
@@ -204,4 +202,5 @@ function assertValidForeignQuery(foreign: any, dataName: string) {
   );
   assertValidEntityName(entityName, `${dataName}.foreign`);
 }
-export const GeneralForeignQueryWrapper: typeof ForeignQueryWrapper = ForeignQueryWrapper;
+export const GeneralForeignQueryWrapper: typeof ForeignQueryWrapper =
+  ForeignQueryWrapper;

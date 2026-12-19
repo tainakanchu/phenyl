@@ -20,12 +20,10 @@ export function encryptPasswordInRequestData(
         const { $set, $docPath } = $bind<typeof value>();
         const valueWithEncryptedPass = update(
           value,
-          // @ts-ignore password always exists
           $set($docPath(passwordPropName), encrypt(password))
         );
-        const { $set: $OtherSet, $docPath: $otherDocPath } = $bind<
-          typeof reqData
-        >();
+        const { $set: $OtherSet, $docPath: $otherDocPath } =
+          $bind<typeof reqData>();
         return update(
           reqData,
           $OtherSet($otherDocPath("payload", "value"), valueWithEncryptedPass)
@@ -39,14 +37,13 @@ export function encryptPasswordInRequestData(
       const { payload } = reqData;
       const { values } = payload;
 
-      const valuesWithEncryptedPass = values.map(value => {
+      const valuesWithEncryptedPass = values.map((value) => {
         const password = getNestedValue(value, passwordPropName);
 
         if (password) {
           const { $set, $docPath } = $bind<typeof value>();
           return update(
             value,
-            // @ts-ignore password always exists
             $set($docPath(passwordPropName), encrypt(password))
           );
         } else {
@@ -68,8 +65,13 @@ export function encryptPasswordInRequestData(
       let operationWithEncryptedPass = operation;
 
       Object.keys(operation).forEach((key: any) => {
-        // @ts-ignore: Partial<UpdateOperationMap> has no index signature.
-        const password = getNestedValue(operation[key], passwordPropName);
+        // `key` is an own key of `operation`, so its operand is present.
+        const password = getNestedValue(
+          (operation as Required<typeof operation>)[
+            key as keyof typeof operation
+          ],
+          passwordPropName
+        );
 
         if (password) {
           const { $set, $docPath } = $bind<typeof operationWithEncryptedPass>();
