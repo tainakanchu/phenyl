@@ -31,6 +31,7 @@ import type {
   EntityHandleTarget,
   OperationOutcome,
   ResumedPush,
+  RetryPushOptions,
   Store,
   SyncConflict,
   SyncEvent,
@@ -429,14 +430,17 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
   }
 
   /**
-   * See `PhenylClient.retryPush` (dispatches `phenyl/resolveUnknown` when
-   * needed, then `phenyl/push`).
+   * See `PhenylClient.retryPush` (dispatches `phenyl/resolveUnknown` with
+   * `acceptDoubleApply` when needed, then `phenyl/push`).
    */
-  retryPush<EN extends EntityNameOf<TM>>(payload: {
-    entityName: EN;
-    id: string;
-  }): Promise<OperationOutcome> {
-    return retryPush<TM>(this as any, payload);
+  retryPush<EN extends EntityNameOf<TM>>(
+    payload: {
+      entityName: EN;
+      id: string;
+    },
+    options?: RetryPushOptions
+  ): Promise<OperationOutcome> {
+    return retryPush<TM>(this as any, payload, options);
   }
 
   /** Dispatches `phenyl/reset` (synchronously). */

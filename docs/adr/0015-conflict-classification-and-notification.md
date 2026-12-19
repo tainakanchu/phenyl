@@ -132,9 +132,9 @@ listener の例外の報告先は `onSyncListenerError`（`createClient` / `crea
 
 | 補助 | 意味 |
 |---|---|
-| `keepLocal(entity)` | `samePath` を消して、commits をそのまま push する。サーバーは他者の操作の後に適用する（何もマージしない） |
+| `keepLocal(entity)` | commits をそのまま push する。サーバーは他者の操作の後に適用する（何もマージしない）。`samePath` は push が確定した時に消える（失敗・拒否なら残る） |
 | `discardLocal(entity)` | ローカルの commits を捨てて、サーバーの状態を取る: 確定済みの origin / versionId で follow し直し（lineage を更新するので、競合・結果不明のブロック・`unreachedCommits` の項目も消える。送信中の応答は古い lineage のものとして扱われる）、pull する。結果不明の push はサーバーで適用されているかもしれない。`deleted` には使わない（pull が NotFound）: unfollow する |
-| `retryPush(entity)` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明があれば先に `resolveUnknown(entity, "retry")`（二重適用の可能性を受け入れる、ADR-0009） |
+| `retryPush(entity, { acceptDoubleApply? })` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明の push / delete があるときは、既定では暗黙に諦めない: サーバーが重複排除を証明済みなら安全な再送として送り（ADR-0012）、そうでなければ push は拒否され（outcome `unknown`）、`unknown` の競合は残る。`acceptDoubleApply: true` のときだけ先に `resolveUnknown(entity, "retry")` を呼ぶ（重複排除しないサーバーでは二重適用されうる、ADR-0009） |
 | `resolveUnknown` / `pull` / `unfollow` / `dismissConflict` | 既存 |
 
 React では `useConflicts(entityName?, id?)`。

@@ -26,7 +26,12 @@ import { OperationOutcome } from "./outcome";
 import { resumePendingPushes, ResumedPush } from "./resume";
 import { SyncConflict, SyncEvent } from "./sync-events";
 import { DevtoolsEvent, DevtoolsSnapshot } from "./devtools-events";
-import { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
+import {
+  discardLocal,
+  keepLocal,
+  retryPush,
+  RetryPushOptions,
+} from "./conflict-resolution";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
   /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */
@@ -408,9 +413,9 @@ export class PhenylClient<TM extends GeneralTypeMap> {
   }
 
   /**
-   * For a `samePath` conflict: forgets it and pushes the commits as they
-   * are (the server applies them after the others'). Resolves with the
-   * push's outcome.
+   * For a `samePath` conflict: pushes the commits as they are (the server
+   * applies them after the others'); the conflict goes once the push is
+   * confirmed. Resolves with the push's outcome.
    */
   keepLocal<EN extends EntityNameOf<TM>>(payload: {
     entityName: EN;
@@ -421,14 +426,20 @@ export class PhenylClient<TM extends GeneralTypeMap> {
 
   /**
    * Pushes the entity's commits again after a failure conflict (e.g. once
-   * logged in again); with an unknown result, `resolveUnknown(payload,
-   * "retry")` first. Resolves with the push's outcome.
+   * logged in again). With a push / delete of unknown result, the push is
+   * refused (outcome `unknown`) unless the server has proven that it
+   * deduplicates, or `options.acceptDoubleApply` gives the unknown result
+   * up first (`resolveUnknown(payload, "retry")`: the commits may be
+   * applied twice). Resolves with the push's outcome.
    */
-  retryPush<EN extends EntityNameOf<TM>>(payload: {
-    entityName: EN;
-    id: string;
-  }): Promise<OperationOutcome> {
-    return retryPush<TM>(this as any, payload);
+  retryPush<EN extends EntityNameOf<TM>>(
+    payload: {
+      entityName: EN;
+      id: string;
+    },
+    options?: RetryPushOptions
+  ): Promise<OperationOutcome> {
+    return retryPush<TM>(this as any, payload, options);
   }
 
   /**

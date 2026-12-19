@@ -61,47 +61,69 @@ export async function discardLocal<TM extends GeneralTypeMap>(
 
 /**
  * `keepLocal` (ADR-0015), for a `samePath` conflict of pending commits:
- * forgets the notification and pushes the commits as they are. The server
- * applies them after the operations of others (its order decides; nothing
- * is merged). Resolves with the push's outcome.
+ * pushes the commits as they are. The server applies them after the
+ * operations of others (its order decides; nothing is merged). The
+ * notification goes once the push is confirmed (a confirmed push clears
+ * the `samePath` of the commits it sent); a push that fails or is refused
+ * keeps it. Resolves with the push's outcome.
  */
 export async function keepLocal<TM extends GeneralTypeMap>(
   target: ConflictResolutionTarget<TM>,
   payload: { entityName: EntityNameOf<TM>; id: string }
 ): Promise<OperationOutcome> {
-  target.dismissConflict(payload, "samePath");
   return target.pushWithOutcome(payload);
 }
+
+/** Options of `retryPush`. */
+export type RetryPushOptions = {
+  /**
+   * With a push / delete of unknown result: give it up first
+   * (`resolveUnknown(payload, "retry")`) and push, accepting that the
+   * commits may be applied twice by a server that does not deduplicate
+   * (ADR-0009). Default `false`: the push is sent only when the engine can
+   * resend safely (the server has proven that it deduplicates, ADR-0012);
+   * otherwise it is refused (outcome `unknown`) and the `unknown` conflict
+   * stays.
+   */
+  acceptDoubleApply?: boolean;
+};
 
 /**
  * `retryPush` (ADR-0015): pushes the entity's commits again, e.g. after
  * logging in again (`unauthorized`). The failure conflicts of the entity are
- * forgotten first (a push that fails again reports its own). With a push /
- * delete of unknown result, `resolveUnknown(payload, "retry")` is called
- * first: the commits may then be applied twice (ADR-0009). Resolves with
- * the push's outcome.
+ * forgotten first (a push that fails again reports its own). A push / delete
+ * of unknown result is given up (`resolveUnknown(payload, "retry")`, the
+ * commits may then be applied twice) only with `acceptDoubleApply`; without
+ * it the push goes through only as a safe resend to a deduplicating server,
+ * and is otherwise refused (outcome `unknown`, the conflict stays).
+ * Resolves with the push's outcome.
  */
 export async function retryPush<TM extends GeneralTypeMap>(
   target: ConflictResolutionTarget<TM>,
-  payload: { entityName: EntityNameOf<TM>; id: string }
+  payload: { entityName: EntityNameOf<TM>; id: string },
+  options: RetryPushOptions = {}
 ): Promise<OperationOutcome> {
   const conflicts = target.getConflicts(payload.entityName, payload.id);
-  if (
-    conflicts.some(
-      (c) =>
-        c.kind === "unknown" &&
-        (c.reason === "pushResult" || c.reason === "deleteResult")
-    )
-  ) {
+  const unknownResult = conflicts.some(isUnknownResult);
+  if (unknownResult && options.acceptDoubleApply === true) {
     await target.resolveUnknown(payload, "retry");
   }
-  for (const kind of [
-    "unauthorized",
-    "invalid",
-    "unknown",
-    "deleted",
-  ] as const) {
+  for (const kind of ["unauthorized", "invalid", "deleted"] as const) {
     target.dismissConflict(payload, kind);
   }
+  // An unknown-result conflict stays until the engine resolves it (a
+  // confirmed resend, `resolveUnknown`); the others go now.
+  for (const conflict of target.getConflicts(payload.entityName, payload.id)) {
+    if (conflict.kind === "unknown" && !isUnknownResult(conflict)) {
+      target.dismissConflict(payload, "unknown");
+    }
+  }
   return target.pushWithOutcome(payload);
+}
+
+function isUnknownResult(c: SyncConflict): boolean {
+  return (
+    c.kind === "unknown" &&
+    (c.reason === "pushResult" || c.reason === "deleteResult")
+  );
 }

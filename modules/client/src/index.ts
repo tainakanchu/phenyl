@@ -101,5 +101,8 @@ export type {
   DevtoolsUnknownBlockEvent,
 } from "./devtools-events";
 export { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
-export type { ConflictResolutionTarget } from "./conflict-resolution";
+export type {
+  ConflictResolutionTarget,
+  RetryPushOptions,
+} from "./conflict-resolution";
 export type { ResumedPush, ResumeTarget } from "./resume";

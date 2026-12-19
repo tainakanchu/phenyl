@@ -78,8 +78,8 @@ export type UnknownReason =
  *   them after the others' operations);
  * - `discardLocal`: drop the local commits and take the server's state
  *   (re-follow the confirmed origin, then pull);
- * - `retryPush`: push again (e.g. after logging in again; for an unknown
- *   result, `resolveUnknown(entity, "retry")` first);
+ * - `retryPush`: push again (e.g. after logging in again; an unknown
+ *   result is given up first only with `acceptDoubleApply`);
  * - `resolveUnknown`: `resolveUnknown(entity, "retry" | "discard")`;
  * - `pull`: pull the entity;
  * - `unfollow`: stop following the entity (it is gone);

@@ -190,6 +190,22 @@ for (const frontEnd of FRONT_ENDS) {
         expect((await env.serverEntity()).n).toBe(5);
       });
 
+      it("keepLocal keeps the samePath when its push fails", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.pull());
+        expect(env.conflicts()).toHaveLength(1);
+        const kept = env.client.keepLocal(env.ref);
+        await flush();
+        env.take("push").fail(networkFailed());
+        const outcome: any = await kept;
+        expect(outcome.status).toBe("failed");
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({ kind: "samePath", source: "pull" }),
+        ]);
+      });
+
       it("discardLocal drops the pending commits and takes the server's state", async () => {
         const env = await createEnv(frontEnd);
         await env.counter.commit({ $set: { n: 5 } });
@@ -524,6 +540,35 @@ for (const frontEnd of FRONT_ENDS) {
         expect(env.events.filter((e) => e.kind === "samePath")).toEqual([]);
         expect(env.conflicts()).toEqual([]);
         expect((await env.serverEntity()).n).toBe(5);
+      });
+
+      it("retryPush does not give up an unknown push (no double apply on a server without dedup) unless acceptDoubleApply", async () => {
+        const env = await createEnv(frontEnd, {
+          requestTimeoutMs: TIMEOUT,
+          operationIdDedup: "off",
+        });
+        await env.counter.commit({ $inc: { n: 1 } });
+        const p = env.counter.push();
+        await flush();
+        vi.advanceTimersByTime(TIMEOUT);
+        await p;
+        // The timed-out push was applied; its response is lost.
+        await env.take("push").executeOnServer();
+        const refused: any = await settled(env, env.client.retryPush(env.ref));
+        expect(refused.status).toBe("unknown");
+        expect(env.controllable.pending).toEqual([]);
+        expect((await env.serverEntity()).n).toBe(1);
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({ kind: "unknown", reason: "pushResult" }),
+        ]);
+        const retried: any = await settled(
+          env,
+          env.client.retryPush(env.ref, { acceptDoubleApply: true })
+        );
+        expect(retried.status).toBe("confirmed");
+        // Applied twice: what the caller accepted.
+        expect((await env.serverEntity()).n).toBe(2);
+        expect(env.conflicts()).toEqual([]);
       });
 
       it("a timed-out pull: unknown (pullTimeout), cleared by a pull that succeeds", async () => {
