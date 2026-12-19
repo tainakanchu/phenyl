@@ -123,6 +123,15 @@ describe("removeOwnOperations", () => {
     ]);
   });
 
+  it("an own operation missing from incoming does not stop the matching of the later ones", () => {
+    const a = { $set: { a: 1 } };
+    const b = { $set: { b: 1 } };
+    expect(removeOwnOperations([b], [a, b])).toEqual([]);
+    expect(removeOwnOperations([{ $set: { c: 1 } }, b], [a, b])).toEqual([
+      { $set: { c: 1 } },
+    ]);
+  });
+
   it("matches JSON copies and normalized forms (bare operand = $set)", () => {
     const own = [{ title: "x", at: new Date(0) } as any];
     const incoming = [
@@ -194,12 +203,25 @@ describe("property: disjoint paths commute", () => {
   const doc = () => ({ a: { x: 1, y: 2 }, b: { x: 3 }, c: 4, d: { y: 5 } });
 
   it("when overlappingPaths is empty, either order gives the same document", () => {
+    // Not vacuous: non-trivial disjoint pairs that sp2 applies, and pairs
+    // whose order matters (which must be reported as overlapping).
+    let commuting = 0;
+    let orderMatters = 0;
     fc.assert(
       fc.property(
         fc.array(op, { maxLength: 3 }),
         fc.array(op, { maxLength: 3 }),
         (local, remote) => {
-          if (overlappingPaths(local, remote).length > 0) return;
+          if (overlappingPaths(local, remote).length > 0) {
+            try {
+              const ab = update(doc() as any, ...remote, ...local);
+              const ba = update(doc() as any, ...local, ...remote);
+              if (!deepEqual(ab, ba)) orderMatters++;
+            } catch {
+              // An operation that sp2 refuses on this document.
+            }
+            return;
+          }
           let ab: unknown;
           let ba: unknown;
           try {
@@ -209,10 +231,13 @@ describe("property: disjoint paths commute", () => {
             return; // An operation that sp2 refuses on this document.
           }
           expect(deepEqual(ab, ba)).toBe(true);
+          if (local.length > 0 && remote.length > 0) commuting++;
         }
       ),
       { numRuns: 500 }
     );
+    expect(commuting).toBeGreaterThan(20);
+    expect(orderMatters).toBeGreaterThan(20);
   });
 
   it("overlappingPaths is symmetric", () => {

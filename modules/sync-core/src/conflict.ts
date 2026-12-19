@@ -136,7 +136,8 @@ function unique(paths: string[]): string[] {
  * application the server may report together with those of others).
  *
  * The own operations are removed as an ordered subsequence: the server
- * applies the operations of one client in the order it sent them.
+ * applies the operations of one client in the order it sent them (own
+ * operations that `incoming` does not contain are skipped).
  * Operations are compared normalized (a bare operand is a `$set`) and as
  * JSON copies (what came over the wire). An incoming operation equal to
  * the merge of the own operations (a VersionDiff of a multi-operation push
@@ -156,8 +157,13 @@ export function removeOwnOperations(
   for (const op of incoming) {
     const key = canonicalOf(op);
     if (key !== undefined) {
-      if (next < ownKeys.length && deepEqual(key, ownKeys[next])) {
-        next++;
+      // The next own operation in order that it equals: own operations the
+      // incoming ones do not contain (e.g. applied before their base) are
+      // skipped.
+      let match = next;
+      while (match < ownKeys.length && !deepEqual(key, ownKeys[match])) match++;
+      if (match < ownKeys.length) {
+        next = match + 1;
         continue;
       }
       if (merged !== undefined && deepEqual(key, merged)) continue;
