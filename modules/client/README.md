@@ -224,8 +224,8 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
 
 - 信頼できる Operation ID がある commits は ID 付きで送る。**重複排除するサーバー**（ADR-0012）では、送信中にクラッシュした push は 1 回だけ適用される。
   ただしサーバーが ID を確かめられるのは、その Entity の直近 100 version の窓（ADR-0012）の中だけ。再送の base（復元した `versionId`）が窓から外れていると
-  （再起動までの間に他のクライアントが 100 回以上更新した等）、再送は「結果不明」として拒否され（二重には適用されない）、pull で確かめるか
-  `resolveUnknown` を呼ぶまでその Entity の push は止まる。
+  （再起動までの間に他のクライアントが 100 回以上更新した等）、再送は何も適用されずに拒否される（既定では "Too many diffs" で `failed`、commits は残る）。
+  そこから pull して push し直すと、送信中に適用済みだった commit はもう一度適用される（ID が窓から消えているため）。再送すべきかはアプリが判断する。
 - **旧サーバー**（`operationIds` を無視する）では、送信中にサーバーが適用していた push は二重に適用し得る（H7）。legacy ID・`weak-` ID の commits も同じ。
 - 前のプロセスでの結果不明（ADR-0009）のブロックは引き継がれない（メモリのみ）。`resume` はその commits も送る。
 - 送信中の `pushAndCommit` の操作は commits に入っていないので、クラッシュするとローカルからは消える（サーバーが適用していれば pull で現れる）。

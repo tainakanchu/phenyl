@@ -196,6 +196,37 @@ describe("restart with a push in flight", () => {
     expect(restarted.entity(ENTITY, env.id).get()).toMatchObject({ n: 11, tags: ["a", "b"] });
   });
 
+  it("known limitation (ADR-0012 window): after 100+ other versions the resend is refused; a pull and a new push apply it again", async () => {
+    const env = await createEnv();
+    const { call } = await pushInFlight(env);
+    await call.executeOnServer();
+    for (let i = 0; i < 101; i++) {
+      await env.server.push({
+        entityName: ENTITY,
+        id: env.id,
+        operations: [{ $inc: { m: 1 } }],
+        versionId: await env.serverVersionId(),
+      });
+    }
+    const { restarted, transport } = await env.restart();
+    const [resumed] = await resumeDelivering(restarted, transport);
+    // Refused, not applied (the default validator: "Too many diffs").
+    expect(resumed.outcome!.status).toBe("failed");
+    expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+    expect(restarted.entity(ENTITY, env.id).info()!.commits).toEqual([A]);
+    // The server no longer has the operation id: from a newer base, the
+    // commit is applied again.
+    const pulled = restarted.pull(env.ref);
+    await flush();
+    await transport.take("pull").deliver();
+    await pulled;
+    const pushed = restarted.push(env.ref);
+    await flush();
+    await transport.take("push").deliver();
+    await pushed;
+    expect(await env.serverEntity()).toMatchObject({ n: 2, tags: ["a", "a"] });
+  });
+
   it("a pushAndCommit in flight is not in the snapshot: the server may have it, a pull brings it", async () => {
     const env = await createEnv();
     void env.client.pushAndCommit({ ...env.ref, operation: A });

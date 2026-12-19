@@ -90,5 +90,5 @@ commit の同一性は現在「参照一致 → deep equal」で判定し、系�
   ただし除くのは state の ID が揃っていて信用できる（この読み込みで legacy に振り直しておらず、legacy ID も含まない）場合だけで、
   そうでなければ（公開 `LocalStateUpdater.commit` で legacy ID が加わった・`commitIds` が外れた、旧バージョンが書いた等）エントリの `commitCount` 件を先頭から送る（従来の件数ベース）。
   `commitIds` の無いエントリ（旧バージョンが書いたもの、永続化されていない legacy ID）は従来どおり件数で扱う。
-  follow / followAll / setSession・login（user あり）はその Entity のエントリを除く（N4）。
+  follow / followAll / setSession・login（user あり）はその Entity のエントリを除く（N4。Phase 6 から、setSession・login は user の Entity に commits があれば除かない: ADR-0014）。
 

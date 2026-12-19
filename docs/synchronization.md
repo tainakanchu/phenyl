@@ -159,7 +159,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
     このとき **resolve 値が操作により異なる**: `push` は元の action（`next(action)` の戻り値）、
     `pushAndCommit` / `pull` は空の `phenyl/assign`、`commitAndPush` は tag を除く `phenyl/assign`。互換性のため現状維持。
 - **Generation（系譜）規則**: middleware は Entity ごとに非公開の generation を持ち、
-  `follow` / `followAll`（各 Entity）/ `setSession`・`login`（user を follow する場合）/ `unfollow` / `delete` 成功 / `logout` / `phenyl/reset` で更新する。
+  `follow` / `followAll`（各 Entity）/ `setSession`・`login`（user の info を置き換える場合（user の Entity に commits がある場合は ADR-0014「session」: commits を残し、送信中などなら info も系譜も変えない））/ `unfollow` / `delete` 成功 / `logout` / `phenyl/reset` で更新する。
   通信タスクは送信する commits を読んだ時点の generation を記録し、応答（または失敗）到着時に generation が変わっていれば:
   - commit を確定・除去せず、origin も変えない（アプリが状態を置き換えたため、応答は古い系譜のもの）。
   - error / `isOnline: false` / unreachedCommits を記録しない。
@@ -295,7 +295,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   残っているものを送る（push は常に先頭からの prefix なので、その最後の commit までを送る）。ID が全て無くなったエントリは、state の ID が揃っていて
   信用できる（その読み込みで legacy ID を振り直しておらず、legacy ID も含まない）場合だけ送信せずに除去する。そうでなければ（公開 `LocalStateUpdater.commit` で
   legacy ID が加わった・`commitIds` が外れた、旧バージョンが書いた状態など）エントリの commit が legacy ID で残っている可能性があるため、`commitCount` 件を先頭から送る（件数ベース）。
-  `follow` / `followAll` / `setSession`・`login`（user を follow する場合）は、その Entity のエントリを除去する（N4。エントリがある場合のみ payload に `$pull` が加わる）。
+  `follow` / `followAll` / `setSession`・`login`（user を follow し直す場合。user の Entity に commits があれば除去しない: ADR-0014）は、その Entity のエントリを除去する（N4。エントリがある場合のみ payload に `$pull` が加わる）。
   `network.isOnline` は Entity ごとではないため変えない。`commitIds` の無いエントリ（旧バージョンが書いたもの、または永続化されていない legacy ID の commit の失敗）は従来どおり件数で扱う。
 - push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
   （以前は error の作成で例外になり、push 成功後でも commit が残って二重送信される、または dispatch が reject して tag が残ることがあった）。

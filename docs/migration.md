@@ -77,7 +77,7 @@
 
 | ケース | 旧挙動 | 新挙動 |
 |---|---|---|
-| push 送信中に `follow` / `followAll` / `setSession`・`login`（user あり）/ `unfollow` / `delete` 成功 / `logout` / `phenyl/reset` が行われた後の応答 | 新しい状態に適用される（同一内容の新しい commit を確定済みと誤認して削除し得る。ログアウト済みユーザーの Entity が復活する等） | 破棄。commit の確定・除去、origin の更新、後続 pull を行わず、tag のみ除去 |
+| push 送信中に `follow` / `followAll` / `setSession`・`login`（user あり。Phase 6 から、送信中の user の Entity は置き換えないので対象外）/ `unfollow` / `delete` 成功 / `logout` / `phenyl/reset` が行われた後の応答 | 新しい状態に適用される（同一内容の新しい commit を確定済みと誤認して削除し得る。ログアウト済みユーザーの Entity が復活する等） | 破棄。commit の確定・除去、origin の更新、後続 pull を行わず、tag のみ除去 |
 | 上記の後に push が失敗 | error / `isOnline: false` / unreachedCommits を記録（存在しない Entity のエントリが残る） | 何も記録しない（tag のみ除去） |
 | 上記の後の pull 応答 | 適用され得る | 破棄 |
 | logout / 再 follow 後に delete が失敗 | error を記録 | 記録しない |
@@ -175,7 +175,7 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 | 送信中に re-follow し、同一内容の操作を commit した後に古い応答が sync-core に渡された場合 | 確定済みと誤認し得た（engine は系譜規則で破棄していた） | ID が違うので誤認しない（系譜規則も維持） |
 | `phenyl/reset` → `phenyl/replace(保存済み状態)` を push 送信中に行う（N3） | 復元された commit を次の push で再送し二重適用 | 送らずに除去して pull する（サーバーで 1 回だけ適用） |
 | push 応答の書き込みが着地しなかった後の push（F1） | 残った commit を再送し二重適用 | engine が commit した（信頼できる ID の）commit は送らずに除去して pull する（残った commit がその ID を持っている間。engine の操作・公開 `LocalStateUpdater.commit` / `revert`・JSON コピーは ID を保つ）。legacy ID の commit（公開 `LocalStateUpdater.commit` で加えた commit、旧バージョンが書いた状態）、アプリが commits / `commitIds` を書き換えて ID が外れた場合、アプリの再起動後は従来どおり再送する |
-| 再 follow（follow / followAll / setSession・login の user） | unreachedCommits が残り、repush が無関係な commit を送る | その Entity のエントリを除去（ある場合のみ payload に `$pull` が加わる） |
+| 再 follow（follow / followAll / setSession・login の user） | unreachedCommits が残り、repush が無関係な commit を送る | その Entity のエントリを除去（ある場合のみ payload に `$pull` が加わる）。Phase 6 から setSession・login は user の Entity に commits があれば除去しない（user の Entity に commits がある場合は ADR-0014「session」: commits を残し、送信中などなら info も系譜も変えない） |
 | 失敗が 2 回続いた後の unreachedCommits | 同じ形のエントリ `[{commitCount: 1}, {commitCount: 1}]`（最初の repush で両方消える） | commit ごとに別のエントリ（`commitIds` が違う）。repush は自分のエントリだけを消す |
 | 部分 push（`until`）の後の repush | 先頭から `commitCount` 件を送る（失敗していない commit も送り得る） | エントリの ID を持つ commit だけを送る（その最後の commit までの prefix） |
 
@@ -433,8 +433,8 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 - 復元した状態には前のプロセスの `network.requests`・`error` が残らない（以前は tag が残り、同期状態が「送信中」のままになった）。
   `isOnline` は `true` から始まるので、オフラインなら `offline()` を呼ぶ。
-- 再起動後の `resume`（と以前の `repush`）は、重複排除するサーバー（ADR-0012）なら 1 回だけ適用される（窓の外の base からの再送は拒否され、二重には適用されない）。旧サーバーでは、送信中にサーバーが適用していた push は二重に適用し得る（H7。変わらない）。
-- Redux: preloaded state に `{ phenyl: restoreLocalState(raw).state }` を渡す。`phenyl/replace` はマージなので、起動直後以外は `phenyl/reset` の後に使う。
+- 再起動後の `resume`（と以前の `repush`）は、重複排除するサーバー（ADR-0012）なら 1 回だけ適用される（ただし ADR-0012 の窓（直近 100 version）の中だけ。窓の外の base からの再送は拒否され、pull の後に push し直すと二重に適用し得る。ADR-0014）。旧サーバーでは、送信中にサーバーが適用していた push は二重に適用し得る（H7。変わらない）。
+- Redux: preloaded state に `{ phenyl: restoreLocalState(raw, { session }).state }` を渡す（`report` も確かめる。session を保存しないなら `session: false`）。`phenyl/replace` はマージなので、起動直後以外は `phenyl/reset` の後に使う。
   redux-persist の transform の例は ADR-0014「Redux」。
 
 ## 将来の移行（構想）

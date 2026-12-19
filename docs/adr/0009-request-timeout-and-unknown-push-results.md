@@ -26,7 +26,7 @@
    クライアント側で作られた失敗（`NetworkFailed`、502 / 504 の HTML 本文を JSON として読めなかった `PhenylHttpClient` の `SyntaxError`、Phenyl の応答でない本文など）や
    形の不正な成功応答は、何も示さない。タイムアウトした後では、サーバーが適用した後に応答だけが失われた可能性が高いため、これらでは結果不明を解消しない。
    （時間内の `NetworkFailed` は従来どおり送信失敗として扱い、適用済みである可能性は H7 として残る。）
-2. 系譜（lineage）が変わること（follow / followAll / setSession・login / unfollow / delete / logout / reset）。アプリが Entity を作り直した場合にあたり、
+2. 系譜（lineage）が変わること（follow / followAll / setSession・login / unfollow / delete / logout / reset。setSession・login は、ブロックしている結果不明の push がある user の Entity の系譜を変えない: ADR-0014）。アプリが Entity を作り直した場合にあたり、
    その後は新しい系譜の commit を扱う。
 3. サーバーが応答を返し終えた（request の処理が終わった）後の pull が、送信時の versionId をそのまま返すこと（下記「pull による確認」）。
 4. アプリが明示的に `resolveUnknown` を呼ぶこと（下記「明示的な出口」）。

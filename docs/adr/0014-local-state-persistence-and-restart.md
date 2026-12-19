@@ -136,9 +136,11 @@ session を保存しないことはプライバシーの境界ではない（Ent
 - **旧サーバー（`operationIds` を無視する）**: 送信中にクラッシュした push をサーバーが適用していた場合、`resume` の push は二重に適用する（H7 と同じ。
   `restart.test.ts` で既知の制限として固定）。throttle のため、確定した push の後のスナップショットが保存される前にクラッシュした場合も同じ
   （`flush()` で窓を狭められるが、なくせない）。
-- 「1 回だけ」は ADR-0012 の窓（その Entity の直近 100 version）に依る。再送の base（復元した `versionId`）が窓から外れていると
-  （再起動までに他のクライアントが 100 回以上更新した等）、サーバーは ID を確かめられないので、再送を何も適用せず `"unknown"` の印で拒否する。
-  二重には適用されないが、pull で確かめるか `resolveUnknown` を呼ぶまでその Entity の push は止まる（ADR-0012）。
+- 「1 回だけ」は ADR-0012 の窓（その Entity の直近 100 version）の中に限る。再送の base（復元した `versionId`）が窓から外れていると
+  （再起動までに他のクライアントが 100 回以上更新した等）、サーバーは再送を何も適用せずに拒否する（既定の validator は "Too many diffs" の
+  `BadRequest` で、push は `failed`、commits は残る。寛容な独自 validator では `"unknown"` の印）。拒否された再送そのものは二重に適用されないが、
+  サーバーの窓からはその ID が消えているので、pull して新しい base から push し直すと、送信中に適用済みだった commit は**もう一度適用される**
+  （`restart.test.ts` で既知の制限として固定）。この場合に再送すべきかはアプリが判断する（適用済みと分かれば follow し直して commits を捨てる）。
 - 結果不明の記録（ADR-0009）はメモリのみなので、再起動するとブロックは外れ、`resume` はその commits を ID 付きで再送する。重複排除するサーバーでは（窓の中なら）1 回だけ適用される。
   旧サーバーでは二重適用し得る（再起動前の `PUSH_RESULT_UNKNOWN` の error は永続化されないので、必要ならアプリが別に記録する）。
 - legacy ID・`weak-` の ID（`"auto"`）・`commitIds` を捨てて復元した Entity の commits は ID 無しで送られ、重複排除されない（H7）。
@@ -150,12 +152,12 @@ session を保存しないことはプライバシーの境界ではない（Ent
 
 `@phenyl/redux` は redux-persist に依存しない。
 
-- 推奨: 起動時に `restoreLocalState(await adapter.load()).state` を `createStore` の preloaded state（`{ phenyl: state }`）にし、
+- 推奨: 起動時に `restoreLocalState(await adapter.load(), { session })` の `state` を `createStore` の preloaded state（`{ phenyl: state }`）にし（`report` を確かめる）、
   `createPersistence({ store: createReduxPhenylClient(store), ... })` で保存する。
 - `phenyl/replace` は `{ ...state, ...payload }` とマージするので、復元した状態に無いキー（`error`・`session`）は消えない。
   起動直後以外で使う場合は `phenyl/reset` の後に `phenyl/replace` する（テストで固定）。
 - redux-persist を使い続ける場合は、ルートの reducer を `persistReducer` で包み、`phenyl` キーに
-  `createTransform((s) => toPersistedState(s, { session }), (raw) => restoreLocalState(raw).state, { whitelist: ["phenyl"] })` を使う
+  `createTransform((s) => toPersistedState(s, { session }), (raw) => restoreLocalState(raw, { session }).state, { whitelist: ["phenyl"] })` を使う（`report` も確かめる。例は `@phenyl/client` の README）
   （transform はキーごとに適用される。phenyl の reducer だけを `persistReducer` で包むと transform が LocalState の各キーに適用されるので不可）。
   session を保存しない設定では、復元側も `restoreLocalState(raw, { session: false })` にする（既定は session を復元する）。`report` も確かめる。
 - `ReduxPhenylClient` に `resumeOnOnline` は無い。`online()` を dispatch した後に `reduxClient.resume()` を呼ぶ。
