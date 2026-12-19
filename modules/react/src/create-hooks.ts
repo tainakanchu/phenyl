@@ -21,7 +21,8 @@ import {
   useQuery,
   useResolveUnknown,
 } from "./network-hooks";
-import type { OperationOutcome } from "@phenyl/client";
+import type { OperationOutcome, SyncConflict } from "@phenyl/client";
+import { useConflicts } from "./conflict-hooks";
 import type {
   CommandResult,
   CommandState,
@@ -82,6 +83,11 @@ export interface PhenylHooks<
     (mode: "retry" | "discard") => Promise<CommandResult<void>>,
     CommandState<void>
   ];
+  useConflicts(): readonly SyncConflict[];
+  useConflicts<EN extends EntityNameOf<TM>>(
+    entityName: EN,
+    id?: string | null
+  ): readonly SyncConflict[];
 }
 
 /**
@@ -114,5 +120,6 @@ export function createPhenylHooks<
     usePush,
     useDelete,
     useResolveUnknown,
+    useConflicts,
   };
 }

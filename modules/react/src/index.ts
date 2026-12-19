@@ -27,6 +27,7 @@ export type {
   QueryStatus,
   UseQueryOptions,
 } from "./network-hooks";
+export { useConflicts } from "./conflict-hooks";
 export { shallowEqual, shallowEqualArrays } from "./use-store-selector";
 export { createPhenylHooks } from "./create-hooks";
 export type { PhenylHooks } from "./create-hooks";
