@@ -43,8 +43,9 @@ engine のメモリ上の記録（lineage、確定済み ID レジストリ、�
   - 形式 1、または封筒の無い LocalState 全体（形式 0。redux-persist 等で保存していた `state.phenyl`）を読む。
     それ以外（オブジェクトでない、未知・新しい `format`、`entities` がオブジェクトでない）は初期状態で `status: "rejected"`。
   - Entity の info ごとに検査し、使えないものは捨てて `issues` に記録する（捨てた値を `dropped` に入れ、アプリが救出できる）:
-    `origin` がオブジェクトでない・`origin.id` がキーと違う・`versionId` が文字列でも `null` でもない・`commits` が操作（オブジェクト）の配列でない・
-    `commits` を `origin` に適用できない（sp2 が投げる）。
+    `origin` がオブジェクトでない・`origin.id` がキーと違う・`versionId` が文字列・`null`・無し のどれでもない・`commits` が操作（オブジェクト）の配列でない・
+    `commits` を `origin` に適用できない（sp2 が投げる）。`versionId` の無い info（`versionId` 無しで follow した Entity。JSON は `undefined` のキーを落とす）は
+    `undefined` のまま残す。sp2 が無視する未知の演算子を含む commit は適用できるので残り、そのまま送られる（サーバーの判断に任せる）。
   - **commit は書き換えない**（キーの並べ替えや除去をしない）。重複排除するサーバーは再送された操作を記録した操作の `JSON.stringify` と比べる（ADR-0012）ので、
     正規化すると `"unknown"` で拒否され Entity が止まる。
   - `commitIds` は、空でない文字列で、一意で、`commits` と同じ長さのときだけ残す。それ以外は捨てる（`ensureCommitIds` の意味論:
@@ -82,6 +83,9 @@ session を保存しないことはプライバシーの境界ではない（Ent
     `clear()`（保存済みのスナップショットを消す。`adapter.clear` が無ければ初期状態を保存）、`stop()`。
 - `createPersistedClient({ transport, ..., persistence: { adapter, session, throttleMs, onError, restore, discardUnreadable } })`:
   `load` → `restoreLocalState` → `createLocalStore(state)` の client → `createPersistence`。`{ client, persistence, report }` を返す。
+  復元の `session` は既定で保存の `session` に従う（保存しない設定なら、スナップショットにある session も復元しない）。
+  スナップショットが今保存するものと違う場合（形式 0、修復した、`session: false` なのに session を含み得る）は、開始時に一度書き直す
+  （`createPersistence` の `saveOnStart`。これが無いと、次の変化までストレージに session id が残る）。
   `load` が reject したら reject する。スナップショットが読めない（`"rejected"`。例: 新しい版が書いた形式に戻した）ときは、
   上書きして消さないように `UnreadablePersistedStateError`（`report` と元の値を持つ）で reject する。`discardUnreadable: true` なら初期状態から始め、最初の保存で上書きする。
   復元しただけでは何も送らない（`resume()` はアプリが呼ぶ）。

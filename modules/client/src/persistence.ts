@@ -158,7 +158,8 @@ export type RestoreOptions = {
  *   `network.isOnline` is `true` (the application re-detects it and calls
  *   `offline()`), `error` is absent.
  * - Each entity info is validated: `origin` a plain object (with no `id`
- *   other than its key), `versionId` a string or `null`, `commits` an array
+ *   other than its key), `versionId` a string, `null` or missing (kept as
+ *   `undefined`), `commits` an array
  *   of plain objects. Otherwise the info is dropped (reported with the
  *   value). Commits are kept as they are (never rewritten: a resend is
  *   compared with what the server recorded).
@@ -354,8 +355,14 @@ function restoreEntityInfo(
   if (hasOwn(origin, "id") && origin.id !== id) {
     return drop("`origin.id` differs from its key");
   }
-  if (typeof versionId !== "string" && versionId !== null) {
-    return drop("`versionId` is neither a string nor null");
+  // Missing (`undefined`, dropped by JSON) when the entity was followed
+  // without one: kept as is (no base version, as before the restart).
+  if (
+    typeof versionId !== "string" &&
+    versionId !== null &&
+    versionId !== undefined
+  ) {
+    return drop("`versionId` is neither a string, null nor missing");
   }
   if (!Array.isArray(commits) || !commits.every(isPlainObject)) {
     return drop("`commits` is not an array of operations");
@@ -473,6 +480,13 @@ export type PersistenceOptions<TM extends GeneralTypeMap> = {
    * `console.error`. Never thrown to the store or the engine.
    */
   onError?: (error: unknown) => void;
+  /**
+   * Saves the current state once at start (after `throttleMs`), even if it
+   * does not change: e.g. to rewrite a snapshot of format 0, one restored
+   * with repairs, or one holding a session that is no longer persisted
+   * (otherwise kept in the storage until the next change). Default `false`.
+   */
+  saveOnStart?: boolean;
 };
 
 export interface Persistence {
@@ -507,6 +521,9 @@ function reportPersistenceError(error: unknown): void {
 }
 
 type Durable = readonly [unknown, unknown, unknown];
+
+/** Differs from every state part: the state is dirty until saved. */
+const NEVER_SAVED: unique symbol = Symbol("never saved");
 
 /** The host's timers (typed here: the package is built without DOM / Node types). */
 const timers = globalThis as unknown as {
@@ -606,6 +623,11 @@ export function createPersistence<TM extends GeneralTypeMap>(
     const snapshot = toPersistedState(store.getState(), { session });
     return settle(run(() => adapter.save(snapshot), next));
   };
+
+  if (options.saveOnStart === true) {
+    saved = [NEVER_SAVED, NEVER_SAVED, NEVER_SAVED];
+    schedule();
+  }
 
   const unsubscribe = store.subscribe(() => {
     if (!stopped && dirty()) schedule();

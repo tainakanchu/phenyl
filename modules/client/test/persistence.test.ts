@@ -33,9 +33,11 @@ const infoArb = (id: string) =>
   fc
     .record({
       n: fc.integer({ min: -100, max: 100 }),
-      versionId: fc.option(fc.string({ minLength: 1, maxLength: 8 }), {
-        nil: null,
-      }),
+      versionId: fc.oneof(
+        fc.string({ minLength: 1, maxLength: 8 }),
+        fc.constant(null),
+        fc.constant(undefined)
+      ),
       commits: fc.array(opArb, { maxLength: 4 }),
       ids: fc.constantFrom("trusted", "legacy", "none"),
     })
@@ -219,6 +221,26 @@ describe("restoreLocalState", () => {
       }),
       params
     );
+  });
+
+  it("an entity followed without a versionId (JSON drops the undefined key) keeps its commits", async () => {
+    const store = createLocalStore<any>();
+    const client = createClient<any>({ transport: {} as any, store });
+    await client.useEntities(["user"]);
+    // e.g. setSession with a user before it kept the versionId
+    await client.follow({ entityName: "user", entity: { id: "u1", name: "a" }, versionId: undefined as any });
+    await client.commit({ entityName: "user", id: "u1", operation: { $set: { name: "b" } } });
+    for (const input of [
+      JSON.parse(JSON.stringify(store.getState())),
+      JSON.parse(JSON.stringify(toPersistedState(store.getState(), { session: false }))),
+    ]) {
+      const { state, report } = restoreLocalState<any>(input);
+      expect(report.issues).toEqual([]);
+      const info = state.entities.user.u1;
+      expect(info.versionId).toBeUndefined();
+      expect(info.commits).toEqual([{ $set: { name: "b" } }]);
+      expect(info.head).toEqual({ id: "u1", name: "b" });
+    }
   });
 
   it("restore({ session: false }) drops a saved session", () => {

@@ -15,7 +15,11 @@ export type PersistedClientOptions<TM extends GeneralTypeMap> = Omit<
   "store"
 > & {
   persistence: Omit<PersistenceOptions<TM>, "store"> & {
-    /** Options of `restoreLocalState` (whether to restore the session). */
+    /**
+     * Options of `restoreLocalState`. `session` defaults to the `session`
+     * of the persistence: a session found in the snapshot is not restored
+     * when sessions are not persisted.
+     */
     restore?: RestoreOptions;
     /**
      * What to do when the stored snapshot cannot be read (report status
@@ -52,7 +56,10 @@ export class UnreadablePersistedStateError extends Error {
  * starts saving it (`createPersistence`).
  *
  * Rejects when `load` rejects or (unless `discardUnreadable`) when the
- * snapshot cannot be read; nothing is saved then. The pending commits of
+ * snapshot cannot be read; nothing is saved then. A snapshot that differs
+ * from what would be saved now (format 0, repaired, or saved with a
+ * session while `session` is `false`) is rewritten once at start
+ * (`saveOnStart`, unless given). The pending commits of
  * the restored state are not pushed: call `client.resume()` when the
  * application is ready (e.g. after login, when online). `report` tells
  * what was dropped or repaired.
@@ -72,7 +79,10 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
     ...saveOptions
   } = persistenceOptions;
   const snapshot = await saveOptions.adapter.load();
-  const { state, report } = restoreLocalState<TM>(snapshot, restore);
+  const { state, report } = restoreLocalState<TM>(snapshot, {
+    session: saveOptions.session,
+    ...restore,
+  });
   if (report.status === "rejected" && discardUnreadable !== true) {
     throw new UnreadablePersistedStateError(report, snapshot);
   }
@@ -81,6 +91,13 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
     store: createLocalStore<TM>(state, storeOptions),
   });
   const persistence = createPersistence<TM>({
+    // Rewrite a snapshot that differs from what would be saved now: of
+    // format 0, repaired, or possibly holding a session no longer persisted.
+    saveOnStart:
+      report.status !== "empty" &&
+      (report.format !== 1 ||
+        report.status !== "restored" ||
+        !saveOptions.session),
     ...saveOptions,
     store: client.store,
   });

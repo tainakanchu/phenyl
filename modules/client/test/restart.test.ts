@@ -385,6 +385,40 @@ describe("createPersistedClient", () => {
     expect(client.getState().entities).toEqual({});
   });
 
+  it("session: false drops a stored session from the state and, once at start, from the storage (format 0 rewritten)", async () => {
+    const env = await createEnv();
+    await env.client.commit({ ...env.ref, operation: A });
+    const legacy = {
+      ...JSON.parse(JSON.stringify(env.client.getState())),
+      session: { id: "secret", entityName: "user", userId: "u", expiredAt: "" },
+    };
+    const adapter = createInMemoryPersistenceAdapter(legacy);
+    const { client, persistence, report } = await createPersistedClient<any>({
+      transport: createControllableClient(env.backend).client,
+      persistence: { adapter, session: false, throttleMs: 0 },
+    });
+    expect(report.format).toBe(0);
+    expect(client.getState()).not.toHaveProperty("session");
+    expect(await persistence.flush()).toBe(true);
+    const stored = JSON.parse(adapter.saved!);
+    expect(stored.format).toBe(1);
+    expect(adapter.saved).not.toContain("secret");
+    expect(stored.state.entities[ENTITY][env.id].commits).toEqual([A]);
+  });
+
+  it("a snapshot of the current format, restored as saved: not rewritten at start", async () => {
+    const env = await createEnv();
+    await env.client.commit({ ...env.ref, operation: A });
+    await env.persistence.flush();
+    const saves = env.adapter.saves;
+    const { persistence } = await createPersistedClient<any>({
+      transport: createControllableClient(env.backend).client,
+      persistence: { adapter: env.adapter, session: true, throttleMs: 0 },
+    });
+    expect(await persistence.flush()).toBe(true);
+    expect(env.adapter.saves).toBe(saves);
+  });
+
   it("a failing load rejects", async () => {
     const adapter = createInMemoryPersistenceAdapter();
     adapter.load = () => Promise.reject(new Error("io"));
