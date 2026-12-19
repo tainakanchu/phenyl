@@ -504,14 +504,16 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     final = false
   ): void {
     if (this.devtools.active) {
-      const error = summarizeSyncError(fields.error);
-      const followUpError = summarizeSyncError(fields.followUpError);
-      this.devtools.queue({
-        type: "outcome",
-        tag,
-        status,
-        ...(error ? { error } : {}),
-        ...(followUpError ? { followUpError } : {}),
+      this.instrument(() => {
+        const error = summarizeSyncError(fields.error);
+        const followUpError = summarizeSyncError(fields.followUpError);
+        this.devtools.queue({
+          type: "outcome",
+          tag,
+          status,
+          ...(error ? { error } : {}),
+          ...(followUpError ? { followUpError } : {}),
+        });
       });
     }
     if (!this.outcomes.has(tag) || this.outcomes.get(tag)?.final) return;
@@ -561,55 +563,92 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
+   * Runs developer-tool instrumentation: whatever it throws is reported
+   * (`onSyncListenerError`) and never reaches the engine (ADR-0016).
+   */
+  private instrument(fn: () => void): void {
+    try {
+      fn();
+    } catch (error) {
+      this.devtools.reportError(error);
+    }
+  }
+
+  /**
    * Calls the transport (`send`) with the developer-tool events of the
-   * request (ADR-0016): `sent` now, `settled` when its promise settles
-   * (observed on a branch of its own: the promise returned is the
-   * transport's, unchanged). Without a listener, exactly `send()`.
-   * `lastRequestId` is the id of this request once it returns.
+   * request (ADR-0016): `sent` now, `settled` when its promise settles.
+   * The promise returned is the transport's, unchanged, and `send` is
+   * called exactly once. The settlement is observed on a branch of its own
+   * (`Promise.prototype.then`, every error caught) only when the transport
+   * returned a native promise: calling `then` of another thenable may
+   * start its work again (a lazy thenable), so it gets no `settled` event.
+   * Without a listener, exactly `send()`. `lastRequestId` is the id of
+   * this request once it returns.
    */
   private traced<T>(
     describe: () => RequestDescription,
     send: () => Promise<T>
   ): Promise<T> {
     const devtools = this.devtools;
-    if (!devtools.active) {
-      this.lastRequestId = undefined;
-      return send();
-    }
-    const request = describe();
-    const requestId = devtools.requestId();
-    this.lastRequestId = requestId;
-    const { method, entityName, id, tag } = request;
-    const base = {
-      type: "request" as const,
-      requestId,
-      method,
-      ...(entityName === undefined ? {} : { entityName, id }),
-      ...(tag === undefined ? {} : { tag }),
-    };
-    devtools.queue({ ...base, ...request, phase: "sent" });
-    const settled = (event: Partial<DevtoolsRequestEvent>) => {
-      devtools.queue({ ...base, ...event, phase: "settled" } as DevtoolsEvent);
-      devtools.flush();
-    };
+    this.lastRequestId = undefined;
+    if (!devtools.active) return send();
+    let settled: ((event: Partial<DevtoolsRequestEvent>) => void) | undefined;
+    let withData = false;
+    this.instrument(() => {
+      const request = describe();
+      const requestId = devtools.requestId();
+      const { method, entityName, id, tag } = request;
+      const base = {
+        type: "request" as const,
+        requestId,
+        method,
+        ...(entityName === undefined ? {} : { entityName, id }),
+        ...(tag === undefined ? {} : { tag }),
+      };
+      devtools.queue({ ...base, ...request, phase: "sent" });
+      this.lastRequestId = requestId;
+      withData = method === "push" || method === "pull";
+      settled = (event) => {
+        devtools.queue({
+          ...base,
+          ...event,
+          phase: "settled",
+        } as DevtoolsEvent);
+        devtools.flush();
+      };
+    });
+    const observe = settled;
     let promise: Promise<T>;
     try {
       promise = send();
     } catch (error) {
-      settled({ ok: false, error: summarizeSyncError(toError(error)) });
+      if (observe !== undefined) {
+        this.instrument(() =>
+          observe({ ok: false, error: summarizeSyncError(toError(error)) })
+        );
+      }
       throw error;
     }
-    const withData = method === "push" || method === "pull";
-    Promise.resolve(promise).then(
-      (result) =>
-        settled({
-          ok: true,
-          ...(withData
-            ? { result: summarizeResult(result), data: result }
-            : {}),
-        }),
-      (error) => settled({ ok: false, error: summarizeSyncError(error) })
-    );
+    if (observe !== undefined && promise instanceof Promise) {
+      Promise.prototype.then
+        .call(
+          promise,
+          (result: T) =>
+            this.instrument(() =>
+              observe({
+                ok: true,
+                ...(withData
+                  ? { result: summarizeResult(result), data: result }
+                  : {}),
+              })
+            ),
+          (error: unknown) =>
+            this.instrument(() =>
+              observe({ ok: false, error: summarizeSyncError(error) })
+            )
+        )
+        .catch(() => {});
+    }
     return promise;
   }
 
@@ -664,8 +703,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     entityName: EntityNameOf<TM>;
     versionId: string | null | undefined;
   }): Promise<unknown> {
-    return this.traced(() => pullRequestOf(query), () =>
-      this.transport.pull(query as any, this.sessionId)
+    return this.traced(
+      () => pullRequestOf(query),
+      () => this.transport.pull(query as any, this.sessionId)
     );
   }
 
@@ -2040,8 +2080,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // Neither the command (credentials) nor the result (session) is in
     // the developer-tool events.
     const response = await settle(() =>
-      this.traced(() => ({ method: "login", tag }), () =>
-        this.transport.login(command, this.sessionId)
+      this.traced(
+        () => ({ method: "login", tag }),
+        () => this.transport.login(command, this.sessionId)
       )
     );
     if (!response.ok) {
@@ -2079,8 +2120,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   async logout<UN extends UserEntityNameOf<TM>>(
     command: LogoutActionOf<TM, UN>["payload"]
   ) {
-    await this.traced(() => ({ method: "logout" }), () =>
-      this.transport.logout(command, this.sessionId)
+    await this.traced(
+      () => ({ method: "logout" }),
+      () => this.transport.logout(command, this.sessionId)
     );
     return this.resetState();
   }
@@ -2516,15 +2558,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // Without a timeout: no timer and no race, the transport is called as
       // before (the response is handled by `handlePushResponse`).
       const response = await settle(() =>
-        this.traced(() => pushRequestOf(task), () =>
-          this.transport.push(task.command, this.sessionId)
+        this.traced(
+          () => pushRequestOf(task),
+          () => this.transport.push(task.command, this.sessionId)
         )
       );
       return this.handleTimelyPushResponse(task, session, response);
     }
     const late = settle(() =>
-      this.traced(() => pushRequestOf(task), () =>
-        this.transport.push(task.command, this.sessionId)
+      this.traced(
+        () => pushRequestOf(task),
+        () => this.transport.push(task.command, this.sessionId)
       )
     );
     const requestId = this.lastRequestId;

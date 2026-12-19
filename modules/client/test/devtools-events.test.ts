@@ -61,7 +61,11 @@ describe("engine developer-tool events", () => {
       ["operation", "end"],
     ]);
     const [start, , sent, settled, outcome, registry, end] = events as any[];
-    expect(outcome).toEqual({ type: "outcome", tag: "tag-1", status: "confirmed" });
+    expect(outcome).toEqual({
+      type: "outcome",
+      tag: "tag-1",
+      status: "confirmed",
+    });
     expect(start).toMatchObject({
       operation: "push",
       entityName: ENTITY,
@@ -69,7 +73,10 @@ describe("engine developer-tool events", () => {
       tag: "tag-1",
       queued: false,
     });
-    expect(end).toMatchObject({ operationId: start.operationId, failed: false });
+    expect(end).toMatchObject({
+      operationId: start.operationId,
+      failed: false,
+    });
     expect(sent).toMatchObject({
       method: "push",
       tag: "tag-1",
@@ -210,5 +217,169 @@ describe("engine developer-tool events", () => {
     ]);
     expect(onError).toHaveBeenCalledWith(failure);
     await persistence.stop();
+  });
+
+  describe("instrumentation never changes the operation", () => {
+    async function clientWith(transport: Record<string, unknown>) {
+      const env = await createSyncServer();
+      const client = createClient<any>({
+        transport: { ...env.server, ...transport } as any,
+      });
+      client.useEntities([ENTITY] as any);
+      await client.follow({
+        entityName: ENTITY,
+        entity: env.inserted.entity,
+        versionId: env.inserted.versionId,
+      } as any);
+      await client.commit({
+        entityName: ENTITY,
+        id: env.id,
+        operation: { $inc: { n: 1 } },
+      } as any);
+      return { env, client };
+    }
+
+    for (const [name, make] of [
+      ["a null-prototype object", () => Object.create(null)],
+      [
+        "an error whose message getter throws",
+        () => {
+          const e: any = new Error("x");
+          Object.defineProperty(e, "message", {
+            get() {
+              throw new Error("getter");
+            },
+          });
+          e.type = "BadRequest";
+          return e;
+        },
+      ],
+    ] as const) {
+      it(`a push rejected with ${name}: same outcome and state.error with a listener`, async () => {
+        // Whatever the engine does without a listener (here: reject, or
+        // record the error), it does the same with one.
+        const run = async (listen: boolean) => {
+          const thrown = make();
+          const { client, env } = await clientWith({
+            push: () => Promise.reject(thrown),
+          });
+          const events: DevtoolsEvent[] = [];
+          if (listen) client.onDevtoolsEvent((e) => events.push(e));
+          const settled = await client
+            .pushWithOutcome({ entityName: ENTITY, id: env.id } as any)
+            .then(
+              (outcome) => ({
+                status: outcome.status,
+                same: outcome.error === thrown,
+              }),
+              (error) => ({
+                rejected: error === thrown ? "thrown" : String(error),
+              })
+            );
+          await flush();
+          return {
+            settled,
+            hasError: client.getState().error !== undefined,
+            events,
+          };
+        };
+        const without = await run(false);
+        const withListener = await run(true);
+        expect(withListener.settled).toEqual(without.settled);
+        expect(withListener.hasError).toBe(without.hasError);
+        expect(
+          withListener.events.some(
+            (e: any) => e.type === "request" && e.phase === "settled"
+          )
+        ).toBe(true);
+      });
+    }
+
+    it("a lazy thenable from the transport is not called twice by the observation", async () => {
+      let thens = 0;
+      const env = await createSyncServer();
+      const lazy = (run: () => Promise<unknown>) => ({
+        then(resolve: any, reject: any) {
+          thens++;
+          return run().then(resolve, reject);
+        },
+      });
+      const client = createClient<any>({
+        transport: {
+          ...env.server,
+          pull: (q: any) => lazy(() => env.server.pull(q)),
+        } as any,
+      });
+      client.useEntities([ENTITY] as any);
+      await client.follow({
+        entityName: ENTITY,
+        entity: env.inserted.entity,
+        versionId: env.inserted.versionId,
+      } as any);
+      client.onDevtoolsEvent(() => {});
+      await client.pull({ entityName: ENTITY, id: env.id } as any);
+      expect(thens).toBe(1);
+    });
+
+    it("no unhandled rejection from the observation branch when building the settled event throws", async () => {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const { client, env } = await clientWith({
+          push: () =>
+            Promise.resolve({
+              get hasEntity(): never {
+                throw new Error("getter");
+              },
+            }),
+        });
+        client.onDevtoolsEvent(() => {});
+        await client
+          .pushWithOutcome({ entityName: ENTITY, id: env.id } as any)
+          .catch(() => {});
+        await flush(10);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+      expect(unhandled).toEqual([]);
+    });
+
+    it("the promise of an operation settles after the same number of ticks with and without a listener", async () => {
+      const ticksOf = async (listen: boolean) => {
+        const env = await createSyncServer();
+        const client = createClient<any>({ transport: env.server });
+        client.useEntities([ENTITY] as any);
+        await client.follow({
+          entityName: ENTITY,
+          entity: env.inserted.entity,
+          versionId: env.inserted.versionId,
+        } as any);
+        await client.commit({
+          entityName: ENTITY,
+          id: env.id,
+          operation: { $inc: { n: 1 } },
+        } as any);
+        if (listen) client.onDevtoolsEvent(() => {});
+        const counts: number[] = [];
+        for (const op of [
+          () => client.pull({ entityName: ENTITY, id: env.id } as any),
+          () => client.push({ entityName: ENTITY, id: env.id } as any),
+        ]) {
+          let done = false;
+          op().then(() => {
+            done = true;
+          });
+          let ticks = 0;
+          while (!done && ticks < 10000) {
+            await Promise.resolve();
+            ticks++;
+          }
+          counts.push(ticks);
+        }
+        return counts;
+      };
+      expect(await ticksOf(true)).toEqual(await ticksOf(false));
+    });
   });
 });

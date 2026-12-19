@@ -263,11 +263,20 @@ export class DevtoolsHub {
       try {
         listener(event);
       } catch (error) {
-        try {
-          this.onListenerError(error);
-        } catch (reportError) {
-          reportListenerError(reportError);
-        }
+        this.reportError(error);
+      }
+    }
+  }
+
+  /** Reports an exception of a listener or of the instrumentation. */
+  reportError(error: unknown): void {
+    try {
+      this.onListenerError(error);
+    } catch (reportError) {
+      try {
+        reportListenerError(reportError);
+      } catch {
+        // Nothing more can be done.
       }
     }
   }
@@ -275,6 +284,15 @@ export class DevtoolsHub {
 
 /** `DevtoolsResultSummary` of a push / pull result. */
 export function summarizeResult(result: unknown): DevtoolsResultSummary {
+  try {
+    return summarizeResultOf(result);
+  } catch {
+    // A result that cannot be read (e.g. a getter that throws).
+    return {};
+  }
+}
+
+function summarizeResultOf(result: unknown): DevtoolsResultSummary {
   if (result == null || typeof result !== "object") return {};
   const r = result as {
     hasEntity?: unknown;

@@ -287,7 +287,9 @@ export function pushServerFailureUnknownError(e: any): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have applied the push. The commits are kept and are not pushed again until a pull shows that it was not applied (or resolveUnknown, or the entity is followed again). Do not commit them again.`,
+    message: `${PUSH_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(
+      e
+    )}); it may have applied the push. The commits are kept and are not pushed again until a pull shows that it was not applied (or resolveUnknown, or the entity is followed again). Do not commit them again.`,
   } as any);
 }
 
@@ -296,7 +298,9 @@ export function deleteServerFailureUnknownError(e: any): Error {
   return createError({
     type: "InvalidData",
     at: "local",
-    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(e)}); it may have deleted the entity. Pushes of the entity are refused until a pull tells (or resolveUnknown, or the entity is followed again).`,
+    message: `${DELETE_RESULT_UNKNOWN_ERROR_PREFIX}the server failed with an internal error (${messageOf(
+      e
+    )}); it may have deleted the entity. Pushes of the entity are refused until a pull tells (or resolveUnknown, or the entity is followed again).`,
   } as any);
 }
 
@@ -310,8 +314,13 @@ const SERVER_ERROR_TYPES = new Set([
 
 function messageStartsWith(error: unknown, prefix: string): boolean {
   if (error == null || typeof error !== "object") return false;
-  const { message } = error as { message?: unknown };
-  return typeof message === "string" && message.startsWith(prefix);
+  try {
+    const { message } = error as { message?: unknown };
+    return typeof message === "string" && message.startsWith(prefix);
+  } catch {
+    // A `message` getter that throws: not one of these errors.
+    return false;
+  }
 }
 
 /**

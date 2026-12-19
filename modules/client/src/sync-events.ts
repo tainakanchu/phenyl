@@ -228,7 +228,9 @@ export function resolutionsOf(
         ? ["reauthenticate", "retryPush", "discardLocal", "dismiss"]
         : ["discardLocal", "retryPush", "dismiss"];
     case "invalid":
-      return source === "pull" ? ["pull", "dismiss"] : ["discardLocal", "dismiss"];
+      return source === "pull"
+        ? ["pull", "dismiss"]
+        : ["discardLocal", "dismiss"];
     case "unknown":
       return reason === "pushResult" || reason === "deleteResult"
         ? ["resolveUnknown", "dismiss"]
@@ -236,21 +238,44 @@ export function resolutionsOf(
   }
 }
 
-/** `SyncErrorSummary` of an error; `undefined` for none. */
+/**
+ * `SyncErrorSummary` of an error; `undefined` for none. Total: an error
+ * that cannot be read (a null-prototype object, a getter that throws)
+ * gives what could be read, and never throws.
+ */
 export function summarizeSyncError(
   error: unknown
 ): SyncErrorSummary | undefined {
   if (error == null) return undefined;
-  if (typeof error !== "object") return { message: String(error) };
+  if (typeof error !== "object") return { message: safeString(error) };
   const e = error as { type?: unknown; at?: unknown; message?: unknown };
+  const message = read(() => e.message);
   const summary: SyncErrorSummary = {
-    message: typeof e.message === "string" ? e.message : String(error),
+    message: typeof message === "string" ? message : safeString(error),
   };
-  if (typeof e.type === "string") summary.type = e.type;
-  if (typeof e.at === "string") summary.at = e.at;
-  const mark = writeResultOf(error);
+  const type = read(() => e.type);
+  if (typeof type === "string") summary.type = type;
+  const at = read(() => e.at);
+  if (typeof at === "string") summary.at = at;
+  const mark = read(() => writeResultOf(error));
   if (mark !== undefined) summary.writeResult = mark;
   return summary;
+}
+
+function read<T>(get: () => T): T | undefined {
+  try {
+    return get();
+  } catch {
+    return undefined;
+  }
+}
+
+function safeString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "unreadable error";
+  }
 }
 
 /** The event of a failure, or `undefined` when it is not a conflict. */
@@ -261,7 +286,13 @@ export function failureEvent(
   error: unknown,
   tag?: string
 ): SyncConflict | undefined {
-  const found = classifySyncFailure(error, source);
+  let found: SyncFailureClass | undefined;
+  try {
+    found = classifySyncFailure(error, source);
+  } catch {
+    // An error that cannot be read (e.g. a getter that throws).
+    return undefined;
+  }
   if (found === undefined) return undefined;
   const reason = "reason" in found ? found.reason : undefined;
   return withoutUndefined({
