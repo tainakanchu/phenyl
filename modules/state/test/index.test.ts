@@ -239,7 +239,7 @@ describe("register", () => {
         user: { "1": { id: "1", name: "Shin" } },
       },
     });
-    // @ts-ignore how do I add new Entity to existing EntityMap?
+    // @ts-expect-error "book" is not in EntityMap: registering an entity name the state does not have yet
     const operation = state.register("book", { id: "book01", title: "ABC-Z" });
     const expected = {
       $set: {
