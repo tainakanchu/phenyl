@@ -355,7 +355,8 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         entityName,
         versionId,
       });
-      if (result.hasEntity) throw new Error("result.operation should exist.");
+      if (!("operations" in result))
+        throw new Error("result.operation should exist.");
       assert(result.operations.length === 0);
     });
   });
