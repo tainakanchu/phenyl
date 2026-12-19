@@ -301,11 +301,11 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
   - build: `tsc -p tsconfig.build.json`
   - test: `vitest run`（mongodb は `test/scripts/run-tests.sh` で mongod を起動・停止。`MONGODB_URL` があれば既存の MongoDB を使い mongod を起動しない）
   - type-check: `tsc --noEmit`（`tsconfig.json` = `src` + `test`）
-  - lint: `oxlint src [test|type-test]`（**`--fix` なし**。修正は `lint:fix`）。対象は ESLint 時代と同じ 10 モジュール・同じ範囲
+  - lint: `oxlint src [test|type-test]`（**`--fix` なし**。修正は `lint:fix`）。対象は ESLint 時代と同じ 10 モジュール・同じ範囲。それ以外のモジュール/ディレクトリは `oxlint -c ../../.oxlintrc.ts-comments.json ...`（`ban-ts-comment` のみ）
   - interfaces の test: `tsc -p tsconfig.type-test.json`（`tsconfig.json` を継承し `type-test/**/*` を include。以前の `tsc --ignoreConfig type-test/**/*.ts` は D37 のとおり helpers しか検査していなかった）
 - Vitest: ルート `vitest.shared.mts`（node 環境、`**/*.test.ts`、`modules/*/lib` を externalize して Node にそのまま読ませる）＋ 各モジュール `vitest.config.mts`。ルート `vitest.config.mts` の `projects` で `pnpm exec vitest run` が全モジュールを 1 プールで並列実行する。テストは `describe`/`it`/`expect` 等を `"vitest"` から明示 import（globals なし）。central-state / mongodb は testTimeout 10 秒、mongodb は `fileParallelism: false`。
 - テストサーバーは全て OS 割り当てポート（`listen(0)`）。redux の `--runInBand` は不要になった。
-- oxlint（`.oxlintrc.json`）: ESLint 7 の `eslint:recommended` のうち oxlint にある 52/57 ルール + `no-unused-vars`（typescript-eslint 4 と同じ `caughtErrors: "none"`）+ `prefer-arrow-callback`。他カテゴリは無効。`typescript/ban-ts-comment` で `@ts-ignore` / `@ts-nocheck` を禁止し、`@ts-expect-error` は 3 文字以上の理由付きのみ許可（`modules/api-explorer-client/**` は override で除外）。ただし lint が走るのは上記 lint script の範囲だけ（lint script の無いモジュールと `test` を lint しないモジュールは対象外）。
+- oxlint（`.oxlintrc.json`）: ESLint 7 の `eslint:recommended` のうち oxlint にある 52/57 ルール + `no-unused-vars`（typescript-eslint 4 と同じ `caughtErrors: "none"`）+ `prefer-arrow-callback`。他カテゴリは無効。`typescript/ban-ts-comment` で `@ts-ignore` / `@ts-nocheck` を禁止し、`@ts-expect-error` は 3 文字以上の理由付きのみ許可（`modules/api-explorer-client/**` は override で除外）。全ルールの lint 対象外だったディレクトリ（lint script の無い central-state / http-client / memory-db / mongodb / redux / state / sync-core / websocket-server と、rest-api の `test`、api-explorer の `examples`）は、このルールだけを持つ `.oxlintrc.ts-comments.json` で検査する（全ルールを広げると既存の指摘が 9 件出て、うち `hasOwnProperty` は実行時コードの変更が要るため）。`@ts-nocheck` は理由付きのみ許可（redux の legacy 凍結コピー 1 件）。
 
 ### 5.3 tsconfig / 出力形式
 

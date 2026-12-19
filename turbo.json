@@ -3,7 +3,8 @@
   "globalDependencies": [
     "tsconfig.base.json",
     "vitest.shared.mts",
-    ".oxlintrc.json"
+    ".oxlintrc.json",
+    ".oxlintrc.ts-comments.json"
   ],
   "tasks": {
     "build": {

@@ -22,6 +22,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "lint": "oxlint -c ../../.oxlintrc.ts-comments.json src test",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
   },

@@ -18,7 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf lib",
-    "lint": "oxlint src",
+    "lint": "oxlint src && oxlint -c ../../.oxlintrc.ts-comments.json test",
     "lint:fix": "oxlint --fix src",
     "test": "vitest run",
     "type-check": "tsc --noEmit",
