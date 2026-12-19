@@ -241,10 +241,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * The entities (`entityKey`) whose unknown pushes were given up by
    * `resolveUnknown(..., "retry")`: their next push may resend operations
    * the server already applied after its base, which its result then
-   * reports among the server's operations (`echoableOwnOf`). Forgotten by
-   * a confirmed push of the entity, and on logout / reset.
+   * reports among the server's operations (`echoableOwnOf`). Holds the
+   * lineage (generation) of the retry: a renewed lineage (follow,
+   * unfollow, delete) ends it. Forgotten by a confirmed push of the
+   * entity, by a pull applied to it (its base then includes what the
+   * server applied), on unfollow, and on logout / reset.
    */
-  private retriedUnknown = new Set<string>();
+  private retriedUnknown = new Map<string, string>();
   /**
    * Per-request timeout of the queued requests (`requestTimeoutMs`); none
    * when undefined.
@@ -858,7 +861,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       own.push(...this.confirmedOf(task.entityName, task.id).values());
     }
     if (
-      this.retriedUnknown.has(key) ||
+      this.retriedUnknown.get(key) ===
+        this.lineages.generationOf(task.entityName, task.id) ||
       this.unknownPushes.entriesOf(key).some((u) => u.kind === "push")
     ) {
       own.push(...task.sent.operations);
@@ -3312,6 +3316,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         : (c) => c.kind === "deleted"
     );
     if (outcome.type === "applied") {
+      // The local versionId now includes what the server applied.
+      this.retriedUnknown.delete(key);
       const { own, unsent } = this.ownAndUnsent(entityName, id, current);
       this.queueRebase(entityName, id, "pull", {
         sent: own,
@@ -3408,7 +3414,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (!followed || entries.length === 0) return this.assignToState(...ops);
     this.lineages.bump(entityName, id);
     if (mode === "retry" && entries.some((u) => u.kind === "push")) {
-      this.retriedUnknown.add(key);
+      this.retriedUnknown.set(key, this.lineages.generationOf(entityName, id));
     }
     if (mode === "discard") {
       const { state, persistIds } = this.readEntity(entityName, id);
@@ -3486,6 +3492,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ) {
     const { entityName, id } = payload;
     this.lineages.bump(entityName, id);
+    this.retriedUnknown.delete(entityKey(entityName, id));
     return this.assignToState(
       LocalStateUpdater.unfollow(this.state, entityName, id),
       ...this.clearUnreachedOpsIfAny(entityName, id)

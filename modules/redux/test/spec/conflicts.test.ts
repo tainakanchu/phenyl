@@ -578,6 +578,32 @@ for (const frontEnd of FRONT_ENDS) {
         expect((await env.serverEntity()).n).toBe(5);
       });
 
+      it("after resolveUnknown(retry), a pull that catches up ends the resend window: an identical foreign operation is reported again", async () => {
+        const env = await createEnv(frontEnd, {
+          requestTimeoutMs: TIMEOUT,
+          operationIdDedup: "off",
+        });
+        await env.counter.commit({ $set: { n: 5 } });
+        const p = env.counter.push();
+        await flush();
+        vi.advanceTimersByTime(TIMEOUT);
+        await p;
+        await env.take("push").executeOnServer();
+        await env.client.resolveUnknown(env.ref, "retry");
+        await settled(env, env.counter.pull());
+        env.client.dismissConflict(env.ref);
+        env.events.length = 0;
+        await env.otherPush({ $set: { n: 5 } });
+        await settled(env, env.counter.push());
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "samePath",
+            source: "push",
+            paths: ["n"],
+          }),
+        ]);
+      });
+
       it("retryPush does not give up an unknown push (no double apply on a server without dedup) unless acceptDoubleApply", async () => {
         const env = await createEnv(frontEnd, {
           requestTimeoutMs: TIMEOUT,
