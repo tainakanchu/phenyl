@@ -59,6 +59,12 @@ jobs:
       - run: pnpm type-check
       # The published declarations (lib/*.d.ts) compile without skipLibCheck
       - run: pnpm check:dts
+      # Every entry point loads with require() and import() and exports the
+      # same names (the same objects for client / react / redux), ADR-0018
+      - run: pnpm check:exports
+      # The packed tarballs: no sources or tests, every path the manifest
+      # names is packed, and @arethetypeswrong/cli finds no type problems
+      - run: pnpm check:pack
 
   test:
     runs-on: ubuntu-latest

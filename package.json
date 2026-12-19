@@ -30,6 +30,8 @@
     "build": "turbo build",
     "changeset": "changeset",
     "check:dts": "turbo build && node scripts/check-dts.mjs",
+    "check:exports": "turbo build && node scripts/check-exports.mjs",
+    "check:pack": "turbo build && node scripts/check-pack.mjs",
     "check:release": "node scripts/check-release.mjs",
     "clean": "turbo clean",
     "format": "prettier --write \"**/*.{ts,tsx,mts,cts,js,mjs,cjs}\"",
@@ -43,6 +45,7 @@
     "watch": "pnpm -r --parallel run watch"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.6",
     "@changesets/cli": "3.2.0",
     "oxlint": "^1.98.0",
     "prettier": "3.10.3",
