@@ -1,0 +1,213 @@
+import {
+  GeneralUpdateOperation,
+  mergeUpdateOperations,
+  normalizeUpdateOperation,
+  parseDocumentPath,
+} from "sp2";
+import deepEqual from "fast-deep-equal";
+
+/**
+ * Conflict detection between local operations and operations that came
+ * from the server (ADR-0015). Pure and informational: nothing here decides
+ * which side wins. The server applies operations in the order it receives
+ * them (a push is applied on top of the latest version); these functions
+ * only tell an application whether its local operations touched the same
+ * part of the document as concurrent operations of others.
+ */
+
+/** What `classifyRebase` found. */
+export type RebaseClassification =
+  /** Local and foreign operations touched overlapping paths. */
+  | { kind: "samePath"; paths: string[] }
+  /** Foreign operations were rebased under the local ones without overlap. */
+  | { kind: "rebased" };
+
+/**
+ * The document paths an update operation changes, in dot notation with
+ * array indices as segments (`a[0].b` is `a.0.b`), in the order of first
+ * appearance and without duplicates.
+ *
+ * - A bare operand (no operator) is a `$set`.
+ * - Every operator changes the paths of its operand keys (`$set`, `$inc`,
+ *   `$push`, `$pull`, `$unset`, `$append`, ...; also operators sp2 may add
+ *   later, as long as their keys are paths).
+ * - `$rename: { "a.b": "c" }` changes `a.b` and the renamed field `a.c`
+ *   (sp2's value is a field name, not a path).
+ *
+ * Malformed input (not an object, an operand that is not an object, a path
+ * that cannot be parsed) contributes nothing; this never throws.
+ */
+export function changedPaths(operation: GeneralUpdateOperation): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (segments: (string | number)[]) => {
+    const path = segments.map(String).join(".");
+    if (path === "" || seen.has(path)) return;
+    seen.add(path);
+    out.push(path);
+  };
+  if (operation == null || typeof operation !== "object") return out;
+  const keys = Object.keys(operation);
+  const hasOperator = keys.some((key) => key.startsWith("$"));
+  const entries: [string, unknown][] = hasOperator
+    ? keys.map((key) => [key, (operation as Record<string, unknown>)[key]])
+    : [["$set", operation]];
+  for (const [operator, operand] of entries) {
+    if (operand == null || typeof operand !== "object") continue;
+    for (const docPath of Object.keys(operand)) {
+      const segments = segmentsOf(docPath);
+      if (segments === undefined) continue;
+      add(segments);
+      if (operator === "$rename") {
+        const renamed = (operand as Record<string, unknown>)[docPath];
+        if (typeof renamed === "string" && renamed !== "") {
+          add([...segments.slice(0, -1), renamed]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** The segments of a document path, or `undefined` when unparsable. */
+function segmentsOf(docPath: string): (string | number)[] | undefined {
+  try {
+    const segments = parseDocumentPath(docPath);
+    return Array.isArray(segments) && segments.length > 0
+      ? segments
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether two paths (dot notation, as returned by `changedPaths`; document
+ * paths are normalized too) designate overlapping parts of a document: the
+ * same path, or one is a prefix of the other by whole segments (`a.b`
+ * overlaps `a.b.c` and `a`, but not `a.bc`).
+ */
+export function pathsOverlap(a: string, b: string): boolean {
+  const x = normalizedSegments(a);
+  const y = normalizedSegments(b);
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    if (x[i] !== y[i]) return false;
+  }
+  return true;
+}
+
+function normalizedSegments(path: string): string[] {
+  return (segmentsOf(path) ?? [path]).map(String);
+}
+
+/**
+ * The paths of `local` operations and of `remote` operations that overlap
+ * (`pathsOverlap`) a path of the other side: both sides' paths, sorted and
+ * without duplicates. Empty when the two sides touch disjoint parts of the
+ * document (then they commute, see the property test). Symmetric.
+ */
+export function overlappingPaths(
+  local: readonly GeneralUpdateOperation[],
+  remote: readonly GeneralUpdateOperation[]
+): string[] {
+  const localPaths = unique(local.flatMap((op) => changedPaths(op)));
+  const remotePaths = unique(remote.flatMap((op) => changedPaths(op)));
+  const out = new Set<string>();
+  for (const l of localPaths) {
+    for (const r of remotePaths) {
+      if (pathsOverlap(l, r)) {
+        out.add(l);
+        out.add(r);
+      }
+    }
+  }
+  return [...out].sort();
+}
+
+function unique(paths: string[]): string[] {
+  return [...new Set(paths)];
+}
+
+/**
+ * `incoming` (operations from the server: a push result's `operations`, a
+ * pull's `operations`, a VersionDiff's `operation`) without the client's
+ * own operations echoed back (`own`: operations the client has sent, whose
+ * application the server may report together with those of others).
+ *
+ * The own operations are removed as an ordered subsequence: the server
+ * applies the operations of one client in the order it sent them.
+ * Operations are compared normalized (a bare operand is a `$set`) and as
+ * JSON copies (what came over the wire). An incoming operation equal to
+ * the merge of the own operations (a VersionDiff of a multi-operation push
+ * carries one merged operation) is removed too. A foreign operation equal
+ * to an own one may be taken as own: it then changed nothing the own
+ * operation did not, which is not a conflict either.
+ */
+export function removeOwnOperations(
+  incoming: readonly GeneralUpdateOperation[],
+  own: readonly GeneralUpdateOperation[]
+): GeneralUpdateOperation[] {
+  if (own.length === 0) return [...incoming];
+  const ownKeys = own.map(canonicalOf);
+  const merged = own.length > 1 ? mergedCanonicalOf(own) : undefined;
+  const out: GeneralUpdateOperation[] = [];
+  let next = 0;
+  for (const op of incoming) {
+    const key = canonicalOf(op);
+    if (key !== undefined) {
+      if (next < ownKeys.length && deepEqual(key, ownKeys[next])) {
+        next++;
+        continue;
+      }
+      if (merged !== undefined && deepEqual(key, merged)) continue;
+    }
+    out.push(op);
+  }
+  return out;
+}
+
+/** The normalized JSON copy of an operation; `undefined` when impossible. */
+function canonicalOf(op: GeneralUpdateOperation): unknown {
+  try {
+    return JSON.parse(JSON.stringify(normalizeUpdateOperation(op as any)));
+  } catch {
+    return undefined;
+  }
+}
+
+function mergedCanonicalOf(ops: readonly GeneralUpdateOperation[]): unknown {
+  try {
+    return canonicalOf(mergeUpdateOperations(...(ops as any[])));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Classifies the rebase of local operations over operations from the
+ * server (ADR-0015):
+ *
+ * - `local`: the client's operations concerned (those it pushed, or its
+ *   pending commits not sent yet);
+ * - `incoming`: the server's operations they are (or will be) applied
+ *   after;
+ * - `own`: the client's own operations that `incoming` may contain
+ *   (`removeOwnOperations`).
+ *
+ * Returns `samePath` with `overlappingPaths` when the foreign operations
+ * touch a path the local ones touch, `rebased` when they touch disjoint
+ * paths, and `undefined` when there is nothing to classify (no local
+ * operation, or no foreign operation).
+ */
+export function classifyRebase(input: {
+  local: readonly GeneralUpdateOperation[];
+  incoming: readonly GeneralUpdateOperation[];
+  own?: readonly GeneralUpdateOperation[];
+}): RebaseClassification | undefined {
+  if (input.local.length === 0) return undefined;
+  const foreign = removeOwnOperations(input.incoming, input.own ?? []);
+  if (foreign.length === 0) return undefined;
+  const paths = overlappingPaths(input.local, foreign);
+  return paths.length > 0 ? { kind: "samePath", paths } : { kind: "rebased" };
+}
