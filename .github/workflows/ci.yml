@@ -18,6 +18,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      # Prettier (.prettierrc.js / .prettierignore); fix with `pnpm format`
+      - run: pnpm format:check
 
   type-check:
     runs-on: ubuntu-latest
