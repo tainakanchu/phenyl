@@ -18,7 +18,7 @@ export interface ReduxDevtoolsExtensionLike {
 export interface ReduxDevtoolsConnectionLike {
   init(state: unknown): void;
   send(action: { type: string; [key: string]: unknown }, state: unknown): void;
-  subscribe?(listener: (message: any) => void): (() => void) | void;
+  subscribe?(listener: (message: unknown) => void): (() => void) | void;
   unsubscribe?(): void;
 }
 

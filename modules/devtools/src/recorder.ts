@@ -24,7 +24,7 @@ import type {
  * (`onSyncEvent`).
  */
 export interface RecordableClient {
-  getState(): any;
+  getState(): unknown;
   subscribe(listener: () => void): () => void;
   onDevtoolsEvent?(listener: (event: DevtoolsEvent) => void): () => void;
   onSyncEvent?(listener: (event: SyncEvent) => void): () => void;
@@ -553,6 +553,10 @@ function infoView(info: any, includeData: boolean) {
 }
 
 /** See `SanitizedLocalState`. */
+export function sanitizeState(
+  state: unknown,
+  includeData: boolean
+): SanitizedLocalState;
 export function sanitizeState(
   state: any,
   includeData: boolean
