@@ -571,18 +571,30 @@ export interface Persistence {
    * Saves the latest state now if it was not saved yet (cancelling the
    * pending delay, after the save in progress). Resolves with `true` when
    * the latest durable state is saved, `false` when a save failed (the
-   * error went to `onError`). Never rejects.
+   * error went to `onError`) or after `stop()`. Never rejects.
    */
   flush(): Promise<boolean>;
   /**
-   * Cancels the pending save and removes the saved snapshot
-   * (`adapter.clear`, or saving the initial state when the adapter has no
-   * `clear`). Later changes are saved again. Never rejects.
+   * Removes the saved snapshot (`adapter.clear`, or saving the initial
+   * state when the adapter has no `clear`), after the save in progress, and
+   * cancels the pending save. Changes made from then on are saved again.
+   * Resolves with `true` when removed, `false` when it failed (the error
+   * went to `onError`; not retried) or after `stop()`. Never rejects.
    */
-  clear(): Promise<void>;
-  /** Stops saving (unsubscribes; a pending save is cancelled, not flushed). */
-  stop(): void;
+  clear(): Promise<boolean>;
+  /**
+   * Stops saving: unsubscribes, a pending save is cancelled (not flushed),
+   * and `flush()` / `clear()` do nothing from then on. Resolves once the
+   * save in progress (if any) has settled. On logout, to remove the saved
+   * state and stop: `await persistence.clear(); await persistence.stop();`.
+   */
+  stop(): Promise<void>;
 }
+
+/** The first delay (ms) before a failed save is retried (at least `throttleMs`). */
+const RETRY_MIN_MS = 1000;
+/** The longest delay (ms) between retries of a failed save. */
+const RETRY_MAX_MS = 60_000;
 
 function reportPersistenceError(error: unknown): void {
   try {
@@ -620,8 +632,10 @@ const timers = globalThis as unknown as {
  *   newer one).
  * - Changes of per-process parts only (network requests, online flag,
  *   error) are not saved (the durable parts keep their references).
- * - Adapter errors go to `onError`. A failed save is retried at the next
- *   change or `flush()`.
+ * - Adapter errors go to `onError`. A failed save is retried on a timer
+ *   while there are unsaved changes, after `max(throttleMs, 1 s)`, doubling
+ *   after each failure up to 60 s (and at `flush()`). A failed `clear()` is
+ *   not retried.
  */
 export function createPersistence<TM extends GeneralTypeMap>(
   options: PersistenceOptions<TM>
@@ -654,7 +668,10 @@ export function createPersistence<TM extends GeneralTypeMap>(
   let timer: unknown;
   let inFlight: Promise<boolean> | undefined;
   let stopped = false;
-  let lastFailed = false;
+  /** Consecutive failed saves (not clears): the retry backoff. */
+  let failedSaves = 0;
+  /** How the last write ended. */
+  let last: "ok" | "saveFailed" | "clearFailed" = "ok";
 
   const dirty = () => !same(durableOf(), saved);
 
@@ -665,23 +682,35 @@ export function createPersistence<TM extends GeneralTypeMap>(
     }
   };
 
-  const schedule = () => {
+  const schedule = (delay = throttleMs) => {
     if (stopped || timer !== undefined) return;
     timer = timers.setTimeout(() => {
       timer = undefined;
       // A save in progress reschedules when it ends.
       if (inFlight === undefined && dirty()) void save();
-    }, throttleMs);
+    }, delay);
   };
 
-  const run = async (write: () => Promise<void>, next: Durable) => {
+  const retryDelay = () =>
+    Math.min(
+      Math.max(throttleMs, RETRY_MIN_MS) * 2 ** Math.min(failedSaves - 1, 30),
+      RETRY_MAX_MS
+    );
+
+  const run = async (
+    write: () => Promise<void>,
+    next: Durable,
+    kind: "save" | "clear"
+  ) => {
     try {
       await write();
       saved = next;
-      lastFailed = false;
+      failedSaves = 0;
+      last = "ok";
       return true;
     } catch (error) {
-      lastFailed = true;
+      if (kind === "save") failedSaves++;
+      last = kind === "save" ? "saveFailed" : "clearFailed";
       report(error);
       return false;
     }
@@ -690,7 +719,10 @@ export function createPersistence<TM extends GeneralTypeMap>(
   const settle = (task: Promise<boolean>) => {
     inFlight = task.finally(() => {
       inFlight = undefined;
-      if (!lastFailed && dirty()) schedule();
+      if (!dirty()) return;
+      if (last === "saveFailed") schedule(retryDelay());
+      else if (last === "ok") schedule();
+      // After a failed clear, nothing is retried: the next change saves.
     });
     return inFlight;
   };
@@ -698,7 +730,11 @@ export function createPersistence<TM extends GeneralTypeMap>(
   const save = () => {
     const next = durableOf();
     const snapshot = toPersistedState(store.getState(), { session });
-    return settle(run(() => adapter.save(snapshot), next));
+    return settle(run(() => adapter.save(snapshot), next, "save"));
+  };
+
+  const settled = async () => {
+    while (inFlight !== undefined) await inFlight;
   };
 
   if (options.saveOnStart === true) {
@@ -712,17 +748,22 @@ export function createPersistence<TM extends GeneralTypeMap>(
 
   return {
     async flush() {
+      if (stopped) return false;
       cancelTimer();
-      while (inFlight !== undefined) await inFlight;
+      await settled();
+      if (stopped) return false;
       if (!dirty()) return true;
       cancelTimer();
       return save();
     },
     async clear() {
+      if (stopped) return false;
       cancelTimer();
-      while (inFlight !== undefined) await inFlight;
+      await settled();
+      if (stopped) return false;
+      cancelTimer();
       const next = durableOf();
-      await settle(
+      return settle(
         run(
           () =>
             adapter.clear
@@ -730,15 +771,16 @@ export function createPersistence<TM extends GeneralTypeMap>(
               : adapter.save(
                   toPersistedState(createInitialState<TM>(), { session })
                 ),
-          next
+          next,
+          "clear"
         )
       );
-      cancelTimer();
     },
-    stop() {
+    async stop() {
       stopped = true;
       cancelTimer();
       unsubscribe();
+      await settled();
     },
   };
 }

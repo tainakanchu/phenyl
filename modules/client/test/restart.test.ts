@@ -475,7 +475,7 @@ describe("createPersistedClient", () => {
     expect(await persistence.flush()).toBe(true);
     expect(env.adapter.saves).toBe(saves);
     expect(env.adapter.saved).toBe(stored);
-    persistence.stop();
+    await persistence.stop();
 
     // Opt-in: rewritten at start.
     const opted = await createPersistedClient<any>({

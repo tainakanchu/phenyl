@@ -54,7 +54,7 @@ async function crashWithPushInFlight() {
   const call = env.take("push");
   expect(await persistence.flush()).toBe(true);
   await call.executeOnServer();
-  persistence.stop();
+  await persistence.stop();
   return { env, adapter, sentIds: call.payload.operationIds };
 }
 

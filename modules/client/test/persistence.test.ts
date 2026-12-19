@@ -732,7 +732,7 @@ describe("createPersistence", () => {
     expect(adapter.saves).toBe(1);
   });
 
-  it("adapter errors go to onError, never to the writer; a failed save is retried at the next change / flush", async () => {
+  it("adapter errors go to onError, never to the writer; a failed save is retried at flush()", async () => {
     let fail = true;
     const { adapter, store, persistence, errors } = await setup();
     const save = adapter.save.bind(adapter);
@@ -740,11 +740,117 @@ describe("createPersistence", () => {
     expect(() => follow(store, "a")).not.toThrow();
     await vi.advanceTimersByTimeAsync(100);
     expect(errors).toEqual([new Error("disk full")]);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(errors).toHaveLength(1); // no retry loop
     fail = false;
     expect(await persistence.flush()).toBe(true);
     expect(JSON.parse(adapter.saved!).state.entities.memo).toHaveProperty("a");
+  });
+
+  it("a failed save is retried on a timer with a bounded backoff while there are unsaved changes", async () => {
+    let fail = true;
+    const { adapter, store, errors } = await setup();
+    const save = adapter.save.bind(adapter);
+    const attempts: number[] = [];
+    adapter.save = (s: any) => {
+      attempts.push(Date.now());
+      return fail ? Promise.reject(new Error("disk full")) : save(s);
+    };
+    const start = Date.now();
+    follow(store, "a");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(attempts).toHaveLength(1);
+    // 1 s, 2 s, 4 s, ... after each failure, at most 60 s.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(attempts).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(attempts).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attempts).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const gaps = attempts.slice(1).map((t, i) => t - attempts[i]);
+    expect(Math.max(...gaps)).toBe(60_000);
+    expect(errors.length).toBe(attempts.length);
+    fail = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(JSON.parse(adapter.saved!).state.entities.memo).toHaveProperty("a");
+    const count = attempts.length;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(attempts).toHaveLength(count); // saved: no more retries
+    // The backoff starts again after a success.
+    fail = true;
+    follow(store, "b");
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(attempts).toHaveLength(count + 2);
+    expect(start).toBeLessThan(Date.now());
+  });
+
+  it("clear() resolves true / false; a failed clear is not retried (nor the state it cleared saved)", async () => {
+    const { adapter, store, persistence, errors } = await setup();
+    follow(store, "a");
+    expect(await persistence.flush()).toBe(true);
+    expect(await persistence.clear()).toBe(true);
+    expect(adapter.saved).toBeNull();
+    follow(store, "b");
+    expect(await persistence.flush()).toBe(true);
+    const saves = adapter.saves;
+    adapter.clear = () => Promise.reject(new Error("locked"));
+    expect(await persistence.clear()).toBe(false);
+    expect(errors).toEqual([new Error("locked")]);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(adapter.saves).toBe(saves);
+  });
+
+  it("a change during a slow clear() is saved after it", async () => {
+    const { adapter, store, persistence } = await setup();
+    follow(store, "a");
+    await persistence.flush();
+    let finish!: () => void;
+    const clear = adapter.clear!.bind(adapter);
+    adapter.clear = () =>
+      new Promise<void>((resolve) => {
+        finish = () => clear!().then(resolve);
+      });
+    const cleared = persistence.clear();
+    await vi.advanceTimersByTimeAsync(0);
+    follow(store, "b");
+    await vi.advanceTimersByTimeAsync(100);
+    finish();
+    expect(await cleared).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(JSON.parse(adapter.saved!).state.entities.memo).toHaveProperty("b");
+  });
+
+  it("stop() resolves after the save in progress; flush() / clear() after stop() write nothing and resolve false", async () => {
+    const { adapter, store, persistence } = await setup();
+    let finish!: () => void;
+    const save = adapter.save.bind(adapter);
+    adapter.save = (s: any) =>
+      new Promise<void>((resolve) => {
+        finish = () => save(s).then(resolve);
+      });
+    follow(store, "a");
+    await vi.advanceTimersByTimeAsync(100);
+    let stopped = false;
+    const stopping = persistence.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    finish();
+    await stopping;
+    expect(adapter.saves).toBe(1);
+    const saved = adapter.saved;
+    follow(store, "b");
+    adapter.save = save;
+    let clears = 0;
+    adapter.clear = async () => {
+      clears++;
+    };
+    expect(await persistence.flush()).toBe(false);
+    expect(await persistence.clear()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(adapter.saved).toBe(saved);
+    expect(clears).toBe(0);
   });
 
   it("a save that throws synchronously is reported too", async () => {
@@ -787,7 +893,7 @@ describe("createPersistence", () => {
     follow(store, "b");
     await persistence.flush();
     expect(adapter.saved).not.toBeNull();
-    persistence.stop();
+    await persistence.stop();
     follow(store, "c");
     await vi.advanceTimersByTimeAsync(1000);
     expect(JSON.parse(adapter.saved!).state.entities.memo).not.toHaveProperty("c");
