@@ -126,16 +126,47 @@ pnpm build
 
 This command generates `lib/**/*.js` and `lib/**/*.d.ts` from `src/**/*.ts`.
 
+## Changesets
+
+Versioning and publishing use [Changesets](https://changesets.dev). A pull request that changes something users can see (public API, behavior, types, the published files, runtime requirements) must include a changeset:
+
+```bash
+pnpm changeset
+```
+
+Pick the packages and the bump type (major / minor / patch) and describe the change for users, in English; it becomes their `CHANGELOG.md` entry. Commit the generated `.changeset/*.md` file with your change. For breaking changes, say what changed and what users have to do, and put the details in `docs/migration.md`. Changes to tests, docs or CI only need no changeset.
+
+All published `@phenyl/*` packages form one `fixed` group and are always released with the same version (see [ADR-0017](docs/adr/0017-changesets-fixed-versioning.md)), so a major changeset for one package makes the next release a major for all of them.
+
 ## Release
 
-**Must be a member of the npm organization's `phenyl-release-members` team.**
+**Must be a member of the npm organization's `phenyl-release-members` team.** Publishing is done by hand; there is no automated release workflow. The full procedure (in Japanese) is in [docs/release.md](docs/release.md).
 
-```
-npm whoami # Print your npm account that has already joined organization
-git checkout master
-pnpm clean # tsc does not remove the outputs of deleted sources from lib/
-pnpm build
-pnpm run publish
-```
+1. Version the packages in a pull request:
+   ```bash
+   git switch phenylene-master && git pull && pnpm install --frozen-lockfile
+   pnpm changeset status --verbose   # the versions that will be released
+   git switch -c release/<version>
+   pnpm version-packages             # changeset version + pnpm install --lockfile-only
+   ```
+   Review the bumped versions and `CHANGELOG.md` files, commit, and merge the pull request into `phenylene-master`.
+2. Publish from the merged `phenylene-master`:
+   ```bash
+   npm whoami                        # an account in the npm organization, with 2FA
+   pnpm changeset publish-plan       # what will be published (read-only)
+   pnpm release                      # pnpm clean, turbo build --force, changeset publish
+   git push --follow-tags            # the @phenyl/<name>@<version> tags created by changeset publish
+   ```
+   `pnpm release` removes `lib/` and rebuilds without the turbo cache, because `tsc` does not delete the output of deleted sources. `changeset publish` runs `pnpm publish` in each package, which replaces `workspace:^` with the released version range, and skips versions that are already on npm, so it can be re-run after a partial failure. Pass an OTP with `pnpm release --otp <code>`.
 
-Packages first published with a release (e.g. `@phenyl/client` and `@phenyl/sync-core`, which `@phenyl/redux` depends on) must be published in the same run (see `docs/migration.md`).
+To inspect the tarballs without publishing, run `pnpm clean && pnpm turbo run build --force` and then `pnpm changeset pack --out-dir <dir>` or `pnpm publish -r --dry-run --no-git-checks`.
+
+### Publishing a package for the first time
+
+Packages that are not on npm yet (with 5.0.0: `@phenyl/client`, `@phenyl/sync-core`, `@phenyl/react` and `@phenyl/devtools`) are published by the same `pnpm release`, but:
+
+- the publisher needs permission to create packages in the `@phenyl` scope (a member of the npm organization);
+- the package must have `"publishConfig": { "access": "public" }` (scoped packages are private by default); a workspace package that must not be published needs `"private": true`;
+- after the first publish, give the release team write access: `npm access grant read-write phenyl:phenyl-release-members @phenyl/<name>`.
+
+npm provenance can only be generated when publishing from a CI with OIDC (such as GitHub Actions), not from a local machine, so it is not enabled. See docs/release.md if publishing moves to CI.

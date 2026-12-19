@@ -193,8 +193,9 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 ### リリース時の注意
 
 - `@phenyl/client` と `@phenyl/sync-core` は未公開のパッケージである。次に `@phenyl/redux` を公開するときは、
-  同じ lerna の実行でこの二つも公開する（`@phenyl/redux` が `workspace:^` で依存しているため）。
-- 公開前に `pnpm clean` を実行してから build する。`tsc` は削除済みのソースに対応する出力を消さないため、
+  同じ公開でこの二つも公開する（`@phenyl/redux` が `workspace:^` で依存しているため）。全パッケージが Changesets の一つの `fixed` グループなので、
+  `pnpm release` は常に全パッケージを同じバージョンで公開する（ADR-0017、`docs/release.md`）。
+- 公開前に `pnpm clean` を実行してから build する（`pnpm release` が行う）。`tsc` は削除済みのソースに対応する出力を消さないため、
   そのままでは `modules/redux/lib` に古い `keyed-queue.js`、`utils.js`、`sync-core-adapter.js` が残って公開されてしまう。
 
 ## Phase 2: リクエストのタイムアウトと結果不明（ADR-0009）
@@ -238,7 +239,7 @@ DbClient が読み取りをセカンダリに送る設定（mongodb の `readPre
   （`never` で網羅性を検査するもの）がこの型を扱うまで型検査に失敗し得る）。
 - `@phenyl/utils`: `markWriteResult` / `markedServerErrorJSON` / `writeResultOf`。
 - `@phenyl/react`: `usePush(name, id)` / `useDelete(name, id)` / `useResolveUnknown(name, id)`（`createPhenylHooks` の戻り値にも含む）。`@phenyl/client` の同じリリースが必要
-  （lerna で同じバージョンを公開する）。
+  （Changesets の `fixed` グループで同じバージョンを公開する）。
 - 配布物: `@phenyl/client/in-memory` を package exports を読まない解決（TypeScript `moduleResolution: node`、package exports 無しの Metro）でも解決できるよう、
   パッケージ直下に `in-memory.js` / `in-memory.d.ts` を加えた。公開されないファイルを指していた `./test/*` の export を削除した。
 

@@ -283,19 +283,19 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 | oxlint | `^1.98.0` | `package.json`, `.oxlintrc.json` |
 | prettier | `3.10.3`（2026-12-19 に 2.3.1 から更新。Prettier 3 で既定が `"all"` に変わった `trailingComma` は、既存の整形に合わせて `"es5"` を明示。対象は TS / JS のソース（`**/*.{ts,tsx,mts,cts,js,mjs,cjs}`。`lib/` などの `.gitignore` 対象と凍結中の `modules/api-explorer-client` を除く）。Markdown / JSON / YAML は対象外） | `package.json`, `.prettierrc.js`, `.prettierignore` |
 | turbo | `^2.2.3` | `package.json` |
-| lerna-lite | `@lerna-lite/{cli,publish,run} ^5.9.2`（2026-12-19 に 1.17 から更新）、`npmClient: pnpm` | `lerna.json` |
+| Changesets | `@changesets/cli 3.2.0`（2026-12-19 に lerna-lite 5.9 から移行。全パッケージを一つの `fixed` グループで公開。ADR-0017） | `.changeset/config.json` |
 | tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |
 | sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^7.10.1`（2026-12-18 に 4.17.2 から段階的に更新。`bson` は直接依存しない。ADR-0013）。sp2 / ws は `pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
 
 - `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenyl/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
 - 内部依存は `workspace:^`（`modules/*/node_modules/@phenyl/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
 - `allowBuilds`: `core-js`（バナー表示のみ）と `esbuild`（バイナリ検査のみ）の install script を拒否し、install は非対話。
-- `lerna.json` の `packages` は明示列挙（lerna-lite 1.17 は `pnpm-workspace.yaml` も否定 glob も読まなかったため。5.9 でも明示列挙のまま）。`workspace:^` は publish 時に lerna-lite が置換する（publish は未実行）。
+- 公開は Changesets（ADR-0017、手順は `docs/release.md`）。パッケージは `pnpm-workspace.yaml` から読む（除外の glob も効く）。`workspace:^` は `changeset publish` が実行する `pnpm publish` が置換する。
 - `nyc` / `npm-run-all` / `.nycrc` は引き続き未使用のまま残存。
 
 ### 5.2 build / test / type-check / lint の起動
 
-- ルート: `build` = `turbo build`, `test` = `turbo test`, `type-check` = `turbo type-check`, `lint` = `turbo lint`, `lint:fix` = `turbo lint:fix`, `format` / `format:check` = Prettier, `check:dts` = `turbo build` の後に `scripts/check-dts.mjs`（公開する宣言ファイル = 各 package.json の `types` / `exports.*.types` / ルートの `.d.ts` を、パッケージごとに `skipLibCheck: false` で型検査。自前の宣言のエラーだけを失敗とし、依存パッケージの宣言のエラーは件数を表示する）, `publish` = `lerna publish`。**`prepare` は削除**（install 時に全モジュールを再ビルドしていた）。clone 後は `pnpm install && pnpm build`。
+- ルート: `build` = `turbo build`, `test` = `turbo test`, `type-check` = `turbo type-check`, `lint` = `turbo lint`, `lint:fix` = `turbo lint:fix`, `format` / `format:check` = Prettier, `check:dts` = `turbo build` の後に `scripts/check-dts.mjs`（公開する宣言ファイル = 各 package.json の `types` / `exports.*.types` / ルートの `.d.ts` を、パッケージごとに `skipLibCheck: false` で型検査。自前の宣言のエラーだけを失敗とし、依存パッケージの宣言のエラーは件数を表示する）, `watch` = `pnpm -r --parallel run watch`, `changeset` / `version-packages` / `release` = Changesets（`docs/release.md`）。ルートの `publish` スクリプトは削除（lerna がルートの `publish` lifecycle として再実行し得た）。**`prepare` は削除**（install 時に全モジュールを再ビルドしていた）。clone 後は `pnpm install && pnpm build`。
 - `turbo.json`: `globalDependencies` = `tsconfig.base.json`, `vitest.shared.mts`, `.oxlintrc.json`（以前はルート設定の変更でもキャッシュが再利用されていた）。`build` は `^build` 依存、`test` は `build` 依存、`type-check` は `^build` 依存（ワークスペースの型は `lib/*.d.ts` から解決）、`lint` は依存なし。
 - 各モジュールの script は素のバイナリ（`upbin` は削除。pnpm がパッケージとルートの `node_modules/.bin` を PATH に入れる）。
   - build: `tsc -p tsconfig.build.json`
@@ -349,7 +349,7 @@ CI (`.github/workflows/ci.yml`): `lint`, `type-check`（`pnpm type-check` の後
 | D11 | push のロックに期限切れ処理が無い (`timestamp` は書くだけ)。クラッシュ時に entity が永久ロックされる。`acquireLock` の `catch {}` は全例外を握りつぶすので、entity 不在も「ロック取得失敗」としてリトライ後 "timed out" になる | `entity-client.ts:385-408`, `versioning.ts:191-195` | 確認済み (期限機構なし) / entity 不在時の挙動は 推測 |
 | D12 | 複数 operation の push では各 op が別バージョンとなり、結果の `prevVersionId` は最後から 2 番目 (= push 前ではない中間バージョン) になる。VersionDiff の `prevVersionId` も同様に中間値のため、サブスクライバー側の `patch` が `prevVersionId` 不一致で無視され得る | `versioning.ts:270-279`, `entity-client.ts:315-324`, `create-version-diff.ts:66` | 確認済み (memory-db 実行: 2 op push の `prevVersionId` は push 前でも最終でもない中間版)。**変更しないと決定 (Phase 5)**: 直すと v4.2.0 クライアントの D4 で状態がずれる。push の VersionDiff は operation を持たないため、直しても購読側は適用できない。Phase 6 で扱う。wire ゴールデンテストで固定（`compatibility.md` §5-10、`migration.md`「Phase 5」） |
 | D13 | 古い依存: TypeScript 4.3.2 (2021), eslint 7.29.0, @typescript-eslint 4.28.0, prettier 2.3.1, ts-node 8.10.2, jest 27 + `@types/jest ^26`, `@types/node` 12.12.17 (ルート解決), express 4.17.1, cross-fetch 3.1.4, ws 7.x (lock に 6.2.1 も), `babel-register ^6.26.0` (websocket-*), power-assert 1.6.1, nodemon 2.0.7, react-scripts 4.0.3, `@types/mongodb ^4.0.0` (mongodb 4 は自前型を同梱。2026-12-18 に削除、ADR-0013) | ルート `package.json:40-58`, 各 `package.json`, `yarn.lock` | 確認済み（2026-12-18: TypeScript / eslint / @typescript-eslint / jest / ts-node / nodemon / @types/node は ADR-0006 で更新・削除済み。2026-12-19: express 4.22、cross-fetch 3.2、ws 7.5.15 に更新し、babel-register / @babel/register / power-assert / rimraf を削除。2026-12-19: prettier 3.10.3 に更新） |
-| D14 | `lerna.json` に `"lerna": "3.8.0"` が残存 (実体は lerna-lite。2026-12-19 に 5.9 へ更新)。`nyc`, `npm-run-all`, `.nycrc` が未使用 | `lerna.json:2`, `package.json:51-52` | 確認済み |
+| D14 | `lerna.json` に `"lerna": "3.8.0"` が残存 (実体は lerna-lite。2026-12-19 に 5.9 へ更新、同日に lerna-lite ごと削除し Changesets に移行)。`nyc`, `npm-run-all`, `.nycrc` が未使用 | `lerna.json:2`, `package.json:51-52` | 確認済み |
 | D15 | `websocket-client` の `types: "lib/esm/index.d.ts"` が存在しない。`browser` マップが `src` を指し配布物 (`files: ["lib",...]`) に含まれない | `websocket-client/package.json:15-18` | 確認済み (types) / 推測 (browser) |
 | D16 | `websocket-server` の `onMessage` で `let tag = null` (`:69`) を内側 `const { tag }` (`:73`) がシャドウするため、catch 内の `tag` は常に null。パース失敗等のエラー応答が相関できない | `websocket-server/src/websocket-server.ts:69,73,119` | 確認済み |
 | D17 | `PhenylWebSocketClient.handleGeneralGeneralRequestData` (名前重複 typo)。また `subscribe`/request のタイムアウトは `Error` メッセージが 30sec だが実タイマーは 10000ms | `websocket-client/src/index.ts` (`setTimeout(..., 10000)` と文言 "30sec" の不一致) | 確認済み |
