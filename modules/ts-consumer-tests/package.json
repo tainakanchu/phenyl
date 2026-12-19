@@ -2,17 +2,22 @@
   "name": "@phenyl/ts-consumer-tests",
   "version": "4.2.0",
   "private": true,
-  "description": "Compiles a TypeScript consumer of the published entry points under each moduleResolution (node10, node16 CommonJS and ES module, bundler) and runs the node16 outputs. Not published.",
+  "description": "Compiles a TypeScript consumer of the published entry points (named and default imports, a lib/* deep import) under each moduleResolution (node10, node16 CommonJS and ES module, bundler) and runs the node16 outputs. Not published.",
   "license": "Apache-2.0",
   "scripts": {
     "test": "node check.mjs"
   },
   "devDependencies": {
+    "@phenyl/api-explorer": "workspace:^",
     "@phenyl/client": "workspace:^",
     "@phenyl/devtools": "workspace:^",
+    "@phenyl/http-client": "workspace:^",
+    "@phenyl/http-server": "workspace:^",
     "@phenyl/react": "workspace:^",
     "@phenyl/redux": "workspace:^",
+    "@phenyl/rest-api": "workspace:^",
     "@phenyl/sync-core": "workspace:^",
+    "@phenyl/websocket-client": "workspace:^",
     "@types/react": "^19.3.4",
     "react": "^19.3.1",
     "typescript-6": "npm:typescript@6.0.3"

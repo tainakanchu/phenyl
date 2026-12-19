@@ -720,21 +720,36 @@ importers:
 
   modules/ts-consumer-tests:
     devDependencies:
+      '@phenyl/api-explorer':
+        specifier: workspace:^
+        version: link:../api-explorer
       '@phenyl/client':
         specifier: workspace:^
         version: link:../client
       '@phenyl/devtools':
         specifier: workspace:^
         version: link:../devtools
+      '@phenyl/http-client':
+        specifier: workspace:^
+        version: link:../http-client
+      '@phenyl/http-server':
+        specifier: workspace:^
+        version: link:../http-server
       '@phenyl/react':
         specifier: workspace:^
         version: link:../react
       '@phenyl/redux':
         specifier: workspace:^
         version: link:../redux
+      '@phenyl/rest-api':
+        specifier: workspace:^
+        version: link:../rest-api
       '@phenyl/sync-core':
         specifier: workspace:^
         version: link:../sync-core
+      '@phenyl/websocket-client':
+        specifier: workspace:^
+        version: link:../websocket-client
       '@types/react':
         specifier: ^19.3.4
         version: 19.3.4

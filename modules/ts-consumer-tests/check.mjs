@@ -104,7 +104,7 @@ for (const [name, [cmd, ...args], ext, type, options, runIt] of cases) {
       [
         "--input-type=module",
         "-e",
-        `${code} const bad = Object.entries(m.values).filter(([, v]) => typeof v !== "function" && typeof v !== "object"); if (bad.length) { console.error(bad); process.exit(1); }`,
+        `${code} const bad = [...Object.entries(m.values).filter(([, v]) => typeof v !== "function" && typeof v !== "object"), ...Object.entries(m.classes).filter(([, v]) => typeof v !== "function" || typeof v.prototype !== "object")]; if (bad.length) { console.error(bad); process.exit(1); }`,
       ],
       { encoding: "utf8", cwd: dir }
     );
