@@ -154,6 +154,12 @@ describe("PhenylHttpClient sends the encoded request as is", () => {
           headers: lowerCaseKeys(r.headers),
         }))
       );
+      // The client never sends a repeated key (which the servers reject with
+      // 400): its query string is at most the single key "d".
+      for (const { url: sent } of recorded) {
+        const keys = [...new URL(sent, "http://x").searchParams.keys()];
+        expect(keys).toEqual(keys.length === 0 ? [] : ["d"]);
+      }
     });
   }
 });
