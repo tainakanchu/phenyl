@@ -32,7 +32,8 @@ function createEvent(overrides: Partial<LambdaEvent>): LambdaEvent {
     path: "/api/diary/find",
     httpMethod: "GET",
     headers: {},
-    queryStringParameters: {},
+    queryStringParameters: null,
+    multiValueQueryStringParameters: null,
     pathParameters: {},
     requestContext: {
       accountId: "123456789012",
@@ -66,6 +67,7 @@ describe("createLambdaHandler", () => {
     const response = await invoke(
       createEvent({
         queryStringParameters: { d, sessionId: "s1" },
+        multiValueQueryStringParameters: { d: [d], sessionId: ["s1"] },
       }),
       received
     );
@@ -83,6 +85,62 @@ describe("createLambdaHandler", () => {
     const received: GeneralRequestData[] = [];
     const response = await invoke(
       createEvent({ path: "/api/diary/d1" }),
+      received
+    );
+    expect(response.statusCode).toBe(200);
+    expect(received).toEqual([
+      { method: "get", payload: { entityName: "diary", id: "d1" } },
+    ]);
+  });
+
+  // API Gateway (REST API) puts the last value of a repeated key in
+  // queryStringParameters and every value in multiValueQueryStringParameters.
+  it("responds 400 BadRequest to a repeated key", async () => {
+    for (const [name, values] of [
+      ["sessionId", ["a", "b"]],
+      ["d", ['{"where":{}}', '{"where":{"id":"x"}}']],
+      ["x", ["1", "1"]],
+    ] as const) {
+      const received: GeneralRequestData[] = [];
+      const response = await invoke(
+        createEvent({
+          queryStringParameters: { [name]: values[values.length - 1] },
+          multiValueQueryStringParameters: { [name]: [...values] },
+        }),
+        received
+      );
+      expect(received).toEqual([]);
+      expect(response.statusCode).toBe(400);
+      expect(JSON.parse(response.body)).toMatchObject({
+        type: "error",
+        payload: {
+          ok: 0,
+          at: "server",
+          type: "BadRequest",
+          message: expect.stringContaining(`"${name}"`),
+        },
+      });
+    }
+  });
+
+  it("uses queryStringParameters when there are no multi-value ones", async () => {
+    const received: GeneralRequestData[] = [];
+    const response = await invoke(
+      createEvent({ queryStringParameters: { sessionId: "s1" } }),
+      received
+    );
+    expect(response.statusCode).toBe(200);
+    expect(received[0]).toMatchObject({ sessionId: "s1" });
+  });
+
+  it("keeps a bracketed key as a string key (API Gateway does not nest)", async () => {
+    const received: GeneralRequestData[] = [];
+    const response = await invoke(
+      createEvent({
+        path: "/api/diary/d1",
+        queryStringParameters: { "d[x]": "1" },
+        multiValueQueryStringParameters: { "d[x]": ["1"] },
+      }),
       received
     );
     expect(response.statusCode).toBe(200);

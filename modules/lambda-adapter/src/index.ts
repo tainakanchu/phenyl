@@ -1,4 +1,4 @@
-import { ServerLogic } from "@phenyl/http-rules";
+import { ServerLogic, UncheckedHttpRequest } from "@phenyl/http-rules";
 
 import {
   HttpMethod,
@@ -18,7 +18,13 @@ export type LambdaEvent = {
   path: string;
   httpMethod: HttpMethod;
   headers: { [key: string]: string };
-  queryStringParameters: QueryStringParams;
+  /**
+   * The query string (API Gateway REST API, proxy integration): the last
+   * value of a repeated key, null when there is no query string.
+   */
+  queryStringParameters: QueryStringParams | null;
+  /** Every value of each key (null when there is no query string). */
+  multiValueQueryStringParameters?: { [key: string]: string[] } | null;
   pathParameters: { [key: string]: string };
   requestContext: {
     accountId: string;
@@ -56,15 +62,36 @@ export const createLambdaHandler = (
      */
     const logic = new ServerLogic(params);
 
-    const encodedHttpRequest = {
+    const encodedHttpRequest: UncheckedHttpRequest = {
       method: event.httpMethod,
       path: event.path,
       body: event.body,
       headers: event.headers,
-      qsParams: event.queryStringParameters,
+      qsParams: getQueryStringParams(event),
     };
     const encodedHttpResponse = await logic.handleRequest(encodedHttpRequest);
 
     cb(null, encodedHttpResponse);
   };
 };
+
+/**
+ * @private
+ * The query string params of the event, as ServerLogic expects them
+ * unchecked. queryStringParameters holds only the last value of a repeated
+ * key, so the values come from multiValueQueryStringParameters when present:
+ * a repeated key stays an array, which ServerLogic rejects (400 BadRequest)
+ * like the other adapters do.
+ */
+function getQueryStringParams(event: LambdaEvent): unknown {
+  const multi = event.multiValueQueryStringParameters;
+  if (multi == null) {
+    return event.queryStringParameters;
+  }
+  return Object.fromEntries(
+    Object.entries(multi).map(([key, values]) => [
+      key,
+      values.length === 1 ? values[0] : values,
+    ])
+  );
+}
