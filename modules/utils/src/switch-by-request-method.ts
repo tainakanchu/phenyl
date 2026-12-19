@@ -5,7 +5,7 @@ import {
   EntityNameOf,
   GeneralTypeMap,
   RequestDataHandlers,
-  RequestDataWithTypeMap
+  RequestDataWithTypeMap,
 } from "@phenyl/interfaces";
 
 export async function switchByRequestMethod<
@@ -118,7 +118,9 @@ export async function switchByRequestMethod<
 
     default:
       return funcs.notMatch ?
-        // @ts-ignore reqData.payload falls into `never` here.
+        // Known mismatch: RequestDataHandlers declares notMatch(reqData),
+        // but reqData.payload is passed here.
+        // @ts-expect-error reqData is `never` in the default branch.
           await funcs.notMatch(reqData.payload)
         : await funcs.handleDefault(reqData);
   }

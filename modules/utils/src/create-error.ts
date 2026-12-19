@@ -6,40 +6,59 @@ import {
   PhenylError,
   PhenylErrorType,
   ServerError,
-  ServerErrorType
+  ServerErrorType,
 } from "@phenyl/interfaces";
 
+/**
+ * The Error instance that createError() decorates in place.
+ * Every PhenylError property is optional until createError() has set it.
+ */
+type PhenylErrorInstance = Error & {
+  ok?: 0;
+  at?: ErrorLocation;
+  type?: PhenylErrorType;
+  detail?: unknown;
+  toJSON?: () => PhenylError;
+};
+
+/**
+ * What createError() reads from its argument: an Error, a PhenylError
+ * (or its JSON) or an ErrorDetail.
+ */
+type ErrorSource = {
+  message: string;
+  stack?: string;
+  at?: ErrorLocation;
+  type?: PhenylErrorType;
+  detail?: unknown;
+};
+
 const toJSONs = {
-  server: function toServerErrorJSON(): ServerError {
+  server: function toServerErrorJSON(
+    this: PhenylErrorInstance & { type: ServerErrorType }
+  ): ServerError {
     return {
       ok: 0,
       at: "server",
-      // @ts-ignore
       type: this.type,
-      // @ts-ignore
       message: this.message,
-      // @ts-ignore
       stack: this.stack,
-      // @ts-ignore
-      detail: this.detail
+      detail: this.detail,
     };
   },
 
-  local: function toLocalErrorJSON(): LocalError {
+  local: function toLocalErrorJSON(
+    this: PhenylErrorInstance & { type: LocalErrorType }
+  ): LocalError {
     return {
-      // @ts-ignore
       ok: 0,
       at: "local",
-      // @ts-ignore
       type: this.type,
-      // @ts-ignore
       message: this.message,
-      // @ts-ignore
       stack: this.stack,
-      // @ts-ignore
-      detail: this.detail
+      detail: this.detail,
     };
-  }
+  },
 };
 
 const guessErrorTypes = {
@@ -56,7 +75,7 @@ const guessErrorTypes = {
     }
 
     return "CodeProblem";
-  }
+  },
   /**
    * Create a PhenylError.
    * Phenyl error is instanceof Error.
@@ -67,38 +86,37 @@ const guessErrorTypes = {
 export function createError<D extends Object = Object>(
   error: Error | PhenylError<D> | string | ErrorDetail<D>,
   _type?: PhenylErrorType | null,
+  defaultLocation?: ErrorLocation
+): PhenylError<D> & Error;
+// The implementation signature is not part of the declaration output.
+export function createError(
+  error: ErrorSource | string,
+  _type?: PhenylErrorType | null,
   defaultLocation: ErrorLocation = "local"
-): PhenylError<D> & Error {
+): PhenylErrorInstance {
   if (typeof error === "string") {
     return createError(new Error(error), _type, defaultLocation);
   }
 
-  const e = error instanceof Error ? error : new Error(error.message);
+  const e: PhenylErrorInstance =
+    error instanceof Error ? error : new Error(error.message);
 
-  // @ts-ignore
   if (error.stack) e.stack = error.stack;
 
-  // @ts-ignore
   e.ok = 0;
 
-  // @ts-ignore
   e.at = error.at || defaultLocation;
 
-  // @ts-ignore
   e.type = error.type || _type || guessErrorTypes[e.at](e);
 
-  // @ts-ignore
   if (e.toJSON == null) {
     Object.defineProperty(e, "toJSON", {
-      // @ts-ignore
-      value: toJSONs[e.at]
+      value: toJSONs[e.at],
     });
   }
 
-  // @ts-ignore
   if (error.detail) e.detail = error.detail;
 
-  // @ts-ignore
   return e;
 }
 
@@ -109,8 +127,9 @@ export function createServerError<D extends Object = Object>(
   error: Error | ServerError<D> | string,
   _type?: ServerErrorType
 ): ServerError<D> & Error {
-  // @ts-ignore
-  return createError(error, _type, "server");
+  // createError() keeps `error.at` when the argument already has one, so a
+  // LocalError passed here stays local; the return type assumes it does not.
+  return createError<D>(error, _type, "server") as ServerError<D> & Error;
 }
 
 /**
@@ -120,6 +139,8 @@ export function createLocalError<D extends Object = Object>(
   error: Error | LocalError<D> | string,
   _type?: LocalErrorType
 ): LocalError<D> & Error {
-  // @ts-ignore
-  return createError(error, _type, "local");
+  // createError() keeps `error.at` when the argument already has one, so a
+  // ServerError passed here stays a server error; the return type assumes it
+  // does not.
+  return createError<D>(error, _type, "local") as LocalError<D> & Error;
 }

@@ -35,15 +35,14 @@ export function visitEntitiesInResponseData(
 
     case "pull":
     case "push": {
-      // @ts-ignore
-      if (resData.payload.entity == null) return resData;
-      // @ts-ignore
-      const newEntity = visitor(resData.payload.entity);
+      // Only some results carry an entity: SingleQueryResult for "pull"
+      // (not PulledPullQueryResult) and `hasEntity: 1` for "push".
+      type WithEntity = { payload: { entity?: Entity } };
+      if ((resData as WithEntity).payload.entity == null) return resData;
+      const newEntity = visitor((resData as WithEntity).payload.entity!);
 
-      const { $set, $docPath } = $bind<typeof resData>();
-      // @ts-ignore
-      if (newEntity === resData.payload.entity) return resData;
-      // @ts-ignore
+      const { $set, $docPath } = $bind<WithEntity>();
+      if (newEntity === (resData as WithEntity).payload.entity) return resData;
       return update(resData, $set($docPath("payload", "entity"), newEntity));
     }
 

@@ -26,8 +26,11 @@ export function createDirectClient(
 export function createDirectClient(
   restApiHandler: GeneralRestApiHandler
 ): GeneralRestApiClient {
-  // @ts-ignore casting to subtype
-  return new PhenylRestApiDirectClient(restApiHandler);
+  // A GeneralRestApiHandler handles every request too; it only lacks the
+  // method-correlated result type that RestApiHandler<TM> declares.
+  return new PhenylRestApiDirectClient(
+    restApiHandler as RestApiHandler<GeneralTypeMap>
+  );
 }
 
 /**
