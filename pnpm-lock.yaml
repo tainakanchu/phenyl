@@ -181,11 +181,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  tar@<8.0.2: ^8.0.2
-  glob@<14.0.6: ^14.0.6
-  minimatch@>=7.0.0 <11.0.8: ^11.0.8
-
 importers:
 
   .:
