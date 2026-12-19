@@ -19,24 +19,27 @@ const packageDir = (name: string) =>
   dirname(require.resolve(`${name}/package.json`));
 const reactTests = join(here, "..", "react");
 
+/** React, react-dom and React Testing Library of this package (React 18). */
+export const react18Aliases = [
+  { find: /^react$/, replacement: packageDir("react") },
+  { find: /^react\/(.*)$/, replacement: `${packageDir("react")}/$1` },
+  { find: /^react-dom$/, replacement: packageDir("react-dom") },
+  {
+    find: /^react-dom\/(.*)$/,
+    replacement: `${packageDir("react-dom")}/$1`,
+  },
+  {
+    find: /^@testing-library\/react$/,
+    replacement: packageDir("@testing-library/react"),
+  },
+];
+
 export default mergeConfig(
   shared,
   defineProject({
     root: reactTests,
     resolve: {
-      alias: [
-        { find: /^react$/, replacement: packageDir("react") },
-        { find: /^react\/(.*)$/, replacement: `${packageDir("react")}/$1` },
-        { find: /^react-dom$/, replacement: packageDir("react-dom") },
-        {
-          find: /^react-dom\/(.*)$/,
-          replacement: `${packageDir("react-dom")}/$1`,
-        },
-        {
-          find: /^@testing-library\/react$/,
-          replacement: packageDir("@testing-library/react"),
-        },
-      ],
+      alias: react18Aliases,
     },
     test: {
       name: "@phenyl/react (React 18)",

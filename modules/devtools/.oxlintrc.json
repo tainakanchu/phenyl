@@ -1,0 +1,55 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "../../.oxlintrc.json"
+  ],
+  "env": {
+    "builtin": true,
+    "es2022": true,
+    "node": true
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/index.ts",
+        "src/recorder.ts",
+        "src/redux-devtools.ts",
+        "src/react.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react-dom",
+                "message": "Only @phenyl/devtools/web may use react-dom: the other entries must run on React Native."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "react-dom/*"
+                ],
+                "message": "Only @phenyl/devtools/web may use react-dom: the other entries must run on React Native."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "navigator",
+          "localStorage",
+          "sessionStorage",
+          "location",
+          {
+            "name": "self",
+            "message": "The non-web entries of @phenyl/devtools must run on React Native: no host globals."
+          }
+        ]
+      }
+    }
+  ]
+}

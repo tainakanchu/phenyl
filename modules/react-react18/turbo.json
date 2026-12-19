@@ -1,12 +1,16 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/modules/react/src/**",
-        "$TURBO_ROOT$/modules/react/test/**"
+        "$TURBO_ROOT$/modules/react/test/**",
+        "$TURBO_ROOT$/modules/devtools/src/**",
+        "$TURBO_ROOT$/modules/devtools/test/**"
       ]
     }
   }

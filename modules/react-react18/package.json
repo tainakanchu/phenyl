@@ -5,10 +5,11 @@
   "description": "Runs the @phenyl/react test suite against React 18 (the supported floor). Not published.",
   "license": "Apache-2.0",
   "scripts": {
-    "test": "vitest run && vitest run -c vitest.redux.config.mts"
+    "test": "vitest run && vitest run -c vitest.redux.config.mts && vitest run -c vitest.devtools.config.mts"
   },
   "devDependencies": {
     "@phenyl/client": "workspace:^",
+    "@phenyl/devtools": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/react": "workspace:^",
     "@phenyl/redux": "workspace:^",

@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    // Type-check only (the build uses tsconfig.build.json). The tests
+    // import the harness of @phenyl/redux, whose inferred types are not
+    // portable declarations.
+    "declaration": false,
+    "types": [],
+    "lib": ["ES2022", "DOM"],
+    "jsx": "react-jsx"
+  },
+  "include": ["src/**/*", "test/**/*"]
+}

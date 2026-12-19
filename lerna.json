@@ -4,6 +4,7 @@
     "modules/api-explorer",
     "modules/central-state",
     "modules/client",
+    "modules/devtools",
     "modules/express",
     "modules/http-client",
     "modules/http-rules",
