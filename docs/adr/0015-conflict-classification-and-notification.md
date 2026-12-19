@@ -58,7 +58,9 @@ Unauthorized / Forbidden → その他の BadRequest → それ以外は競合�
   配列の operand も無視）。演算子なしは `$set`。`$rename` は元のパスと改名先の両方。sp2 の改名先は同じ親の下の**文字どおりのキー**
   （パスではない）なので、`{ "a.b": "x.y" }` の改名先は `a` のキー `"x.y"`。
   パスは `parseDocumentPath` でセグメントに分けて正規化する（`a[0].b` と `a.0.b` は同じ。数字でない添字 `a[x]` は何も変えない）。
-  出力はドット記法で、セグメント中の `.` と `\` はバックスラッシュでエスケープする（`a\.b` は一つのキー `"a.b"`。`a.x\.y`）。
+  出力はドット記法で、セグメント中の `.`・`\`・`[`・`]` はバックスラッシュでエスケープする（`a\.b` は一つのキー `"a.b"`。`a.x\.y`。
+  改名先 `"c[0]"` は添字ではなくキーなので `a.c\[0\]` で、`a.c` とは重ならない）。`a[` のような壊れた括弧（`a[0`・`a[0]b`・`a]` も）や、
+  読むと例外を投げる operand（getter・Proxy）は何も変えない（他の operand のパスは残る。例外は投げない）。
 - `pathsOverlap`: 同じパスか、セグメント単位の接頭辞（`a.b` と `a.b.c` は重なる、`a.bc` とは重ならない）。
 - `overlappingPaths(local, remote)`: 両側の重なったパス。空なら両者は可換（property test: どちらの順で適用しても同じ文書）。
 
@@ -113,6 +115,8 @@ engine は既に観測している結果を分類するだけで、同期のロ�
 - 失敗の競合は追従中の Entity についてだけ保持する（追従していない Entity の delete の失敗などは、消す契機が無いので保持しない。
   `state.error` には従来どおり記録する）。
 - `client.getConflicts(entityName?, id?)` / `subscribeConflicts(listener)`: 現在の競合。Entity と種類ごとに最新の一つ。
+  ただし `unauthorized` / `invalid` / `unknown` は側ごと（pull の側と、push / delete の側）に一つ: 拒否された pull が拒否された
+  push の競合（とその解決の候補）を上書きせず、その後に pull が成功しても、拒否された commits が残る間は push の側の競合は消えない。
   変わるまで同じ凍結した配列を返す（`useSyncExternalStore` 用）。`dismissConflict(entity, kind?)` で消す。
 - 事象は、それに対応する LocalState の書き込みの**直後**に配る（engine が書き込みを計算する間はキューに積み、書き込みの後に
   flush）。listener が読む LocalState は事象と一致し、listener が始めた操作が engine の読み取りと書き込みの間に入らない。

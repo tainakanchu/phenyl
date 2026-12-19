@@ -75,8 +75,9 @@ export function actionTypeOf(entry: TimelineEntry): string {
  * rewound). An exception of the extension is reported
  * (`reportListenerError`), never thrown into the client. Without an
  * extension (React Native without a debugger, Node, production builds
- * without it), or when its `connect` throws or returns no connection,
- * nothing is created or subscribed: `connected` is false.
+ * without it), or when its `connect` throws or returns no usable
+ * connection (no callable `init` / `send`), nothing is created or
+ * subscribed: `connected` is false.
  *
  * Redux apps (`createRedux` / `createReduxPhenylClient`) already see the
  * phenyl actions in their store's DevTools; `connectReduxDevtools` then adds
@@ -114,10 +115,10 @@ export function connectReduxDevtools(
     reportListenerError(error);
     return { connected: false, disconnect() {} };
   }
-  if (raw == null || typeof raw !== "object") {
+  const connection = guardConnection(raw);
+  if (connection === undefined) {
     return { connected: false, disconnect() {} };
   }
-  const connection = guardConnection(raw);
   const recorder =
     options.recorder ??
     createSyncRecorder(client, { includeData: options.includeData });
@@ -174,8 +175,24 @@ export function connectReduxDevtools(
  * The connection with every call guarded: an exception of the extension
  * (e.g. a state it cannot serialize) is reported, never thrown into the
  * client (the bridge sends from the client's store subscription).
+ * `undefined` when it is not a usable connection: not an object, or no
+ * callable `init` / `send` (also when reading them throws, reported).
  */
-function guardConnection(connection: ReduxDevtoolsConnectionLike) {
+function guardConnection(connection: unknown) {
+  if (connection == null || typeof connection !== "object") return undefined;
+  const c = connection as ReduxDevtoolsConnectionLike;
+  let init: unknown;
+  let send: unknown;
+  try {
+    init = c.init;
+    send = c.send;
+  } catch (error) {
+    reportListenerError(error);
+    return undefined;
+  }
+  if (typeof init !== "function" || typeof send !== "function") {
+    return undefined;
+  }
   const guarded = (call: () => void) => {
     try {
       call();
@@ -184,10 +201,10 @@ function guardConnection(connection: ReduxDevtoolsConnectionLike) {
     }
   };
   return {
-    init: (state: unknown) => guarded(() => connection.init(state)),
+    init: (state: unknown) => guarded(() => init.call(c, state)),
     send: (action: { type: string; [key: string]: unknown }, state: unknown) =>
-      guarded(() => connection.send(action, state)),
-    unsubscribe: () => guarded(() => connection.unsubscribe?.()),
+      guarded(() => send.call(c, action, state)),
+    unsubscribe: () => guarded(() => c.unsubscribe?.()),
   };
 }
 

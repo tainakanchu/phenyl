@@ -357,7 +357,11 @@ const EMPTY: readonly SyncConflict[] = Object.freeze([]);
  * sees the LocalState that goes with the event, and a listener that starts
  * another operation does not run between the engine's read and its write.
  *
- * One conflict per entity and kind is kept (the latest). A conflict is
+ * One conflict per entity and slot is kept (the latest; `slotOf`): per
+ * kind, and for `unauthorized` / `invalid` / `unknown` per side too (a
+ * pull's, or a push's / delete's), so that a refused pull neither replaces
+ * a refused push's conflict nor lets a later successful pull clear it while
+ * the refused commits are still pending. A conflict is
  * removed when the engine finds that it no longer holds (see
  * `SyncEngine`), when the entity's lineage is renewed (follow, unfollow,
  * delete, resolveUnknown, logout, reset), or by `dismiss`.
@@ -482,8 +486,9 @@ export class SyncEventHub {
 
   private put(conflict: SyncConflict): boolean {
     const key = entityKey(conflict.entityName, conflict.id);
+    const slot = slotOf(conflict);
     const others = (this.conflicts.get(key) ?? EMPTY).filter(
-      (c) => c.kind !== conflict.kind
+      (c) => slotOf(c) !== slot
     );
     this.conflicts.set(
       key,
@@ -528,6 +533,23 @@ export class SyncEventHub {
         reportListenerError(reportError);
       }
     }
+  }
+}
+
+/**
+ * The slot of a conflict (`SyncEventHub`): its kind, and for a failure
+ * that depends on the request (`unauthorized`, `invalid`, `unknown`) the
+ * side that observed it: a pull's, or a push's / delete's (both keep local
+ * changes pending). `samePath` and `deleted` hold whatever the source.
+ */
+function slotOf(conflict: SyncConflict): string {
+  switch (conflict.kind) {
+    case "unauthorized":
+    case "invalid":
+    case "unknown":
+      return conflict.kind + (conflict.source === "pull" ? ":pull" : ":write");
+    default:
+      return conflict.kind;
   }
 }
 

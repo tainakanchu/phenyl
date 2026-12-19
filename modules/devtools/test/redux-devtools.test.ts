@@ -180,6 +180,17 @@ describe("connectReduxDevtools", () => {
       },
     ],
     ["returns nothing", () => undefined],
+    ["returns an object without init / send", () => ({})],
+    ["returns a non-callable send", () => ({ init() {}, send: 1 })],
+    [
+      "returns an init getter that throws",
+      () => ({
+        get init(): never {
+          throw new Error("no init");
+        },
+        send() {},
+      }),
+    ],
   ] as const) {
     it(`an extension whose connect ${name}: not connected, nothing subscribed`, async () => {
       const env = await setUp();

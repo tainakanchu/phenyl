@@ -321,6 +321,46 @@ describe("engine developer-tool events", () => {
       expect(thens).toBe(1);
     });
 
+    it("a lazy Promise subclass from the transport: the request runs once and succeeds, without a settled event", async () => {
+      let runs = 0;
+      const env = await createSyncServer();
+      // Starts the request on each `then`; the promise itself never
+      // settles, and its constructor ignores the executor that
+      // `Promise.prototype.then` passes to derive a promise of its species.
+      class LazyPromise<T> extends Promise<T> {
+        constructor(private readonly run: () => Promise<T>) {
+          super(() => {});
+        }
+        then<A = T, B = never>(
+          onFulfilled?: ((value: T) => A | PromiseLike<A>) | null,
+          onRejected?: ((reason: any) => B | PromiseLike<B>) | null
+        ): Promise<A | B> {
+          runs++;
+          return this.run().then(onFulfilled, onRejected);
+        }
+      }
+      const client = createClient<any>({
+        transport: {
+          ...env.server,
+          pull: (q: any) => new LazyPromise(() => env.server.pull(q)),
+        } as any,
+      });
+      client.useEntities([ENTITY] as any);
+      await client.follow({
+        entityName: ENTITY,
+        entity: env.inserted.entity,
+        versionId: env.inserted.versionId,
+      } as any);
+      const events: any[] = [];
+      client.onDevtoolsEvent((e: any) => events.push(e));
+      await client.pull({ entityName: ENTITY, id: env.id } as any);
+      expect(runs).toBe(1);
+      const requests = events.filter(
+        (e) => e.type === "request" && e.method === "pull"
+      );
+      expect(requests.map((e) => e.phase)).toEqual(["sent"]);
+    });
+
     it("no unhandled rejection from the observation branch when building the settled event throws", async () => {
       const unhandled: unknown[] = [];
       const onUnhandled = (reason: unknown) => unhandled.push(reason);

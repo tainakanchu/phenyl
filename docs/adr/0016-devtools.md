@@ -53,8 +53,11 @@ Redux-backed client は middleware の engine のものを読む（connection �
 - engine の流れに await・`.then`・書き込みを足さない。request の `settled` は transport の promise に**別の枝**として付けた
   反応で観測し、engine が await する promise は transport のものそのまま。操作の `end` はキューの既存の `finally` から呼ぶ。
   別の枝は `Promise.prototype.then` で付け、中ですべての例外を捕まえ、枝の終わりも `.catch` するので、未処理の reject を
-  作らない。transport が**ネイティブの promise でない thenable** を返したときは枝を付けない（`then` を呼ぶと遅延評価の
-  thenable は request をもう一度始めうる）: その request には `settled` が無い（`sent` とタイムアウトだけ）。
+  作らない。transport が**ネイティブの promise でない thenable** や **`Promise` のサブクラス**を返したときは枝を付けない
+  （`then` を呼ぶと遅延評価の thenable は request をもう一度始めうる。サブクラスでは `Promise.prototype.then` が派生 promise を
+  サブクラスのコンストラクタ（species）で作るので、遅延評価のサブクラスは request をもう一度始めるか、executor を呼ばない
+  コンストラクタなら例外を投げる。`then` を上書きしたサブクラス自身は settle しないこともある）: その request には `settled` が
+  無い（`sent` とタイムアウトだけ）。枝を付けるのは `Promise` そのもののインスタンス（プロトタイプが `Promise.prototype`）だけ。
 - 計測（事象の組み立て・エラーの要約・結果の要約）は例外を engine に出さない: 要約は全域関数（null プロトタイプの
   エラー、例外を投げる getter でも投げない）で、計測の各箇所は捕まえて `onSyncListenerError` に報告する。
   listener の有無で操作の結果・`state.error`・promise が settle するまでの tick 数が変わらないことをテストで確かめる。
@@ -132,6 +135,7 @@ devDependency として入れる想定の新パッケージ。アプリが呼ば
 - `request` の `settled` は engine が応答を処理する前に配られることがある（応答の到着の記録）。処理の結果は後に続く
   `outcome` / `registry` / `unknownBlock` / `sync` と LocalState で分かる。
 - タイムアウトした request の遅れた応答も `settled` として記録される（`timeout` の後）。
-- ネイティブの promise でない thenable を返す transport の request には `settled` が記録されない。
+- ネイティブの promise でない thenable や `Promise` のサブクラス（遅延評価のものを含む）を返す transport の request には
+  `settled` が記録されない。
 - 生の listener（`onDevtoolsEvent`）には `data` が参照で渡る。保持する場合はコピーする（recorder はコピーする）。
 - 内部の追いつき・検証の pull も `request` として現れる（`operation` は公開された操作の単位）。

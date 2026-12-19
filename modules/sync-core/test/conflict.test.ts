@@ -112,6 +112,66 @@ describe("changedPaths", () => {
     expect(changedPaths({ $set: { "a[x]": 1, b: 1 } })).toEqual(["b"]);
   });
 
+  it("$rename: a new name with brackets is a literal key (no index, no false overlap)", () => {
+    expect(changedPaths({ $rename: { "a.b": "c[0]" } })).toEqual([
+      "a.b",
+      "a.c\\[0\\]",
+    ]);
+    expect(
+      overlappingPaths(
+        [{ $rename: { "a.b": "c[0]" } }],
+        [{ $set: { "a.c": 1 } }]
+      )
+    ).toEqual([]);
+    // sp2 has no document path for the key "c[0]"; another rename to it
+    // overlaps.
+    expect(
+      overlappingPaths(
+        [{ $rename: { "a.b": "c[0]" } }],
+        [{ $rename: { "a.d": "c[0]" } }]
+      )
+    ).toEqual(["a.c\\[0\\]"]);
+    expect(pathsOverlap("a.c\\[0\\]", "a.c")).toBe(false);
+  });
+
+  it("a malformed bracket contributes nothing (not an empty segment)", () => {
+    expect(
+      changedPaths({
+        $set: { "a[": 1, "b[0": 1, "c]": 1, "d[0]e": 1, "f[]": 1, g: 1 },
+      })
+    ).toEqual(["g"]);
+  });
+
+  it("an operand whose getter throws contributes nothing; the others still count", () => {
+    const throwing = {
+      $set: { a: 1 },
+      get $inc(): never {
+        throw new Error("boom");
+      },
+      $unset: { b: "" },
+    };
+    expect(changedPaths(throwing as any)).toEqual(["a", "b"]);
+    const renamed = {
+      $rename: {
+        get x(): never {
+          throw new Error("boom");
+        },
+      },
+      $set: { c: 1 },
+    };
+    expect(changedPaths(renamed as any)).toEqual(["c"]);
+    const keys = new Proxy(
+      {},
+      {
+        ownKeys() {
+          throw new Error("boom");
+        },
+      }
+    );
+    expect(changedPaths(keys as any)).toEqual([]);
+    expect(changedPaths({ $set: keys, $inc: { d: 1 } } as any)).toEqual(["d"]);
+  });
+
   it("keys that are not update operators, and array operands, contribute nothing", () => {
     expect(changedPaths({ $and: [{ a: 1 }, { b: 2 }] } as any)).toEqual([]);
     expect(changedPaths({ $where: { a: 1 }, $set: { b: 1 } } as any)).toEqual([

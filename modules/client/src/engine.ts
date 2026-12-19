@@ -636,7 +636,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       }
       throw error;
     }
-    if (observe !== undefined && promise instanceof Promise) {
+    if (observe !== undefined && isPlainNativePromise(promise)) {
       Promise.prototype.then
         .call(
           promise,
@@ -3710,6 +3710,25 @@ function isResendable(
     typeof baseVersionId === "string" &&
     unknown.baseVersionId === baseVersionId
   );
+}
+
+/**
+ * Whether `value` is a native promise of the `Promise` class itself, which
+ * the developer-tool observation can branch from safely. Not a subclass:
+ * `Promise.prototype.then` derives the branch through the subclass's
+ * constructor (its species), which may start the request again or throw
+ * (a lazy subclass whose constructor ignores the executor), and a subclass
+ * that overrides `then` may never settle itself. Never throws (a proxy).
+ */
+function isPlainNativePromise(value: unknown): boolean {
+  try {
+    return (
+      value instanceof Promise &&
+      Object.getPrototypeOf(value) === Promise.prototype
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** A result-unknown conflict of a push / delete (ADR-0009, ADR-0015). */

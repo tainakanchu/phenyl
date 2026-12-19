@@ -26,9 +26,9 @@ export type RebaseClassification =
 /**
  * The document paths an update operation changes, in dot notation with
  * array indices as segments (`a[0].b` is `a.0.b`), in the order of first
- * appearance and without duplicates. A segment that contains a dot or a
- * backslash has it escaped with a backslash (`a\\.b` is the single key
- * "a.b"), as in sp2's document paths.
+ * appearance and without duplicates. A segment that contains a dot, a
+ * backslash or a bracket has it escaped with a backslash (`a\\.b` is the
+ * single key "a.b", `c\\[0\\]` the key "c[0]").
  *
  * - A bare operand (no operator) is a `$set`.
  * - Every sp2 update operator (`allUpdateOperators`: `$set`, `$inc`,
@@ -38,9 +38,10 @@ export type RebaseClassification =
  *   sp2's value is a literal key under the same parent, not a path
  *   (`{ "a.b": "x.y" }` gives the key "x.y" of `a`, `a.x\\.y`).
  *
- * Malformed input (not an object, an operand that is not a plain object,
- * a path that cannot be parsed or has a non-numeric index) contributes
- * nothing; this never throws.
+ * Malformed input (not an object, an operand that is not a plain object or
+ * cannot be read, a path that cannot be parsed, has a non-numeric index or
+ * a malformed bracket such as `a[`) contributes nothing; this never
+ * throws.
  */
 export function changedPaths(operation: GeneralUpdateOperation): string[] {
   const out: string[] = [];
@@ -52,29 +53,53 @@ export function changedPaths(operation: GeneralUpdateOperation): string[] {
     out.push(path);
   };
   if (operation == null || typeof operation !== "object") return out;
-  const keys = Object.keys(operation);
+  const keys = attempt(() => Object.keys(operation));
+  if (keys === undefined) return out;
   const hasOperator = keys.some((key) => key.startsWith("$"));
-  const entries: [string, unknown][] = hasOperator
-    ? keys
-        .filter((key) => UPDATE_OPERATORS.has(key))
-        .map((key) => [key, (operation as Record<string, unknown>)[key]])
-    : [["$set", operation]];
-  for (const [operator, operand] of entries) {
-    if (operand == null || typeof operand !== "object") continue;
-    if (Array.isArray(operand)) continue;
-    for (const docPath of Object.keys(operand)) {
-      const segments = segmentsOf(docPath);
-      if (segments === undefined) continue;
-      add(segments);
-      if (operator === "$rename") {
-        const renamed = (operand as Record<string, unknown>)[docPath];
-        if (typeof renamed === "string" && renamed !== "") {
-          add([...segments.slice(0, -1), renamed]);
-        }
+  const operators = hasOperator
+    ? keys.filter((key) => UPDATE_OPERATORS.has(key))
+    : ["$set"];
+  for (const operator of operators) {
+    // An operand that cannot be read (a getter or a proxy that throws)
+    // contributes nothing; the paths of the other operands are kept.
+    const paths = attempt(() =>
+      operandPaths(
+        operator,
+        hasOperator
+          ? (operation as Record<string, unknown>)[operator]
+          : operation
+      )
+    );
+    paths?.forEach(add);
+  }
+  return out;
+}
+
+/** The paths (segments) that one operator's operand changes; may throw. */
+function operandPaths(operator: string, operand: unknown): string[][] {
+  const out: string[][] = [];
+  if (operand == null || typeof operand !== "object") return out;
+  if (Array.isArray(operand)) return out;
+  for (const docPath of Object.keys(operand)) {
+    const segments = segmentsOf(docPath);
+    if (segments === undefined) continue;
+    out.push(segments);
+    if (operator === "$rename") {
+      const renamed = (operand as Record<string, unknown>)[docPath];
+      if (typeof renamed === "string" && renamed !== "") {
+        out.push([...segments.slice(0, -1), renamed]);
       }
     }
   }
   return out;
+}
+
+function attempt<T>(get: () => T): T | undefined {
+  try {
+    return get();
+  } catch {
+    return undefined;
+  }
 }
 
 const UPDATE_OPERATORS: ReadonlySet<string> = new Set(allUpdateOperators);
@@ -85,6 +110,7 @@ const UPDATE_OPERATORS: ReadonlySet<string> = new Set(allUpdateOperators);
  * non-numeric index, which sp2 reads as `NaN`).
  */
 function segmentsOf(docPath: string): string[] | undefined {
+  if (!hasWellFormedBrackets(docPath)) return undefined;
   try {
     const segments = parseDocumentPath(docPath);
     if (!Array.isArray(segments) || segments.length === 0) return undefined;
@@ -105,9 +131,22 @@ function segmentsOf(docPath: string): string[] | undefined {
   }
 }
 
-/** Dot notation of segments: dots and backslashes in a segment escaped. */
+/**
+ * Whether every bracket of a document path is an index (`[` digits `]`,
+ * followed by the end, `.` or `[`). sp2 reads a malformed one leniently
+ * (`a[` as `a.""`, `a[0` as `a.0`, `a[0]b` as the key "0]b" of `a`),
+ * which would report a path the operation may not change.
+ */
+function hasWellFormedBrackets(docPath: string): boolean {
+  return /^(?:[^[\]]|\[\d+\](?=$|[.[]))*$/.test(docPath);
+}
+
+/**
+ * Dot notation of segments: dots, backslashes and brackets in a segment
+ * escaped (a `$rename` target "c[0]" is the literal key, not `c.0`).
+ */
 function formatSegments(segments: readonly string[]): string {
-  return segments.map((s) => s.replace(/[\\.]/g, "\\$&")).join(".");
+  return segments.map((s) => s.replace(/[\\.[\]]/g, "\\$&")).join(".");
 }
 
 /**

@@ -520,6 +520,75 @@ for (const frontEnd of FRONT_ENDS) {
         expect(env.conflicts()).toEqual([]);
       });
 
+      it("a refused pull does not replace a refused push's conflict, and a later successful pull keeps the push side while its commits are pending", async () => {
+        let allowPull = false;
+        const env = await createEnv(frontEnd, {
+          definition: {
+            authorize: (req: any) =>
+              req.method === "pull" ? allowPull : req.method !== "push",
+          },
+        });
+        await env.counter.commit({ $inc: { n: 1 } });
+        await settled(env, env.counter.push());
+        const pushSide = expect.objectContaining({
+          kind: "unauthorized",
+          reason: "unauthenticated",
+          source: "push",
+          resolutions: [
+            "reauthenticate",
+            "retryPush",
+            "discardLocal",
+            "dismiss",
+          ],
+        });
+        expect(env.conflicts()).toEqual([pushSide]);
+        await expect(settled(env, env.counter.pull())).rejects.toMatchObject({
+          type: "Unauthorized",
+        });
+        expect(env.conflicts()).toEqual([
+          pushSide,
+          expect.objectContaining({
+            kind: "unauthorized",
+            source: "pull",
+            resolutions: ["reauthenticate", "pull", "dismiss"],
+          }),
+        ]);
+        allowPull = true;
+        await settled(env, env.counter.pull());
+        expect(env.counter.info()!.commits).toHaveLength(1);
+        expect(env.conflicts()).toEqual([pushSide]);
+      });
+
+      it("a refused pull does not replace a push refused by the validation", async () => {
+        let allowPull = false;
+        const env = await createEnv(frontEnd, {
+          definition: {
+            validate: (req: any) => {
+              if (req.method === "push") throw new Error("n is too large");
+              if (req.method === "pull" && !allowPull) {
+                throw new Error("not now");
+              }
+            },
+          },
+        });
+        await env.counter.commit({ $set: { n: 1000 } });
+        await settled(env, env.counter.push());
+        await expect(settled(env, env.counter.pull())).rejects.toMatchObject({
+          type: "BadRequest",
+        });
+        expect(env.conflicts().map((c) => c.source)).toEqual(["push", "pull"]);
+        allowPull = true;
+        await settled(env, env.counter.pull());
+        expect(env.counter.info()!.commits).toHaveLength(1);
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "invalid",
+            source: "push",
+            resolutions: ["discardLocal", "dismiss"],
+          }),
+        ]);
+      });
+
       it("a network failure is not a conflict", async () => {
         const env = await createEnv(frontEnd);
         await env.counter.commit({ $inc: { n: 1 } });
