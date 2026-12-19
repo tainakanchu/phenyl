@@ -10,4 +10,4 @@
 - `@phenyl/memory-db`: an id containing `.` or `[n]` is no longer read as a path into another entity; only an object stored by `insertOne` with that `id` is deleted.
 - `@phenyl/mongodb`: an empty-string id deletes by id (0 when nothing matches); a `null` / `undefined` id deletes nothing and returns 0, instead of throwing or deleting by `where`.
 
-See "小さなバグ修正と公開型の厳格化" in `docs/migration.md`.
+See "小さなバグ修正と公開型の厳格化" in the migration guide (`docs/migration.md` in the repository).

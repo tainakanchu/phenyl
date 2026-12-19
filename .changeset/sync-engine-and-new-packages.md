@@ -16,4 +16,4 @@ New synchronization packages, published for the first time:
 
 `@phenyl/redux` now runs on the `@phenyl/client` engine and depends on it. Action and LocalState shapes are unchanged, but several synchronization results change (bug fixes for lost commits, double application and versions going backwards), and `createReduxPhenylClient`, `phenyl/resolveUnknown` and `ActionCreator.patch` are added. Deep imports of the removed internal modules (`lib/keyed-queue`, `lib/sync-core-adapter`, `lib/utils`) no longer work. `@phenyl/interfaces` adds `ResolveUnknownAction` to the action unions, which can break exhaustive `switch` statements over action types.
 
-Publish `@phenyl/client` and `@phenyl/sync-core` together with `@phenyl/redux` (the release does this: all packages share one version). See "Phase 1" to "Phase 6" in `docs/migration.md`.
+See "Phase 1" to "Phase 6" in the migration guide (`docs/migration.md` in the repository).

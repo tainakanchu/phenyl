@@ -28,4 +28,4 @@ Compile to ES2022 (still CommonJS) instead of ES5, and require Node.js 20 or lat
 - Environments that cannot run ES2022 (old browsers, some React Native / Hermes setups) need to transpile `node_modules/@phenyl/*`.
 - The declaration files no longer contain `/// <reference types="node" />`; install `@types/node` when you use the Node.js-specific types (for example of `@phenyl/http-server`).
 
-See "ツールチェーン刷新で変わる配布物" in `docs/migration.md`.
+See "ツールチェーン刷新で変わる配布物" in the migration guide (`docs/migration.md` in the repository).

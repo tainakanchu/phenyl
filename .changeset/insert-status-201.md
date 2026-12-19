@@ -11,4 +11,4 @@ Server response changes (wire protocol):
 - The `entity` of a push response with `hasEntity: 1` no longer contains the server-internal `_PhenylMeta` (only reachable with a custom `validatePushCommand`).
 - A single-operation push stores and later returns the pushed operation as is, without the lock release merged into it; versions stored by earlier servers are returned without the `"_PhenylMeta.locked"` `$unset`.
 
-See "Phase 5" in `docs/migration.md`.
+See "Phase 5" in the migration guide (`docs/migration.md` in the repository).
