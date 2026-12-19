@@ -25,6 +25,8 @@ function declaredPaths(pkg) {
   const paths = new Set();
   const add = (p) => typeof p === "string" && paths.add(p.replace(/^\.\//, ""));
   add(pkg.main);
+  // Without it Node.js reads lib/esm as CommonJS (or, from 22.12 on, guesses).
+  if (pkg.module) add("lib/esm/package.json");
   add(pkg.module);
   add(pkg.types);
   for (const [from, to] of Object.entries(pkg.browser ?? {})) {

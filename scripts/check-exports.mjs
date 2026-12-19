@@ -10,7 +10,10 @@
 // - the root shims (e.g. `@phenyl/client/in-memory` for resolvers without
 //   "exports") and the `./lib/*` deep imports load the CommonJS build;
 // - lib/esm has no relative import without a file extension;
-// - behaviour that depends on CommonJS interop is the same in both builds.
+// - behaviour that depends on CommonJS interop is the same in both builds;
+// - values made by the ES module copy of a dependency are understood by the
+//   single-instance packages, which always load the CommonJS copy (an ES
+//   module application that imports e.g. @phenyl/utils has both copies).
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -20,6 +23,37 @@ import { publicPackages, root, SINGLE_INSTANCE } from "./packages.mjs";
 const behaviour = {
   // Default `encrypt` is power-crypt (CommonJS with `exports.default`).
   "@phenyl/standards": `(m) => new m.StandardUserDefinition({ entityClient: {} }).encrypt("password")`,
+  // Finds @phenyl/api-explorer-client with require.resolve.paths
+  // (package-dir.cts, CommonJS in both builds).
+  "@phenyl/api-explorer": `(m) => new m.default({ users: {}, nonUsers: {}, customQueries: {}, customCommands: {} }, { path: "/explorer" }).html.length`,
+};
+
+/**
+ * Cross-copy checks, run once per package: \`(load) => boolean[]\` where
+ * \`load(spec, "import" | "require")\` loads from the package directory.
+ * Every result must be true.
+ */
+const crossCopy = {
+  "@phenyl/client": `async (load) => {
+    const client = await load("@phenyl/client", "import");
+    const esm = await load("@phenyl/utils", "import");
+    const cjs = await load("@phenyl/utils", "require");
+    class AppError extends Error {}
+    const original = new AppError("x");
+    // The payload keeps the Error under a Symbol.for key: a copy of it
+    // (same prototype) comes back, marked.
+    const restored = (from, to) => {
+      const e = to.errorOfResponsePayload(from.markedServerErrorJSON(original, "unknown"));
+      return e instanceof AppError && client.writeResultOf(e) === "unknown";
+    };
+    return [
+      esm !== cjs,
+      client.isServerError(esm.createServerError("x", "NotFound")),
+      client.writeResultOf(esm.markWriteResult(esm.createServerError("x"), "notApplied")) === "notApplied",
+      restored(esm, cjs),
+      restored(cjs, esm),
+    ];
+  }`,
 };
 
 // Runs in a child process with the package directory as cwd, so that the
@@ -27,7 +61,7 @@ const behaviour = {
 const child = `
 import { createRequire } from "node:module";
 import { join } from "node:path";
-const { name, entries, shims, deep, singleInstance, check } = JSON.parse(process.env.PHENYL_CHECK);
+const { name, entries, shims, deep, singleInstance, check, cross } = JSON.parse(process.env.PHENYL_CHECK);
 const require = createRequire(join(process.cwd(), "package.json"));
 const problems = [];
 const kind = (v) => (v === null ? "null" : typeof v);
@@ -64,6 +98,13 @@ if (deep) {
   const viaDeep = require(name + "/lib/" + deep);
   const viaDeepJs = require(name + "/lib/" + deep + ".js");
   if (viaDeep !== require(name) || viaDeepJs !== viaDeep) problems.push(name + "/lib/" + deep + ": not the CommonJS entry");
+}
+if (cross) {
+  const load = (spec, how) => (how === "require" ? require(spec) : import(spec));
+  const results = await (0, eval)(cross)(load);
+  results.forEach((ok, i) => {
+    if (ok !== true) problems.push("cross-copy check " + i + " failed");
+  });
 }
 console.log(JSON.stringify(problems));
 `;
@@ -131,6 +172,7 @@ for (const [dir, pkg] of publicPackages()) {
             deep,
             singleInstance: SINGLE_INSTANCE.has(pkg.name),
             check: behaviour[pkg.name],
+            cross: crossCopy[pkg.name],
           }),
         },
       }
