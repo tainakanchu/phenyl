@@ -67,12 +67,18 @@ export default class ServerLogic {
    * If modified path starts with "/api/", it will invoke GeneralRestApiHandler#handleRequestData().
    * Otherwise, it will invoke registered customRequestHandler.
    *
-   * The query string params may be passed as the HTTP framework parsed them:
-   * a non-string value (a repeated or nested key) gets a 400 BadRequest
-   * error response, whatever the path.
+   * The query string params may be passed as the HTTP framework parsed them
+   * (an EncodedHttpRequest is an UncheckedHttpRequest too): a non-string
+   * value (a repeated or nested key) gets a 400 BadRequest error response,
+   * whatever the path.
+   *
+   * The given request is not modified. customRequestHandler receives a
+   * shallow copy of it (with checked qsParams; headers and parsedBody are the
+   * same objects). An API request is decoded from such a copy, with the
+   * modified path.
    */
   async handleRequest(
-    request: EncodedHttpRequest | UncheckedHttpRequest
+    request: UncheckedHttpRequest
   ): Promise<EncodedHttpResponse> {
     let encodedHttpRequest: EncodedHttpRequest;
     try {
@@ -144,7 +150,7 @@ export default class ServerLogic {
  * (which throws a BadRequest ServerError).
  */
 function checkQueryStringParams(
-  request: EncodedHttpRequest | UncheckedHttpRequest
+  request: UncheckedHttpRequest
 ): EncodedHttpRequest {
   const { qsParams, ...rest } = request;
   const checked = toQueryStringParams(qsParams);

@@ -83,3 +83,32 @@ describe("ServerLogic: query string params", () => {
     expect(JSON.parse(custom.body as string)).toEqual({ a: "1" });
   });
 });
+
+describe("ServerLogic#handleRequest and the request it is given", () => {
+  for (const path of ["/api/diary/find", "/explorer"]) {
+    it(`does not modify it (${path})`, async () => {
+      const logic = createServerLogic([]);
+      logic.modifyPath = (p) => p.replace(/^\/v1/, "");
+      const given = request(`/v1${path}`, { d });
+      const before = structuredClone(given);
+      await logic.handleRequest(given);
+      expect(given).toEqual(before);
+    });
+  }
+
+  it("passes a shallow copy to customRequestHandler", async () => {
+    let received: EncodedHttpRequest | undefined;
+    const logic = new ServerLogic({
+      restApiHandler: createServerLogic([]).restApiHandler,
+      customRequestHandler: async (req) => {
+        received = req;
+        return { statusCode: 200, headers: {}, body: "" };
+      },
+    });
+    const given = request("/explorer", { a: "1" });
+    await logic.handleRequest(given);
+    expect(received).not.toBe(given);
+    expect(received).toEqual(given);
+    expect(received!.headers).toBe(given.headers);
+  });
+});
