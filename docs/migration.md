@@ -427,12 +427,13 @@ const { client, persistence, report } = await createPersistedClient<TypeMap>({
   transport,
   persistence: { adapter, session: true }, // session を保存するかは明示する（ADR-0014「session」）
 });
+if (report.status === "repaired") handleRestoreIssues(report); // 捨てた部分（Entity の内容・session id を含み得る）
 await client.resume(); // repush と違い、送信中に終わった commit も送る
 ```
 
 - 復元した状態には前のプロセスの `network.requests`・`error` が残らない（以前は tag が残り、同期状態が「送信中」のままになった）。
   `isOnline` は `true` から始まるので、オフラインなら `offline()` を呼ぶ。
-- 再起動後の `resume`（と以前の `repush`）は、重複排除するサーバー（ADR-0012）なら 1 回だけ適用される。旧サーバーでは、送信中にサーバーが適用していた push は二重に適用し得る（H7。変わらない）。
+- 再起動後の `resume`（と以前の `repush`）は、重複排除するサーバー（ADR-0012）なら 1 回だけ適用される（窓の外の base からの再送は拒否され、二重には適用されない）。旧サーバーでは、送信中にサーバーが適用していた push は二重に適用し得る（H7。変わらない）。
 - Redux: preloaded state に `{ phenyl: restoreLocalState(raw).state }` を渡す。`phenyl/replace` はマージなので、起動直後以外は `phenyl/reset` の後に使う。
   redux-persist の transform の例は ADR-0014「Redux」。
 

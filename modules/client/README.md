@@ -168,19 +168,37 @@ const { client, persistence, report } = await createPersistedClient<TypeMap>({
     onError: (e) => log(e), // adapter の error（既定 console.error）。store・engine には投げない
   },
 });
-if (report.status === "repaired") log(report.issues); // 捨てた部分（値つき）
+if (report.status === "repaired") {
+  // 捨てた・直した部分。issues[].dropped は Entity の内容や session id を含み得るので、そのままログに出さない
+  handleRestoreIssues(report); // report.commitsDropped なら、ローカルの変更（commits）が失われている
+}
 await client.resume(); // commits のある Entity をすべて push（ログイン・オンラインになってから）
 
 // アプリがバックグラウンドに入る・終了する時
 await persistence.flush();
-// logout 後に保存済みのデータを消す
+// logout 後に保存済みのデータを消す（以後の変化はまた保存される）
 await persistence.clear();
+// 保存もやめる場合（clear の後に stop。stop は保存中の書き込みが終わるまで待つ）
+await persistence.clear();
+await persistence.stop();
 ```
+
+- `createPersistedClient` は、読めないスナップショット（新しい版が書いた形式など）なら `UnreadablePersistedStateError` で reject する。
+  この error の `snapshot` と `report` も Entity の内容・session id を含み得る。`discardUnreadable: true` にすると初期状態から始め、
+  **新しい版が書いたスナップショットを最初の保存で上書きする**（版を戻すと、その版で保存した変更は失われる）。
+- commit を適用できない Entity は、適用できる先頭部分の commits（と `commitIds`）だけを残し、残りを `dropped: { commits, commitIds? }` で報告する
+  （`report.commitsDropped`）。その場合 `createPersistedClient` は開始時にスナップショットを書き直さない（`rewriteRepaired: true` で書き直す）が、
+  durable な部分が次に変わると上書きされるので、救出は `report` から先に行う。`session: false` なのに残っていた session も、それまでストレージに残る。
 
 個別に使う場合:
 
 ```ts
-const { state, report } = restoreLocalState<TypeMap>(await adapter.load()); // 例外を投げない
+const { state, report } = restoreLocalState<TypeMap>(await adapter.load(), { session: false }); // 例外を投げない
+if (report.status === "rejected") {
+  // 初期状態が返る。このまま createPersistence すると、読めなかった（新しい版が書いたかもしれない）スナップショットを上書きする
+  throw new Error("unreadable persisted state");
+}
+if (report.status === "repaired") handleRestoreIssues(report);
 const client = createClient<TypeMap>({ transport, store: createLocalStore<TypeMap>(state) });
 const persistence = createPersistence<TypeMap>({ adapter, store: client, session: false });
 ```
@@ -190,6 +208,11 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
   `createPersistedClient` は読めないスナップショットを上書きしないよう `UnreadablePersistedStateError` で reject する（`discardUnreadable: true` で初期状態から始める）。
 - `createPersistence` は書き込みを止めない（スナップショットは保存の開始時に取る）。保存は一度に一つで、最新の状態が最後に保存される。
   durable な部分が変わらない変化（通信の tag・オンライン状態・error）は保存しない。throttle の窓の中の変化はクラッシュで失われるので、`flush()` を呼ぶ。
+  失敗した保存は、未保存の変化がある間タイマーで再試行する（`max(throttleMs, 1 秒)` から失敗ごとに倍、最大 60 秒）。失敗した `clear()` は再試行しない。
+  `flush()` / `clear()` は成功で `true`、失敗（error は `onError`）・`stop()` の後で `false` に resolve する。
+- **commits は adapter の直列化を経ても同じでなければならない**。JSON は `RegExp`（`{}` になる）・`Date`（文字列になる）・`undefined`（キーが消える）を
+  そのまま保存できない。例: `$pull` の `$regex` に `RegExp` を使った commit は、JSON の adapter では復元時に適用できなくなり、その commit 以降が捨てられる。
+  そうした値を commit に使う場合は、reviver / replacer で型を保つ adapter（または structured clone で保存する IndexedDB）を使うか、文字列で表す。
 - **session**: 保存すると再起動後もログインしたまま（ストレージを読める者が使える credential が残る）。保存しなければ、再ログインまで request はセッション無しで送られ、
   commits は残る。再ログイン（`login` / `setSession` に user を渡す）も user の Entity の commits を捨てない（新しい user の上に載せ直すか、
   その Entity の request が送信中などのときは info をそのまま残す。ADR-0014）。保存しないことはプライバシーの境界ではない（Entity は保存される）。必要なら暗号化されたストレージの adapter を使う。
@@ -200,6 +223,9 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
 `repush` と違い、送信中にプロセスが終わった commit（`unreachedCommits` に無い）も送る。`createClient({ resumeOnOnline: true })` なら `online()` が続けて呼ぶ。
 
 - 信頼できる Operation ID がある commits は ID 付きで送る。**重複排除するサーバー**（ADR-0012）では、送信中にクラッシュした push は 1 回だけ適用される。
+  ただしサーバーが ID を確かめられるのは、その Entity の直近 100 version の窓（ADR-0012）の中だけ。再送の base（復元した `versionId`）が窓から外れていると
+  （再起動までの間に他のクライアントが 100 回以上更新した等）、再送は「結果不明」として拒否され（二重には適用されない）、pull で確かめるか
+  `resolveUnknown` を呼ぶまでその Entity の push は止まる。
 - **旧サーバー**（`operationIds` を無視する）では、送信中にサーバーが適用していた push は二重に適用し得る（H7）。legacy ID・`weak-` ID の commits も同じ。
 - 前のプロセスでの結果不明（ADR-0009）のブロックは引き継がれない（メモリのみ）。`resume` はその commits も送る。
 - 送信中の `pushAndCommit` の操作は commits に入っていないので、クラッシュするとローカルからは消える（サーバーが適用していれば pull で現れる）。
@@ -209,11 +235,20 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
 ```ts
 import type { PersistenceAdapter } from "@phenyl/client";
 
+// 壊れた JSON は例外にせず、オブジェクトでない値を返す（復元は "rejected" と報告し、createPersistedClient は上書きせずに reject する）
+const parse = (json: string): unknown => {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return "unparsable";
+  }
+};
+
 // React Native: @react-native-async-storage/async-storage
 const asyncStorageAdapter = (key: string): PersistenceAdapter => ({
   async load() {
     const json = await AsyncStorage.getItem(key);
-    return json == null ? null : JSON.parse(json);
+    return json == null ? null : parse(json);
   },
   save: (snapshot) => AsyncStorage.setItem(key, JSON.stringify(snapshot)),
   clear: () => AsyncStorage.removeItem(key),
@@ -223,7 +258,7 @@ const asyncStorageAdapter = (key: string): PersistenceAdapter => ({
 const mmkvAdapter = (storage: MMKV, key: string): PersistenceAdapter => ({
   async load() {
     const json = storage.getString(key);
-    return json === undefined ? null : JSON.parse(json);
+    return json === undefined ? null : parse(json);
   },
   async save(snapshot) {
     storage.set(key, JSON.stringify(snapshot));
@@ -237,7 +272,7 @@ const mmkvAdapter = (storage: MMKV, key: string): PersistenceAdapter => ({
 const localStorageAdapter = (key: string): PersistenceAdapter => ({
   async load() {
     const json = localStorage.getItem(key);
-    return json == null ? null : JSON.parse(json);
+    return json == null ? null : parse(json);
   },
   async save(snapshot) {
     localStorage.setItem(key, JSON.stringify(snapshot));
@@ -276,14 +311,22 @@ document.addEventListener("visibilitychange", () => {
 
 ### Redux
 
-`@phenyl/redux` は redux-persist に依存しない。preloaded state に `{ phenyl: restoreLocalState(raw).state }` を渡し、
-`createPersistence({ store: createReduxPhenylClient(store), adapter, session })` で保存して、`reduxClient.resume()` を呼ぶ。
-redux-persist を使う場合はルートの reducer を `persistReducer` で包み、`phenyl` キーに transform を付ける:
+`@phenyl/redux` は redux-persist に依存しない。preloaded state に `{ phenyl: restoreLocalState(raw, { session }).state }` を渡し
+（`report` も上と同じに確かめる）、`createPersistence({ store: createReduxPhenylClient(store), adapter, session })` で保存して、`reduxClient.resume()` を呼ぶ。
+`ReduxPhenylClient` には `resumeOnOnline` が無いので、オンラインになったら `online()` を dispatch した後に `reduxClient.resume()` を呼ぶ。
+redux-persist を使う場合はルートの reducer を `persistReducer` で包み、`phenyl` キーに transform を付ける
+（session は保存する場合だけ両方を `true` にする。`restoreLocalState` の `session` の既定は `true` なので、保存しない設定では `false` を渡す）:
 
 ```ts
+const session = false; // session id を保存するか（ADR-0014「session」）
 createTransform(
-  (state) => toPersistedState(state, { session: true }),
-  (raw) => restoreLocalState(raw).state,
+  (state) => toPersistedState(state, { session }),
+  (raw) => {
+    const { state, report } = restoreLocalState(raw, { session });
+    // "rejected" なら初期状態になり、redux-persist が読めなかった値を上書きする
+    if (report.status !== "restored" && report.status !== "empty") handleRestoreIssues(report);
+    return state;
+  },
   { whitelist: ["phenyl"] }
 );
 ```

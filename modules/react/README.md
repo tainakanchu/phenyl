@@ -181,17 +181,26 @@ client を作り終えてから `PhenylProvider` に渡す:
 ```tsx
 function Root() {
   const [ready, setReady] = useState<{ client: PhenylClient<TypeMap>; persistence: Persistence }>();
+  const [failed, setFailed] = useState<unknown>();
   useEffect(() => {
     let cancelled = false;
     createPersistedClient<TypeMap>({
       transport,
       resumeOnOnline: true,
       persistence: { adapter: asyncStorageAdapter("phenyl"), session: true },
-    }).then(({ client, persistence }) => {
-      if (cancelled) return persistence.stop();
-      setReady({ client, persistence });
-      void client.resume();
-    });
+    })
+      .then(({ client, persistence, report }) => {
+        if (cancelled) return persistence.stop();
+        // 捨てた部分（Entity の内容・session id を含み得るので、そのままログに出さない）
+        if (report.status === "repaired") handleRestoreIssues(report);
+        setReady({ client, persistence });
+        void client.resume();
+      })
+      .catch((e) => {
+        // load の失敗、読めないスナップショット（UnreadablePersistedStateError）。
+        // error 画面を出す（保存されたデータは上書きされていない）か、利用者が選べば discardUnreadable: true で作り直す
+        if (!cancelled) setFailed(e);
+      });
     return () => {
       cancelled = true;
     };
@@ -203,6 +212,7 @@ function Root() {
     });
     return () => sub.remove();
   }, [ready]);
+  if (failed) return <RestoreError error={failed} />;
   if (!ready) return <Splash />;
   return (
     <hooks.PhenylProvider client={ready.client}>

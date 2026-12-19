@@ -43,8 +43,14 @@ engine のメモリ上の記録（lineage、確定済み ID レジストリ、�
   - 形式 1、または封筒の無い LocalState 全体（形式 0。redux-persist 等で保存していた `state.phenyl`）を読む。
     それ以外（オブジェクトでない、未知・新しい `format`、`entities` がオブジェクトでない）は初期状態で `status: "rejected"`。
   - Entity の info ごとに検査し、使えないものは捨てて `issues` に記録する（捨てた値を `dropped` に入れ、アプリが救出できる）:
-    `origin` がオブジェクトでない・`origin.id` がキーと違う・`versionId` が文字列・`null`・無し のどれでもない・`commits` が操作（オブジェクト）の配列でない・
-    `commits` を `origin` に適用できない（sp2 が投げる）。`versionId` の無い info（`versionId` 無しで follow した Entity。JSON は `undefined` のキーを落とす）は
+    `origin` がオブジェクトでない・`origin.id` がキーと違う・`versionId` が文字列・`null`・無し のどれでもない・`commits` が配列でない。
+  - commits は、操作（オブジェクト）であり順に `origin` に適用できる（sp2 が投げない）**最長の先頭部分**を残す。最初に適用できない commit から後
+    （その上に作られた commit）は `commitIds` とともに捨て、`dropped: { commits, commitIds? }` で報告する。Entity 自体は残す
+    （以前は 1 つの commit のために Entity の info 全体を捨て、開始時の書き直しでストレージからも消していた）。
+    例: `$pull` の `$regex` に使った `RegExp` は JSON の adapter で `{}` になり、復元時に適用できない。
+    commits は adapter の直列化を経ても同じでなければならない（JSON は `RegExp`・`Date`・`undefined` を保てない）。型を保つ adapter を使うか、そうした値を commit に使わない。
+  - commits を捨てた issue には `commitsDropped: true` を付け、`report.commitsDropped` にまとめる（読めない Entity の info・Entity 名ごとの値を捨てた場合も、
+    commits を含み得るなら付ける）。`dropped` と `UnreadablePersistedStateError` の `snapshot` は Entity の内容・session id を含み得るので、アプリはそのままログに出さない。`versionId` の無い info（`versionId` 無しで follow した Entity。JSON は `undefined` のキーを落とす）は
     `undefined` のまま残す。sp2 が無視する未知の演算子を含む commit は適用できるので残り、そのまま送られる（サーバーの判断に任せる）。
   - **commit は書き換えない**（キーの並べ替えや除去をしない）。重複排除するサーバーは再送された操作を記録した操作の `JSON.stringify` と比べる（ADR-0012）ので、
     正規化すると `"unknown"` で拒否され Entity が止まる。
@@ -53,7 +59,8 @@ engine のメモリ上の記録（lineage、確定済み ID レジストリ、�
     復元で ID を生成しないのは、純粋・冪等にするため。
   - `unreachedCommits` の形の不正なエントリは捨てる（commits は Entity に残り、`resume` が送る）。`id` が文字列でない session は捨てる。
   - **前方互換**: 封筒・本体・info の未知のキーは無視する。後の版は「古い読み手が無視してよい」追加だけを形式 1 の中で行い、
-    無視してはいけない変更は `format` を上げる（この版はそれを `"rejected"` にする）。
+    無視してはいけない変更は `format` を上げる（この版はそれを `"rejected"` にする）。古い読み手は保存し直すときに未知のフィールドを落とすので、
+    形式 1 の中での追加は「読むときに無視してよい」だけでなく「書き直しで失われてよい」ものに限る。
   - 結果は検証済みで、冪等（`restore(toPersisted(restore(x).state))` と `restore(restore(x).state)` は `restore(x).state` と等しい）。
     property test で、任意の値（`fc.anything()`）と正しいスナップショットの 1 か所を任意の値に置き換えたものについて、例外を投げない・
     不変条件（I1、per-process 部分の初期化）を満たす・冪等・その状態で client が commit / push / resume できることを確かめる。
@@ -88,14 +95,20 @@ session を保存しないことはプライバシーの境界ではない（Ent
   - durable な部分（`entities` / `unreachedCommits` / 選んだ場合の `session`）の参照が変わったときだけ保存する（通信の tag・オンライン状態・error だけの変化は保存しない）。
   - 保存は一度に一つ。保存中の変化はその後に最新の状態として保存する（last write wins。古いスナップショットが新しいものを上書きしない。
     logout の後に前のユーザーのデータが書き戻されることもない）。
-  - adapter の error は `onError`（既定 `console.error`）へ。store・engine には投げない。失敗した保存は次の変化か `flush()` で再試行する（タイマーで繰り返さない）。
+  - adapter の error は `onError`（既定 `console.error`）へ。store・engine には投げない。失敗した保存は、未保存の変化がある間タイマーで再試行する
+    （`max(throttleMs, 1 秒)` から失敗ごとに倍、最大 60 秒。成功で戻す）。`flush()` でもすぐに再試行する。失敗した `clear()` は再試行しない
+    （消すはずだった状態を保存し直さない。次の変化で保存する）。
   - `flush()`（アプリがバックグラウンドに入る・終了する時に呼ぶ。最新の状態を保存し終えたら `true`、失敗したら `false`。reject しない）、
-    `clear()`（保存済みのスナップショットを消す。`adapter.clear` が無ければ初期状態を保存）、`stop()`。
+    `clear()`（保存済みのスナップショットを消す。`adapter.clear` が無ければ初期状態を保存。保存中の書き込みの後に行い、その間の変化は後で保存する。
+    `true` / `false` で resolve）、`stop()`（購読をやめ、予約した保存を取り消し、保存中の書き込みが終わったら resolve する。
+    その後の `flush()` / `clear()` は何も書かず `false`）。logout で保存をやめる場合は `await persistence.clear(); await persistence.stop();`。
 - `createPersistedClient({ transport, ..., persistence: { adapter, session, throttleMs, onError, restore, discardUnreadable } })`:
   `load` → `restoreLocalState` → `createLocalStore(state)` の client → `createPersistence`。`{ client, persistence, report }` を返す。
   復元の `session` は既定で保存の `session` に従う（保存しない設定なら、スナップショットにある session も復元しない）。
   スナップショットが今保存するものと違う場合（形式 0、修復した、`session: false` なのに session を含み得る）は、開始時に一度書き直す
-  （`createPersistence` の `saveOnStart`。これが無いと、次の変化までストレージに session id が残る）。
+  （`createPersistence` の `saveOnStart`。これが無いと、次の変化までストレージに session id が残る）。ただし commits を捨てた場合
+  （`report.commitsDropped`）は書き直さない（`rewriteRepaired: true` で書き直す）。アプリが `report` から救出する前に唯一の写しを消さないため。
+  次に durable な部分が変わると上書きされる（その間 session id も残り得る）。明示した `undefined`（`saveOnStart`・`restore.session`）は既定値として扱う。
   `load` が reject したら reject する。スナップショットが読めない（`"rejected"`。例: 新しい版が書いた形式に戻した）ときは、
   上書きして消さないように `UnreadablePersistedStateError`（`report` と元の値を持つ）で reject する。`discardUnreadable: true` なら初期状態から始め、最初の保存で上書きする。
   復元しただけでは何も送らない（`resume()` はアプリが呼ぶ）。
@@ -112,7 +125,7 @@ session を保存しないことはプライバシーの境界ではない（Ent
   - push はいつもの push なので、per-entity キュー・確定済み commit の除去・結果不明の push による拒否（ADR-0009）をそのまま通る。
 - `ClientOptions.resumeOnOnline`（既定 `false`）: `online()` が状態をオンラインにした後に `resume()` し、その完了で resolve する。
   通信状態の検出はアプリの仕事（React Native の NetInfo、ブラウザの `online` / `offline` イベント。README に例）。
-- 自動の再試行（タイマー）は入れない。
+- push の自動の再試行（タイマー）は入れない（保存の再試行とは別）。
 
 #### 何が安全か（重複排除するサーバー / 旧サーバー）
 
@@ -123,7 +136,10 @@ session を保存しないことはプライバシーの境界ではない（Ent
 - **旧サーバー（`operationIds` を無視する）**: 送信中にクラッシュした push をサーバーが適用していた場合、`resume` の push は二重に適用する（H7 と同じ。
   `restart.test.ts` で既知の制限として固定）。throttle のため、確定した push の後のスナップショットが保存される前にクラッシュした場合も同じ
   （`flush()` で窓を狭められるが、なくせない）。
-- 結果不明の記録（ADR-0009）はメモリのみなので、再起動するとブロックは外れ、`resume` はその commits を ID 付きで再送する。重複排除するサーバーでは 1 回だけ適用される。
+- 「1 回だけ」は ADR-0012 の窓（その Entity の直近 100 version）に依る。再送の base（復元した `versionId`）が窓から外れていると
+  （再起動までに他のクライアントが 100 回以上更新した等）、サーバーは ID を確かめられないので、再送を何も適用せず `"unknown"` の印で拒否する。
+  二重には適用されないが、pull で確かめるか `resolveUnknown` を呼ぶまでその Entity の push は止まる（ADR-0012）。
+- 結果不明の記録（ADR-0009）はメモリのみなので、再起動するとブロックは外れ、`resume` はその commits を ID 付きで再送する。重複排除するサーバーでは（窓の中なら）1 回だけ適用される。
   旧サーバーでは二重適用し得る（再起動前の `PUSH_RESULT_UNKNOWN` の error は永続化されないので、必要ならアプリが別に記録する）。
 - legacy ID・`weak-` の ID（`"auto"`）・`commitIds` を捨てて復元した Entity の commits は ID 無しで送られ、重複排除されない（H7）。
 - `pushAndCommit` の操作は送信が成功するまで commits に入らないので、送信中にクラッシュするとローカルからは消える。
@@ -141,6 +157,8 @@ session を保存しないことはプライバシーの境界ではない（Ent
 - redux-persist を使い続ける場合は、ルートの reducer を `persistReducer` で包み、`phenyl` キーに
   `createTransform((s) => toPersistedState(s, { session }), (raw) => restoreLocalState(raw).state, { whitelist: ["phenyl"] })` を使う
   （transform はキーごとに適用される。phenyl の reducer だけを `persistReducer` で包むと transform が LocalState の各キーに適用されるので不可）。
+  session を保存しない設定では、復元側も `restoreLocalState(raw, { session: false })` にする（既定は session を復元する）。`report` も確かめる。
+- `ReduxPhenylClient` に `resumeOnOnline` は無い。`online()` を dispatch した後に `reduxClient.resume()` を呼ぶ。
   この例は redux-persist 自体でのテストはしていない（依存を追加しないため）。
 
 ## Consequences
@@ -148,7 +166,7 @@ session を保存しないことはプライバシーの境界ではない（Ent
 - 再起動後に残った commits の扱いが 1 つの操作（`resume`）になり、送信中だった commit も送られる。重複排除するサーバーでは 1 回だけ適用される。
 - 再起動後に送信中の tag・前のプロセスの error が残らない。
 - 既存の、LocalState を丸ごと保存するアプリはそのまま動く（形式 0 として読める）。API はすべて追加。
-- 限界: 旧サーバーでの H7、throttle の窓の中の変化の消失、`pushAndCommit` の送信中の操作のローカルからの消失、session の保存の判断はアプリ、
+- 限界: 旧サーバーでの H7、窓（直近 100 version）の外からの再送の拒否、adapter の直列化で失われる commit（先頭部分だけ残る）、throttle の窓の中の変化の消失、`pushAndCommit` の送信中の操作のローカルからの消失、session の保存の判断はアプリ、
   adapter の実装はアプリ（例のみ）、React Native の実機・redux-persist 自体でのテストは未実施。
 - テスト: `modules/client/test/persistence.test.ts`（純粋関数・property test・`createPersistence`）、`modules/client/test/restart.test.ts`
   （実 in-memory サーバーで、送信中・結果不明・NetworkFailed の後の再起動、旧サーバーの二重適用、`pushAndCommit`、`resume`、`resumeOnOnline`、`createPersistedClient`）、
