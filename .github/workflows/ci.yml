@@ -31,6 +31,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # turbo builds dependencies first (workspace types come from lib/*.d.ts)
       - run: pnpm type-check
+      # The published declarations (lib/*.d.ts) compile without skipLibCheck
+      - run: pnpm check:dts
 
   test:
     runs-on: ubuntu-latest

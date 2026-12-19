@@ -28,6 +28,7 @@
   ],
   "scripts": {
     "build": "turbo build",
+    "check:dts": "turbo build && node scripts/check-dts.mjs",
     "clean": "turbo clean",
     "format": "prettier --write \"modules/!(api-explorer-client)/{src,test,type-test,examples}/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"modules/!(api-explorer-client)/{src,test,type-test,examples}/**/*.{ts,tsx}\"",

@@ -295,7 +295,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 
 ### 5.2 build / test / type-check / lint の起動
 
-- ルート: `build` = `turbo build`, `test` = `turbo test`, `type-check` = `turbo type-check`, `lint` = `turbo lint`, `lint:fix` = `turbo lint:fix`, `format` / `format:check` = Prettier, `publish` = `lerna publish`。**`prepare` は削除**（install 時に全モジュールを再ビルドしていた）。clone 後は `pnpm install && pnpm build`。
+- ルート: `build` = `turbo build`, `test` = `turbo test`, `type-check` = `turbo type-check`, `lint` = `turbo lint`, `lint:fix` = `turbo lint:fix`, `format` / `format:check` = Prettier, `check:dts` = `turbo build` の後に `scripts/check-dts.mjs`（公開する宣言ファイル = 各 package.json の `types` / `exports.*.types` / ルートの `.d.ts` を、パッケージごとに `skipLibCheck: false` で型検査。自前の宣言のエラーだけを失敗とし、依存パッケージの宣言のエラーは件数を表示する）, `publish` = `lerna publish`。**`prepare` は削除**（install 時に全モジュールを再ビルドしていた）。clone 後は `pnpm install && pnpm build`。
 - `turbo.json`: `globalDependencies` = `tsconfig.base.json`, `vitest.shared.mts`, `.oxlintrc.json`（以前はルート設定の変更でもキャッシュが再利用されていた）。`build` は `^build` 依存、`test` は `build` 依存、`type-check` は `^build` 依存（ワークスペースの型は `lib/*.d.ts` から解決）、`lint` は依存なし。
 - 各モジュールの script は素のバイナリ（`upbin` は削除。pnpm がパッケージとルートの `node_modules/.bin` を PATH に入れる）。
   - build: `tsc -p tsconfig.build.json`
@@ -317,7 +317,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 - `websocket-client/package.json` の `types: "lib/esm/index.d.ts"` は引き続き存在しないパス（D15、未修正）。
 - `http-client`/`rest-api`/`http-server` 等は default export、`express`/`central-state` 等は named export と混在 (§1 参照)。
 
-CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop .#mongodb-<系列>`、flake の Node 26 / pnpm / mongodb-ce）で `@phenyl/mongodb` を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix で実行し、Nix store を系列ごとにキャッシュする（mongodb は Node 22 では実行しない）。
+CI (`.github/workflows/ci.yml`): `lint`, `type-check`（`pnpm type-check` の後に `pnpm check:dts`）, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop .#mongodb-<系列>`、flake の Node 26 / pnpm / mongodb-ce）で `@phenyl/mongodb` を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix で実行し、Nix store を系列ごとにキャッシュする（mongodb は Node 22 では実行しない）。
 `renovate.json` は `config:base` のみ。
 
 ---
@@ -378,3 +378,4 @@ CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。
 | D40 | memory-db のテスト `attaches meta info` が `assert(versions, [...])` と書いており、配列は失敗時メッセージとして扱われるため `versions` が truthy かどうかしか検査していなかった | `memory-db/test/phenyl-memory-client.test.ts` の `describe("insert")` | 確認済み。**解消**: `assert.deepStrictEqual` に変更。実際の値 `[{ id: versionId, op: "" }]` は期待値どおりで、実装側の不具合は無かった |
 | D41 | mongodb の `delete` は truthy な `id` か `where` で分岐しており、どちらも falsy（`id: ""` など）だと `result` が undefined のまま分割代入して TypeError を投げていた | `mongodb/src/mongodb-client.ts` の `delete` | 確認済み (実行)。**解消**: memory-db（`hasOwnProperty("where")`）と同じく `"where" in command` で判別し、それ以外は id による削除（空文字の id も id として扱い、該当が無ければ 0）（`mongodb/test/driver-contract.test.ts`） |
 | D42 | memory-db の id による `delete` は Entity の有無にかかわらず常に 1 を返していた（存在しない id、空文字の id、同じ id の 2 回目の削除でも 1）。mongodb は実際の削除件数（`deletedCount`）を返すため、`DeleteCommandResult.n` が DB 実装で食い違う | `memory-db/src/phenyl-memory-db-client.ts` の `delete`、`mongodb/test/driver-contract.test.ts`（2 回目は 0） | 確認済み (実行)。**解消**: memory-db も Entity があるときだけ 1 を返し、無ければ何も更新せず 0（`memory-db/test/delete.test.ts`）。`id` も `where` も無いコマンドは両実装とも id による削除として 0 |
+| D43 | 公開する宣言ファイルは `skipLibCheck: true`（`tsconfig.base.json`）のビルドでしか検査されていなかった。`skipLibCheck: false` の利用者の環境では、依存する sp2 1.6.3 の `@sp2/format` の宣言（`bound-document-path.d.ts`, `bound-create-update-operation.d.ts`）が TS2344（`Type 'T' does not satisfy the constraint 'Object'`）でパッケージごとに 24 件エラーになる | `pnpm check:dts` の出力 | 確認済み (実行)。自前の宣言（28 エントリ）はエラー 0 件。`pnpm check:dts` を CI の `type-check` ジョブに追加。sp2 側のエラーは sp2 の修正待ち（ここでは直せない）。`websocket-client` の `types`（`lib/esm/index.d.ts`）は存在しないため検査できない（D15） |
