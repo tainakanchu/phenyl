@@ -79,7 +79,8 @@ session の `id` はすべての request を認証する bearer credential。保
   commits は変わらないので `unreachedCommits` のエントリも残す。lineage は新しくする。
 - それ以外（request が送信中・待機中、結果不明の push がブロックしている、commits を新しい user に適用できない）: Entity の info をそのまま残し、
   lineage も変えず、session だけを設定する。新しい lineage にすると送信中の push の応答が破棄され（その commits は次の push で再送され、
-  ID が無い・旧サーバーなら二重に適用し得る）、結果不明の push のブロックも外れる（ADR-0009）ため。次の push / pull で最新になる。
+  ID が無い・旧サーバーなら二重に適用し得る）、結果不明の push のブロックも外れる（ADR-0009）ため。request が送信中・待機中だった場合は、その応答か次の push / pull で最新になる。
+  commits を新しい user に適用できない場合は push / pull でも追いつかない（競合）ので、アプリが明示的に `follow` し直す（ローカルの commits は捨てる）か解消する必要がある。
 どちらが正しいかはアプリ（ストレージの保護、端末の共有、セッションの寿命）によるので、既定値を置かず `session` を必須にした。
 session を保存しないことはプライバシーの境界ではない（Entity の内容は保存される）。保護が必要なら暗号化されたストレージの adapter を使う。
 失効時刻（`expiredAt`）による除去はしない（サーバーが判断する）。

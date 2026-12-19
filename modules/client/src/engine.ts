@@ -1813,7 +1813,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    *   set. A new lineage would discard the response in flight (its commits
    *   would be sent again: without operation ids, or on a server that
    *   ignores them, applied twice) or unblock the unknown push (ADR-0009).
-   *   The next push / pull brings the entity up to date.
+   *   With a request in flight or queued, its response or the next push /
+   *   pull brings the entity up to date. Commits that cannot be applied to
+   *   the user are a conflict: push / pull do not resolve it, the
+   *   application has to follow the entity again (dropping the commits).
    */
   private sessionOps<UN extends UserEntityNameOf<TM>>(
     session: Session<UN>,

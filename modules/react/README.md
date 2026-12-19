@@ -197,7 +197,7 @@ function Root() {
         void client.resume();
       })
       .catch((e) => {
-        // load の失敗、読めないスナップショット（UnreadablePersistedStateError）。
+        // load の失敗、読めないスナップショット（UnreadablePersistedStateError）、commit を復元できなかったスナップショット（PersistedCommitsDroppedError）。
         // error 画面を出す（保存されたデータは上書きされていない）か、利用者が選べば discardUnreadable: true で作り直す
         if (!cancelled) setFailed(e);
       });

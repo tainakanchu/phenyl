@@ -587,6 +587,8 @@ export interface Persistence {
    * and `flush()` / `clear()` do nothing from then on. Resolves once the
    * save in progress (if any) has settled. On logout, to remove the saved
    * state and stop: `await persistence.clear(); await persistence.stop();`.
+   * If the adapter's save never settles, neither does `stop()`: give the
+   * adapter its own timeout if the storage can hang.
    */
   stop(): Promise<void>;
 }
@@ -733,6 +735,13 @@ export function createPersistence<TM extends GeneralTypeMap>(
     return settle(run(() => adapter.save(snapshot), next, "save"));
   };
 
+  /**
+   * Waits until no write is in progress. `await settled()` itself adds a
+   * hop, during which another waiter may start a write, so callers that
+   * then write re-check `inFlight` after it and start their write in the
+   * same synchronous stretch as that check (see flush / clear): adapter
+   * calls are never concurrent.
+   */
   const settled = async () => {
     while (inFlight !== undefined) await inFlight;
   };
@@ -750,8 +759,12 @@ export function createPersistence<TM extends GeneralTypeMap>(
     async flush() {
       if (stopped) return false;
       cancelTimer();
-      await settled();
-      if (stopped) return false;
+      // Re-check after every wait: another flush / clear may have started
+      // a write in the hop after `settled()` resolved.
+      while (inFlight !== undefined) {
+        await settled();
+        if (stopped) return false;
+      }
       if (!dirty()) return true;
       cancelTimer();
       return save();
@@ -759,8 +772,10 @@ export function createPersistence<TM extends GeneralTypeMap>(
     async clear() {
       if (stopped) return false;
       cancelTimer();
-      await settled();
-      if (stopped) return false;
+      while (inFlight !== undefined) {
+        await settled();
+        if (stopped) return false;
+      }
       cancelTimer();
       const next = durableOf();
       return settle(

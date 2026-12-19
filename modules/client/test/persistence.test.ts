@@ -884,6 +884,54 @@ describe("createPersistence", () => {
     spy.mockRestore();
   });
 
+  it("flush() and clear() waiting behind a save never write concurrently (logout leaves nothing)", async () => {
+    const log: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const gates: Array<() => void> = [];
+    const inner = createInMemoryPersistenceAdapter();
+    const step = async (name: string, write: () => Promise<void>) => {
+      log.push(`${name}:start`);
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      await write();
+      active--;
+      log.push(`${name}:end`);
+    };
+    const { store, persistence } = await setup({
+      save: (snapshot: any) => step("save", () => inner.save(snapshot)),
+      clear: () => step("clear", () => inner.clear!()),
+    });
+    follow(store, "m1");
+    const first = persistence.flush(); // a save in flight
+    await vi.advanceTimersByTimeAsync(0);
+    follow(store, "m2");
+    const flushed = persistence.flush();
+    const cleared = persistence.clear();
+    // Release every write as it starts, the clear before the save if both
+    // were running.
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(0);
+      const release = gates.pop();
+      if (release) release();
+    }
+    expect(await first).toBe(true);
+    expect(await flushed).toBe(true);
+    expect(await cleared).toBe(true);
+    expect(maxActive).toBe(1);
+    expect(log).toEqual([
+      "save:start",
+      "save:end",
+      "save:start",
+      "save:end",
+      "clear:start",
+      "clear:end",
+    ]);
+    expect(await inner.load()).toBeNull();
+    await persistence.stop();
+  });
+
   it("clear() removes the snapshot; stop() stops saving", async () => {
     const { adapter, store, persistence } = await setup();
     follow(store, "a");
