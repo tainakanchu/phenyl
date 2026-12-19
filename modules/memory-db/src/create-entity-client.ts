@@ -1,7 +1,7 @@
 import { EntityState, GeneralEntityMap } from "@phenyl/interfaces";
 import {
   PhenylEntityClient,
-  PhenylEntityClientOptions
+  PhenylEntityClientOptions,
 } from "@phenyl/central-state";
 
 import { PhenylMemoryDbClient } from "./phenyl-memory-db-client";
@@ -19,8 +19,9 @@ export function createEntityClient<M extends GeneralEntityMap>(
 export class PhenylMemoryDbEntityClient<
   M extends GeneralEntityMap
 > extends PhenylEntityClient<M> {
-  // @ts-ignore TODO WithMetaInfo
-  dbClient: PhenylMemoryDbClient<M>;
+  // Narrows the type of the property that PhenylEntityClient's constructor
+  // sets; no field is emitted.
+  declare dbClient: PhenylMemoryDbClient<M>;
 
   get entityState(): EntityState<M> {
     return this.dbClient.entityState;
@@ -30,10 +31,9 @@ export class PhenylMemoryDbEntityClient<
     const entityState =
       options.entityState ||
       ({
-        pool: {}
+        pool: {},
       } as EntityState<M>);
     const dbClient = new PhenylMemoryDbClient({ entityState });
-    // @ts-ignore TODO WithMetaInfo
     super(dbClient, options);
   }
 
@@ -41,7 +41,7 @@ export class PhenylMemoryDbEntityClient<
     entityState: EntityState<M>;
   } {
     return {
-      entityState: this.entityState
+      entityState: this.entityState,
     };
   }
 }

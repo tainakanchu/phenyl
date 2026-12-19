@@ -32,13 +32,13 @@ export default class MemoryKvsClient<T extends Entity> implements KvsClient<T> {
           `The given id "${value.id}" already exists in memory pool.`
         );
       }
-      // @ts-ignore value.id exists
-      return this.set(value);
+      // A value with an id is a complete entity.
+      return this.set(value as T);
     }
 
     const newValue = updateAndRestore(value, { id: randomString() });
-    // @ts-ignore value.id exists
-    return this.set(newValue);
+    // The id was just set.
+    return this.set(newValue as T);
   }
 
   async set(value: T): Promise<T> {

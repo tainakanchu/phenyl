@@ -5,6 +5,7 @@ import {
   PhenylMemoryDbEntityClient,
 } from "../src/create-entity-client";
 import { update } from "sp2";
+import type { EntityWithMetaInfo } from "@phenyl/interfaces";
 
 function range(n: number, start: number) {
   return Array.from(Array(n + start).keys()).slice(start);
@@ -146,12 +147,14 @@ describe("PhenylMemoryClient (test about versioning)", () => {
           entityName,
         })
       ).versionId;
-      // @ts-ignore always has operations
-      const { operations, versionId } = await client.pull({
+      const pullResult = await client.pull({
         id,
         entityName,
         versionId: firstVersionId,
       });
+      if (!pullResult.pulled)
+        throw new Error('Result should have "pulled" property');
+      const { operations, versionId } = pullResult;
       assert(operations.length === 1 && versionId === currentVersionId);
       const currentUser = update(user, operations[0]);
       const { entity } = await client.get({ entityName, id });
@@ -200,13 +203,11 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         id,
         versionId: localVersionId,
       });
-      // @ts-ignore
       if (!result.pulled)
         throw new Error('Result should have "pulled" property');
 
       let i = 20;
       let currentUser = localUser;
-      // @ts-ignore
       for (const operation of result.operations) {
         const expectedOp = {
           $inc: { age: 1 },
@@ -214,7 +215,6 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         };
         assert.deepStrictEqual(operation, expectedOp);
         i++;
-        // @ts-ignore
         currentUser = update(currentUser, operation);
       }
       const resultOfGet = await client.get({ entityName, id });
@@ -227,10 +227,8 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         id,
         versionId: firstVersionId,
       });
-      // @ts-ignore
       if (result.pulled)
         throw new Error('Result should not have "pulled" property');
-      // @ts-ignore
       assert.strictEqual(result.entity.hobbies.length, 111);
     });
 
@@ -241,7 +239,6 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         id,
         versionId: lastVersionId,
       });
-      // @ts-ignore
       if (!result.pulled)
         throw new Error('Result should not have "pulled" property');
       assert.deepStrictEqual(result, {
@@ -264,11 +261,13 @@ describe("PhenylMemoryClient (test about versioning)", () => {
       });
       if (result.versionId == null)
         throw new Error("result.versionId should exist.");
-      // @ts-ignore always has _PhenylMeta
-      assert(client.entityState.pool.user.foo._PhenylMeta.versions, [
-        // @ts-ignore
-        { id: result.versionId, op: "" },
-      ]);
+      const foo = client.entityState.pool.user.foo as EntityWithMetaInfo<
+        TestEntityMap["user"]
+      >;
+      // Known test bug: assert() takes the array below as its failure
+      // message, so only the truthiness of `versions` is checked.
+      // @ts-expect-error the second argument of assert() is a message
+      assert(foo._PhenylMeta.versions, [{ id: result.versionId, op: "" }]);
     });
   });
 
@@ -292,8 +291,11 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         $push: { hobbies: "jogging" },
       };
       const result = await client.updateById({ id, operation, entityName });
-      // @ts-ignore always has _PhenylMeta
-      const { versions } = client.entityState.pool.user.foo._PhenylMeta;
+      const { versions } = (
+        client.entityState.pool.user.foo as EntityWithMetaInfo<
+          TestEntityMap["user"]
+        >
+      )._PhenylMeta;
       assert(versions.length === 2);
       assert(versions[1].id === result.versionId);
       assert(versions[0].id === result.prevVersionId);
@@ -353,9 +355,7 @@ describe("PhenylMemoryClient (test about versioning)", () => {
         entityName,
         versionId,
       });
-      // @ts-ignore always has operations
-      if (!result.operations) throw new Error("result.operation should exist.");
-      // @ts-ignore always has operations
+      if (result.hasEntity) throw new Error("result.operation should exist.");
       assert(result.operations.length === 0);
     });
   });

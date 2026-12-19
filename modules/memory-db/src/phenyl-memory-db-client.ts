@@ -14,7 +14,7 @@ import {
   PreEntity,
   ReplaceOneCommand,
   SingleInsertCommand,
-  WhereQuery
+  WhereQuery,
 } from "@phenyl/interfaces";
 import { PhenylStateFinder, PhenylStateUpdater } from "@phenyl/state";
 import { createServerError, timeStampWithRandomString } from "@phenyl/utils";
@@ -24,15 +24,19 @@ import { update, retrieve } from "sp2";
 type MemoryClientParams<M extends GeneralEntityMap> = {
   entityState?: EntityState<M>;
 };
+// sp2's update() returns `Object` for a GeneralUpdateOperation (it may be
+// breaking). The operations from PhenylStateUpdater only touch
+// `pool.<entityName>.<id>`, so the result is still an EntityState<M>.
 export class PhenylMemoryDbClient<M extends GeneralEntityMap>
-  implements DbClient<M> {
+  implements DbClient<M>
+{
   entityState: EntityState<M>;
 
   constructor(params: MemoryClientParams<M> = {}) {
     this.entityState =
       params.entityState ||
       ({
-        pool: {}
+        pool: {},
       } as EntityState<M>);
   }
 
@@ -69,9 +73,7 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
       if (e.constructor.name === "Error") {
         // Error from entityState
         throw createServerError(
-          `"PhenylMemoryClient#get()" failed. Could not find any entity with the given id: "${
-            query.id
-          }"`,
+          `"PhenylMemoryClient#get()" failed. Could not find any entity with the given id: "${query.id}"`,
           "NotFound"
         );
       }
@@ -128,19 +130,18 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
     command: SingleInsertCommand<N, PreEntity<M[N]>>
   ): Promise<M[N]> {
     const { entityName, value } = command;
-    // @ts-ignore newValue must contain id
+    // A value with an id is already a complete entity.
     const newValue: M[N] = value.id
-      ? value
-      : update(value, {
-          id: timeStampWithRandomString()
+      ? (value as M[N])
+      : update<M[N], PreEntity<M[N]>>(value, {
+          id: timeStampWithRandomString(),
         });
     const operation = PhenylStateUpdater.register(
       this.entityState,
       entityName,
       newValue
     );
-    // @ts-ignore operation is nonbreaking
-    this.entityState = update(this.entityState, operation);
+    this.entityState = update(this.entityState, operation) as EntityState<M>;
     return newValue;
   }
   /**
@@ -151,12 +152,12 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
     command: MultiInsertCommand<N, PreEntity<M[N]>>
   ): Promise<Array<M[N]>> {
     const { entityName, values } = command;
-    // @ts-ignore newValue must contain id
-    const newValues: M[N][] = values.map(value =>
+    // A value with an id is already a complete entity.
+    const newValues: M[N][] = values.map((value) =>
       value.id
-        ? value
-        : update(value, {
-            id: timeStampWithRandomString()
+        ? (value as M[N])
+        : update<M[N], PreEntity<M[N]>>(value, {
+            id: timeStampWithRandomString(),
           })
     );
 
@@ -166,8 +167,7 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
         entityName,
         newValue
       );
-      // @ts-ignore operation is nonbreaking
-      this.entityState = update(this.entityState, operation);
+      this.entityState = update(this.entityState, operation) as EntityState<M>;
     }
 
     return newValues;
@@ -182,8 +182,7 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
       entityName,
       entity
     );
-    // @ts-ignore operation is nonbreaking
-    this.entityState = update(this.entityState, operation);
+    this.entityState = update(this.entityState, operation) as EntityState<M>;
   }
 
   /**
@@ -201,9 +200,9 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
   async updateMulti<N extends Key<M>>(
     command: MultiUpdateCommand<N>
   ): Promise<number> {
-    const entities = await this.updateAndFetch(command as MultiUpdateCommand<
-      N
-    >);
+    const entities = await this.updateAndFetch(
+      command as MultiUpdateCommand<N>
+    );
     return entities.length;
   }
   /**
@@ -237,11 +236,10 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
         this.entityState,
         command
       );
-      // @ts-ignore operation is nonbreaking
-      this.entityState = update(this.entityState, operation);
+      this.entityState = update(this.entityState, operation) as EntityState<M>;
       return PhenylStateFinder.get(this.entityState, {
         entityName,
-        id
+        id,
       });
     } catch (error) {
       throw createServerError(
@@ -261,15 +259,14 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
 
     const values = PhenylStateFinder.find(this.entityState, {
       entityName,
-      where
+      where,
     });
-    const ids = values.map(value => value.id);
+    const ids = values.map((value) => value.id);
     const operation = PhenylStateUpdater.updateMulti(this.entityState, command);
-    // @ts-ignore operation is nonbreaking
-    this.entityState = update(this.entityState, operation);
+    this.entityState = update(this.entityState, operation) as EntityState<M>;
     const updatedValues = PhenylStateFinder.getByIds(this.entityState, {
       ids,
-      entityName
+      entityName,
     });
     return updatedValues;
   }
@@ -283,12 +280,11 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
     const n = isMultiDeleteCommand(command)
       ? PhenylStateFinder.find(this.entityState, {
           where: command.where,
-          entityName
+          entityName,
         }).length
       : 1;
     const operation = PhenylStateUpdater.delete(this.entityState, command);
-    // @ts-ignore operation is nonbreaking
-    this.entityState = update(this.entityState, operation);
+    this.entityState = update(this.entityState, operation) as EntityState<M>;
     return n;
   }
 }
