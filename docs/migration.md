@@ -1,14 +1,15 @@
 # 移行ガイド
 
 現行 Phenyl（v4.x, `@phenyl/redux` 利用）から段階的に移行するための方針。
-**API・データ形式の破壊的変更は、Phase 5 の HTTP ステータスコードの 1 点だけ**（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」。メジャーバージョンでリリースする）。
+**API・データ形式の破壊的変更は、HTTP の 2 点だけ**: Phase 5 の HTTP ステータスコード（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」）と、
+クエリ文字列の値が文字列でないリクエスト（同じキーの繰り返しなど）の 400 での拒否（D45。下記「クエリ文字列の非文字列値の拒否」）。メジャーバージョン（5.0.0）でリリースする。
 ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
 配布物の形も変わる（ES modules 版の追加と全パッケージの `exports`。deep import の範囲と、Node.js の ESM からの default import が変わる。下記「ES modules と CommonJS の両方の出力」）。
 `@phenyl/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenyl/mongodb`: MongoDB ドライバの更新」）。
 
 ## 方針
 
-1. データ形式（LocalState、HTTP プロトコル、MongoDB の `_PhenylMeta`）は Phase 5 まで変えない。Phase 5 の HTTP 応答の変更は「Phase 5」の表に限る（保存形式は変えない）。
+1. データ形式（LocalState、HTTP プロトコル、MongoDB の `_PhenylMeta`）は Phase 5 まで変えない。HTTP 応答の変更は「Phase 5」の表と「クエリ文字列の非文字列値の拒否」（D45）の表に限る（保存形式は変えない）。
 2. 公開 API は追加のみ。削除・改名は deprecation 期間を設ける。
 3. 挙動の変更は「バグ修正」として `synchronization.md` とリリースノート（changeset と、そこから生成される各パッケージの `CHANGELOG.md`。`docs/release.md`）に明記する。
 
@@ -512,6 +513,30 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 - `@phenyl/utils`: `assertValid*` / `assertNonEmptyString` / `assertStringOrNull` の引数が `unknown`（どんな値も従来どおり渡せる）。
 - `@phenyl/client`: `ResumeTarget`（`getState(): LocalStateOf<GeneralTypeMap>`、`pushWithOutcome` の `entityName: string`）、`VersionDiffTarget`（`patch(versionDiff: VersionDiff)`、`pull` の `entityName: string`）、`ConflictResolutionTarget`（`follow` の `entity: ResponseEntityOf<TM, EntityNameOf<TM>>`）。`PhenylClient`・`SyncEngine`・`ReduxPhenylClient` は従来どおり渡せる（`modules/react/type-test/client-helper-targets.ts`）。**コンパイルエラーになりうる例**: `ConflictResolutionTarget<TM>` 型の値の `follow` を、Entity の型を満たさない `entity`（例: 必須プロパティの欠けた object）で呼ぶコードは TS2741 になる（以前は `any`）。これらの型の変数から `getState()` の戻り値を `any` として読んでいたコードは型が付く。
 - `@phenyl/devtools`: `RecordableClient.getState(): unknown`、`sanitizeState(state: unknown, ...)`、`ReduxDevtoolsConnectionLike.subscribe` の listener の引数が `unknown`。**コンパイルエラーになりうる例**: `RecordableClient` 型の変数から `client.getState().entities` のように読むコードは TS2571（`unknown` のプロパティ参照）になる。読む前に型を付ける（`LocalStateOf<TM>` など）。
+
+## クエリ文字列の非文字列値の拒否（D45。ワイヤの破壊的変更）
+
+`EncodedHttpRequest.qsParams` は文字列値だけを許す型だが、各サーバーは HTTP フレームワークが解析したクエリをそのまま渡していた。
+同じキーの繰り返し（`?sessionId=a&sessionId=b`）は express（qs）と Node の querystring で配列に、express の括弧付きキー（`?d[x]=1`）は object になり、
+それが `decodeRequest` と `PhenylRestApi` まで届いていた（express は `@ts-expect-error` で型の不一致を黙らせていた）。
+5.0.0 では、値が 1 つでも文字列でないクエリを **400 `BadRequest`** で拒否する。エラー本文は他のデコード失敗と同じ形（`{type:"error", payload:{ok:0, at:"server", type:"BadRequest", message, stack}}`、`writeResult` なし）で、何も実行・書き込みしない。
+検査は `@phenyl/http-rules` の `toQueryStringParams` に一本化し、`decodeRequest` と `ServerLogic#handleRequest` が呼ぶ。現行の応答はゴールデンテスト（`compatibility.md` §4）で固定している。
+
+| ケース | 旧挙動 | 新挙動 | 利用者への影響 |
+|---|---|---|---|
+| 繰り返した `sessionId`（express の 2 つの middleware・`@phenyl/http-server`） | 配列のまま `PhenylRestApi` に届き 400（`"RequestData.sessionId must be null or string."`、`writeResult: "notApplied"`） | 400 `BadRequest`（クエリの検査で失敗。`writeResult` なし） | ステータスは同じ。メッセージと `detail` が変わる |
+| 繰り返した `d`（同上） | 値が `,` で連結されて `JSON.parse` に失敗し 500 `InternalServer` | 400 `BadRequest` | 500 を前提にした監視・リトライは見直す |
+| Phenyl が読まないキーの繰り返し（`?x=1&x=2`。同上） | 無視して通常どおり処理 | 400 `BadRequest` | 独自のクエリパラメータを繰り返して付けている呼び出し（プロキシや計測タグを含む）は 1 つにする |
+| express の括弧付きキー（`?d[x]=1`、`?sessionId[a]=1`） | object が届き、`d` は `JSON.parse` に失敗して 500、`sessionId` は 400（`PhenylRestApi` の検証） | 400 `BadRequest` | `@phenyl/http-server` と `@phenyl/lambda-adapter` では括弧付きキーは入れ子にならず、`"d[x]"` という名前の文字列キーとして従来どおり無視される |
+| `@phenyl/lambda-adapter` の繰り返したキー（API Gateway REST API のプロキシ統合） | `queryStringParameters` の**最後の値**だけを黙って使用 | `multiValueQueryStringParameters` があればそこから値を取り、繰り返しは 400 `BadRequest` | このアダプタが読むのはペイロード形式 1.0（REST API、または `payloadFormatVersion` 1.0 の HTTP API）のイベント。形式 2.0 は `httpMethod` / `path` を持たず、繰り返したキーを `,` で連結した 1 つの文字列にする（`multiValueQueryStringParameters` が無い）ため、従来どおり扱えない |
+| `ServerLogic` 経由の `/api/` 以外のパス（`createPhenylMiddleware` の `/explorer`、`customRequestHandler`） | 配列・object が `customRequestHandler` に届く | 同じ 400 `BadRequest` の JSON 応答。`customRequestHandler` は呼ばれない | `customRequestHandler` が受け取る `qsParams` は型どおり文字列値だけになる |
+
+`PhenylHttpClient` が送るクエリは `d` の 1 キーだけなので、`PhenylHttpClient`・`@phenyl/redux`・`@phenyl/client` は影響を受けない。
+
+型の変更:
+
+- `@phenyl/http-rules`: `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined`（文字列でない値で BadRequest の `ServerError` を投げる）と `UncheckedHttpRequest`（`qsParams: unknown` の `EncodedHttpRequest`）を追加。`ServerLogic#handleRequest` は `EncodedHttpRequest | UncheckedHttpRequest` を受け取る（従来の呼び出しはそのまま通る）。`handleRequest` は受け取った request object を書き換えなくなった（`path` を書き換えた複製を使う）。
+- `@phenyl/lambda-adapter`: `LambdaEvent.queryStringParameters` が `QueryStringParams | null`（API Gateway はクエリが無いと `null` を送る）、`multiValueQueryStringParameters?: { [key: string]: string[] } | null` を追加。**コンパイルエラーになりうる例**: `event.queryStringParameters.d` を null 検査なしで読むコードは TS18047 になる。
 
 ## 将来の移行（構想）
 

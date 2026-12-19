@@ -267,7 +267,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 > **Phase 5 以降、この節の取り決めはゴールデンテストで固定している**: `modules/express/test/wire-protocol.golden.test.ts`
 > （ケースは `wire-protocol/cases.ts`、期待値は `wire-protocol/expected.ts`）。全メソッドと代表的なエラーについて、
 > `PhenylHttpClient` が送る request と、express の 2 つの middleware・`@phenyl/http-server` が返すステータス・JSON 本文を固定する（3 フロントで一致）。
-> 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D9・D35・D36 の 4 点（`migration.md`「Phase 5」）。
+> 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D9・D35・D36 の 4 点（`migration.md`「Phase 5」）。5.0.0 ではほかに D45（クエリ文字列の非文字列値を 400 で拒否。`migration.md`「クエリ文字列の非文字列値の拒否」）を変えた。
 > テストで確認した事実（この節の推測を置き換える）:
 >
 > - insert 系 4 メソッド（insertOne / insertMulti / insertAndGet / insertAndGetMulti）はすべて **201**。Phase 5 までは insertOne / insertMulti が 200 だった（D35。Phase 5 で修正、ワイヤの破壊的変更。`migration.md`「Phase 5」）。
@@ -287,6 +287,10 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 >   `PhenylHttpClient` が付ける request ヘッダは `encodeRequest` のもの（`Content-Type`・`authorization`）だけ（fetch 実装の既定ヘッダを除く）。
 > - 本文が JSON として不正な POST は `InternalServer`（500。`SyntaxError` は素の `Error` ではないため）で、デコード失敗なので `writeResult` を持たない。
 > - `/api/` 以外のパス: express の 2 つの middleware は `next()`（express 既定の 404 HTML）、`@phenyl/http-server` は `ServerLogic` 既定の 404 テキスト。
+> - クエリ文字列の値はすべて単一の文字列でなければならない（D45。5.0.0 で変更、ワイヤの破壊的変更。`migration.md`「クエリ文字列の非文字列値の拒否」）。
+>   同じキーの繰り返し（`?sessionId=a&sessionId=b`。3 フロントと `@phenyl/lambda-adapter` で配列になる）は、どのキーでも 400 `BadRequest`（デコード失敗なので `writeResult` を持たない）。
+>   express の qs が入れ子にする括弧付きキー（`?d[x]=1`）も express の 2 つの middleware では 400。`@phenyl/http-server`（Node の querystring）と API Gateway は入れ子にしないため、`"d[x]"` という名前の未知のキーとして無視される。
+>   `ServerLogic` 経由（`createPhenylMiddleware`・http-server・lambda-adapter）では `/api/` 以外のパスでも同じ 400 になる。`PhenylHttpClient` が送るクエリは `d` の 1 キーだけ（ゴールデンテストで確認）。
 
 エンコード: `http-rules/src/encode-request.ts`、デコード: `decode-request.ts`、ステータス: `get-status-code.ts`。全 API パスは `/api` 始まり (`isApiRequest` = `path.slice(0,5) === "/api/"`, `encode-request.ts:219-221`)。`ServerLogic`/`PhenylHttpClient` は `modifyPath` でプレフィックスを変換可能。パス深さは最大 `/api/<a>/<b>` (3 セグメント以上は throw, `decode-request.ts:370-374`)。
 
@@ -320,6 +324,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 
 - **衝突する名前**: 第 2 セグメントが予約語 (`find`, `findOne`, `getByIds`, `pull`, `login`, ...) と同じ id の entity は、GET (`get`) や DELETE (単一) で曖昧になる。`/` を含む id もパス深さ制限で扱えない (推測)。
 - 非 API パス (`/api/` 以外) は `ServerLogic` の `customRequestHandler` (既定 404 テキスト) へ (`server-logic.ts:66-78`)。api-explorer は `/explorer` をここで受ける。
+- クエリ文字列: `EncodedHttpRequest.qsParams` は文字列値のみ。アダプタは HTTP フレームワークが解析したクエリを `UncheckedHttpRequest`（`qsParams: unknown`）として `ServerLogic#handleRequest` に渡し、`toQueryStringParams`（http-rules）が検査する。`decodeRequest` も最初に同じ検査をする。文字列以外の値は 400 `BadRequest`。
 - `express` ミドルウェアの既定 `pathRegex` は `^/api/.*$` (`createPhenylApiMiddleware`) / `^/api/.*$|^/explorer($|/.*$)` (`createPhenylMiddleware`)。ボディ上限は `6mb` (`express/src/index.ts:30,52`)。
 
 ### WebSocket (VersionDiff 配信) の取り決め
