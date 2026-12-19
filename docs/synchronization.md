@@ -352,7 +352,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | §5.4 の区別 | 種類 | 検出 | 推奨する解決（`resolutions`） |
 |---|---|---|---|
 | (a) 自動で rebase できる変更 | `rebased`（通知のみ） | サーバーの他者の操作（push 応答の masterOps、pull・古い push 応答の後の pull の `operations`、VersionDiff の `operation`）とローカルの操作（送った操作、未送信の commits）の変更パスが重ならない | なし |
-| (b) 同じプロパティへの競合 | `samePath`（`paths`） | 同じ比較でパスが重なる（`a.b` と `a.b.c`）。自分の操作のエコーは除く。全体の Entity を返す応答では判定しない | push 由来: `dismiss`（サーバーは他者の後に自分の操作を適用済み）。pull / VersionDiff 由来: `keepLocal` / `discardLocal` / `dismiss` |
+| (b) 同じプロパティへの競合 | `samePath`（`paths`） | 同じ比較でパスが重なる（`a.b` と `a.b.c`）。ローカルは送った操作と残っている commits（送信中・結果不明のものを含む）。自分の操作のエコーは除く。全体の Entity を返す応答では判定しない | まだ push していない commits が関わる: `keepLocal` / `discardLocal` / `dismiss`。送った操作だけ（サーバーは他者の後に適用済み）: `dismiss` |
 | (c) 削除済み Entity への変更 | `deleted` | 追従中の Entity の push / pull / delete にサーバーが NotFound | `unfollow` |
 | (d) Authorization による拒否 | `unauthorized`（`reason`: `unauthenticated` / `forbidden`） | Unauthorized / Forbidden。`authorize` が false の既定の応答は Unauthorized なので、権限不足を区別するには定義から Forbidden を投げる | `reauthenticate` → `retryPush`、`discardLocal` |
 | (e) Validation による拒否 | `invalid` | `"Validation Failed."` で始まるサーバーエラー（型を問わない）、その他の BadRequest | `discardLocal`（同じ commits の再送はまた拒否される） |
@@ -361,7 +361,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - 競合ではないもの: NetworkFailed（`unreachedCommits` に入り再送の対象）、適用していないと分かった InternalServer、クライアントが作ったエラー。
 - 事象は対応する LocalState の書き込みの直後に `onSyncEvent` で配る。現在の競合は `getConflicts` / `subscribeConflicts` / `useConflicts`
   （Entity と種類ごとに最新の一つ、メモリのみ。LocalState・action・request は増えない）。`state.error` は従来どおり。
-- 消える時: push の確定（`samePath` 以外）、pull の成功（`deleted` と pull で解消する `unknown`）、ブロックの解除（結果不明の `unknown`）、
+- 消える時: push の確定（失敗の競合と、まだ push していない commits についての `samePath`）、pull の成功（`deleted` と pull で解消する `unknown`）、ブロックの解除（結果不明の `unknown`）、
   Entity の lineage の更新（follow・unfollow・delete・`resolveUnknown`・logout・reset）、`dismissConflict`。
 - 解決の補助は既存の操作の組み合わせ: `keepLocal`（push）、`discardLocal`（確定済み origin で follow し直して pull）、`retryPush`
   （結果不明なら `resolveUnknown("retry")` の後に push）。

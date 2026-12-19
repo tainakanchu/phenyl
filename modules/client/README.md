@@ -94,7 +94,7 @@ const unsubscribe = client.subscribeConflicts(() => render())
 | `kind` | 意味 | `resolutions`（推奨する解決） |
 |---|---|---|
 | `rebased`（通知のみ） | サーバーに他者の操作があったが、ローカルの操作と変更パスが重ならなかった | — |
-| `samePath`（`paths`） | 他者の操作とローカルの操作の変更パスが重なった（`a.b` と `a.b.c` も）。`source: "push"` はサーバーが自分の操作を他者の後に適用済み、`"pull"` / `"patch"` は未送信の commits が push すると他者の後に適用される | push: `dismiss`。pull / patch: `keepLocal` / `discardLocal` / `dismiss` |
+| `samePath`（`paths`） | 他者の操作とローカルの操作（送った操作と残っている commits）の変更パスが重なった（`a.b` と `a.b.c` も）。送った操作はサーバーが他者の後に適用済み、まだ push していない commits は push すると他者の後に適用される | まだ push していない commits が関わる: `keepLocal` / `discardLocal` / `dismiss`。送った操作だけ: `dismiss` |
 | `deleted` | 追従中の Entity にサーバーが NotFound（サーバーで削除された） | `unfollow` |
 | `unauthorized`（`reason`） | Unauthorized（`unauthenticated`: セッション無し・失効、`authorize` が false）/ Forbidden（`forbidden`: 定義が投げた） | `reauthenticate` → `retryPush`、`discardLocal` |
 | `invalid` | 検証で拒否された（`"Validation Failed."`、その他の BadRequest）。同じ commits はまた拒否される | `discardLocal` |
@@ -106,7 +106,7 @@ const unsubscribe = client.subscribeConflicts(() => render())
 - 自分の操作のエコー（送信中の push の VersionDiff、古くなった push の後の pull に含まれる自分の push）は他者の操作として扱わない。
   全体の Entity を返す応答（`hasEntity: 1` など）では `samePath` / `rebased` を判定しない。
 - NetworkFailed は競合ではない（`unreachedCommits` に入り、再送の対象）。
-- 競合は、成り立たなくなったとき（push の確定で `samePath` 以外、pull の成功で `deleted` と pull で解ける `unknown`、ブロックの解除）、
+- 競合は、成り立たなくなったとき（push の確定で失敗の競合と `keepLocal` を勧める `samePath`、pull の成功で `deleted` と pull で解ける `unknown`、ブロックの解除）、
   Entity の follow し直し・unfollow・delete・`resolveUnknown`・logout・reset、`dismissConflict(entity, kind?)` で消える。
 - `state.error` は従来どおり記録される。`classifySyncFailure(error)` は outcome の `error` にも使える。
 

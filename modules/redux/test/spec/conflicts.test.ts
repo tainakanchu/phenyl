@@ -249,6 +249,58 @@ for (const frontEnd of FRONT_ENDS) {
         expect(env.counter.info()!.commits).toEqual([{ $set: { n: 2 } }]);
       });
 
+      it("commits made while the push was in flight are compared too (normal path): samePath that suggests keepLocal / discardLocal", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $push: { tags: "a" } });
+        const pushed = env.counter.push();
+        await flush();
+        const call = env.take("push");
+        await env.counter.commit({ $set: { n: 2 } });
+        await env.otherPush({ $set: { n: 9 } });
+        await call.deliver();
+        await settled(env, pushed);
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "samePath",
+            source: "push",
+            paths: ["n"],
+            resolutions: ["keepLocal", "discardLocal", "dismiss"],
+          }),
+        ]);
+        expect(env.counter.info()!.commits).toEqual([{ $set: { n: 2 } }]);
+      });
+
+      it("a VersionDiff of another writer under the commits of the push in flight is a samePath", async () => {
+        const diffs: any[] = [];
+        const env = await createEnv(frontEnd, { publishedDiffs: diffs });
+        await env.counter.commit({ $set: { n: 1 } });
+        const pushed = env.counter.push();
+        await flush();
+        const call = env.take("push");
+        await env.server.updateMulti({
+          entityName: ENTITY,
+          where: { id: env.id },
+          operation: { $set: { n: 9 } },
+        });
+        await env.client.patch(diffs[0]);
+        await call.deliver();
+        await settled(env, pushed);
+        expect(env.events.filter((e) => e.kind === "samePath")).toEqual([
+          expect.objectContaining({ source: "patch", paths: ["n"] }),
+        ]);
+        expect((await env.serverEntity()).n).toBe(1);
+      });
+
+      it("a confirmed push drops the samePath of the pull it resolved", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.pull());
+        expect(env.conflicts()).toHaveLength(1);
+        await settled(env, env.counter.push());
+        expect(env.conflicts()).toEqual([]);
+      });
+
       it("a foreign change in the follow-up pull of a stale push is a samePath", async () => {
         const diffs: any[] = [];
         const env = await createEnv(frontEnd, { publishedDiffs: diffs });
@@ -507,3 +559,38 @@ for (const frontEnd of FRONT_ENDS) {
     });
   });
 }
+
+describe("createRedux({ onSyncListenerError })", () => {
+  it("receives the exceptions of the Redux-backed client's sync listeners", async () => {
+    const base = await createSyncServer();
+    const reported: unknown[] = [];
+    const phenylRedux = createRedux<any>({
+      client: base.server,
+      onSyncListenerError: (e) => reported.push(e),
+    });
+    const store = createStore(
+      combineReducers({
+        phenyl: (state: any, action: AnyAction) =>
+          phenylRedux.reducer(state, action as any),
+      }),
+      applyMiddleware(phenylRedux.middleware)
+    );
+    const client = createReduxPhenylClient<any>(store);
+    await client.useEntities([ENTITY]);
+    const counter = client.entity(ENTITY, base.id);
+    await counter.follow(base.inserted.entity, base.inserted.versionId);
+    const thrown = new Error("listener");
+    client.onSyncEvent(() => {
+      throw thrown;
+    });
+    await counter.commit({ $set: { n: 5 } });
+    await base.server.push({
+      entityName: ENTITY,
+      id: base.id,
+      versionId: await base.serverVersionId(),
+      operations: [{ $set: { n: 7 } }],
+    });
+    await counter.push();
+    expect(reported).toEqual([thrown]);
+  });
+});

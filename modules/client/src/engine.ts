@@ -28,6 +28,8 @@ import {
   applyPushResult,
   classifyRebase,
   commitIdsOf,
+  overlappingPaths,
+  removeOwnOperations,
   confirmedCommitIds,
   EntitySyncState,
   isTrustedOperationId,
@@ -620,15 +622,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
   /**
    * Queues `samePath` / `rebased` for operations of others that came from
-   * the server (`incoming`) under the local operations `local`, without
-   * the client's `own` operations echoed back (`classifyRebase`).
+   * the server (`incoming`, without the client's `own` operations echoed
+   * back, `removeOwnOperations`) under the local operations: `sent` (sent,
+   * and applied by the server or of unknown result) and `pending` (commits
+   * still to push). A `samePath` that involves `pending` suggests
+   * `keepLocal` / `discardLocal`; one of `sent` alone (a push the server
+   * applied after the others') only `dismiss` (`rebaseEvent`).
    */
   private queueRebase(
     entityName: EntityNameOf<TM>,
     id: string,
     source: SyncEvent["source"],
     input: {
-      local: readonly GeneralUpdateOperation[];
+      sent: readonly GeneralUpdateOperation[];
+      pending: readonly GeneralUpdateOperation[];
       incoming: readonly GeneralUpdateOperation[] | undefined;
       own: readonly GeneralUpdateOperation[];
     },
@@ -636,18 +643,21 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ): void {
     // A full entity carries no operations: nothing can be told.
     if (input.incoming === undefined) return;
-    let found;
     try {
-      found = classifyRebase({
-        local: input.local,
-        incoming: input.incoming,
-        own: input.own,
+      const foreign = removeOwnOperations(input.incoming, input.own);
+      const found = classifyRebase({
+        local: [...input.sent, ...input.pending],
+        incoming: foreign,
       });
+      if (found === undefined) return;
+      const pendingAffected =
+        found.kind === "samePath" &&
+        overlappingPaths(input.pending, foreign).length > 0;
+      this.syncEvents.queue(
+        rebaseEvent(entityName, id, source, found, tag, pendingAffected)
+      );
     } catch {
-      return; // Never let a notification break the sync.
-    }
-    if (found !== undefined) {
-      this.syncEvents.queue(rebaseEvent(entityName, id, source, found, tag));
+      // Never let a notification break the sync.
     }
   }
 
@@ -1843,7 +1853,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
       this.queueRebase(entityName, id, "patch", {
-        local: unsent,
+        sent: own,
+        pending: unsent,
         incoming: [operation],
         own,
       });
@@ -2544,7 +2555,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (discarded) this.recordConfirmed(entityName, id, task.sent);
     // The server took the push: the entity exists and the session may
     // push it (delivered with the result's write).
-    else this.syncEvents.queueClear(entityName, id, isFailureConflict);
+    else this.syncEvents.queueClear(entityName, id, isClearedByConfirmedPush);
     // Overwritten with a `followUpError` where one is recorded below.
     this.report(tag, "confirmed");
     try {
@@ -2620,7 +2631,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         id,
         "push",
         {
-          local: task.sent.operations,
+          sent: task.sent.operations,
+          // Commits made while the push was in flight, rebased over the
+          // same operations.
+          pending: pushed.state.commits,
           incoming: result.hasEntity ? undefined : result.operations,
           own: task.sent.operations,
         },
@@ -2668,7 +2682,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               id,
               "push",
               {
-                local: [...task.sent.operations, ...unsent],
+                sent: task.sent.operations,
+                pending: [...own, ...unsent],
                 incoming: outcome.operations,
                 own: [...own, ...task.sent.operations],
               },
@@ -2947,12 +2962,20 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       { baseVersionId: versionId },
       result as PullResult<ResponseEntityOf<TM, EN>>
     );
-    // The server has the entity and answered (ADR-0015).
-    this.syncEvents.queueClear(entityName, id, isPullResolvedConflict);
+    // The server has the entity (ADR-0015); an applied response also
+    // caught the LocalState up.
+    this.syncEvents.queueClear(
+      entityName,
+      id,
+      outcome.type === "applied"
+        ? isPullResolvedConflict
+        : (c) => c.kind === "deleted"
+    );
     if (outcome.type === "applied") {
       const { own, unsent } = this.ownAndUnsent(entityName, id, current);
       this.queueRebase(entityName, id, "pull", {
-        local: unsent,
+        sent: own,
+        pending: unsent,
         incoming: pulledOperationsOf(result),
         own,
       });
@@ -3342,12 +3365,16 @@ function isUnknownResultConflict(conflict: SyncConflict): boolean {
 }
 
 /**
- * The conflicts that a confirmed push of the entity proves gone: all but
- * `samePath` (a notification, kept until dismissed or the lineage is
- * renewed).
+ * The conflicts that a confirmed push of the entity makes obsolete: the
+ * failures, and the `samePath` notifications about commits still to push
+ * (those suggesting `keepLocal`: the push sent them). A `samePath` about a
+ * push the server already applied stays until dismissed or the lineage is
+ * renewed.
  */
-function isFailureConflict(conflict: SyncConflict): boolean {
-  return conflict.kind !== "samePath";
+function isClearedByConfirmedPush(conflict: SyncConflict): boolean {
+  return (
+    conflict.kind !== "samePath" || conflict.resolutions.includes("keepLocal")
+  );
 }
 
 /**

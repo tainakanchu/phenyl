@@ -208,7 +208,9 @@ export function resolutionsOf(
     case "rebased":
       return [];
     case "samePath":
-      // From a push, the server has applied the local operations already.
+      // From a push, the server has applied the local operations already
+      // (`rebaseEvent` also suggests keepLocal / discardLocal when commits
+      // still to push are involved).
       return source === "push"
         ? ["dismiss"]
         : ["keepLocal", "discardLocal", "dismiss"];
@@ -274,14 +276,26 @@ function withoutUndefined<T extends object>(value: T): T {
   return value;
 }
 
-/** An event of `samePath` / `rebased`. */
+/**
+ * An event of `samePath` / `rebased`. `pendingAffected`: the overlap
+ * involves commits still to push (always so from a pull or a VersionDiff):
+ * `keepLocal` / `discardLocal` are suggested; otherwise (a push the server
+ * applied after the others') only `dismiss`.
+ */
 export function rebaseEvent(
   entityName: string,
   id: string,
   source: SyncEvent["source"],
   found: { kind: "samePath"; paths: string[] } | { kind: "rebased" },
-  tag?: string
+  tag?: string,
+  pendingAffected = source !== "push"
 ): SyncEvent {
+  const resolutions: SyncResolution[] =
+    found.kind === "rebased"
+      ? []
+      : pendingAffected
+      ? ["keepLocal", "discardLocal", "dismiss"]
+      : ["dismiss"];
   return withoutUndefined({
     kind: found.kind,
     entityName,
@@ -289,7 +303,7 @@ export function rebaseEvent(
     source,
     tag,
     paths: found.kind === "samePath" ? found.paths : undefined,
-    resolutions: resolutionsOf(found.kind, source),
+    resolutions,
   });
 }
 

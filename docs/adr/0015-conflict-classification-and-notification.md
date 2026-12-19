@@ -76,10 +76,13 @@ engine が「自分の操作」とするもの: 送信中の push、結果不明
 
 | 経路 | ローカル | サーバーの操作 | source |
 |---|---|---|---|
-| push 応答（通常経路） | 送った操作 | 応答の `operations`（masterOps） | `push` |
-| push 応答（古い応答の後の pull） | 送った操作 + 未送信の commits | pull の `operations` | `push` |
-| pull | 未送信の commits | pull の `operations` | `pull` |
-| VersionDiff（`patch`） | 未送信の commits | diff の `operation` | `patch` |
+| push 応答（通常経路） | 送った操作 + 送信中に積まれた commits | 応答の `operations`（masterOps） | `push` |
+| push 応答（古い応答の後の pull） | 送った操作 + 残っている commits | pull の `operations` | `push` |
+| pull | すべての commits（送信済みで結果不明のものを含む） | pull の `operations` | `pull` |
+| VersionDiff（`patch`） | すべての commits（送信中の push のものを含む）と送信中の `pushAndCommit` の操作 | diff の `operation` | `patch` |
+
+送った操作は、サーバーが他者の操作の後に適用した（または適用する）ので比較に含める。重なりに**まだ push していない commits** が
+関わるときは `keepLocal` / `discardLocal` を勧め、送った操作だけのとき（サーバーが既に他者の後に適用した）は `dismiss` だけを勧める。
 
 全体の Entity を返す応答（`hasEntity: 1`、`pulled` の無い pull）には操作が無いので判定しない（origin の差分から推測しない）。
 engine は既に観測している結果を分類するだけで、同期のロジックは増やさない。通知のために request・書き込み・action を増やさない。
@@ -103,9 +106,11 @@ engine は既に観測している結果を分類するだけで、同期のロ�
   `phenyl/conflict` のような action は作らない（Redux DevTools に事象を流したいアプリは `onSyncEvent` で dispatch すればよい）。
 - 再起動後に必要な情報（未送信の commits、`unreachedCommits`）は既に永続化されている（ADR-0014）。
 
-競合が消える時: 種類ごとに「もう成り立たない」と engine が分かった時（push が確定 → `samePath` 以外、pull が成功 → `deleted` と
+競合が消える時: 種類ごとに「もう成り立たない」と engine が分かった時（push が確定 → 失敗の競合と、まだ push していない commits についての
+`samePath`（`keepLocal` を勧めるもの。その push が送った）、pull が成功 → `deleted` と
 pull で解消する `unknown`、ブロックが解けた → 結果不明の `unknown`）、Entity の lineage が更新された時（follow・unfollow・
-delete・`resolveUnknown`・logout・reset）、`dismissConflict`。`samePath` は通知なので、確定した push では消えない。
+delete・`resolveUnknown`・logout・reset）、`dismissConflict`。サーバーが既に適用した push についての `samePath` は通知なので、確定した push では消えない。
+listener の例外の報告先は `onSyncListenerError`（`createClient` / `createRedux` / `SyncEngine` のオプション）。
 
 ### 解決の補助（アプリが明示的に呼ぶ）
 
@@ -127,6 +132,10 @@ React では `useConflicts(entityName?, id?)`。
 - `samePath` はパスの重なりであって意味上の競合ではない（`$inc` 同士、配列への `$push` 同士も報告される）。
   逆に、全体の Entity を返す応答では検出しない。
 - 古い push 応答の後の pull で他者の操作が見えるのは、その pull が持ってきた範囲だけ。その間に VersionDiff で適用された他者の
-  操作は `patch` の時点で検出される。
+  操作は `patch` の時点で（送信中の push の commits とも）比較される。
+- 確定した push は、まだ push していない commits についての `samePath` を消す。`push({ until })` で一部だけ送った場合、残りの commits に
+  ついての通知も消える（次の push・pull で改めて検出される）。
+- `catchUpAfterDiscardedPush`（再 follow で破棄した成功応答の追いつき pull）と、確定済み commit を除いた後の pull は分類しない（lineage が
+  変わった後・自分の確定済みの操作だけを扱うため）。push 後の処理の想定外の例外（`state.error` に記録されるもの）も分類しない。
 - 自分の操作の除去は同一の操作の比較による。サーバーが操作を書き換える（定義の normalize など）と、エコーが他者の操作に
   見え、`samePath` が過剰に報告されうる（解決は通知を消すだけで、データは変わらない）。

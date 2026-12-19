@@ -448,7 +448,7 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 | `client.getConflicts(entityName?, id?)` / `subscribeConflicts` / `dismissConflict` | 現在の競合（メモリのみ。永続化しない） |
 | `client.keepLocal` / `discardLocal` / `retryPush` | 解決の補助（既存の操作の組み合わせ。アプリが明示的に呼ぶ） |
 | `classifySyncFailure` / `summarizeSyncError` / `resolutionsOf`（`@phenyl/client`） | 失敗の分類（outcome の `error` にも使える） |
-| `ClientOptions.onSyncListenerError` / `SyncEngineOptions.onSyncListenerError` | listener の例外の報告先（既定は `console.error`） |
+| `ClientOptions.onSyncListenerError` / `SyncEngineOptions.onSyncListenerError` / `createRedux({ onSyncListenerError })` | listener の例外の報告先（既定は `console.error`） |
 | `useConflicts(entityName?, id?)`（`@phenyl/react`、`createPhenylHooks` にも） | 競合の購読 |
 
 `ReduxPhenylClient` も同じメソッドを持つ（middleware の engine の事象を読む）。古い版の `@phenyl/redux` の middleware に接続した場合は、

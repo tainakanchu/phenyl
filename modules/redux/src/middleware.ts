@@ -78,6 +78,12 @@ export type MiddlewareOptions<TM extends GeneralTypeMap> = {
    * `"auto"`): see `SyncEngineOptions.operationIdDedup` of `@phenyl/client`.
    */
   operationIdDedup?: OperationIdDedup;
+  /**
+   * Called with an exception thrown by a sync event / conflict listener of
+   * the Redux-backed client (ADR-0015); the operation goes on. Defaults to
+   * `console.error`.
+   */
+  onSyncListenerError?: (error: unknown) => void;
 };
 
 export function createMiddleware<TM extends GeneralTypeMap>(
@@ -95,7 +101,8 @@ export function createMiddleware<TM extends GeneralTypeMap>(
       next,
       options.createOperationId,
       options.requestTimeoutMs,
-      options.operationIdDedup
+      options.operationIdDedup,
+      options.onSyncListenerError
     );
     const connection = new PhenylReduxConnection(
       storeKey,
@@ -220,7 +227,8 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
     next: Next,
     createOperationId?: () => string,
     requestTimeoutMs?: number,
-    operationIdDedup?: OperationIdDedup
+    operationIdDedup?: OperationIdDedup,
+    onSyncListenerError?: (error: unknown) => void
   ) {
     this.getState = getState;
     this.client = client;
@@ -232,6 +240,7 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       createOperationId,
       requestTimeoutMs,
       operationIdDedup,
+      onSyncListenerError,
       getState: () => this.getState(),
       transport: {
         push: (command, sessionId) => this.client.push(command, sessionId),

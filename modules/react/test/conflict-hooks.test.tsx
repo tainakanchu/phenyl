@@ -48,7 +48,11 @@ describe("useConflicts", () => {
       await env.counter.push();
     });
     expect(result.current).toEqual([
-      expect.objectContaining({ kind: "samePath", paths: ["n"], source: "push" }),
+      expect.objectContaining({
+        kind: "samePath",
+        paths: ["n"],
+        source: "push",
+      }),
     ]);
     const before = renders.counts.hook;
     const shown = result.current;
@@ -111,6 +115,7 @@ describe("useConflicts", () => {
   });
 
   it("is in createPhenylHooks", () => {
+    expect(typeof hooks.useConflicts).toBe("function");
     expect(hooks.useConflicts).toBe(useConflicts);
   });
 });
