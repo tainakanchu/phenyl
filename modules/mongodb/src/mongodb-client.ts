@@ -15,10 +15,12 @@ import {
   Entity,
   EntityOf,
   GeneralEntityMap,
+  IdDeleteCommand,
   IdQuery,
   IdUpdateCommand,
   IdsQuery,
   Key,
+  MultiDeleteCommand,
   MultiInsertCommand,
   MultiUpdateCommand,
   PreEntity,
@@ -130,19 +132,19 @@ function convertIdToObjectIdInEntity<E extends Entity>(entity: E): E {
 }
 
 function replaceIdInto_idInEntity<E extends Entity>(entity: E): MongoEntity<E> {
-  // @ts-ignore ReturnType has "_id"
-  return update(entity, { $rename: { id: "_id" } });
+  // update() types a breaking operation ($rename) as returning `Object`.
+  return update(entity, { $rename: { id: "_id" } }) as MongoEntity<E>;
 }
 
 export function filterInputEntity<E extends PreEntity<Entity>>(
   srcEntity: E
 ): E {
-  // @ts-ignore
-  return [convertIdToObjectIdInEntity, replaceIdInto_idInEntity].reduce(
-    (entity: Entity, filterFunc) => filterFunc(entity),
-    // @ts-ignore
-    srcEntity
-  );
+  // Both filters handle an entity without `id`. The result is the stored
+  // document (`_id` instead of `id`), although the signature says E.
+  return [convertIdToObjectIdInEntity, replaceIdInto_idInEntity].reduce<Entity>(
+    (entity, filterFunc) => filterFunc(entity),
+    srcEntity as Entity
+  ) as E;
 }
 
 function isObjectId(id: any): id is ObjectId {
@@ -158,8 +160,8 @@ function convertObjectIdToStringInMongoEntity<E extends Entity>(
 }
 
 function replace_idIntoIdInEntity<E extends Entity>(entity: MongoEntity<E>): E {
-  // @ts-ignore
-  return update(entity, { $rename: { _id: "id" } });
+  // update() types a breaking operation ($rename) as returning `Object`.
+  return update(entity, { $rename: { _id: "id" } }) as E;
 }
 
 function restoreIdInEntity<E extends Entity>(
@@ -172,7 +174,8 @@ function restoreIdInEntity<E extends Entity>(
 }
 
 export class PhenylMongoDbClient<M extends GeneralEntityMap>
-  implements DbClient<M> {
+  implements DbClient<M>
+{
   conn: MongoDbConnection;
 
   constructor(conn: MongoDbConnection) {
@@ -217,7 +220,6 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
   async get<N extends Key<M>>(query: IdQuery<N>): Promise<EntityOf<M, N>> {
     const { entityName, id } = query;
     const coll = this.conn.collection(entityName);
-    // @ts-ignore TODO: prepare new type: MongoSimpleFindOperation
     const result = await coll.find({ _id: createObjectId(id) }).toArray();
     if (result.length === 0) {
       throw createServerError(
@@ -244,8 +246,10 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
         "NotFound"
       );
     }
-    // @ts-ignore #278
-    return result.map(restoreIdInEntity);
+    // Stored documents always have `_id` (#278).
+    return (result as MongoEntityWithObjectId<EntityOf<M, E>>[]).map(
+      restoreIdInEntity
+    );
   }
 
   async insertOne<N extends Key<M>>(
@@ -273,8 +277,9 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const coll = this.conn.collection(entityName);
     const result = await coll.insertOne(filterInputEntity(command.value));
     // TODO transactional operation needed
-    // @ts-ignore
-    return this.get({ entityName, id: result.insertedId });
+    // insertedId may be an ObjectId; get() passes it through createObjectId(),
+    // which accepts one.
+    return this.get({ entityName, id: result.insertedId as string });
   }
 
   async insertAndGetMulti<N extends Key<M>>(
@@ -284,8 +289,9 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const coll = this.conn.collection(entityName);
 
     const result = await coll.insertMany(command.values.map(filterInputEntity));
-    // @ts-ignore
-    const ids: string[] = Object.values(result.insertedIds);
+    // The ids may be ObjectIds; getByIds() passes them through
+    // createObjectId(), which accepts them.
+    const ids = Object.values(result.insertedIds) as string[];
     // TODO: transactional operation needed
     return this.getByIds({ entityName, ids });
   }
@@ -375,7 +381,13 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     );
     const { matchedCount } = result;
     if (matchedCount === 0) {
-      await this.throwUnmatched(coll, "updateAndGet", entityName, id, hasFilter);
+      await this.throwUnmatched(
+        coll,
+        "updateAndGet",
+        entityName,
+        id,
+        hasFilter
+      );
     }
     // TODO: transactional operation needed
     return this.get({ entityName, id });
@@ -407,7 +419,6 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
       ids: findResult.map((entity) => entity.id),
     });
 
-    // @ts-ignore
     return result;
   }
 
@@ -415,14 +426,17 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
     const { entityName } = command;
     const coll = this.conn.collection(entityName);
     let result;
-    // @ts-ignore TODO: improve the type of DeleteCommand
-    const { id, where } = command;
+    const { id, where } = command as Partial<
+      IdDeleteCommand<N> & MultiDeleteCommand<N>
+    >;
     if (id) {
       result = await coll.deleteOne({ _id: createObjectId(id) });
     } else if (where) {
       result = await coll.deleteMany(filterFindOperation(where));
     }
-    // @ts-ignore deleteCount-exists
+    // Known edge case: with neither a truthy `id` nor `where` (e.g. `id: ""`),
+    // `result` is undefined and this destructuring throws a TypeError.
+    // @ts-expect-error result is undefined when neither branch ran
     const { deletedCount } = result;
     return deletedCount;
   }

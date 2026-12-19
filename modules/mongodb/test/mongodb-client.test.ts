@@ -55,10 +55,10 @@ describe("filterFindOperation", () => {
     const input: FindOperation = {
       $and: [
         // not match
-        // @ts-ignore passing null for id for testing
+        // @ts-expect-error deliberately null, which FindOperation does not allow
         { id: null },
         { id: "bar" },
-        // @ts-ignore passing ObjectId for id for testing
+        // @ts-expect-error deliberately an ObjectId, which FindOperation does not allow
         { id: new ObjectId("222222222222222222222222") },
         { id: "000123456789abcdefABCDEF" },
         // match
