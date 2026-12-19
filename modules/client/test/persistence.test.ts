@@ -668,7 +668,7 @@ async function restoredAndUsable(input: unknown): Promise<void> {
 }
 
 /** The counterexample of PHENYL_PROPERTY_SEED=-1325478554 (shrunk). */
-const VALUE_OF_COUNTEREXAMPLE = {
+const VALUE_OF_COUNTEREXAMPLE: unknown = {
   format: 1,
   state: {
     entities: {

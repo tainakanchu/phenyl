@@ -264,7 +264,12 @@ function restore<TM extends GeneralTypeMap>(
   if (snapshot === null || snapshot === undefined) {
     return {
       state: createInitialState<TM>(),
-      report: { status: "empty", format: null, issues: [], commitsDropped: false },
+      report: {
+        status: "empty",
+        format: null,
+        issues: [],
+        commitsDropped: false,
+      },
     };
   }
   if (!isPlainObject(snapshot)) {
@@ -277,7 +282,9 @@ function restore<TM extends GeneralTypeMap>(
     if (snapshot.format !== PERSISTED_STATE_FORMAT) {
       return rejected(
         null,
-        `unsupported format ${JSON.stringify(snapshot.format) ?? String(snapshot.format)}`
+        `unsupported format ${
+          JSON.stringify(snapshot.format) ?? String(snapshot.format)
+        }`
       );
     }
     if (!isPlainObject(snapshot.state)) {
@@ -490,7 +497,9 @@ function restoreEntityInfo(
     if (validIds !== undefined) tail.commitIds = validIds.slice(kept);
     issues.push({
       path: `${path}.commits`,
-      problem: `commit ${kept} ${failure}: it and the ${savedCount - kept - 1} following commit(s) dropped`,
+      problem: `commit ${kept} ${failure}: it and the ${
+        savedCount - kept - 1
+      } following commit(s) dropped`,
       dropped: tail,
       commitsDropped: true,
     });
@@ -554,8 +563,7 @@ export interface PersistenceAdapter {
 export function createInMemoryPersistenceAdapter(
   initial: unknown = null
 ): PersistenceAdapter & { readonly saved: string | null; saves: number } {
-  let saved: string | null =
-    initial === null ? null : JSON.stringify(initial);
+  let saved: string | null = initial === null ? null : JSON.stringify(initial);
   const adapter = {
     get saved() {
       return saved;
@@ -694,7 +702,9 @@ export function createPersistence<TM extends GeneralTypeMap>(
   const throttleMs = options.throttleMs ?? 1000;
   if (!(throttleMs >= 0) || !Number.isFinite(throttleMs)) {
     throw new TypeError(
-      `throttleMs must be a non-negative finite number (got ${String(throttleMs)})`
+      `throttleMs must be a non-negative finite number (got ${String(
+        throttleMs
+      )})`
     );
   }
   const onError = options.onError ?? reportPersistenceError;
@@ -886,7 +896,8 @@ function persistenceDevtools() {
       error?: unknown
     ): void {
       if (listeners.size === 0) return;
-      const summary = phase === "failed" ? summarizeSyncError(error) : undefined;
+      const summary =
+        phase === "failed" ? summarizeSyncError(error) : undefined;
       pending.push({
         type: "persistence",
         action,
@@ -897,9 +908,7 @@ function persistenceDevtools() {
       scheduled = true;
       void Promise.resolve().then(deliver);
     },
-    subscribe(
-      listener: (event: DevtoolsPersistenceEvent) => void
-    ): () => void {
+    subscribe(listener: (event: DevtoolsPersistenceEvent) => void): () => void {
       const wrapped = (event: DevtoolsPersistenceEvent) => listener(event);
       listeners.add(wrapped);
       return () => {
