@@ -118,10 +118,7 @@ export async function switchByRequestMethod<
 
     default:
       return funcs.notMatch ?
-        // Known mismatch: RequestDataHandlers declares notMatch(reqData),
-        // but reqData.payload is passed here.
-        // @ts-expect-error reqData is `never` in the default branch.
-          await funcs.notMatch(reqData.payload)
+          await funcs.notMatch(reqData)
         : await funcs.handleDefault(reqData);
   }
 }
