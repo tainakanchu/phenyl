@@ -215,6 +215,11 @@ describe("response headers by front-end", () => {
       headers: { "Content-Type": "application/json" },
       body: '{"entityName":"diary","id":"d1","operation":{"$set":{"title":"x"}}}',
     },
+    "get (repeated query key: BadRequest)": {
+      method: "GET",
+      url: "/api/diary/d1?x=1&x=2",
+      headers: {},
+    },
     "post (malformed JSON: error)": {
       method: "POST",
       url: "/api/diary/insertOne",
@@ -376,13 +381,71 @@ describe("bracketed query keys", () => {
       const server = await startFront(front);
       try {
         for (const [request, response] of expectations[front]) {
-          expect(
-            toWireResponse(await send(server.url, request), createNormalizer())
-          ).toEqual(response);
+          const raw = await send(server.url, request);
+          expect(raw.headers["content-type"]).toBe(
+            front === "PhenylHttpServer"
+              ? "application/json"
+              : "application/json; charset=utf-8"
+          );
+          expect(toWireResponse(raw, createNormalizer())).toEqual(response);
         }
       } finally {
         await server.close();
       }
     });
   }
+});
+
+// ServerLogic checks the query before dispatching, so a non-API path it
+// serves (createPhenylMiddleware's /explorer, any path of PhenylHttpServer)
+// gets the same 400 JSON error without calling customRequestHandler.
+// createPhenylApiMiddleware does not serve /explorer (express's 404).
+describe("/explorer with a repeated query key", () => {
+  const explorer: WireRequest = {
+    method: "GET",
+    url: "/explorer?x=1&x=2",
+    headers: {},
+  };
+  const badRequest = {
+    status: 400,
+    body: {
+      type: "error",
+      payload: {
+        ok: 0,
+        at: "server",
+        type: "BadRequest",
+        message:
+          'Invalid query string: the value of "x" is not a single string. Repeated keys (?a=1&a=2) and nested keys (?a[b]=1) are not allowed.',
+        stack: "<stack>",
+      },
+    },
+  };
+  const contentTypes = {
+    createPhenylMiddleware: "application/json; charset=utf-8",
+    PhenylHttpServer: "application/json",
+  };
+
+  for (const front of ["createPhenylMiddleware", "PhenylHttpServer"] as const) {
+    it(front, async () => {
+      const server = await startFront(front);
+      try {
+        const raw = await send(server.url, explorer);
+        expect(raw.headers["content-type"]).toBe(contentTypes[front]);
+        expect(toWireResponse(raw, createNormalizer())).toEqual(badRequest);
+      } finally {
+        await server.close();
+      }
+    });
+  }
+
+  it("createPhenylApiMiddleware", async () => {
+    const server = await startFront("createPhenylApiMiddleware");
+    try {
+      const raw = await send(server.url, explorer);
+      expect(raw.status).toBe(404);
+      expect(raw.headers["content-type"]).toBe("text/html; charset=utf-8");
+    } finally {
+      await server.close();
+    }
+  });
 });
