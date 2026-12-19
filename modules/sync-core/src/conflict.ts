@@ -210,9 +210,16 @@ function unique(paths: string[]): string[] {
  * Operations are compared normalized (a bare operand is a `$set`) and as
  * JSON copies (what came over the wire). An incoming operation equal to
  * the merge of the own operations (a VersionDiff of a multi-operation push
- * carries one merged operation) is removed too. A foreign operation equal
- * to an own one may be taken as own: it then changed nothing the own
- * operation did not, which is not a conflict either.
+ * carries one merged operation) is removed too.
+ *
+ * Operations are matched by value, not by identity: a foreign operation
+ * equal to an own one is removed as if it were the echo (two clients that
+ * both `$inc` the same field once). So `own` must hold only operations
+ * that `incoming` may really contain (the caller knows: a push result's
+ * `operations` precede the push and contain own operations only when the
+ * push may resend some; a pull or a VersionDiff may contain any sent
+ * operation). Within that window, an identical foreign operation is still
+ * taken as own and not reported.
  */
 export function removeOwnOperations(
   incoming: readonly GeneralUpdateOperation[],

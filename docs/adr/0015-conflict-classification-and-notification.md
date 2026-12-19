@@ -62,11 +62,25 @@ Unauthorized / Forbidden → その他の BadRequest → それ以外は競合�
 ### 自分の操作のエコーを除く
 
 サーバーから来る「他者の操作」には、自分の操作が混ざることがある: 古くなった push の後の pull（自分の push を含む）、送信中の
-push の VersionDiff、結果不明の push の後の pull、重複排除された再送の masterOps。同じフィールドを二度編集しただけで競合と
-報告しないよう、`removeOwnOperations` で自分の操作を除く。自分の操作は、サーバーが一つのクライアントの操作を送信順に適用する
-ことを使って順序つき部分列として除き、VersionDiff の 1 操作が自分の操作をまとめたもの（`mergeUpdateOperations`）なら
-それも除く。比較は正規化した JSON コピーで行う。他者の操作が自分の操作と同じなら自分のものとして除かれるが、それは自分の操作が
-変えた以上のものを変えないので競合でもない。
+push の VersionDiff、結果不明の push の後の pull、適用済みかもしれない操作を再送した push の masterOps。同じフィールドを
+二度編集しただけで競合と報告しないよう、`removeOwnOperations` で自分の操作を除く。自分の操作は、サーバーが一つのクライアントの
+操作を送信順に適用することを使って順序つき部分列として除き、VersionDiff の 1 操作が自分の操作をまとめたもの
+（`mergeUpdateOperations`）ならそれも除く。比較は正規化した JSON コピーで行う。
+
+比較は値によるので、他者の操作が自分の操作と同じ（両方が同じフィールドに `$inc {n: 1}`）と自分のものとして除かれ、報告されない。
+そのため除去は、応答が自分の操作を本当に含みうる経路だけで行う:
+
+- push 応答の masterOps は「push の base から push の直前まで」の操作である（`Versioning.createPushCommandResult`）。base は
+  クライアントが最後に追いついた版で、適用済みと分かっている自分の操作はすべて含むので、通常の push では masterOps に自分の操作は
+  無い。**通常経路では除去しない**（同じ `$inc` 同士も `samePath` として報告される）。
+- 例外は、base より後に適用済みかもしれない操作を再送する push だけ: 結果不明の push がある Entity の push（重複排除する
+  サーバーでは重複があれば応答は Entity 全体で判定しないが、重複排除しないノードは二度適用する）、`resolveUnknown(entity, "retry")`
+  の後の push（確定するまで）、確定済み commit を除いた後の追いつき pull が失敗した push（除いた確定済みの操作）。このときだけ
+  送った操作（後者は確定済みの操作）を除く。
+- pull・VersionDiff・古くなった push の後の pull は送った操作を含みうるので、送信中・結果不明・確定済みで commits に残る（F1）
+  自分の操作を除く。この範囲では、自分の操作と同じ他者の操作は報告されない。
+- 重複排除しないサーバーで、失敗と見なした（NetworkFailed など）が実は適用されていた push を再送すると、エコーは他者の操作として
+  `samePath` と報告される（その操作は二度適用されている、H7）。
 
 engine が「自分の操作」とするもの: 送信中の push、結果不明の push、確定済みだが commits に残っているもの（F1）。push は
 先頭の commit から送り、送信中・ブロック中はその lineage で commit が取り除かれないので、送った commits は先頭部分である。
@@ -129,7 +143,8 @@ React では `useConflicts(entityName?, id?)`。
 
 - 追加のみ: ワイヤプロトコル・Redux の action・LocalState の形・`state.error`・outcome は変わらない。
 - 通知はプロセスをまたがない。再起動直後の未送信 commits については、次の push / pull で改めて検出される。
-- `samePath` はパスの重なりであって意味上の競合ではない（`$inc` 同士、配列への `$push` 同士も報告される）。
+- `samePath` はパスの重なりであって意味上の競合ではない（`$inc` 同士（同じ値の `$inc` 同士も）、配列への `$push` 同士も報告される）。
+  ただし pull・VersionDiff では、送信済みの自分の操作と同じ他者の操作はエコーとして除かれ報告されない。
   逆に、全体の Entity を返す応答では検出しない。
 - 古い push 応答の後の pull で他者の操作が見えるのは、その pull が持ってきた範囲だけ。その間に VersionDiff で適用された他者の
   操作は `patch` の時点で（送信中の push の commits とも）比較される。

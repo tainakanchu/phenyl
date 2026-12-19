@@ -27,6 +27,11 @@ export type PushTask<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>> = {
    * result be resent (`UnknownPush.dedupProvenAtSend`).
    */
   dedupProvenAtSend?: boolean;
+  /**
+   * The client's own operations that the push result may report among the
+   * server's operations (`SyncEngine.echoableOwnOf`, set when it is sent).
+   */
+  echoableOwn?: GeneralUpdateOperation[];
   /** Builds the state the push result is applied to (pushAndCommit). */
   toBase?: (
     current: EntitySyncState<ResponseEntityOf<TM, EN>>

@@ -31,7 +31,10 @@ const FRONT_ENDS: FrontEnd[] = ["client", "reduxClient"];
 
 async function createEnv(
   frontEnd: FrontEnd,
-  options: SyncEnvOptions & { requestTimeoutMs?: number } = {}
+  options: SyncEnvOptions & {
+    requestTimeoutMs?: number;
+    operationIdDedup?: "auto" | "on" | "off";
+  } = {}
 ) {
   const base = await createSyncServer(options);
   const transport = base.controllable.client;
@@ -40,11 +43,13 @@ async function createEnv(
     client = createClient<any>({
       transport,
       requestTimeoutMs: options.requestTimeoutMs,
+      operationIdDedup: options.operationIdDedup,
     });
   } else {
     const phenylRedux = createRedux<any>({
       client: transport,
       requestTimeoutMs: options.requestTimeoutMs,
+      operationIdDedup: options.operationIdDedup,
     });
     const store = createStore(
       combineReducers({
@@ -140,6 +145,22 @@ for (const frontEnd of FRONT_ENDS) {
         });
         expect(env.conflicts()).toEqual([]);
         expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+      });
+
+      it("a foreign operation identical to the pushed one is a samePath, not an echo (normal push path)", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $inc: { n: 1 } });
+        await env.otherPush({ $inc: { n: 1 } });
+        await settled(env, env.counter.push());
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "samePath",
+            source: "push",
+            paths: ["n"],
+            resolutions: ["dismiss"],
+          }),
+        ]);
+        expect((await env.serverEntity()).n).toBe(2);
       });
 
       it("no event when nobody else wrote", async () => {
@@ -484,6 +505,25 @@ for (const frontEnd of FRONT_ENDS) {
         ]);
         await env.client.resolveUnknown(env.ref, "retry");
         expect(env.conflicts()).toEqual([]);
+      });
+
+      it("the resend after resolveUnknown(retry) on a server without dedup: its own applied operation echoed back is not a samePath", async () => {
+        const env = await createEnv(frontEnd, {
+          requestTimeoutMs: TIMEOUT,
+          operationIdDedup: "off",
+        });
+        await env.counter.commit({ $set: { n: 5 } });
+        const p = env.counter.push();
+        await flush();
+        vi.advanceTimersByTime(TIMEOUT);
+        await p;
+        // The timed-out push was applied; its response is lost.
+        await env.take("push").executeOnServer();
+        await env.client.resolveUnknown(env.ref, "retry");
+        await settled(env, env.counter.push());
+        expect(env.events.filter((e) => e.kind === "samePath")).toEqual([]);
+        expect(env.conflicts()).toEqual([]);
+        expect((await env.serverEntity()).n).toBe(5);
       });
 
       it("a timed-out pull: unknown (pullTimeout), cleared by a pull that succeeds", async () => {

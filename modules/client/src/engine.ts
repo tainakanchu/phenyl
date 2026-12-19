@@ -238,6 +238,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    */
   private dropPullFailures = new Map<string, string>();
   /**
+   * The entities (`entityKey`) whose unknown pushes were given up by
+   * `resolveUnknown(..., "retry")`: their next push may resend operations
+   * the server already applied after its base, which its result then
+   * reports among the server's operations (`echoableOwnOf`). Forgotten by
+   * a confirmed push of the entity, and on logout / reset.
+   */
+  private retriedUnknown = new Set<string>();
+  /**
    * Per-request timeout of the queued requests (`requestTimeoutMs`); none
    * when undefined.
    */
@@ -777,6 +785,44 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
+   * The client's own operations that the result of `task` may report among
+   * the server's operations (`result.operations`: those applied between
+   * the push's base versionId and the push, ADR-0015). Normally none: the
+   * base is the version the client last caught up with, which includes
+   * every operation of its own that it knows to be applied. Only a push
+   * that may resend operations already applied after its base can see them
+   * there:
+   * - the entity has pushes of unknown result (a resend of them to a
+   *   deduplicating server, `pushBlockerFor`: a skipped duplicate makes the
+   *   result the full entity, but a node that does not deduplicate applies
+   *   them again), or they were given up by `resolveUnknown(..., "retry")`
+   *   (`retriedUnknown`): the sent operations;
+   * - the confirmed commits dropped before this push without the pull that
+   *   catches the origin up (`dropConfirmedCommits` failed): their
+   *   operations.
+   * A push that resends after a lost response the client took for a
+   * failure (e.g. NetworkFailed) on a server that does not deduplicate is
+   * not recognized: the echo is reported as a concurrent change (the
+   * operation was applied twice, H7).
+   */
+  private echoableOwnOf<EN extends EntityNameOf<TM>>(
+    task: PushTask<TM, EN>
+  ): GeneralUpdateOperation[] {
+    const key = entityKey(task.entityName, task.id);
+    const own: GeneralUpdateOperation[] = [];
+    if (this.dropPullFailures.get(task.tag) === key) {
+      own.push(...this.confirmedOf(task.entityName, task.id).values());
+    }
+    if (
+      this.retriedUnknown.has(key) ||
+      this.unknownPushes.entriesOf(key).some((u) => u.kind === "push")
+    ) {
+      own.push(...task.sent.operations);
+    }
+    return own;
+  }
+
+  /**
    * The commits of `s` split for conflict detection (ADR-0015):
    * - `own`: the operations the client has sent that the server may report
    *   back as its own (the push in flight, pushes of unknown result, pushes
@@ -1187,6 +1233,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   async resetState(): Promise<W> {
     this.lineages.reset();
     this.dropPullFailures.clear();
+    this.retriedUnknown.clear();
     this.unknownPushes.clearTags();
     return this.writer.reset();
   }
@@ -2045,6 +2092,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   reset(write: () => W = () => this.writer.reset()): W {
     this.lineages.reset();
     this.dropPullFailures.clear();
+    this.retriedUnknown.clear();
     this.unknownPushes.clearTags();
     try {
       return write();
@@ -2436,7 +2484,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
     // Whether the server had proven dedup when the push is sent: a push of
     // unknown result is resent only then (`isResendable`).
-    const task: PushTask<TM, EN> =
+    const withIds: PushTask<TM, EN> =
       operationIds === undefined
         ? pushTask
         : {
@@ -2444,6 +2492,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             command: { ...pushTask.command, operationIds },
             dedupProvenAtSend: this.serverDeduplicates,
           };
+    const task: PushTask<TM, EN> = {
+      ...withIds,
+      echoableOwn: this.echoableOwnOf(withIds),
+    };
     const { generation } = task;
     this.inFlight.set(entityKey(task.entityName, task.id), {
       generation,
@@ -2790,6 +2842,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // The server took the push: the entity exists and the session may
     // push it (delivered with the result's write).
     else this.syncEvents.queueClear(entityName, id, isClearedByConfirmedPush);
+    // The resend after `resolveUnknown(..., "retry")` has been applied.
+    if (!discarded) this.retriedUnknown.delete(entityKey(entityName, id));
     // Overwritten with a `followUpError` where one is recorded below.
     this.report(tag, "confirmed");
     try {
@@ -2870,7 +2924,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           // same operations.
           pending: pushed.state.commits,
           incoming: result.hasEntity ? undefined : result.operations,
-          own: task.sent.operations,
+          // The server's operations between the push's base and its own
+          // application: the client's own operations only when this push
+          // may resend some (`echoableOwnOf`). Otherwise a foreign
+          // operation identical to a sent one is a concurrent change.
+          own: task.echoableOwn ?? [],
         },
         tag
       );
@@ -3301,6 +3359,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // Nothing unknown: no lineage to renew, nothing to discard.
     if (!followed || entries.length === 0) return this.assignToState(...ops);
     this.lineages.bump(entityName, id);
+    if (mode === "retry" && entries.some((u) => u.kind === "push")) {
+      this.retriedUnknown.add(key);
+    }
     if (mode === "discard") {
       const { state, persistIds } = this.readEntity(entityName, id);
       let next = state;
