@@ -162,9 +162,9 @@ describe("PhenylHttpClient sends the encoded request as is", () => {
 const FETCH_DEFAULT_HEADERS: { [name: string]: RegExp } = {
   accept: /^\*\/\*$/,
   "accept-encoding": /^gzip,deflate$/,
-  // node-fetch < 2.6.13 forces `close`; later versions leave it to Node's
-  // agent (`keep-alive`). A hop-by-hop header, not part of the protocol.
-  connection: /^(close|keep-alive)$/,
+  // node-fetch >= 2.6.13 leaves this to Node's agent (`keep-alive`); older
+  // versions forced `close`. A hop-by-hop header, not part of the protocol.
+  connection: /^keep-alive$/,
   "user-agent": /^node-fetch\/1\.0 /,
 };
 

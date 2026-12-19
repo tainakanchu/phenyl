@@ -19,6 +19,10 @@ allowBuilds:
 overrides:
   # node-gyp 12 / pacote 21 depend on tar ^7; every tar < 8.0.2 is affected by
   # the path-traversal / symlink advisories (GHSA tar < 8.0.0, < 8.0.2).
+  # tar 8 changed its API (x() returns a Promise, c() a web stream), so
+  # pacote.extract and node-gyp builds break under this override. Our publish
+  # path does not reach them: lerna-lite packs with its own tar ^8 and only
+  # calls pacote.packument. Re-check if a tool that extracts tarballs is added.
   "tar@<8.0.2": ^8.0.2
   # @npmcli/map-workspaces 5 / @npmcli/package-json 7 depend on glob ^13
   # (advisory: glob <= 14.0.5).
