@@ -1,6 +1,12 @@
+// The assertions take any value: their public signatures declare the
+// argument `unknown`. Most are implemented with an `any` parameter (a
+// separate implementation signature, not part of the declarations) because
+// they read the properties of the value while validating it.
+
 /**
  *
  */
+export function assertValidRequestData(rd: unknown): void;
 export function assertValidRequestData(rd: any): void {
   if (typeof rd !== "object" || rd === null) {
     throw new Error(`RequestData must be an object. ${typeof rd} given.`);
@@ -90,6 +96,7 @@ export function assertValidRequestData(rd: any): void {
  *
  */
 
+export function assertValidWhereQuery(q: unknown): void;
 export function assertValidWhereQuery(q: any): void {
   if (typeof q !== "object" || q === null) {
     throw new Error(`WhereQuery must be an object. ${typeof q} given.`);
@@ -106,6 +113,7 @@ export function assertValidWhereQuery(q: any): void {
  *
  */
 
+export function assertValidIdQuery(q: unknown): void;
 export function assertValidIdQuery(q: any): void {
   if (typeof q !== "object" || q === null) {
     throw new Error(`IdQuery must be an object. ${typeof q} given.`);
@@ -122,6 +130,7 @@ export function assertValidIdQuery(q: any): void {
  *
  */
 
+export function assertValidIdsQuery(q: unknown): void;
 export function assertValidIdsQuery(q: any): void {
   if (typeof q !== "object" || q === null) {
     throw new Error(`IdsQuery must be an object. ${typeof q} given.`);
@@ -140,6 +149,7 @@ export function assertValidIdsQuery(q: any): void {
  *
  */
 
+export function assertValidPullQuery(q: unknown): void;
 export function assertValidPullQuery(q: any): void {
   if (typeof q !== "object" || q === null) {
     throw new Error(`PullQuery must be an object. ${typeof q} given.`);
@@ -160,6 +170,7 @@ export function assertValidPullQuery(q: any): void {
  *
  */
 
+export function assertValidSingleInsertCommand(com: unknown): void;
 export function assertValidSingleInsertCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(
@@ -182,6 +193,7 @@ export function assertValidSingleInsertCommand(com: any): void {
  *
  */
 
+export function assertValidMultiInsertCommand(com: unknown): void;
 export function assertValidMultiInsertCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(
@@ -212,6 +224,7 @@ export function assertValidMultiInsertCommand(com: any): void {
  *
  */
 
+export function assertValidIdUpdateCommand(com: unknown): void;
 export function assertValidIdUpdateCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`IdUpdateCommand must be an object. ${typeof com} given.`);
@@ -229,6 +242,7 @@ export function assertValidIdUpdateCommand(com: any): void {
  *
  */
 
+export function assertValidMultiUpdateCommand(com: unknown): void;
 export function assertValidMultiUpdateCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`UpdateCommand must be an object. ${typeof com} given.`);
@@ -249,6 +263,7 @@ export function assertValidMultiUpdateCommand(com: any): void {
  *
  */
 
+export function assertValidPushCommand(com: unknown): void;
 export function assertValidPushCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`PushCommand must be an object. ${typeof com} given.`);
@@ -328,6 +343,7 @@ export function assertValidOperationIds(
  *
  */
 
+export function assertValidDeleteCommand(com: unknown): void;
 export function assertValidDeleteCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`DeleteCommand must be an object. ${typeof com} given.`);
@@ -362,6 +378,7 @@ export function assertValidDeleteCommand(com: any): void {
  *
  */
 
+export function assertValidCustomQuery(q: unknown): void;
 export function assertValidCustomQuery(q: any): void {
   if (typeof q !== "object" || q === null) {
     throw new Error(`CustomQuery must be an object. ${typeof q} given.`);
@@ -384,6 +401,7 @@ export function assertValidCustomQuery(q: any): void {
  *
  */
 
+export function assertValidCustomCommand(com: unknown): void;
 export function assertValidCustomCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`CustomCommand must be an object. ${typeof com} given.`);
@@ -406,6 +424,7 @@ export function assertValidCustomCommand(com: any): void {
  *
  */
 
+export function assertValidLoginCommand(com: unknown): void;
 export function assertValidLoginCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`LoginCommand must be an object. ${typeof com} given.`);
@@ -420,7 +439,7 @@ export function assertValidLoginCommand(com: any): void {
     );
   } // values in credentials must be strings
 
-  Object.keys(credentials).forEach(credKey => {
+  Object.keys(credentials).forEach((credKey) => {
     const value = credentials[credKey];
     assertNonEmptyString(
       value,
@@ -432,6 +451,7 @@ export function assertValidLoginCommand(com: any): void {
  *
  */
 
+export function assertValidLogoutCommand(com: unknown): void;
 export function assertValidLogoutCommand(com: any): void {
   if (typeof com !== "object" || com === null) {
     throw new Error(`LogoutCommand must be an object. ${typeof com} given.`);
@@ -444,7 +464,7 @@ export function assertValidLogoutCommand(com: any): void {
  *
  */
 
-export function assertValidUpdateOperation(ope: any): void {
+export function assertValidUpdateOperation(ope: unknown): void {
   if (typeof ope !== "object" || ope === null) {
     throw new Error(`Update operation must be an object. "${ope}" given.`);
   }
@@ -453,6 +473,10 @@ export function assertValidUpdateOperation(ope: any): void {
  *
  */
 
+export function assertValidEntityName(
+  entityName: unknown,
+  _dataName?: string
+): void;
 export function assertValidEntityName(entityName: any, _dataName?: string) {
   const dataName = _dataName ? _dataName + "." : "";
   assertNonEmptyString(
@@ -470,6 +494,7 @@ export function assertValidEntityName(entityName: any, _dataName?: string) {
  *
  */
 
+export function assertValidCustomName(name: unknown, _dataName?: string): void;
 export function assertValidCustomName(name: any, _dataName?: string) {
   const dataName = _dataName ? _dataName + "." : "";
   assertNonEmptyString(
@@ -487,7 +512,7 @@ export function assertValidCustomName(name: any, _dataName?: string) {
  *
  */
 
-export function assertNonEmptyString(val: any, message: string) {
+export function assertNonEmptyString(val: unknown, message: string) {
   if (typeof val !== "string" || !val) {
     throw new Error(message);
   }
@@ -496,7 +521,7 @@ export function assertNonEmptyString(val: any, message: string) {
  *
  */
 
-export function assertStringOrNull(val: any, message: string) {
+export function assertStringOrNull(val: unknown, message: string) {
   if (typeof val !== "string" && val != null) {
     throw new Error(message);
   }
