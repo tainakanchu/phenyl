@@ -107,7 +107,9 @@ session を保存しないことはプライバシーの境界ではない（Ent
   復元の `session` は既定で保存の `session` に従う（保存しない設定なら、スナップショットにある session も復元しない）。
   スナップショットが今保存するものと違う場合（形式 0、修復した、`session: false` なのに session を含み得る）は、開始時に一度書き直す
   （`createPersistence` の `saveOnStart`。これが無いと、次の変化までストレージに session id が残る）。ただし commits を捨てた場合
-  （`report.commitsDropped`）は書き直さない（`rewriteRepaired: true` で書き直す）。アプリが `report` から救出する前に唯一の写しを消さないため。
+  （`report.commitsDropped`）は、既定で `PersistedCommitsDroppedError`（`report` と元の値を持つ）で reject し、何も作らない。
+  開始後の最初の保存で唯一の写し（捨てた commits を含むスナップショット）が上書きされ、ローカルの変更が失われるため（整合性を優先）。
+  アプリが救出してから `acceptDroppedCommits: true` で開始する。その場合も開始時には書き直さない（`rewriteRepaired: true` で書き直す）が、
   次に durable な部分が変わると上書きされる（その間 session id も残り得る）。明示した `undefined`（`saveOnStart`・`restore.session`）は既定値として扱う。
   `load` が reject したら reject する。スナップショットが読めない（`"rejected"`。例: 新しい版が書いた形式に戻した）ときは、
   上書きして消さないように `UnreadablePersistedStateError`（`report` と元の値を持つ）で reject する。`discardUnreadable: true` なら初期状態から始め、最初の保存で上書きする。

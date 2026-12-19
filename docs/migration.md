@@ -411,7 +411,7 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 |---|---|
 | `toPersistedState(state, { session })` / `restoreLocalState(snapshot)`（`@phenyl/client`） | 版つきのスナップショット（`{ format: 1, state }`）と、検証つきの復元。復元は LocalState 全体（従来どおり redux-persist 等で保存したもの）も読む |
 | `createPersistence({ adapter, store, session, throttleMs, onError })` / `PersistenceAdapter` / `createInMemoryPersistenceAdapter` | throttle して保存する。adapter はアプリが用意する（README に例） |
-| `createPersistedClient(...)` / `UnreadablePersistedStateError` | load → 復元 → client → 保存開始 |
+| `createPersistedClient(...)` / `UnreadablePersistedStateError` / `PersistedCommitsDroppedError` | load → 復元 → client → 保存開始。読めない・commit を捨てたスナップショットは既定で reject（上書きしない） |
 | `client.resume()` / `resumePendingPushes(client)` / `ClientOptions.resumeOnOnline` | commits のある Entity をすべて push する。`ReduxPhenylClient` にも `resume()` |
 
 LocalState を丸ごと保存して戻している場合の移行:

@@ -65,6 +65,7 @@ export type {
 export {
   createPersistedClient,
   UnreadablePersistedStateError,
+  PersistedCommitsDroppedError,
 } from "./persisted-client";
 export type { PersistedClientOptions } from "./persisted-client";
 export { resumePendingPushes } from "./resume";

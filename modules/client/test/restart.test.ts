@@ -18,6 +18,7 @@ import {
   restoreLocalState,
   resumePendingPushes,
   UnreadablePersistedStateError,
+  PersistedCommitsDroppedError,
 } from "../src";
 import {
   createControllableClient,
@@ -475,7 +476,7 @@ describe("createPersistedClient", () => {
     expect(env.adapter.saves).toBe(saves);
   });
 
-  it("a commit lost by the JSON storage (a RegExp): the prefix is restored, the tail is reported, the storage is not rewritten unless rewriteRepaired", async () => {
+  it("a commit lost by the JSON storage (a RegExp): rejected unless acceptDroppedCommits; then the prefix is restored, the tail reported, the storage not rewritten unless rewriteRepaired", async () => {
     const env = await createEnv();
     const lost = { $pull: { tags: { $regex: /^a$/ } } };
     await env.client.commit({ ...env.ref, operation: A });
@@ -489,9 +490,26 @@ describe("createPersistedClient", () => {
     const stored = env.adapter.saved;
     const saves = env.adapter.saves;
 
-    const { client, persistence, report } = await createPersistedClient<any>({
+    // By default: rejected, nothing created, the storage untouched.
+    const refused = await createPersistedClient<any>({
       transport: createControllableClient(env.backend).client,
       persistence: { adapter: env.adapter, session: false, throttleMs: 0 },
+    }).catch((e) => e);
+    expect(refused).toBeInstanceOf(PersistedCommitsDroppedError);
+    expect(refused.report.commitsDropped).toBe(true);
+    expect(refused.snapshot).toEqual(JSON.parse(stored!));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(env.adapter.saves).toBe(saves);
+    expect(env.adapter.saved).toBe(stored);
+
+    const { client, persistence, report } = await createPersistedClient<any>({
+      transport: createControllableClient(env.backend).client,
+      persistence: {
+        adapter: env.adapter,
+        session: false,
+        throttleMs: 0,
+        acceptDroppedCommits: true,
+      },
     });
     expect(report.status).toBe("repaired");
     expect(report.commitsDropped).toBe(true);
@@ -515,6 +533,7 @@ describe("createPersistedClient", () => {
         adapter: env.adapter,
         session: false,
         throttleMs: 0,
+        acceptDroppedCommits: true,
         rewriteRepaired: true,
       },
     });

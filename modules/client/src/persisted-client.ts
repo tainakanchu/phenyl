@@ -31,6 +31,17 @@ export type PersistedClientOptions<TM extends GeneralTypeMap> = Omit<
      */
     discardUnreadable?: boolean;
     /**
+     * What to do when the snapshot was restored with dropped commits
+     * (`report.commitsDropped`, e.g. an operation the storage's
+     * serialisation could not keep): by default `createPersistedClient`
+     * rejects with a `PersistedCommitsDroppedError` (nothing is created, so
+     * the snapshot, the only copy of those local changes, is not
+     * overwritten; the error carries `report` and `snapshot` for salvage).
+     * `true`: start with the restored prefix; the dropped commits are then
+     * only in `report` and are lost once the snapshot is next saved.
+     */
+    acceptDroppedCommits?: boolean;
+    /**
      * Whether a snapshot restored with dropped commits
      * (`report.commitsDropped`) is rewritten at start (default `false`).
      * By default it is left in the storage until the next change of a
@@ -44,6 +55,23 @@ export type PersistedClientOptions<TM extends GeneralTypeMap> = Omit<
   /** Options of the `LocalStore` created over the restored state. */
   storeOptions?: LocalStoreOptions;
 };
+
+/**
+ * The snapshot was restored with dropped commits (see
+ * `acceptDroppedCommits`). `report.issues[].dropped` and `snapshot` may hold
+ * entity data and a session id: do not log them as is.
+ */
+export class PersistedCommitsDroppedError extends Error {
+  constructor(
+    readonly report: RestoreReport,
+    readonly snapshot: unknown
+  ) {
+    super(
+      "Local commits of the persisted LocalState could not be restored (see report.issues); pass acceptDroppedCommits: true to start without them"
+    );
+    this.name = "PersistedCommitsDroppedError";
+  }
+}
 
 /** The snapshot could not be read (see `discardUnreadable`). */
 export class UnreadablePersistedStateError extends Error {
@@ -65,8 +93,9 @@ export class UnreadablePersistedStateError extends Error {
  * creates a client over a `LocalStore` holding the restored state, and
  * starts saving it (`createPersistence`).
  *
- * Rejects when `load` rejects or (unless `discardUnreadable`) when the
- * snapshot cannot be read; nothing is saved then. A snapshot that differs
+ * Rejects when `load` rejects, (unless `discardUnreadable`) when the
+ * snapshot cannot be read, or (unless `acceptDroppedCommits`) when commits
+ * had to be dropped; nothing is saved then. A snapshot that differs
  * from what would be saved now (format 0, repaired, or saved with a
  * session while `session` is `false`) is rewritten once at start
  * (`saveOnStart`, unless given), except when commits were dropped
@@ -87,6 +116,7 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
   const {
     restore,
     discardUnreadable,
+    acceptDroppedCommits,
     rewriteRepaired,
     ...saveOptions
   } = persistenceOptions;
@@ -98,6 +128,9 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
   });
   if (report.status === "rejected" && discardUnreadable !== true) {
     throw new UnreadablePersistedStateError(report, snapshot);
+  }
+  if (report.commitsDropped && acceptDroppedCommits !== true) {
+    throw new PersistedCommitsDroppedError(report, snapshot);
   }
   const client = createClient<TM>({
     ...clientOptions,

@@ -187,8 +187,9 @@ await persistence.stop();
   この error の `snapshot` と `report` も Entity の内容・session id を含み得る。`discardUnreadable: true` にすると初期状態から始め、
   **新しい版が書いたスナップショットを最初の保存で上書きする**（版を戻すと、その版で保存した変更は失われる）。
 - commit を適用できない Entity は、適用できる先頭部分の commits（と `commitIds`）だけを残し、残りを `dropped: { commits, commitIds? }` で報告する
-  （`report.commitsDropped`）。その場合 `createPersistedClient` は開始時にスナップショットを書き直さない（`rewriteRepaired: true` で書き直す）が、
-  durable な部分が次に変わると上書きされるので、救出は `report` から先に行う。`session: false` なのに残っていた session も、それまでストレージに残る。
+  （`report.commitsDropped`）。その場合 `createPersistedClient` は既定で `PersistedCommitsDroppedError`（`report` と元の値を持つ）で reject し、
+  何も作らない（唯一の写しであるスナップショットを上書きしない）。救出してから `acceptDroppedCommits: true` で開始する。
+  開始後も既定ではスナップショットを開始時には書き直さない（`rewriteRepaired: true` で書き直す）が、durable な部分が次に変わると上書きされる。`session: false` なのに残っていた session も、それまでストレージに残る。
 
 個別に使う場合:
 
