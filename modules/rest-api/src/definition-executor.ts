@@ -21,7 +21,7 @@ import {
   UserDefinition,
   GeneralUserEntityResponseData,
   GeneralEntityClient,
-  GeneralSessionClient
+  GeneralSessionClient,
 } from "@phenyl/interfaces";
 
 import { ErrorResponseData } from "@phenyl/interfaces";
@@ -29,7 +29,7 @@ import {
   createServerError,
   markWriteResult,
   WriteResult,
-  writeResultOf
+  writeResultOf,
 } from "@phenyl/utils";
 
 /**
@@ -161,7 +161,7 @@ export abstract class DefinitionExecutor {
         settled: execution.then(
           (value): SettledRun => ({ ok: true, value }),
           (error): SettledRun => ({ ok: false, error })
-        )
+        ),
       });
       return execution;
     };
@@ -205,7 +205,7 @@ export abstract class DefinitionExecutor {
     return {
       ok: false,
       error,
-      writeResult: notApplied ? "notApplied" : "unknown"
+      writeResult: notApplied ? "notApplied" : "unknown",
     };
   }
 
@@ -227,7 +227,7 @@ export class EntityDefinitionExecutor extends DefinitionExecutor {
   }
 
   async executeOwn(
-    reqData: GeneralEntityRequestData,
+    reqData: GeneralEntityRequestData
   ): Promise<GeneralEntityResponseData | ErrorResponseData> {
     return executeEntityRequestData(this.client, reqData);
   }
@@ -235,92 +235,92 @@ export class EntityDefinitionExecutor extends DefinitionExecutor {
 
 async function executeEntityRequestData(
   client: GeneralEntityClient,
-  reqData: GeneralEntityRequestData,
+  reqData: GeneralEntityRequestData
 ): Promise<GeneralEntityResponseData> {
   switch (reqData.method) {
     case "find":
       return {
         type: "find",
-        payload: await client.find(reqData.payload)
+        payload: await client.find(reqData.payload),
       };
     case "findOne":
       return {
         type: "findOne",
-        payload: await client.findOne(reqData.payload)
+        payload: await client.findOne(reqData.payload),
       };
     case "get":
       return {
         type: "get",
-        payload: await client.get(reqData.payload)
+        payload: await client.get(reqData.payload),
       };
     case "getByIds":
       return {
         type: "getByIds",
-        payload: await client.getByIds(reqData.payload)
+        payload: await client.getByIds(reqData.payload),
       };
     case "pull":
       return {
         type: "pull",
-        payload: await client.pull(reqData.payload)
+        payload: await client.pull(reqData.payload),
       };
     case "insertOne":
       return {
         type: "insertOne",
-        payload: await client.insertOne(reqData.payload)
+        payload: await client.insertOne(reqData.payload),
       };
     case "insertMulti":
       return {
         type: "insertMulti",
-        payload: await client.insertMulti(reqData.payload)
+        payload: await client.insertMulti(reqData.payload),
       };
     case "insertAndGet":
       return {
         type: "insertAndGet",
-        payload: await client.insertAndGet(reqData.payload)
+        payload: await client.insertAndGet(reqData.payload),
       };
     case "insertAndGetMulti":
       return {
         type: "insertAndGetMulti",
-        payload: await client.insertAndGetMulti(reqData.payload)
+        payload: await client.insertAndGetMulti(reqData.payload),
       };
     case "updateById":
       return {
         type: "updateById",
-        payload: await client.updateById(reqData.payload)
+        payload: await client.updateById(reqData.payload),
       };
     case "updateMulti":
       return {
         type: "updateMulti",
-        payload: await client.updateMulti(reqData.payload)
+        payload: await client.updateMulti(reqData.payload),
       };
     case "updateAndGet":
       return {
         type: "updateAndGet",
-        payload: await client.updateAndGet(reqData.payload)
+        payload: await client.updateAndGet(reqData.payload),
       };
     case "updateAndFetch":
       return {
         type: "updateAndFetch",
-        payload: await client.updateAndFetch(reqData.payload)
+        payload: await client.updateAndFetch(reqData.payload),
       };
     case "push":
       return {
         type: "push",
-        payload: await client.push(reqData.payload)
+        payload: await client.push(reqData.payload),
       };
     case "delete":
       return {
         type: "delete",
-        payload: await client.delete(reqData.payload)
+        payload: await client.delete(reqData.payload),
       };
     default:
       return {
         type: "error",
         payload: createServerError(
-          // @ts-ignore reqData.method is `never` here.
-          `Invalid method name "${reqData.method}".`,
+          // reqData is `never` for typed callers; this reports untyped input.
+          `Invalid method name "${(reqData as { method: unknown }).method}".`,
           "NotFound"
-        )
+        ),
       };
   }
 }
@@ -367,8 +367,8 @@ export class UserDefinitionExecutor extends DefinitionExecutor {
       payload: {
         user: result.user,
         versionId: result.versionId,
-        session: newSession
-      }
+        session: newSession,
+      },
     };
   }
 
@@ -384,7 +384,7 @@ export class UserDefinitionExecutor extends DefinitionExecutor {
 
     return {
       type: "logout",
-      payload: { ok: 1 }
+      payload: { ok: 1 },
     };
   }
 }
@@ -406,7 +406,7 @@ export class CustomQueryDefinitionExecutor extends DefinitionExecutor {
   ): Promise<GeneralCustomQueryResponseData | ErrorResponseData> {
     return {
       type: "runCustomQuery",
-      payload: await this.definition.execute(reqData.payload, session)
+      payload: await this.definition.execute(reqData.payload, session),
     };
   }
 }
@@ -431,7 +431,7 @@ export class CustomCommandDefinitionExecutor extends DefinitionExecutor {
   ): Promise<GeneralCustomCommandResponseData | ErrorResponseData> {
     return {
       type: "runCustomCommand",
-      payload: await this.definition.execute(reqData.payload, session)
+      payload: await this.definition.execute(reqData.payload, session),
     };
   }
 }

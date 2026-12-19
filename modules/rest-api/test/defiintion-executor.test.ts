@@ -3,8 +3,10 @@ import {
   GeneralAuthenticationResult,
   CustomCommandDefinition,
   CustomQueryDefinition,
-  EntityClient,
   EntityDefinition,
+  GeneralEntityClient,
+  GeneralSessionClient,
+  Session,
   GeneralCustomCommandRequestData,
   GeneralCustomQueryRequestData,
   GeneralRequestData,
@@ -22,14 +24,15 @@ import {
 
 import assert from "assert";
 
-// @ts-ignore mocking EntityClient
-const clientMock: EntityClient = { find: () => queryResult };
-// @ts-ignore mocking EntityClient
-const sessionClientMock: SessionClient = {
-  get: () => null,
-  create: () => ({}),
-  delete: () => ({}),
-};
+// Partial mocks: only the methods that the executors call are implemented.
+const clientMock = {
+  find: async () => queryResult,
+} as Partial<GeneralEntityClient> as GeneralEntityClient;
+const sessionClientMock = {
+  get: async () => undefined,
+  create: async () => ({} as Session),
+  delete: async () => true,
+} as Partial<GeneralSessionClient> as GeneralSessionClient;
 
 const findReqData: GeneralRequestData = {
   method: "find",
@@ -274,7 +277,7 @@ describe("UserDefinitionExecutor", () => {
         method: "login",
         payload: { entityName: "xxx", credentials: {} },
       });
-      // @ts-ignore
+      assert(result.type === "login");
       assert.strictEqual(result.payload.versionId, "abcd");
     });
   });

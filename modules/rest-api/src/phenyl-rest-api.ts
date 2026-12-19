@@ -19,14 +19,14 @@ import {
   GeneralFunctionalGroup,
   GeneralSessionClient,
   GeneralEntityClient,
-  ServerErrorType
+  ServerErrorType,
 } from "@phenyl/interfaces";
 import {
   PhenylRestApiDirectClient,
   assertValidRequestData,
   createServerError,
   markedServerErrorJSON,
-  WriteResult
+  WriteResult,
 } from "@phenyl/utils";
 
 import {
@@ -34,7 +34,7 @@ import {
   CustomQueryDefinitionExecutor,
   DefinitionExecutor,
   EntityDefinitionExecutor,
-  UserDefinitionExecutor
+  UserDefinitionExecutor,
 } from "./definition-executor";
 import { createVersionDiff } from "./create-version-diff";
 
@@ -45,7 +45,7 @@ const READ_ONLY_METHODS = new Set<string>([
   "get",
   "getByIds",
   "pull",
-  "runCustomQuery"
+  "runCustomQuery",
 ]);
 
 /**
@@ -56,10 +56,16 @@ const READ_ONLY_METHODS = new Set<string>([
  * is not a plain object), and an error instance shared by several requests
  * carries no mark from one to another.
  */
-function errorResponse(e: unknown, writeResult: WriteResult): ErrorResponseData {
+function errorResponse(
+  e: unknown,
+  writeResult: WriteResult
+): ErrorResponseData {
   return {
     type: "error",
-    payload: markedServerErrorJSON(e, writeResult) as ErrorResponseData["payload"]
+    payload: markedServerErrorJSON(
+      e,
+      writeResult
+    ) as ErrorResponseData["payload"],
   };
 }
 
@@ -85,7 +91,12 @@ function notApplied(e: unknown): ErrorResponseData {
 function validationFailed(e: unknown): Error {
   const thrown =
     e != null && typeof e === "object"
-      ? (e as { message?: unknown; type?: unknown; detail?: unknown; stack?: unknown })
+      ? (e as {
+          message?: unknown;
+          type?: unknown;
+          detail?: unknown;
+          stack?: unknown;
+        })
       : {};
   const message = `Validation Failed. ${
     readSafely(() => thrown.message) != null
@@ -131,7 +142,10 @@ function validationFailed(e: unknown): Error {
     for (const key of ["ok", "at", "detail"]) {
       const own = Object.getOwnPropertyDescriptor(error, key);
       if (own == null || !("value" in own)) {
-        define(key, readSafely(() => (error as any)[key]));
+        define(
+          key,
+          readSafely(() => (error as any)[key])
+        );
       }
     }
     try {
@@ -181,7 +195,8 @@ type DefinitionExecutorMap = {
  *
  */
 export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
-  implements RestApiHandler<TM>, GeneralRestApiHandler {
+  implements RestApiHandler<TM>, GeneralRestApiHandler
+{
   readonly entityClient: EntityClient<ResponseEntityMapOf<TM>>;
   readonly sessionClient: SessionClient<AuthCommandMapOf<TM>>;
   readonly versionDiffPublisher: Nullable<VersionDiffPublisher>;
@@ -249,7 +264,6 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
    * The error type is unchanged. A VersionDiff publisher failure (after the
    * execution) does not fail the request: it is logged.
    */
-  // @ts-ignore
   public async handleRequestData<
     MN extends RequestMethodName,
     N extends EveryNameOf<TM, MN>
@@ -368,9 +382,8 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
       const versionDiffs = createVersionDiff(reqData, resData);
 
       for (const versionDiff of versionDiffs) {
-        const published: unknown = this.versionDiffPublisher.publishVersionDiff(
-          versionDiff
-        );
+        const published: unknown =
+          this.versionDiffPublisher.publishVersionDiff(versionDiff);
         if (
           published != null &&
           typeof (published as { then?: unknown }).then === "function"
@@ -420,7 +433,9 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
  * `resData` without the ids of a push result (`respondWithOperationIds`:
  * false). Any other response is returned as is.
  */
-function withoutOperationIds(resData: GeneralResponseData): GeneralResponseData {
+function withoutOperationIds(
+  resData: GeneralResponseData
+): GeneralResponseData {
   if (resData.type !== "push") return resData;
   const payload = resData.payload as Record<string, unknown> | null;
   if (
