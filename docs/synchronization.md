@@ -40,6 +40,7 @@ entities[entityName][id] = {
 - `hasEntity: 1` の応答 Entity は `stripMeta` されず `_PhenylMeta` がクライアントに漏れる（`versioning.ts` の `createPushCommandResult`）。
 - 1 operation の push では、ロック解除の `$unset` が version の `op` に混入し、他クライアントへの差分として返る。
 - **pull**: versionId 以降の op 列、または versionId 不明時は Entity 全体。
+- **delete**: `id` キーを持つコマンドは `where` があっても id による削除（id が null / undefined なら何も削除しない）。`id` キーが無く `where` があれば該当する全件を削除する。応答の `n` は実際に削除した件数（存在しない id は 0）。memory-db と mongodb で同じ（D41, D42, D44。`DELETE` のクエリ文字列の payload は検証されないため、id を名指すコマンドが複数削除にならないことを保証する）。
 - **VersionDiff**（WebSocket 配信）: `updateById` / `push` 由来のものは `operation` を持たない。`updateMulti` 由来のみ持つ。
   push の `prevVersionId` は複数 operation の場合、中間のバージョンになる。
 

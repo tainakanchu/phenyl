@@ -476,19 +476,21 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 ## 小さなバグ修正と公開型の厳格化（D39–D43）
 
-API の形は変わらない。挙動が変わるのは次のバグ修正だけ。
+実行時の挙動が変わるのは次のバグ修正。公開型の変更（下記）で、型の緩い利用コードがコンパイルエラーになる場合がある。
 
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
 | `switchByRequestMethod`（`@phenyl/utils`）の `notMatch`（D39） | 未知の method で `notMatch(reqData.payload)` | 型（`RequestDataHandlers.notMatch(reqData)`）どおり `notMatch(reqData)` | `notMatch` を実装して payload を読んでいた場合は `reqData.payload` を読む |
-| `@phenyl/mongodb` の `delete` で `where` が無く id が空文字・null・undefined（D41） | `TypeError` | 空文字の id は id として削除（該当が無ければ 0）。id が null / undefined なら問い合わせずに 0 | 正常な呼び出しは変わらない |
+| `@phenyl/mongodb` の `delete` で id が空文字・null・undefined（D41） | `where` が無ければ `TypeError`、あれば `where` で削除 | 空文字の id は id として削除（該当が無ければ 0）。id が null / undefined なら何も削除せず 0 | id に空文字や null を入れ、`where` で削除させていた呼び出しは、何も削除しなくなる（`id` キーを付けない） |
+| `delete` で `id` と `where` の両方を持つコマンド（D44。memory-db / mongodb） | mongodb: 空文字でない id なら id で 1 件削除、memory-db: `where` で削除 | 両実装とも `id` キーがあれば id による削除（`where` は無視）。`id` キーが無いときだけ `where` で削除 | memory-db で両方を渡していた場合は id による削除になる |
+| memory-db の `.` / `[n]` を含む id の `delete`（D44） | パスとして解釈し、その位置の値を消す（`"a.name"` は Entity `a` のフィールド `name` を消していた） | insertOne が保存した位置に同じ id の Entity があるときだけ削除 | Entity でない値を id による削除で消すことはなくなる |
 | `@phenyl/memory-db` の id による `delete` の件数（D42） | Entity の有無にかかわらず 1 | 削除した件数（無ければ 0）。`DeleteCommandResult.n`（REST の `delete` 応答の `n`）も同じ | mongodb と同じ値になる。memory-db で `n === 1` を前提にしていたテスト等は見直す |
 
 型だけの変更（出力される JavaScript は変わらない）: 公開する宣言の `any` のうち、利用者が値を渡す側のものを `unknown` や具体的な型にした。
 
 - `@phenyl/utils`: `assertValid*` / `assertNonEmptyString` / `assertStringOrNull` の引数が `unknown`（どんな値も従来どおり渡せる）。
-- `@phenyl/client`: `ResumeTarget`（`getState(): LocalStateOf<GeneralTypeMap>`、`pushWithOutcome` の `entityName: string`）、`VersionDiffTarget`（`patch(versionDiff: VersionDiff)`、`pull` の `entityName: string`）、`ConflictResolutionTarget`（`follow` の `entity: ResponseEntityOf<TM, EntityNameOf<TM>>`）。`PhenylClient`・`SyncEngine`・`ReduxPhenylClient` は従来どおり渡せる（`modules/react/type-test/client-helper-targets.ts`）。これらの型の変数から `getState()` などの戻り値を `any` として読んでいたコードは型が付く。
-- `@phenyl/devtools`: `RecordableClient.getState(): unknown`、`sanitizeState(state: unknown, ...)`、`ReduxDevtoolsConnectionLike.subscribe` の listener の引数が `unknown`。
+- `@phenyl/client`: `ResumeTarget`（`getState(): LocalStateOf<GeneralTypeMap>`、`pushWithOutcome` の `entityName: string`）、`VersionDiffTarget`（`patch(versionDiff: VersionDiff)`、`pull` の `entityName: string`）、`ConflictResolutionTarget`（`follow` の `entity: ResponseEntityOf<TM, EntityNameOf<TM>>`）。`PhenylClient`・`SyncEngine`・`ReduxPhenylClient` は従来どおり渡せる（`modules/react/type-test/client-helper-targets.ts`）。**コンパイルエラーになりうる例**: `ConflictResolutionTarget<TM>` 型の値の `follow` を、Entity の型を満たさない `entity`（例: 必須プロパティの欠けた object）で呼ぶコードは TS2741 になる（以前は `any`）。これらの型の変数から `getState()` の戻り値を `any` として読んでいたコードは型が付く。
+- `@phenyl/devtools`: `RecordableClient.getState(): unknown`、`sanitizeState(state: unknown, ...)`、`ReduxDevtoolsConnectionLike.subscribe` の listener の引数が `unknown`。**コンパイルエラーになりうる例**: `RecordableClient` 型の変数から `client.getState().entities` のように読むコードは TS2571（`unknown` のプロパティ参照）になる。読む前に型を付ける（`LocalStateOf<TM>` など）。
 
 ## 将来の移行（構想）
 
