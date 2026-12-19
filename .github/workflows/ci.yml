@@ -21,6 +21,25 @@ jobs:
       # Prettier (.prettierrc.js / .prettierignore); fix with `pnpm format`
       - run: pnpm format:check
 
+  changeset:
+    # A pull request that changes a package's published sources
+    # (changedFilePatterns in .changeset/config.json) needs a changeset;
+    # `pnpm changeset add --empty` if it needs no release. Publishing stays
+    # manual (docs/release.md).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm changeset status --since=origin/${{ github.base_ref }}
+
   type-check:
     runs-on: ubuntu-latest
     steps:

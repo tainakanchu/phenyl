@@ -53,6 +53,7 @@
 | 設定 | 値 | 理由 |
 |---|---|---|
 | `baseBranch` | `phenylene-master` | 開発ブランチ。`changeset status` / `changeset add` が変更を検出する基準 |
+| `changedFilePatterns` | `src/**`, `*.js`, `*.d.ts` | 「変更のあったパッケージ」をパッケージの公開されるソース（`src/` と直下の shim）の変更に限る。テスト・README・`package.json` だけの変更では changeset を求めない（Renovate の devDependencies 更新など。利用者に影響する依存の変更は手で changeset を書く） |
 | `access` | `public` | スコープ付きパッケージの既定は restricted。各 `package.json` の `publishConfig.access: public` とも一致 |
 | `updateInternalDependencies` | `patch` | 依存先が patch で上がっても依存元の範囲を更新する（既定値。fixed グループ内では常に全体が同じバージョンになる） |
 | `privatePackages` | `{ version: false, tag: false }` | `@phenyl/react-react18-tests`（`private`、テスト専用）は `@phenyl/*` に一致するが、バージョンを付けず tag も作らない |
@@ -79,7 +80,8 @@
 
 ### 公開は手動で行う
 
-GitHub Actions による自動公開（changesets/action のリリース PR と publish）は導入しない。公開は npm org の権限を持つメンテナーが
+GitHub Actions による自動公開（changesets/action のリリース PR と publish）は導入しない。CI は pull request で `changeset status --since=origin/<base>` を実行し、
+公開されるソースを変えたのに changeset の無い PR を失敗させるだけにする。公開は npm org の権限を持つメンテナーが
 手元で `pnpm release` を実行する（手順は `docs/release.md`）。npm provenance は GitHub Actions などの OIDC を持つ CI からの公開でしか
 付けられないため、手動公開では付かない。CI からの公開に移るときに検討する。
 

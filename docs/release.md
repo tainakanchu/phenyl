@@ -17,8 +17,11 @@ pnpm changeset
 
 - 実際に変わるパッケージを列挙する。`fixed` グループなので、どれか一つでも major なら全パッケージが major になる。
 - テスト・ドキュメント・CI だけの変更には不要。
+- 依存パッケージ（`dependencies` / `peerDependencies`）の変更も利用者に影響する。CI は `package.json` の変更を検査しないので、必要なら自分で changeset を書く。
 
-PR に changeset があるかは、ローカルで次のように確認できる（`phenylene-master` をローカルに持っていない場合は `--since` を付ける）。
+CI（`changeset` ジョブ、pull request のみ）は、パッケージの公開されるソース（`.changeset/config.json` の `changedFilePatterns`:
+各パッケージの `src/**` と直下の `*.js` / `*.d.ts`）を変えた PR に changeset が無いと失敗する。リリース不要の変更なら
+`pnpm changeset add --empty` で空の changeset を加える。ローカルでは次のように確認できる（`phenylene-master` をローカルに持っていない場合は `--since` を付ける）。
 
 ```bash
 pnpm changeset status --since=origin/phenylene-master --verbose

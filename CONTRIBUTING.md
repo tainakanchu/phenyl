@@ -134,7 +134,7 @@ Versioning and publishing use [Changesets](https://changesets.dev). A pull reque
 pnpm changeset
 ```
 
-Pick the packages and the bump type (major / minor / patch) and describe the change for users, in English; it becomes their `CHANGELOG.md` entry. Commit the generated `.changeset/*.md` file with your change. For breaking changes, say what changed and what users have to do, and put the details in `docs/migration.md`. Changes to tests, docs or CI only need no changeset.
+Pick the packages and the bump type (major / minor / patch) and describe the change for users, in English; it becomes their `CHANGELOG.md` entry. Commit the generated `.changeset/*.md` file with your change. For breaking changes, say what changed and what users have to do, and put the details in `docs/migration.md`. Changes to tests, docs or CI only need no changeset. CI (the `changeset` job, on pull requests) fails when a pull request changes a package's published sources (`changedFilePatterns` in `.changeset/config.json`: `src/**` and the `*.js` / `*.d.ts` files at the package root) without a changeset; add an empty one with `pnpm changeset add --empty` if the change needs no release. Dependency changes in `package.json` are not checked, so add a changeset yourself when they affect users. Check locally with `pnpm changeset status --since=origin/phenylene-master`.
 
 All published `@phenyl/*` packages form one `fixed` group and are always released with the same version (see [ADR-0017](docs/adr/0017-changesets-fixed-versioning.md)), so a major changeset for one package makes the next release a major for all of them.
 
