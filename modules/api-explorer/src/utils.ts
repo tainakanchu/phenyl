@@ -1,6 +1,3 @@
-import fs from "fs";
-import path from "path";
-
 export function shallowMap(
   obj: { [key: string]: any } | undefined | null,
   fn: (a: any, b: string, c: Object) => any
@@ -17,14 +14,3 @@ export function shallowMap(
 
   return ret;
 }
-export const pkgDir = (name: string): string => {
-  const dir = (require.resolve.paths(name) || []).find((p) =>
-    fs.existsSync(path.join(p, name, "package.json"))
-  );
-
-  if (!dir) {
-    throw new Error(`Cannot find ${name}`);
-  }
-
-  return path.join(dir, name);
-};

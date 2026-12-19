@@ -5,7 +5,8 @@ import {
   GeneralFunctionalGroup,
   EncodedHttpResponse,
 } from "@phenyl/interfaces";
-import { shallowMap, pkgDir } from "./utils.js";
+import { shallowMap } from "./utils.js";
+import { pkgDir } from "./package-dir.cjs";
 
 export type ExplorerParams = {
   path: string;

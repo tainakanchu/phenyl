@@ -1,4 +1,4 @@
-import powerCrypt from "power-crypt";
+import powerCryptImport from "power-crypt";
 import { createServerError } from "@phenyl/utils";
 
 import { encryptPasswordInRequestData } from "./encrypt-password-in-request-data.js";
@@ -18,6 +18,17 @@ import {
 } from "@phenyl/interfaces";
 
 import { EncryptFunction } from "./decls.js";
+
+/**
+ * power-crypt is CommonJS with `exports.default` (and `__esModule`): the
+ * default import is the function in the CommonJS build, but the
+ * `module.exports` object when Node.js loads the ES module build. Both
+ * builds must hash passwords with the same function.
+ */
+const powerCrypt: EncryptFunction =
+  typeof powerCryptImport === "function"
+    ? powerCryptImport
+    : (powerCryptImport as unknown as { default: EncryptFunction }).default;
 
 export type StandardUserDefinitionParams = {
   entityClient: GeneralEntityClient;
