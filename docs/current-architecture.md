@@ -281,7 +281,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 | TypeScript | `7.0.2`（ネイティブ `tsc`）。TS 6.0.3 を経由して移行 | `package.json` |
 | Vitest | `5.1.2`（Node `^22.12 \|\| ^24 \|\| >=26` が必要。テストは Node 20 では動かない） | `package.json` |
 | oxlint | `^1.98.0` | `package.json`, `.oxlintrc.json` |
-| prettier | `3.10.3`（2026-12-19 に 2.3.1 から更新。Prettier 3 で既定が `"all"` に変わった `trailingComma` は、既存の整形に合わせて `"es5"` を明示。対象は TS / JS のソース（`**/*.{ts,tsx,mts,cts,js,mjs,cjs}`。`lib/` などの `.gitignore` 対象と凍結中の `modules/api-explorer-client` を除く）。Markdown / JSON / YAML は対象外） | `package.json`, `.prettierrc.js`, `.prettierignore` |
+| prettier | `3.10.3`（2026-12-19 に 2.3.1 から更新。Prettier 3 で既定が `"all"` に変わった `trailingComma` は、既存の整形に合わせて `"es5"` を明示。対象は TS / JS のソース（`**/*.{ts,tsx,mts,cts,js,mjs,cjs}`。`lib/` などの `.gitignore` 対象、凍結中の `modules/api-explorer-client` と redux の差分テストの凍結コピー `modules/redux/test/differential/legacy` を除く）。Markdown / JSON / YAML は対象外） | `package.json`, `.prettierrc.js`, `.prettierignore` |
 | turbo | `^2.2.3` | `package.json` |
 | Changesets | `@changesets/cli 3.2.0`（2026-12-19 に lerna-lite 5.9 から移行。全パッケージを一つの `fixed` グループで公開。ADR-0017） | `.changeset/config.json` |
 | tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |

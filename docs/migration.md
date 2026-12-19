@@ -9,7 +9,7 @@
 
 1. データ形式（LocalState、HTTP プロトコル、MongoDB の `_PhenylMeta`）は Phase 5 まで変えない。Phase 5 の HTTP 応答の変更は「Phase 5」の表に限る（保存形式は変えない）。
 2. 公開 API は追加のみ。削除・改名は deprecation 期間を設ける。
-3. 挙動の変更は「バグ修正」として `synchronization.md` とリリースノート（Changesets 導入後）に明記する。
+3. 挙動の変更は「バグ修正」として `synchronization.md` とリリースノート（changeset と、そこから生成される各パッケージの `CHANGELOG.md`。`docs/release.md`）に明記する。
 
 ## ツールチェーン刷新で変わる配布物（ADR-0006）
 

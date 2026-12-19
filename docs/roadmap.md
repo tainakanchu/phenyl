@@ -34,7 +34,7 @@
 5. ✅ TypeScript 6.0（target ES2022、node16、CJS 出力維持、型のみの修正）→ ✅ TypeScript 7.0
 6. ✅ ESLint → oxlint（`lint` は検査のみ、`lint:fix` を追加）。✅ Prettier 3（一括整形は設定変更と別のコミット。`.git-blame-ignore-revs` に登録）
 7. ✅ CI（GitHub Actions）: pnpm + `.node-version`、lint / type-check / test（Node 26 + 22）、mongodb は Nix flake の dev shell（mongodb-ce 8.3.17、Nix store キャッシュ）。Actions 上で全ジョブ成功を確認（キャッシュなし / ありの 2 回）
-8. ⬜ Changesets
+8. ✅ Changesets（lerna-lite を置き換え。全パッケージを一つの `fixed` グループで公開、公開は手動。ADR-0017、`docs/release.md`）
 9. ⬜ ESM + CJS デュアル出力
 10. ⬜ api-explorer-client の扱い（Vite 移行するか、凍結のままか）
 
