@@ -113,7 +113,7 @@ async function main() {
   console.log(entities);
   assert(Object.keys(entities.user).length === 1);
 
-  // @ts-ignore any Property 'dummy001' does not exist on type 'LocalEntityState<ThisEntityMap>'.
+  // @ts-expect-error dummy001 and dummy002 are not in ThisEntityMap; useEntities() above adds them at runtime
   const { dummy001, dummy002 } = entities;
   assert(dummy001);
   assert(dummy002);
