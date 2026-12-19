@@ -310,3 +310,73 @@ describe("PhenylHttpClient on a 201 response", () => {
     });
   }
 });
+
+// A bracketed key (`?d[x]=1`) is an object only for the qs parser of
+// express (the "extended" query parser, express 4's default), so the express
+// middlewares reject it like a repeated key (400 BadRequest). Node's
+// querystring (PhenylHttpServer) keeps the literal key "d[x]" with a string
+// value: an unknown key, so the request is decoded as if it had no `d`
+// (here: get by id).
+describe("bracketed query keys", () => {
+  const nested: WireRequest = {
+    method: "GET",
+    url: "/api/diary/d1?d[x]=1",
+    headers: {},
+  };
+  const nestedSessionId: WireRequest = {
+    method: "GET",
+    url: "/api/diary/d1?sessionId[id]=sess-1",
+    headers: {},
+  };
+  const badRequest = (name: string) => ({
+    status: 400,
+    body: {
+      type: "error",
+      payload: {
+        ok: 0,
+        at: "server",
+        type: "BadRequest",
+        message: `Invalid query string: the value of "${name}" is not a single string. Repeated keys (?a=1&a=2) and nested keys (?a[b]=1) are not allowed.`,
+        stack: "<stack>",
+      },
+    },
+  });
+  const getD1 = {
+    status: 200,
+    body: {
+      type: "get",
+      payload: { entity: { id: "d1", title: "first" }, versionId: "v-d1-2" },
+    },
+  };
+  const expectations: {
+    [front in (typeof FRONTS)[number]]: [WireRequest, unknown][];
+  } = {
+    createPhenylApiMiddleware: [
+      [nested, badRequest("d")],
+      [nestedSessionId, badRequest("sessionId")],
+    ],
+    createPhenylMiddleware: [
+      [nested, badRequest("d")],
+      [nestedSessionId, badRequest("sessionId")],
+    ],
+    PhenylHttpServer: [
+      [nested, getD1],
+      [nestedSessionId, getD1],
+    ],
+  };
+
+  for (const front of FRONTS) {
+    it(front, async () => {
+      const server = await startFront(front);
+      try {
+        for (const [request, response] of expectations[front]) {
+          expect(
+            toWireResponse(await send(server.url, request), createNormalizer())
+          ).toEqual(response);
+        }
+      } finally {
+        await server.close();
+      }
+    });
+  }
+});

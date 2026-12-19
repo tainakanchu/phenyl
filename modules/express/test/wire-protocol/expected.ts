@@ -1396,4 +1396,133 @@ export const expected: { [name: string]: Exchange[] } = {
       },
     },
   ],
+  // Query string params with a non-string value (a repeated key: an array
+  // for qs and Node's querystring) are rejected by http-rules before
+  // decoding: 400 BadRequest, no writeResult, nothing written. Before 5.0.0
+  // the array was passed on: a repeated sessionId got 400 from PhenylRestApi
+  // ("RequestData.sessionId must be null or string."), a repeated d got 500
+  // (JSON.parse of the joined values) and a repeated unknown key was ignored.
+  "repeated sessionId in the query string (BadRequest)": [
+    {
+      request: {
+        method: "GET",
+        url: "/api/secret/s1?sessionId=sess-1&sessionId=sess-1",
+        headers: {},
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message:
+              'Invalid query string: the value of "sessionId" is not a single string. Repeated keys (?a=1&a=2) and nested keys (?a[b]=1) are not allowed.',
+            stack: "<stack>",
+          },
+        },
+      },
+    },
+  ],
+  "repeated d in the query string (BadRequest)": [
+    {
+      request: {
+        method: "GET",
+        url: "/api/diary/find?d=%7B%22entityName%22%3A%22diary%22%2C%22where%22%3A%7B%7D%7D&d=%7B%22entityName%22%3A%22diary%22%2C%22where%22%3A%7B%22id%22%3A%22d2%22%7D%7D",
+        headers: {},
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message:
+              'Invalid query string: the value of "d" is not a single string. Repeated keys (?a=1&a=2) and nested keys (?a[b]=1) are not allowed.',
+            stack: "<stack>",
+          },
+        },
+      },
+    },
+  ],
+  "repeated d in the query string of a DELETE (BadRequest, not deleted)": [
+    {
+      request: {
+        method: "DELETE",
+        url: "/api/diary/delete?d=%7B%22entityName%22%3A%22diary%22%2C%22where%22%3A%7B%22title%22%3A%22first%22%7D%7D&d=%7B%22entityName%22%3A%22diary%22%2C%22where%22%3A%7B%22title%22%3A%22second%22%7D%7D",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message:
+              'Invalid query string: the value of "d" is not a single string. Repeated keys (?a=1&a=2) and nested keys (?a[b]=1) are not allowed.',
+            stack: "<stack>",
+          },
+        },
+      },
+    },
+    {
+      request: {
+        method: "GET",
+        url: "/api/diary/getByIds?d=%7B%22entityName%22%3A%22diary%22%2C%22ids%22%3A%5B%22d1%22%2C%22d2%22%5D%7D",
+        headers: {},
+      },
+      response: {
+        status: 200,
+        body: {
+          type: "getByIds",
+          payload: {
+            entities: [
+              {
+                id: "d1",
+                title: "first",
+              },
+              {
+                id: "d2",
+                title: "second",
+              },
+            ],
+            versionsById: {
+              d1: "v-d1-2",
+              d2: "v-d2-1",
+            },
+          },
+        },
+      },
+    },
+  ],
+  "repeated unknown key in the query string (BadRequest)": [
+    {
+      request: {
+        method: "GET",
+        url: "/api/diary/d1?x=1&x=2",
+        headers: {},
+      },
+      response: {
+        status: 400,
+        body: {
+          type: "error",
+          payload: {
+            ok: 0,
+            at: "server",
+            type: "BadRequest",
+            message:
+              'Invalid query string: the value of "x" is not a single string. Repeated keys (?a=1&a=2) and nested keys (?a[b]=1) are not allowed.',
+            stack: "<stack>",
+          },
+        },
+      },
+    },
+  ],
 };

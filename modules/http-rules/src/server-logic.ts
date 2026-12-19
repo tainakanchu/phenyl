@@ -14,6 +14,10 @@ import { createDirectClient, createServerError } from "@phenyl/utils";
 import decodeRequest from "./decode-request.js";
 import encodeResponse from "./encode-response.js";
 import { isApiRequest } from "./encode-request.js";
+import {
+  toQueryStringParams,
+  UncheckedHttpRequest,
+} from "./query-string-params.js";
 
 /**
  *
@@ -62,10 +66,23 @@ export default class ServerLogic {
    * Handle request to get response.
    * If modified path starts with "/api/", it will invoke GeneralRestApiHandler#handleRequestData().
    * Otherwise, it will invoke registered customRequestHandler.
+   *
+   * The query string params may be passed as the HTTP framework parsed them:
+   * a non-string value (a repeated or nested key) gets a 400 BadRequest
+   * error response, whatever the path.
    */
   async handleRequest(
-    encodedHttpRequest: EncodedHttpRequest
+    request: EncodedHttpRequest | UncheckedHttpRequest
   ): Promise<EncodedHttpResponse> {
+    let encodedHttpRequest: EncodedHttpRequest;
+    try {
+      encodedHttpRequest = checkQueryStringParams(request);
+    } catch (err) {
+      return encodeResponse({
+        type: "error",
+        payload: createServerError(err as Error),
+      });
+    }
     const modifiedPath = this.modifyPath(encodedHttpRequest.path) || ""; // Check if modified path start with "/api/"
 
     return isApiRequest(modifiedPath)
@@ -119,6 +136,19 @@ export default class ServerLogic {
       return createPlainTextResponse(body, 500);
     }
   }
+}
+
+/**
+ * @private
+ * The request with its query string params checked by toQueryStringParams()
+ * (which throws a BadRequest ServerError).
+ */
+function checkQueryStringParams(
+  request: EncodedHttpRequest | UncheckedHttpRequest
+): EncodedHttpRequest {
+  const { qsParams, ...rest } = request;
+  const checked = toQueryStringParams(qsParams);
+  return checked === undefined ? rest : { ...rest, qsParams: checked };
 }
 
 /**

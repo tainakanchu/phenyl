@@ -271,3 +271,70 @@ describe("PUT request", () => {
     );
   });
 });
+describe("query string params", () => {
+  // EncodedHttpRequest says string values only, but HTTP frameworks parse
+  // repeated keys into arrays and qs's bracketed keys into objects. They are
+  // passed here unchecked by the adapters (express), so the type is cast.
+  const decodeWithQuery = (qsParams: unknown) =>
+    decodeRequest({
+      headers: {},
+      qsParams: qsParams as { [name: string]: string },
+      path: "/api/diary/find",
+      method: "GET",
+    });
+  const isBadRequest = (key: string) => (err: unknown) => {
+    const e = err as { at: string; type: string; message: string };
+    assert.strictEqual(e.at, "server");
+    assert.strictEqual(e.type, "BadRequest");
+    assert.match(e.message, new RegExp(`"${key}"`));
+    return true;
+  };
+
+  it("rejects a repeated key (an array value) with BadRequest", () => {
+    assert.throws(
+      () =>
+        decodeWithQuery({
+          d: JSON.stringify({ where: {} }),
+          sessionId: ["a", "b"],
+        }),
+      isBadRequest("sessionId")
+    );
+    assert.throws(
+      () => decodeWithQuery({ d: [JSON.stringify({ where: {} }), "{}"] }),
+      isBadRequest("d")
+    );
+  });
+
+  it("rejects a nested key (an object value) with BadRequest", () => {
+    assert.throws(
+      () => decodeWithQuery({ d: { where: "1" } }),
+      isBadRequest("d")
+    );
+  });
+
+  it("rejects a non-string value of a key Phenyl does not read", () => {
+    assert.throws(
+      () => decodeWithQuery({ d: JSON.stringify({ where: {} }), x: ["1"] }),
+      isBadRequest("x")
+    );
+  });
+
+  it("rejects query string params that are not an object", () => {
+    assert.throws(() => decodeWithQuery("d=1"), /not a key-value object/);
+  });
+
+  it("accepts string values, empty ones included", () => {
+    const reqData = decodeWithQuery({
+      d: JSON.stringify({ where: {} }),
+      x: "",
+    });
+    assert.strictEqual(reqData.method, "find");
+  });
+
+  it("accepts an object without prototype (Node's querystring)", () => {
+    const qsParams = Object.assign(Object.create(null), {
+      d: JSON.stringify({ where: {} }),
+    });
+    assert.strictEqual(decodeWithQuery(qsParams).method, "find");
+  });
+});

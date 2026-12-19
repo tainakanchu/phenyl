@@ -3,6 +3,7 @@ import {
   GeneralRequestData,
   QueryStringParams,
 } from "@phenyl/interfaces";
+import { toQueryStringParams } from "./query-string-params.js";
 
 /**
  *
@@ -10,6 +11,9 @@ import {
 export default function decodeRequest(
   request: EncodedHttpRequest
 ): GeneralRequestData {
+  // The params are typed as strings, but the adapters pass what their HTTP
+  // framework parsed. A non-string value is a BadRequest (400).
+  toQueryStringParams(request.qsParams);
   let reqData: GeneralRequestData;
   const sessionId = decodeSessionId(request);
 

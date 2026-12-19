@@ -667,4 +667,63 @@ export const cases: Case[] = [
       },
     ],
   },
+  // ---- query string params with a non-string value: 400 on every front.
+  // (A bracketed key, `?d[x]=1`, is an object for express only; see
+  // "bracketed query keys" in wire-protocol.golden.test.ts.)
+  {
+    name: "repeated sessionId in the query string (BadRequest)",
+    steps: [
+      {
+        raw: {
+          method: "GET",
+          url: "/api/secret/s1?sessionId=sess-1&sessionId=sess-1",
+          headers: {},
+        },
+      },
+    ],
+  },
+  {
+    name: "repeated d in the query string (BadRequest)",
+    steps: [
+      {
+        raw: {
+          method: "GET",
+          url: `/api/diary/find?d=${encodeURIComponent(
+            JSON.stringify({ entityName: "diary", where: {} })
+          )}&d=${encodeURIComponent(
+            JSON.stringify({ entityName: "diary", where: { id: "d2" } })
+          )}`,
+          headers: {},
+        },
+      },
+    ],
+  },
+  {
+    name: "repeated d in the query string of a DELETE (BadRequest, not deleted)",
+    steps: [
+      {
+        raw: {
+          method: "DELETE",
+          url: `/api/diary/delete?d=${encodeURIComponent(
+            JSON.stringify({ entityName: "diary", where: { title: "first" } })
+          )}&d=${encodeURIComponent(
+            JSON.stringify({ entityName: "diary", where: { title: "second" } })
+          )}`,
+          headers: { "Content-Type": "application/json" },
+        },
+      },
+      {
+        reqData: {
+          method: "getByIds",
+          payload: { entityName: "diary", ids: ["d1", "d2"] },
+        },
+      },
+    ],
+  },
+  {
+    name: "repeated unknown key in the query string (BadRequest)",
+    steps: [
+      { raw: { method: "GET", url: "/api/diary/d1?x=1&x=2", headers: {} } },
+    ],
+  },
 ];
