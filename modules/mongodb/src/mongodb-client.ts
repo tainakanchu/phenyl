@@ -15,12 +15,10 @@ import {
   Entity,
   EntityOf,
   GeneralEntityMap,
-  IdDeleteCommand,
   IdQuery,
   IdUpdateCommand,
   IdsQuery,
   Key,
-  MultiDeleteCommand,
   MultiInsertCommand,
   MultiUpdateCommand,
   PreEntity,
@@ -425,19 +423,12 @@ export class PhenylMongoDbClient<M extends GeneralEntityMap>
   async delete<N extends Key<M>>(command: DeleteCommand<N>): Promise<number> {
     const { entityName } = command;
     const coll = this.conn.collection(entityName);
-    let result;
-    const { id, where } = command as Partial<
-      IdDeleteCommand<N> & MultiDeleteCommand<N>
-    >;
-    if (id) {
-      result = await coll.deleteOne({ _id: createObjectId(id) });
-    } else if (where) {
-      result = await coll.deleteMany(filterFindOperation(where));
-    }
-    // Known edge case: with neither a truthy `id` nor `where` (e.g. `id: ""`),
-    // `result` is undefined and this destructuring throws a TypeError.
-    // @ts-expect-error result is undefined when neither branch ran
-    const { deletedCount } = result;
+    // A command with `where` deletes many; any other is a delete by id, even
+    // with an empty id (as in memory-db, which also checks for `where`).
+    const { deletedCount } =
+      "where" in command
+        ? await coll.deleteMany(filterFindOperation(command.where))
+        : await coll.deleteOne({ _id: createObjectId(command.id) });
     return deletedCount;
   }
 

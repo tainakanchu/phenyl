@@ -238,9 +238,27 @@ describe("results and errors", () => {
     await client.insertMulti({
       entityName,
       values: [
-        { id: "b2", name: "bracket", n: 0, tags: ["y", "b"], items: [{ n: 2 }] },
-        { id: "b0", name: "bracket", n: 0, tags: ["x", "c"], items: [{ n: 0 }] },
-        { id: "b1", name: "bracket", n: 0, tags: ["z", "a"], items: [{ n: 1 }] },
+        {
+          id: "b2",
+          name: "bracket",
+          n: 0,
+          tags: ["y", "b"],
+          items: [{ n: 2 }],
+        },
+        {
+          id: "b0",
+          name: "bracket",
+          n: 0,
+          tags: ["x", "c"],
+          items: [{ n: 0 }],
+        },
+        {
+          id: "b1",
+          name: "bracket",
+          n: 0,
+          tags: ["z", "a"],
+          items: [{ n: 1 }],
+        },
       ] as any,
     });
     const byItem = await client.find({
@@ -357,6 +375,20 @@ describe("results and errors", () => {
     expect(await client.delete({ entityName, id: "r3" })).toBe(1);
     expect(await client.delete({ entityName, id: "r3" })).toBe(0);
     expect(await client.delete({ entityName, where: { name: "r" } })).toBe(2);
+  });
+
+  it("delete by an empty id is a delete by id, not a TypeError (D41)", async () => {
+    expect(await client.delete({ entityName, id: "" })).toBe(0);
+    await raw().insertOne({ _id: "" as any, name: "empty", n: 0, tags: [] });
+    await raw().insertOne({
+      _id: "other" as any,
+      name: "empty",
+      n: 0,
+      tags: [],
+    });
+    expect(await client.delete({ entityName, id: "" })).toBe(1);
+    expect(await raw().countDocuments({ name: "empty" })).toBe(1);
+    await client.delete({ entityName, where: { name: "empty" } });
   });
 });
 
