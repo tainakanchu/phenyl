@@ -701,7 +701,7 @@ importers:
         version: link:../utils
       ws:
         specifier: ^7.5.0
-        version: 7.5.0
+        version: 7.5.14
     devDependencies:
       '@types/node':
         specifier: ^20.19.0
@@ -723,7 +723,7 @@ importers:
         version: link:../utils
       ws:
         specifier: ^7.5.0
-        version: 7.5.0
+        version: 7.5.14
     devDependencies:
       '@types/node':
         specifier: ^20.19.0
@@ -4384,8 +4384,8 @@ packages:
     resolution: {integrity: sha512-v2UQ+50TNf2rNHJ8NyWttfm/EJUBWMJcx6ZTYZr6Qp52uuegWw/lBkCtCbnYZEmPRNL61m+u67dAmGxo+HTULA==}
     engines: {node: '>=8'}
 
-  ws@7.5.0:
-    resolution: {integrity: sha512-6ezXvzOZupqKj4jUqbQ9tXuJNo+BR2gU8fFRk3XCP3e0G6WT414u5ELe6Y0vtp7kmSJ3F7YWObSNr1ESsgi4vw==}
+  ws@7.5.14:
+    resolution: {integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -8250,7 +8250,7 @@ snapshots:
       type-fest: 0.4.1
       write-json-file: 3.2.0
 
-  ws@7.5.0: {}
+  ws@7.5.14: {}
 
   ws@8.23.3: {}
 
