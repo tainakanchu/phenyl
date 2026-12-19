@@ -24,6 +24,8 @@ import { createLocalStore, LocalStore, Store } from "./store";
 import { OperationIdDedup, SyncTransport } from "./types";
 import { OperationOutcome } from "./outcome";
 import { resumePendingPushes, ResumedPush } from "./resume";
+import { SyncConflict, SyncEvent } from "./sync-events";
+import { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
   /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */
@@ -68,6 +70,12 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
    * calls `online()` / `offline()`).
    */
   resumeOnOnline?: boolean;
+  /**
+   * Called with an exception thrown by a sync event / conflict listener
+   * (`onSyncEvent`, `subscribeConflicts`); the operation goes on. Defaults
+   * to `reportListenerError` (`console.error`).
+   */
+  onSyncListenerError?: (error: unknown) => void;
 };
 
 /**
@@ -124,6 +132,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
       createOperationId: options.createOperationId,
       requestTimeoutMs: options.requestTimeoutMs,
       operationIdDedup: options.operationIdDedup,
+      onSyncListenerError: options.onSyncListenerError,
       getState: () => store.getState(),
       writer: {
         apply: (ops) => {
@@ -329,6 +338,76 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     mode: "retry" | "discard"
   ): Promise<void> {
     await this.engine.resolveUnknown(payload, mode);
+  }
+
+  /**
+   * Calls `listener` with every sync event (ADR-0015): a conflict
+   * (`samePath`, `deleted`, `unauthorized`, `invalid`, `unknown`) or the
+   * informational `rebased`, right after the LocalState write that goes
+   * with it. Returns the unsubscribe function. Events are not persisted.
+   */
+  onSyncEvent(listener: (event: SyncEvent) => void): () => void {
+    return this.engine.onSyncEvent(listener);
+  }
+
+  /**
+   * The current conflicts (all, of an entity name, or of one entity), in
+   * memory only. The same frozen array is returned until they change
+   * (`subscribeConflicts`), as `useSyncExternalStore` needs.
+   */
+  getConflicts = (entityName?: string, id?: string): readonly SyncConflict[] =>
+    this.engine.getConflicts(entityName, id);
+
+  /** Calls `listener` whenever the current conflicts change. */
+  subscribeConflicts = (listener: () => void): (() => void) =>
+    this.engine.subscribeConflicts(listener);
+
+  /**
+   * Forgets the entity's conflicts (of `kind`, or all); changes nothing
+   * else (commits, `state.error` and blocks stay).
+   */
+  dismissConflict<EN extends EntityNameOf<TM>>(
+    payload: { entityName: EN; id: string },
+    kind?: SyncConflict["kind"]
+  ): void {
+    this.engine.dismissConflict(payload, kind);
+  }
+
+  /**
+   * Drops the entity's local commits and takes the server's state: follows
+   * the entity again with its confirmed origin, then pulls (see
+   * `discardLocal` of ADR-0015). Rejects when it is not followed or the
+   * pull fails.
+   */
+  discardLocal<EN extends EntityNameOf<TM>>(payload: {
+    entityName: EN;
+    id: string;
+  }): Promise<void> {
+    return discardLocal<TM>(this as any, payload);
+  }
+
+  /**
+   * For a `samePath` conflict: forgets it and pushes the commits as they
+   * are (the server applies them after the others'). Resolves with the
+   * push's outcome.
+   */
+  keepLocal<EN extends EntityNameOf<TM>>(payload: {
+    entityName: EN;
+    id: string;
+  }): Promise<OperationOutcome> {
+    return keepLocal<TM>(this as any, payload);
+  }
+
+  /**
+   * Pushes the entity's commits again after a failure conflict (e.g. once
+   * logged in again); with an unknown result, `resolveUnknown(payload,
+   * "retry")` first. Resolves with the push's outcome.
+   */
+  retryPush<EN extends EntityNameOf<TM>>(payload: {
+    entityName: EN;
+    id: string;
+  }): Promise<OperationOutcome> {
+    return retryPush<TM>(this as any, payload);
   }
 
   /**

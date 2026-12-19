@@ -88,6 +88,12 @@ export type SyncEngineOptions<TM extends GeneralTypeMap, W> = {
    * - `"off"`: no ids are sent (the behaviour before ADR-0012).
    */
   operationIdDedup?: OperationIdDedup;
+  /**
+   * Called with an exception thrown by a sync event / conflict listener
+   * (`SyncEngine.syncEvents`, ADR-0015); the operation goes on. Defaults to
+   * `reportListenerError` (`console.error`).
+   */
+  onSyncListenerError?: (error: unknown) => void;
 };
 
 /** See `SyncEngineOptions.operationIdDedup`. */

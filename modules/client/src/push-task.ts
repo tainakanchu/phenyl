@@ -40,7 +40,12 @@ export type PushTask<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>> = {
 /** Result of `SyncEngine.pullUntilApplied`. */
 export type FollowUpPullOutcome<E> =
   | { type: "discarded" }
-  | { type: "applied"; state: EntitySyncState<E> }
+  | {
+      type: "applied";
+      state: EntitySyncState<E>;
+      /** The pulled operations (a diff); undefined for a full entity. */
+      operations?: GeneralUpdateOperation[];
+    }
   | { type: "failed"; state: EntitySyncState<E>; error: any };
 
 /**

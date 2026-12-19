@@ -20,6 +20,15 @@ export class Lineages {
   /** Changed by logout / phenyl/reset, which drop every entity at once. */
   private epoch = 0;
 
+  /**
+   * `onRenew(entityName, id)` is called by `bump`, `onRenew()` (no
+   * arguments) by `reset`: the engine drops the conflicts of a renewed
+   * lineage (ADR-0015).
+   */
+  constructor(
+    private readonly onRenew: (entityName?: string, id?: string) => void = () => {}
+  ) {}
+
   generationOf(entityName: string, id: string): string {
     const generation = this.generations.get(entityKey(entityName, id)) ?? 0;
     return `${this.epoch}:${generation}`;
@@ -28,11 +37,13 @@ export class Lineages {
   /** Called whenever the entity info is replaced or removed by the application. */
   bump(entityName: string, id: string): void {
     this.generations.set(entityKey(entityName, id), ++this.generationCounter);
+    this.onRenew(entityName, id);
   }
 
   reset(): void {
     this.generations.clear();
     this.epoch++;
+    this.onRenew();
   }
 
   /**

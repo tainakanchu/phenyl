@@ -69,4 +69,22 @@ export {
 } from "./persisted-client";
 export type { PersistedClientOptions } from "./persisted-client";
 export { resumePendingPushes } from "./resume";
+export {
+  classifySyncFailure,
+  resolutionsOf,
+  summarizeSyncError,
+} from "./sync-events";
+export type {
+  SyncConflict,
+  SyncConflictKind,
+  SyncErrorSummary,
+  SyncEvent,
+  SyncEventKind,
+  SyncFailureClass,
+  SyncResolution,
+  UnauthorizedReason,
+  UnknownReason,
+} from "./sync-events";
+export { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
+export type { ConflictResolutionTarget } from "./conflict-resolution";
 export type { ResumedPush, ResumeTarget } from "./resume";

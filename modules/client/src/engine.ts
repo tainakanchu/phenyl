@@ -26,6 +26,7 @@ import { createError } from "@phenyl/utils";
 import {
   applyPullResult,
   applyPushResult,
+  classifyRebase,
   commitIdsOf,
   confirmedCommitIds,
   EntitySyncState,
@@ -43,6 +44,7 @@ import {
   entityInfoToOperation,
   originChangeToOperation,
   toSyncState,
+  toVersionDiffInput,
 } from "./sync-core-adapter";
 import { Lineages, SessionMark } from "./lineage";
 import {
@@ -91,6 +93,13 @@ import {
   isWeakOperationId,
 } from "./operation-id-generator";
 import { OperationOutcome } from "./outcome";
+import {
+  failureEvent,
+  rebaseEvent,
+  SyncConflict,
+  SyncEvent,
+  SyncEventHub,
+} from "./sync-events";
 
 /**
  * The sync engine: performs the requests of the sync operations through a
@@ -166,8 +175,26 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   /** Generates the operation ids of commits (ADR-0007). */
   readonly createOperationId: () => string;
   private entityQueue = new KeyedQueue();
-  /** Generations and epoch (see the class comment). */
-  private lineages = new Lineages();
+  /**
+   * Sync events and current conflicts (ADR-0015; see `syncEvents`). Not
+   * part of the LocalState.
+   */
+  readonly syncEvents: SyncEventHub;
+  /** Generations and epoch (see the class comment). A renewed lineage drops the entity's conflicts. */
+  private lineages = new Lineages((entityName, id) =>
+    entityName === undefined || id === undefined
+      ? this.syncEvents.queueClearAll()
+      : this.syncEvents.queueClear(entityName, id)
+  );
+  /**
+   * The push in flight per entity (`entityKey`), so that a VersionDiff of
+   * it is not taken for a concurrent change (`ownAndUnsent`). Pushes of an
+   * entity are serialized, so there is at most one.
+   */
+  private inFlight = new Map<
+    string,
+    { generation: string; sent: SentPush; commitCount: number }
+  >();
   /**
    * Trusted operation ids (with their operations) of the pushes the server
    * applied, per entity (see `dropConfirmedCommits`). Not reset by logout /
@@ -236,7 +263,26 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
     this.transport = options.transport;
-    this.writer = options.writer;
+    this.syncEvents = new SyncEventHub(options.onSyncListenerError);
+    // The queued sync events are delivered right after each write (see
+    // `SyncEventHub`), also when the writer throws.
+    const writer = options.writer;
+    this.writer = {
+      apply: (ops) => {
+        try {
+          return writer.apply(ops);
+        } finally {
+          this.syncEvents.flush();
+        }
+      },
+      reset: () => {
+        try {
+          return writer.reset();
+        } finally {
+          this.syncEvents.flush();
+        }
+      },
+    };
     this.createOperationId =
       options.createOperationId ?? defaultCreateOperationId;
     const ms = options.requestTimeoutMs;
@@ -477,7 +523,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     this.unknownPushes.setTag(entityKey(entityName, id), tag);
     const error = pushRefusedError(blocker.kind);
     this.report(tag, "unknown", { error });
-    return LocalStateUpdater.error(error, tag);
+    return this.errorOf(entityName, id, "push", error, tag);
   }
 
   /**
@@ -491,7 +537,152 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string
   ): GeneralUpdateOperation {
     this.unknownPushes.setTag(entityKey(entityName, id), tag);
-    return LocalStateUpdater.error(error, tag);
+    return this.errorOf(
+      entityName,
+      id,
+      isDeleteResultUnknownError(error) ? "delete" : "push",
+      error,
+      tag
+    );
+  }
+
+  /**
+   * `LocalStateUpdater.error(error, tag)` for an error about the entity,
+   * also queueing its conflict (`failureEvent`, ADR-0015), delivered with
+   * the write.
+   */
+  private errorOf(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    source: "push" | "delete",
+    error: unknown,
+    tag: string
+  ): GeneralUpdateOperation {
+    const event = failureEvent(entityName, id, source, error, tag);
+    if (event !== undefined) this.syncEvents.queue(event);
+    return LocalStateUpdater.error(error as any, tag);
+  }
+
+  /** The push of `task` is no longer in flight (`inFlight`). */
+  private landed<EN extends EntityNameOf<TM>>(task: PushTask<TM, EN>): void {
+    const key = entityKey(task.entityName, task.id);
+    if (this.inFlight.get(key)?.sent === task.sent) this.inFlight.delete(key);
+  }
+
+  /**
+   * The commits of `s` split for conflict detection (ADR-0015):
+   * - `own`: the operations the client has sent that the server may report
+   *   back as its own (the push in flight, pushes of unknown result, pushes
+   *   known to be applied whose commits are still there), in order;
+   * - `unsent`: the commits not sent yet.
+   *
+   * A push sends the commits from the first one, and none is removed in its
+   * lineage while it is in flight or blocks the entity, so the sent commits
+   * of the current lineage are a prefix; those of an older lineage (commits
+   * kept by a re-follow) are found by their trusted ids.
+   */
+  private ownAndUnsent(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    s: EntitySyncState<unknown>
+  ): { own: GeneralUpdateOperation[]; unsent: GeneralUpdateOperation[] } {
+    const key = entityKey(entityName, id);
+    const generation = this.lineages.generationOf(entityName, id);
+    const sentIds = new Set<string>(this.confirmedOf(entityName, id).keys());
+    let sentPrefix = 0;
+    let extra: GeneralUpdateOperation[] = [];
+    const flight = this.inFlight.get(key);
+    if (flight !== undefined && flight.generation === generation) {
+      sentPrefix = flight.commitCount;
+      extra = flight.sent.operations.slice(flight.commitCount);
+    }
+    for (const unknown of this.unknownPushes.entriesOf(key)) {
+      if (unknown.kind !== "push") continue;
+      for (const sentId of unknown.ids) sentIds.add(sentId);
+      if (unknown.generation === generation) {
+        sentPrefix = Math.max(sentPrefix, unknown.sentCommitCount);
+      }
+    }
+    const ids = commitIdsOf(s);
+    const own: GeneralUpdateOperation[] = [];
+    const unsent: GeneralUpdateOperation[] = [];
+    s.commits.forEach((commit, i) => {
+      const sent =
+        i < sentPrefix || (ids !== undefined && sentIds.has(ids[i]));
+      (sent ? own : unsent).push(commit);
+    });
+    return { own: [...own, ...extra], unsent };
+  }
+
+  /**
+   * Queues `samePath` / `rebased` for operations of others that came from
+   * the server (`incoming`) under the local operations `local`, without
+   * the client's `own` operations echoed back (`classifyRebase`).
+   */
+  private queueRebase(
+    entityName: EntityNameOf<TM>,
+    id: string,
+    source: SyncEvent["source"],
+    input: {
+      local: readonly GeneralUpdateOperation[];
+      incoming: readonly GeneralUpdateOperation[] | undefined;
+      own: readonly GeneralUpdateOperation[];
+    },
+    tag?: string
+  ): void {
+    // A full entity carries no operations: nothing can be told.
+    if (input.incoming === undefined) return;
+    let found;
+    try {
+      found = classifyRebase({
+        local: input.local,
+        incoming: input.incoming,
+        own: input.own,
+      });
+    } catch {
+      return; // Never let a notification break the sync.
+    }
+    if (found !== undefined) {
+      this.syncEvents.queue(rebaseEvent(entityName, id, source, found, tag));
+    }
+  }
+
+  /**
+   * Calls `listener` with every sync event (ADR-0015): the conflicts
+   * (`samePath`, `deleted`, `unauthorized`, `invalid`, `unknown`) and the
+   * informational `rebased`, right after the write that goes with it.
+   * Returns the unsubscribe function.
+   */
+  onSyncEvent(listener: (event: SyncEvent) => void): () => void {
+    return this.syncEvents.onSyncEvent(listener);
+  }
+
+  /** Calls `listener` whenever the current conflicts change. */
+  subscribeConflicts(listener: () => void): () => void {
+    return this.syncEvents.subscribeConflicts(listener);
+  }
+
+  /**
+   * The current conflicts (all, of an entity name, or of one entity): the
+   * same frozen array until they change.
+   */
+  getConflicts(entityName?: string, id?: string): readonly SyncConflict[] {
+    return this.syncEvents.getConflicts(entityName, id);
+  }
+
+  /**
+   * Forgets the entity's conflicts (of `kind`, or all). Changes nothing
+   * else: the commits, `state.error` and any block stay.
+   */
+  dismissConflict(
+    payload: { entityName: string; id: string },
+    kind?: SyncConflict["kind"]
+  ): void {
+    this.syncEvents.dismiss(
+      payload.entityName,
+      payload.id,
+      kind === undefined ? undefined : (c) => c.kind === kind
+    );
   }
 
   /**
@@ -509,6 +700,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     id: string
   ): GeneralUpdateOperation[] {
     if (this.pushBlocker(entityName, id) !== undefined) return [];
+    // Nothing blocks the entity: its result-unknown conflicts no longer hold.
+    this.syncEvents.queueClear(entityName, id, isUnknownResultConflict);
     const tag = this.unknownPushes.takeTag(entityKey(entityName, id));
     const error = this.state.error as { actionTag?: unknown } | undefined;
     if (
@@ -533,6 +726,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ): Promise<W> {
     const clear = this.clearResolvedUnknownErrors(entityName, id);
     if (clear.length > 0) await this.assignToState(...clear);
+    // After the write: delivers what was queued without a write of its own.
+    else this.syncEvents.flush();
     return written;
   }
 
@@ -682,7 +877,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               this.report(tag, "confirmed", { followUpError });
               return this.writer.apply([
                 entityInfoToOperation(entityName, id, outcome.state),
-                LocalStateUpdater.error(followUpError, tag),
+                this.errorOf(entityName, id, "push", followUpError, tag),
               ]);
             }
           }
@@ -1473,7 +1668,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // Recorded unless the entity was replaced, unfollowed or reset
       // meanwhile (also for an entity that was never followed).
       return this.lineages.generationOf(entityName, id) === generation
-        ? [LocalStateUpdater.error(response.error, tag)]
+        ? [this.errorOf(entityName, id, "delete", response.error, tag)]
         : [];
     }
     if (!this.isSameLineage(entityName, id, generation)) return [];
@@ -1598,7 +1793,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     this.lineages.reset();
     this.dropPullFailures.clear();
     this.unknownPushes.clearTags();
-    return write();
+    try {
+      return write();
+    } finally {
+      // A custom `write` (the Redux adapter's) does not go through `writer`.
+      this.syncEvents.flush();
+    }
   }
 
   /**
@@ -1614,7 +1814,22 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     if (!LocalStateFinder.hasEntity(this.state, { entityName, id })) {
       return this.assignToState();
     }
-    return this.assignToState(LocalStateUpdater.patch(this.state, versionDiff));
+    const op = LocalStateUpdater.patch(this.state, versionDiff);
+    const { operation } = toVersionDiffInput(versionDiff);
+    if (Object.keys(op).length > 0 && operation != null) {
+      // Applied: the diff's operation is under the local commits.
+      const { own, unsent } = this.ownAndUnsent(
+        entityName,
+        id,
+        toSyncState(LocalStateFinder.getEntityInfo(this.state, { entityName, id }))
+      );
+      this.queueRebase(entityName, id, "patch", {
+        local: unsent,
+        incoming: [operation],
+        own,
+      });
+    }
+    return this.assignToState(op);
   }
 
   /**
@@ -1973,6 +2188,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             dedupProvenAtSend: this.serverDeduplicates,
           };
     const { generation } = task;
+    this.inFlight.set(entityKey(task.entityName, task.id), {
+      generation,
+      sent: task.sent,
+      // A pushAndCommit sends its operation after the commits.
+      commitCount: task.sent.operations.length - (task.toBase ? 1 : 0),
+    });
 
     // The epoch the lineage was captured in, so a matching lineage implies
     // that no logout / reset happened since.
@@ -2034,6 +2255,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     const { entityName, id, tag, generation } = task;
     const key = entityKey(entityName, id);
     const unknown = this.addUnknownPush(task);
+    // Tracked as unknown from now on (`ownAndUnsent`).
+    this.landed(task);
     void late
       .then((response) =>
         this.entityQueue.run(key, async () => {
@@ -2197,7 +2420,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       entityName,
       id,
       await (this.isSameLineage(entityName, id, generation)
-        ? this.assignToState(LocalStateUpdater.error(failure, tag))
+        ? this.assignToState(
+            this.errorOf(entityName, id, "push", failure, tag)
+          )
         : this.assignToState())
     );
   }
@@ -2241,7 +2466,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return discarded
         ? this.assignToState(removeTag)
         : this.assignToState(
-            LocalStateUpdater.error(failure, tag),
+            this.errorOf(entityName, id, "push", failure, tag),
             ...task.onFailure(failure),
             removeTag
           );
@@ -2264,6 +2489,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     response: Settled<unknown>
   ): Promise<W> {
     const { entityName, id, tag, generation } = task;
+    this.landed(task);
     const removeTag = () =>
       LocalStateUpdater.removeNetworkRequest(this.state, tag);
     // Re-followed, unfollowed or reset while the request was in flight.
@@ -2284,7 +2510,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       return discarded
         ? this.assignToState(removeTag())
         : this.assignToState(
-            LocalStateUpdater.error(response.error, tag),
+            this.errorOf(entityName, id, "push", response.error, tag),
             ...task.onFailure(response.error),
             removeTag()
           );
@@ -2294,6 +2520,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // into the LocalState.
     this.noteDeduplication(task, response.result);
     if (discarded) this.recordConfirmed(entityName, id, task.sent);
+    // The server took the push: the entity exists and the session may
+    // push it (delivered with the result's write).
+    else this.syncEvents.queueClear(entityName, id, isFailureConflict);
     // Overwritten with a `followUpError` where one is recorded below.
     this.report(tag, "confirmed");
     try {
@@ -2322,7 +2551,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         const followUpError = pushResultWriteUnknownError(e.error);
         this.report(tag, "confirmed", { followUpError });
         return this.assignToState(
-          LocalStateUpdater.error(followUpError, tag),
+          this.errorOf(entityName, id, "push", followUpError, tag),
           removeTag()
         );
       }
@@ -2362,6 +2591,19 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     // any write, so that it holds even if the write does not land (F1).
     this.recordConfirmed(entityName, id, task.sent);
     if (pushed.outcome.type !== "stale") {
+      // The server's operations before the push (`result.operations`) are
+      // those the sent ones were rebased over (ADR-0015).
+      this.queueRebase(
+        entityName,
+        id,
+        "push",
+        {
+          local: task.sent.operations,
+          incoming: result.hasEntity ? undefined : result.operations,
+          own: task.sent.operations,
+        },
+        tag
+      );
       return this.assignPushResult(
         tag,
         session,
@@ -2391,7 +2633,25 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               session,
               removeTag
             );
-          case "applied":
+          case "applied": {
+            // The pull brings the server's operations since the local
+            // versionId, the pushed ones among them.
+            const { own, unsent } = this.ownAndUnsent(
+              entityName,
+              id,
+              outcome.state
+            );
+            this.queueRebase(
+              entityName,
+              id,
+              "push",
+              {
+                local: [...task.sent.operations, ...unsent],
+                incoming: outcome.operations,
+                own: [...own, ...task.sent.operations],
+              },
+              tag
+            );
             return this.assignPushResult(
               tag,
               session,
@@ -2400,6 +2660,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               entityInfoToOperation(entityName, id, outcome.state),
               removeTag()
             );
+          }
           case "failed": {
             // The confirmed commits are still removed (the server has them).
             const followUpError = followUpPullError(outcome.error);
@@ -2409,7 +2670,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               session,
               ...task.onSuccess(),
               entityInfoToOperation(entityName, id, outcome.state),
-              LocalStateUpdater.error(followUpError, tag),
+              this.errorOf(entityName, id, "push", followUpError, tag),
               removeTag()
             );
           }
@@ -2498,7 +2759,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
             return this.assignPushResult(
               tag,
               session,
-              LocalStateUpdater.error(followUpError, tag),
+              this.errorOf(entityName, id, "push", followUpError, tag),
               removeTag()
             );
           }
@@ -2559,7 +2820,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       if (!afterPull.ok) {
         outcome = { type: "failed", state, error: afterPull.error };
       } else if (afterPull.result.outcome.type === "applied") {
-        outcome = { type: "applied", state: afterPull.result.state };
+        outcome = {
+          type: "applied",
+          state: afterPull.result.state,
+          operations: pulled.ok ? pulledOperationsOf(pulled.result) : undefined,
+        };
       } else if (attempt < MAX_STALE_PUSH_PULL_ATTEMPTS) {
         // Stale pull response: retry from the current versionId.
         continue;
@@ -2629,7 +2894,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
     }
-    if (!pulled.ok) throw pulled.error;
+    if (!pulled.ok) {
+      if (this.isSameLineage(entityName, id, generation)) {
+        // Not recorded in the LocalState (a pull rejects), so delivered now.
+        const event = failureEvent(entityName, id, "pull", pulled.error);
+        if (event !== undefined) {
+          this.syncEvents.queue(event);
+          this.syncEvents.flush();
+        }
+      }
+      throw pulled.error;
+    }
     const result = pulled.result;
 
     // Computed and assigned in the same synchronous stretch, so that nothing
@@ -2648,6 +2923,16 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       { baseVersionId: versionId },
       result as PullResult<ResponseEntityOf<TM, EN>>
     );
+    // The server has the entity and answered (ADR-0015).
+    this.syncEvents.queueClear(entityName, id, isPullResolvedConflict);
+    if (outcome.type === "applied") {
+      const { own, unsent } = this.ownAndUnsent(entityName, id, current);
+      this.queueRebase(entityName, id, "pull", {
+        local: unsent,
+        incoming: pulledOperationsOf(result),
+        own,
+      });
+    }
     if (outcome.type !== "applied") {
       // The versionId moved while the request was in flight: the response
       // is stale and must not roll the state back.
@@ -3024,4 +3309,46 @@ function isResendable(
     typeof baseVersionId === "string" &&
     unknown.baseVersionId === baseVersionId
   );
+}
+
+/** A result-unknown conflict of a push / delete (ADR-0009, ADR-0015). */
+function isUnknownResultConflict(conflict: SyncConflict): boolean {
+  return (
+    conflict.kind === "unknown" &&
+    (conflict.reason === "pushResult" || conflict.reason === "deleteResult")
+  );
+}
+
+/**
+ * The conflicts that a confirmed push of the entity proves gone: all but
+ * `samePath` (a notification, kept until dismissed or the lineage is
+ * renewed).
+ */
+function isFailureConflict(conflict: SyncConflict): boolean {
+  return conflict.kind !== "samePath";
+}
+
+/**
+ * The conflicts that a successful pull of the entity proves gone: the
+ * entity exists (`deleted`), and the pulls the LocalState needed have
+ * happened (`unknown` of a follow-up pull, a timed-out pull, a push result
+ * write that may not have landed).
+ */
+function isPullResolvedConflict(conflict: SyncConflict): boolean {
+  return (
+    conflict.kind === "deleted" ||
+    (conflict.kind === "unknown" &&
+      (conflict.reason === "followUpPull" ||
+        conflict.reason === "pullTimeout" ||
+        conflict.reason === "pushResultWrite"))
+  );
+}
+
+/** The operations of a pull result, when it is a diff (`pulled: 1`). */
+function pulledOperationsOf(result: unknown): GeneralUpdateOperation[] | undefined {
+  if (result == null || typeof result !== "object") return undefined;
+  const r = result as { pulled?: unknown; operations?: unknown };
+  return r.pulled && Array.isArray(r.operations)
+    ? (r.operations as GeneralUpdateOperation[])
+    : undefined;
 }
