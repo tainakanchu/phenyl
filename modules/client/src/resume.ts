@@ -2,7 +2,7 @@
  * Resuming the pending pushes of a LocalState (ADR-0014): after a restart
  * (a restored LocalState) or when the network is back.
  */
-import { LocalStateOf } from "@phenyl/interfaces";
+import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
 import { OperationOutcome } from "./outcome";
 
 /**
@@ -10,9 +10,9 @@ import { OperationOutcome } from "./outcome";
  * Redux-backed client of `@phenyl/redux` have it.
  */
 export interface ResumeTarget {
-  getState(): LocalStateOf<any>;
+  getState(): LocalStateOf<GeneralTypeMap>;
   pushWithOutcome(payload: {
-    entityName: any;
+    entityName: string;
     id: string;
   }): Promise<OperationOutcome>;
   repush(): Promise<void>;
@@ -86,7 +86,7 @@ export async function resumePendingPushes(
       Record<string, { commits?: unknown[] } | undefined> | undefined
     >;
     const sendsNothing = state.unreachedCommits.every(
-      ({ entityName, id }) => !(pending[entityName]?.[id]?.commits?.length)
+      ({ entityName, id }) => !pending[entityName]?.[id]?.commits?.length
     );
     if (sendsNothing) {
       try {

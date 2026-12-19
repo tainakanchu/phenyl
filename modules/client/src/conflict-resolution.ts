@@ -1,4 +1,9 @@
-import { EntityNameOf, GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import {
+  EntityNameOf,
+  GeneralTypeMap,
+  LocalStateOf,
+  ResponseEntityOf,
+} from "@phenyl/interfaces";
 import { OperationOutcome } from "./outcome";
 import { SyncConflict } from "./sync-events";
 
@@ -7,7 +12,7 @@ export interface ConflictResolutionTarget<TM extends GeneralTypeMap> {
   getState(): LocalStateOf<TM>;
   follow(payload: {
     entityName: EntityNameOf<TM>;
-    entity: any;
+    entity: ResponseEntityOf<TM, EntityNameOf<TM>>;
     versionId: string | null | undefined;
   }): Promise<void>;
   pull(payload: { entityName: EntityNameOf<TM>; id: string }): Promise<void>;

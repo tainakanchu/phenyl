@@ -13,8 +13,8 @@ import { reportListenerError } from "./store";
  */
 export interface VersionDiffTarget<TM extends GeneralTypeMap> {
   getState(): LocalStateOf<TM>;
-  patch(versionDiff: VersionDiff<any>): Promise<unknown>;
-  pull(payload: { entityName: any; id: string }): Promise<unknown>;
+  patch(versionDiff: VersionDiff): Promise<unknown>;
+  pull(payload: { entityName: string; id: string }): Promise<unknown>;
 }
 
 export type SubscribeVersionDiffsOptions = {
