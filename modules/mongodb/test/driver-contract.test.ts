@@ -399,6 +399,27 @@ describe("results and errors", () => {
     expect(await raw().countDocuments({ name: "neither" })).toBe(1);
     await client.delete({ entityName, where: { name: "neither" } });
   });
+
+  it("a delete command without an id deletes nothing, also with ignoreUndefined", async () => {
+    // With ignoreUndefined, { _id: undefined } would be the empty filter
+    // and deleteOne would delete an arbitrary document.
+    const ignoring = await connect(url, dbName, { ignoreUndefined: true });
+    try {
+      const ignoringClient = new PhenylMongoDbClient<M>(ignoring);
+      await raw().insertOne({ _id: "y" as any, name: "noid", n: 0, tags: [] });
+      for (const command of [{ entityName }, { entityName, id: undefined }]) {
+        expect(
+          await ignoringClient.delete(
+            command as unknown as DeleteCommand<"contract">
+          )
+        ).toBe(0);
+      }
+      expect(await raw().countDocuments({ name: "noid" })).toBe(1);
+      await client.delete({ entityName, where: { name: "noid" } });
+    } finally {
+      ignoring.close();
+    }
+  });
 });
 
 describe("connection options removed from the driver (docs/adr/0013)", () => {
