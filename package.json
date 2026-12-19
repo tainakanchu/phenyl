@@ -39,12 +39,11 @@
     "watch": "lerna run watch --parallel"
   },
   "devDependencies": {
-    "@lerna-lite/cli": "^1.17.0",
-    "@lerna-lite/publish": "^1.17.0",
-    "@lerna-lite/run": "^1.17.0",
+    "@lerna-lite/cli": "^5.9.2",
+    "@lerna-lite/publish": "^5.9.2",
+    "@lerna-lite/run": "^5.9.2",
     "oxlint": "^1.98.0",
     "prettier": "2.3.1",
-    "rimraf": "3.0.2",
     "turbo": "2.11.14",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

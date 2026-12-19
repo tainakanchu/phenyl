@@ -20,7 +20,7 @@
   "types": "lib/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "clean": "rimraf $(cat ../../.temporary-files)",
+    "clean": "rm -rf lib",
     "lint": "oxlint src test",
     "lint:fix": "oxlint --fix src test",
     "test": "vitest run",

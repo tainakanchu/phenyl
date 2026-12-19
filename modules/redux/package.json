@@ -41,11 +41,11 @@
     "@phenyl/sync-core": "workspace:^",
     "@reduxjs/toolkit": "^1.9.7",
     "@types/node": "^20.19.0",
-    "@types/sinon": "^10.0.2",
+    "@types/sinon": "^22.0.2",
     "fast-check": "^3.23.2",
     "fast-deep-equal": "^3.1.1",
     "redux": "^4.1.0",
-    "sinon": "^11.1.1"
+    "sinon": "^22.1.0"
   },
   "publishConfig": {
     "access": "public"

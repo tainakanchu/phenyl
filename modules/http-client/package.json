@@ -28,14 +28,13 @@
     "@phenyl/http-rules": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
-    "cross-fetch": "^3.1.4"
+    "cross-fetch": "3.1.5"
   },
   "devDependencies": {
     "@phenyl/http-server": "workspace:^",
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
-    "@types/node": "^20.19.0",
-    "power-assert": "^1.6.1"
+    "@types/node": "^20.19.0"
   },
   "publishConfig": {
     "access": "public"

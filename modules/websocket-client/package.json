@@ -30,12 +30,11 @@
   "dependencies": {
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
-    "ws": "^7.5.0"
+    "ws": "^7.5.15"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",
-    "@types/ws": "^7.4.5",
-    "babel-register": "^6.26.0"
+    "@types/ws": "^7.4.5"
   },
   "publishConfig": {
     "access": "public"

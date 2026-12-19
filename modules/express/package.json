@@ -31,7 +31,7 @@
     "@phenyl/http-rules": "workspace:^",
     "@phenyl/interfaces": "workspace:^",
     "@phenyl/utils": "workspace:^",
-    "express": "^4.17.1",
+    "express": "^4.22.3",
     "raw-body": "^2.4.1"
   },
   "devDependencies": {

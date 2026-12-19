@@ -11,3 +11,19 @@ allowBuilds:
   # postinstall only verifies/optimizes the platform binary; esbuild
   # (via tsx) works without it
   esbuild: false
+
+# Security overrides for transitive dependencies whose parents still pin a
+# vulnerable major. All of them come in only through the release tooling
+# (@lerna-lite/* -> @npmcli/arborist, pacote, node-gyp); remove an entry once
+# the parent's own range accepts the patched version.
+overrides:
+  # node-gyp 12 / pacote 21 depend on tar ^7; every tar < 8.0.2 is affected by
+  # the path-traversal / symlink advisories (GHSA tar < 8.0.0, < 8.0.2).
+  "tar@<8.0.2": ^8.0.2
+  # @npmcli/map-workspaces 5 / @npmcli/package-json 7 depend on glob ^13
+  # (advisory: glob <= 14.0.5).
+  "glob@<14.0.6": ^14.0.6
+  # @npmcli/arborist 9 / map-workspaces 5 depend on minimatch ^10 (advisories:
+  # minimatch >= 7.0.0 < 11.0.1 and >= 7.4.0 <= 11.0.7). Older majors (5.x
+  # under ejs -> jake -> filelist) already resolve to patched releases.
+  "minimatch@>=7.0.0 <11.0.8": ^11.0.8
