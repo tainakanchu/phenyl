@@ -403,6 +403,39 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 - 重複排除の拒否（`BadRequest`、`"unknown"`）は同じ ID の並びで送り直しても続く。出口は Entity の follow し直し（commits を捨てる）か、
   `operationIdDedup: "off"` で作り直したクライアント（二重適用を受け入れる）。結果不明のまま残った場合は `resolveUnknown(..., "discard")` でもよい（ADR-0012）。
 
+## Phase 6: LocalState の永続化と再起動後の復帰（ADR-0014。追加のみ）
+
+既存の API・LocalState の形式・action は変わらない。追加した API:
+
+| 追加 | 内容 |
+|---|---|
+| `toPersistedState(state, { session })` / `restoreLocalState(snapshot)`（`@phenyl/client`） | 版つきのスナップショット（`{ format: 1, state }`）と、検証つきの復元。復元は LocalState 全体（従来どおり redux-persist 等で保存したもの）も読む |
+| `createPersistence({ adapter, store, session, throttleMs, onError })` / `PersistenceAdapter` / `createInMemoryPersistenceAdapter` | throttle して保存する。adapter はアプリが用意する（README に例） |
+| `createPersistedClient(...)` / `UnreadablePersistedStateError` | load → 復元 → client → 保存開始 |
+| `client.resume()` / `resumePendingPushes(client)` / `ClientOptions.resumeOnOnline` | commits のある Entity をすべて push する。`ReduxPhenylClient` にも `resume()` |
+
+LocalState を丸ごと保存して戻している場合の移行:
+
+```ts
+// 以前
+const store = createLocalStore<TypeMap>(await loadPersistedLocalState());
+store.subscribe(() => savePersistedLocalState(store.getState()));
+await client.repush();
+
+// 以後（保存済みの LocalState 全体もそのまま読める）
+const { client, persistence, report } = await createPersistedClient<TypeMap>({
+  transport,
+  persistence: { adapter, session: true }, // session を保存するかは明示する（ADR-0014「session」）
+});
+await client.resume(); // repush と違い、送信中に終わった commit も送る
+```
+
+- 復元した状態には前のプロセスの `network.requests`・`error` が残らない（以前は tag が残り、同期状態が「送信中」のままになった）。
+  `isOnline` は `true` から始まるので、オフラインなら `offline()` を呼ぶ。
+- 再起動後の `resume`（と以前の `repush`）は、重複排除するサーバー（ADR-0012）なら 1 回だけ適用される。旧サーバーでは、送信中にサーバーが適用していた push は二重に適用し得る（H7。変わらない）。
+- Redux: preloaded state に `{ phenyl: restoreLocalState(raw).state }` を渡す。`phenyl/replace` はマージなので、起動直後以外は `phenyl/reset` の後に使う。
+  redux-persist の transform の例は ADR-0014「Redux」。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。

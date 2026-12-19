@@ -121,8 +121,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | サーバー処理中の失敗（`detail.writeResult: "notApplied"` の印、または印の無い `InternalServer` 以外） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
 | `"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な push 応答 | **不可能** | サーバーが書き込みの後に失敗した（トランザクション終了・ロールバックの失敗、実行後の throw）か、旧サーバーで区別できない。タイムアウトと同じく「結果不明」: `PUSH_RESULT_UNKNOWN_ERROR_PREFIX`（delete は `DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）の error を記録し、commits を残し、その Entity を push しない。すぐに pull で確認し、送信時の versionId が返れば適用されていないので解除する（失敗として扱う。delete は Entity があれば versionId によらず解除）。確認はクライアントが送信時にサーバーの最新にいたことを前提にし、遅れていた場合は `resolveUnknown`・follow し直しでしか解けない。他は後の pull・`resolveUnknown`・follow し直しで解ける（`requestTimeoutMs` の有無によらない。ADR-0009「サーバーの印と InternalServer」「pull による確認」） |
 | 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）を処理するまで（または `resolveUnknown`・follow し直すまで）その Entity を push しない。タイムアウトした delete も同様に push を止める（ADR-0009）。Phase 6（ADR-0012）: サーバーが重複排除することを応答で確かめた後は、次の push が同じ Operation ID で再送して確定する（ブロックしない） |
-| オフライン復帰 | — | pull してから push（versionId を最新化） |
-| 再起動 | — | LocalState の永続化に依存。commits は保持されるが送信中だったかは不明（結果不明扱い） |
+| オフライン復帰 | — | 通信状態の検出はアプリ（`offline()` / `online()`）。`isOnline` は push を止めない。復帰後は `resume()`（commits のある Entity をすべて push。`resumeOnOnline` で `online()` から自動。ADR-0014） |
+| 再起動 | 不可能（送信中だったかは分からない） | ADR-0014: 永続化するのは `entities`（`head` は復元時に再計算）・`unreachedCommits`・選んだ場合の `session`。`network.requests`・`isOnline`・`error`・engine のメモリ上の記録（確定済み ID、結果不明の push、重複排除の証明）は引き継がない（ブロックも外れる）。`restoreLocalState` の後 `resume()` で全 commits を push する（送信中だった commit も含む）。信頼できる ID があれば ID 付きで送るので、重複排除するサーバーでは 1 回だけ適用される。旧サーバー・ID の無い commit では、送信中にサーバーが適用していた push を二重に適用し得る（H7）。送信中の `pushAndCommit` の操作はローカルから消える（適用済みなら pull で現れる）。throttle の窓の中の未保存の変化は失われる（`flush()`） |
 | セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push |
 | ログアウト・再 follow 後の遅延応答 | 可能 | generation が変わった応答・失敗は破棄し、何も確定・記録しない（Phase 1）。成功応答を破棄し、Entity がまだ follow 中なら新しい系譜を pull で追いつかせる（N2。stale なら合計 3 回まで再 pull する。N2-R1） |
 
@@ -315,6 +315,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 
 - H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）。✅ Phase 6 で、重複排除するサーバーとの組み合わせでは解消（ADR-0012）。旧サーバー・ID を送らない設定では残る
 - push の送信中にその Entity の commits を書き換える・取り消すと、二重適用・消失があり得る（§7。ID 導入前と同じ。サポート外として明文化）
+- 永続化と再起動（ADR-0014）: ✅ durable / per-process の区別、検証つきの復元（`restoreLocalState`）、throttle つきの保存（`createPersistence`）、`resume()`。
+  残るもの: 旧サーバーでの再起動後の二重適用（H7）、throttle の窓の中の変化の消失、送信中の `pushAndCommit` の操作のローカルからの消失
 - H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る。✅ 重複排除するサーバーでは、再送は同じ ID で送られ飛ばされる（ADR-0012）
 - Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める。✅ opt-in の `requestTimeoutMs` で解消（ADR-0009。既定はタイムアウト無しで従来どおり）。
   残るもの: タイムアウトした push / delete の結果は不明のままで、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）が来なければ

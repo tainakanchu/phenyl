@@ -37,7 +37,7 @@ const unsubscribe = user.subscribe(() => {
 `follow` / `followAll` / `unfollow` / `commit` / `push` / `pull` / `commitAndPush` / `pushAndCommit` /
 `repush` / `delete` / `login` / `logout` / `setSession` / `unsetSession` / `patch` / `resolveError` /
 `online` / `offline` / `useEntities` は `@phenyl/redux` の同名 action の payload をそのまま引数に取る
-（network request の tag は内部で生成する）。加えて `reset()`（同期）、`getState()`、`subscribe()`、`entity()`。
+（network request の tag は内部で生成する）。加えて `reset()`（同期）、`getState()`、`subscribe()`、`entity()`、`resume()`（下記「永続化と再起動後の復帰」）。
 
 - 戻り値はすべて操作の完了（通信・追従 pull を含む）で resolve する `Promise<void>`。ローカルへの書き込みはメソッドが戻る前に同期的に終わっている。
 - 失敗の扱いは Redux と同じ: push 系・delete・login の失敗は `state.error` に記録して resolve、pull と logout は reject。
@@ -150,6 +150,144 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   `onListenerError` 自体が投げた例外も書き込み側には伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。
   Redux store（subscriber の例外が `dispatch` に伝わる）とは異なる。engine の書き込みは操作の途中で起きるので、
   書き込みが適用済みの操作が listener の例外で reject しないようにするため。
+
+## 永続化と再起動後の復帰（ADR-0014）
+
+LocalState のうち永続化するのは `entities`（`origin` / `versionId` / `commits` / `commitIds`。`head` は復元時に再計算）、`unreachedCommits`、
+選んだ場合の `session` だけ。`network.requests`（送信中の tag）・`network.isOnline`・`error`・engine のメモリ上の記録は次のプロセスに引き継がない。
+
+```ts
+import { createPersistedClient } from "@phenyl/client";
+
+const { client, persistence, report } = await createPersistedClient<TypeMap>({
+  transport,
+  persistence: {
+    adapter,          // 下の例
+    session: true,    // session id（bearer credential）を保存するか。必須
+    throttleMs: 1000, // 変化から保存までの最小の間隔（既定 1000）
+    onError: (e) => log(e), // adapter の error（既定 console.error）。store・engine には投げない
+  },
+});
+if (report.status === "repaired") log(report.issues); // 捨てた部分（値つき）
+await client.resume(); // commits のある Entity をすべて push（ログイン・オンラインになってから）
+
+// アプリがバックグラウンドに入る・終了する時
+await persistence.flush();
+// logout 後に保存済みのデータを消す
+await persistence.clear();
+```
+
+個別に使う場合:
+
+```ts
+const { state, report } = restoreLocalState<TypeMap>(await adapter.load()); // 例外を投げない
+const client = createClient<TypeMap>({ transport, store: createLocalStore<TypeMap>(state) });
+const persistence = createPersistence<TypeMap>({ adapter, store: client, session: false });
+```
+
+- `restoreLocalState` は `toPersistedState` の形式（`{ format: 1, state }`）と、封筒の無い LocalState 全体（以前に丸ごと保存していたもの）を読む。
+  壊れた Entity・エントリは捨てて `report.issues` に記録し、読めない入力（未知・新しい `format` など）は初期状態と `status: "rejected"`。
+  `createPersistedClient` は読めないスナップショットを上書きしないよう `UnreadablePersistedStateError` で reject する（`discardUnreadable: true` で初期状態から始める）。
+- `createPersistence` は書き込みを止めない（スナップショットは保存の開始時に取る）。保存は一度に一つで、最新の状態が最後に保存される。
+  durable な部分が変わらない変化（通信の tag・オンライン状態・error）は保存しない。throttle の窓の中の変化はクラッシュで失われるので、`flush()` を呼ぶ。
+- **session**: 保存すると再起動後もログインしたまま（ストレージを読める者が使える credential が残る）。保存しなければ、再ログインまで request はセッション無しで送られ、
+  commits は残る。保存しないことはプライバシーの境界ではない（Entity は保存される）。必要なら暗号化されたストレージの adapter を使う。
+
+### `resume()`
+
+`client.resume()` は commits のある Entity ごとに通常の push を送り、Entity ごとの結果（`{ entityName, id, outcome | error }[]`）で resolve する（reject しない）。
+`repush` と違い、送信中にプロセスが終わった commit（`unreachedCommits` に無い）も送る。`createClient({ resumeOnOnline: true })` なら `online()` が続けて呼ぶ。
+
+- 信頼できる Operation ID がある commits は ID 付きで送る。**重複排除するサーバー**（ADR-0012）では、送信中にクラッシュした push は 1 回だけ適用される。
+- **旧サーバー**（`operationIds` を無視する）では、送信中にサーバーが適用していた push は二重に適用し得る（H7）。legacy ID・`weak-` ID の commits も同じ。
+- 前のプロセスでの結果不明（ADR-0009）のブロックは引き継がれない（メモリのみ）。`resume` はその commits も送る。
+- 送信中の `pushAndCommit` の操作は commits に入っていないので、クラッシュするとローカルからは消える（サーバーが適用していれば pull で現れる）。
+
+### adapter の例（依存ではない。アプリに書く）
+
+```ts
+import type { PersistenceAdapter } from "@phenyl/client";
+
+// React Native: @react-native-async-storage/async-storage
+const asyncStorageAdapter = (key: string): PersistenceAdapter => ({
+  async load() {
+    const json = await AsyncStorage.getItem(key);
+    return json == null ? null : JSON.parse(json);
+  },
+  save: (snapshot) => AsyncStorage.setItem(key, JSON.stringify(snapshot)),
+  clear: () => AsyncStorage.removeItem(key),
+});
+
+// React Native: react-native-mmkv（同期 API）
+const mmkvAdapter = (storage: MMKV, key: string): PersistenceAdapter => ({
+  async load() {
+    const json = storage.getString(key);
+    return json === undefined ? null : JSON.parse(json);
+  },
+  async save(snapshot) {
+    storage.set(key, JSON.stringify(snapshot));
+  },
+  async clear() {
+    storage.delete(key);
+  },
+});
+
+// ブラウザ: localStorage（容量は小さい。大きな状態は IndexedDB）
+const localStorageAdapter = (key: string): PersistenceAdapter => ({
+  async load() {
+    const json = localStorage.getItem(key);
+    return json == null ? null : JSON.parse(json);
+  },
+  async save(snapshot) {
+    localStorage.setItem(key, JSON.stringify(snapshot));
+  },
+  async clear() {
+    localStorage.removeItem(key);
+  },
+});
+
+// ブラウザ: IndexedDB（structured clone で保存。idb-keyval などの小さなラッパーで）
+const indexedDbAdapter = (key: string): PersistenceAdapter => ({
+  load: async () => (await get(key)) ?? null,
+  save: (snapshot) => set(key, snapshot),
+  clear: () => del(key),
+});
+```
+
+### 通信状態とバックグラウンド（アプリの仕事）
+
+```ts
+// React Native: @react-native-community/netinfo と AppState
+NetInfo.addEventListener((s) => (s.isConnected ? client.online() : client.offline()));
+AppState.addEventListener("change", (s) => {
+  if (s !== "active") void persistence.flush();
+});
+
+// ブラウザ
+window.addEventListener("online", () => client.online());
+window.addEventListener("offline", () => client.offline());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void persistence.flush();
+});
+```
+
+`isOnline` は push を止めない（記録だけ）。`resumeOnOnline: true` なら `online()` が `resume()` まで行う。
+
+### Redux
+
+`@phenyl/redux` は redux-persist に依存しない。preloaded state に `{ phenyl: restoreLocalState(raw).state }` を渡し、
+`createPersistence({ store: createReduxPhenylClient(store), adapter, session })` で保存して、`reduxClient.resume()` を呼ぶ。
+redux-persist を使う場合はルートの reducer を `persistReducer` で包み、`phenyl` キーに transform を付ける:
+
+```ts
+createTransform(
+  (state) => toPersistedState(state, { session: true }),
+  (raw) => restoreLocalState(raw).state,
+  { whitelist: ["phenyl"] }
+);
+```
+
+`phenyl/replace` は既存の状態とマージする（復元した状態に無い `error` / `session` は消えない）ので、起動直後以外は `phenyl/reset` の後に使う。
 
 ## Transport
 

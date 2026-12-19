@@ -120,6 +120,10 @@
   H7（応答消失後の repush）とアプリ再起動後の再送は新サーバーで 1 回だけ適用（ランダム差分テストの重複排除モードで H7 の例外を外し、1000 回 × 3 seed で確認）
   レビュー後の修正: 再送は証明を得た後に同じ base から送った push だけ、ID の無い再送応答でも解消、ローリングデプロイ用の記録モード
   （`PhenylRestApi` の `respondWithOperationIds: false`）、`weak-` の fallback ID は `"auto"` で送らない
-- 永続化（オフライン）と再起動復帰
+- ✅ 永続化（オフライン）と再起動復帰（ADR-0014。追加のみ）: durable（`entities`・`unreachedCommits`・opt-in の `session`）と per-process
+  （`network.requests`・`isOnline`・`error`・engine のメモリ上の記録）を区別。`toPersistedState` / `restoreLocalState`（版つき形式、検証・修復し例外を投げない、
+  `head` を再計算、封筒の無い旧来の LocalState も読む。property test）、`createPersistence`（adapter、throttle、一度に一つの保存、`flush`）、
+  `createPersistedClient`、`client.resume()` / `resumeOnOnline`（Redux-backed client にも `resume`）。
+  実 in-memory サーバーでの再起動テスト: 送信中・結果不明・NetworkFailed の後でも重複排除するサーバーでは 1 回だけ適用、旧サーバーの二重適用（H7）は既知の制限として固定
 - 競合の分類と通知（同一プロパティ / 削除済み / 認可拒否 / 検証拒否 / 結果不明）
 - DevTools

@@ -160,6 +160,12 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   `getState` は phenyl の slice（`reduxStore.getState()[storeKey]`）、`subscribe` は slice の参照が変わったときだけ通知する。
   新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
 
+- ✅ 永続化（ADR-0014）: 永続化するのは `entities`（`head` を除く）・`unreachedCommits`・選んだ場合の `session` だけ。
+  `toPersistedState(state, { session })` が版つきのスナップショット（`{ format: 1, state }`）を作り、`restoreLocalState(snapshot)` が検証して
+  `LocalState` に戻す（純粋・例外を投げない。`network` は初期値、`error` なし、`head` は再計算、壊れた部分は捨てて report に記録）。
+  `createPersistence({ adapter, store, session, throttleMs })` は Store を購読し、durable な部分が変わったときだけ、throttle して一度に一つずつ保存する
+  （書き込みを止めない、last write wins、`flush()`）。adapter（`load` / `save` / `clear?`）はアプリが用意する（例は client の README）。
+
 ## 5. Client / Transport（✅ client API・Transport）
 
 ```ts
@@ -189,6 +195,9 @@ await user.push()
   - ✅ opt-in のリクエストタイムアウト `requestTimeoutMs`（engine / `createClient` / `createRedux`）。応答の返らない request による head-of-line blocking を解消する。
     push のタイムアウトは「送信失敗」ではなく「結果不明」: commits を残し、`unreachedCommits` に入れず、遅れた応答を処理するまで（または follow し直すまで）
     その Entity を push しない。遅れた応答は時間内の応答と同じ処理にかける。pull のタイムアウトは単に失敗（ADR-0009）。
+- ✅ 再起動・オフラインからの復帰（ADR-0014）: `client.resume()` が commits のある Entity をすべて通常の push で送る（送信中に終わった commit も含む。
+  信頼できる ID があれば ID 付き。重複排除するサーバーでは 1 回だけ適用、旧サーバーでは H7 が残る）。`resumeOnOnline` で `online()` から呼ぶ。
+  `createPersistedClient` は load → restore → client → 保存開始をまとめる（読めないスナップショットは上書きせずに reject）。
 - WebSocket は VersionDiff の受信経路として扱う。現行の VersionDiff は push / id update の場合 `operation` を含まないため、
   受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
   ✅ `subscribeVersionDiffs(source, client | engine, { pullOnNeedsPull, onError })`: `VersionDiffSubscriber`（`PhenylWebSocketClient` 等）の diff を `patch` に流し、

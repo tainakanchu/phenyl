@@ -173,6 +173,45 @@ Hooks の操作は従来の action（`phenyl/commit` / `phenyl/push` ...）と�
 - 依存は `react`（peer）、`@phenyl/client`、`@phenyl/interfaces`、`sp2` のみ。
 - テストは React DOM（`@testing-library/react` + happy-dom）で行っている。React Native 実機・`react-native` renderer での確認は未実施。
 
+### 永続化（React Native の例）
+
+LocalState の永続化と再起動後の復帰は `@phenyl/client` の `createPersistedClient` / `resume()`（ADR-0014。adapter の例は `@phenyl/client` の README）。
+client を作り終えてから `PhenylProvider` に渡す:
+
+```tsx
+function Root() {
+  const [ready, setReady] = useState<{ client: PhenylClient<TypeMap>; persistence: Persistence }>();
+  useEffect(() => {
+    let cancelled = false;
+    createPersistedClient<TypeMap>({
+      transport,
+      resumeOnOnline: true,
+      persistence: { adapter: asyncStorageAdapter("phenyl"), session: true },
+    }).then(({ client, persistence }) => {
+      if (cancelled) return persistence.stop();
+      setReady({ client, persistence });
+      void client.resume();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s !== "active") void ready.persistence.flush();
+    });
+    return () => sub.remove();
+  }, [ready]);
+  if (!ready) return <Splash />;
+  return (
+    <hooks.PhenylProvider client={ready.client}>
+      <App />
+    </hooks.PhenylProvider>
+  );
+}
+```
+
 ## 開発
 
 ```sh
