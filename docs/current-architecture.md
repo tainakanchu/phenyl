@@ -28,7 +28,7 @@
 | mongodb | `DbClient` の MongoDB 実装 | `PhenylMongoDbClient`, `PhenylMongoDbEntityClient`, `createEntityClient`, `createPhenylClients`, `connect` | mongodb ^4.0.0 (lock: 4.17.2), bson ^4.4.0, sp2（2026-12-18 に mongodb ^7.10.1 へ更新し bson の直接依存を削除。ADR-0013） | central-state, interfaces, utils | 498 / 846 | **fail**: `mongod`/`mongosh` が環境に無く `pretest` (`test/scripts/init-mongodb.sh`) が失敗。コードの失敗ではなく環境起因 |
 | rest-api | `PhenylRestApi`: RequestData を定義 (Definition) に従い authorize → normalize → validate → execute し、VersionDiff を publish | **default export** `PhenylRestApi` のみ (`rest-api/src/index.ts:1-2`) | なし | interfaces, utils | 701 / 699 | 39 tests pass |
 | http-rules | HTTP とドメイン型の相互変換 (`encodeRequest`/`decodeRequest`/`encodeResponse`/`decodeResponse`)、`ServerLogic` | `isApiRequest`, `encodeRequest`, `decodeRequest`, `decodeSessionId`, `encodeResponse`, `decodeResponse`, `getStatusCode`, `ServerLogic` (`http-rules/src/index.ts`) | なし | interfaces, utils | 863 / 692 | 46 tests pass |
-| http-client | fetch ベースの `RestApiClient` 実装 | **default export** `PhenylHttpClient` (`http-client/src/index.ts:37`) | cross-fetch ^3.1.4 | http-rules, interfaces, utils | 119 / 97 | 5 tests pass |
+| http-client | fetch ベースの `RestApiClient` 実装 | **default export** `PhenylHttpClient` (`http-client/src/index.ts:37`) | cross-fetch 3.1.5（node-fetch 2.6.7。2026-12-19 に脆弱性対応で固定） | http-rules, interfaces, utils | 119 / 97 | 5 tests pass |
 | http-server | Node `http`/`https` サーバーを `ServerLogic` に接続 | **default export** `PhenylHttpServer` | なし | http-rules, interfaces | 139 / 0 | テストなし (`test` script 自体が無い) |
 | express | Express ミドルウェア | `PhenylExpressMiddlewareCreator`, `createPhenylApiMiddleware`, `createPhenylMiddleware` | express ^4.17.1, raw-body ^2.4.1 | http-rules, interfaces, utils | 124 / 337 | 11 tests pass |
 | lambda-adapter | AWS Lambda ハンドラ生成 | `createLambdaHandler` (+ Lambda 関連型) | なし | http-rules, interfaces | 70 / 0 | テストなし |
@@ -283,14 +283,14 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 | oxlint | `^1.98.0` | `package.json`, `.oxlintrc.json` |
 | prettier | `2.3.1`（Prettier 3 は既定の整形が変わるため据え置き。ツリーは Prettier 2.3.1 で未整形のファイルが 75 個ある） | `package.json` |
 | turbo | `^2.2.3` | `package.json` |
-| lerna-lite | `@lerna-lite/{cli,publish,run} ^1.17.0`、`npmClient: pnpm` | `lerna.json` |
+| lerna-lite | `@lerna-lite/{cli,publish,run} ^5.9.2`（2026-12-19 に 1.17 から更新）、`npmClient: pnpm` | `lerna.json` |
 | tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |
 | sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^7.10.1`（2026-12-18 に 4.17.2 から段階的に更新。`bson` は直接依存しない。ADR-0013）。sp2 / ws は `pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
 
 - `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenyl/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
 - 内部依存は `workspace:^`（`modules/*/node_modules/@phenyl/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
 - `allowBuilds`: `core-js`（バナー表示のみ）と `esbuild`（バイナリ検査のみ）の install script を拒否し、install は非対話。
-- `lerna.json` の `packages` は明示列挙（lerna-lite 1.17 は `pnpm-workspace.yaml` も否定 glob も読まない）。`workspace:^` は publish 時に lerna-lite が置換する（publish は未実行）。
+- `lerna.json` の `packages` は明示列挙（lerna-lite 1.17 は `pnpm-workspace.yaml` も否定 glob も読まなかったため。5.9 でも明示列挙のまま）。`workspace:^` は publish 時に lerna-lite が置換する（publish は未実行）。
 - `nyc` / `npm-run-all` / `.nycrc` は引き続き未使用のまま残存。
 
 ### 5.2 build / test / type-check / lint の起動
@@ -348,8 +348,8 @@ CI (`.github/workflows/ci.yml`): `lint`, `type-check`, `test` の 3 ジョブ。
 | D10 | 既定の `validatePushCommand` は `masterOperations == null` を拒否するため、`versionId: null` や 100 超古い versionId の push は既定設定では常にエラー。結果として `hasEntity: 1` 経路は custom validator 設定時のみ到達可能 (memory-db で再現確認: 既定では `Too many diffs from master (over 100)`、バリデータ差替で `hasEntity:1`) | `central-state/src/entity-client.ts:373-383` | 確認済み (実行) |
 | D11 | push のロックに期限切れ処理が無い (`timestamp` は書くだけ)。クラッシュ時に entity が永久ロックされる。`acquireLock` の `catch {}` は全例外を握りつぶすので、entity 不在も「ロック取得失敗」としてリトライ後 "timed out" になる | `entity-client.ts:385-408`, `versioning.ts:191-195` | 確認済み (期限機構なし) / entity 不在時の挙動は 推測 |
 | D12 | 複数 operation の push では各 op が別バージョンとなり、結果の `prevVersionId` は最後から 2 番目 (= push 前ではない中間バージョン) になる。VersionDiff の `prevVersionId` も同様に中間値のため、サブスクライバー側の `patch` が `prevVersionId` 不一致で無視され得る | `versioning.ts:270-279`, `entity-client.ts:315-324`, `create-version-diff.ts:66` | 確認済み (memory-db 実行: 2 op push の `prevVersionId` は push 前でも最終でもない中間版)。**変更しないと決定 (Phase 5)**: 直すと v4.2.0 クライアントの D4 で状態がずれる。push の VersionDiff は operation を持たないため、直しても購読側は適用できない。Phase 6 で扱う。wire ゴールデンテストで固定（`compatibility.md` §5-10、`migration.md`「Phase 5」） |
-| D13 | 古い依存: TypeScript 4.3.2 (2021), eslint 7.29.0, @typescript-eslint 4.28.0, prettier 2.3.1, ts-node 8.10.2, jest 27 + `@types/jest ^26`, `@types/node` 12.12.17 (ルート解決), express 4.17.1, cross-fetch 3.1.4, ws 7.x (lock に 6.2.1 も), `babel-register ^6.26.0` (websocket-*), power-assert 1.6.1, nodemon 2.0.7, react-scripts 4.0.3, `@types/mongodb ^4.0.0` (mongodb 4 は自前型を同梱。2026-12-18 に削除、ADR-0013) | ルート `package.json:40-58`, 各 `package.json`, `yarn.lock` | 確認済み（2026-12-18: TypeScript / eslint / @typescript-eslint / jest / ts-node / nodemon / @types/node は ADR-0006 で更新・削除済み。prettier 2.3.1 ほかは残存） |
-| D14 | `lerna.json` に `"lerna": "3.8.0"` が残存 (実体は lerna-lite 1.17)。`nyc`, `npm-run-all`, `.nycrc` が未使用 | `lerna.json:2`, `package.json:51-52` | 確認済み |
+| D13 | 古い依存: TypeScript 4.3.2 (2021), eslint 7.29.0, @typescript-eslint 4.28.0, prettier 2.3.1, ts-node 8.10.2, jest 27 + `@types/jest ^26`, `@types/node` 12.12.17 (ルート解決), express 4.17.1, cross-fetch 3.1.4, ws 7.x (lock に 6.2.1 も), `babel-register ^6.26.0` (websocket-*), power-assert 1.6.1, nodemon 2.0.7, react-scripts 4.0.3, `@types/mongodb ^4.0.0` (mongodb 4 は自前型を同梱。2026-12-18 に削除、ADR-0013) | ルート `package.json:40-58`, 各 `package.json`, `yarn.lock` | 確認済み（2026-12-18: TypeScript / eslint / @typescript-eslint / jest / ts-node / nodemon / @types/node は ADR-0006 で更新・削除済み。2026-12-19: express 4.22、cross-fetch 3.1.5、ws 7.5.15 に更新し、babel-register / @babel/register / power-assert / rimraf を削除。prettier 2.3.1 ほかは残存） |
+| D14 | `lerna.json` に `"lerna": "3.8.0"` が残存 (実体は lerna-lite。2026-12-19 に 5.9 へ更新)。`nyc`, `npm-run-all`, `.nycrc` が未使用 | `lerna.json:2`, `package.json:51-52` | 確認済み |
 | D15 | `websocket-client` の `types: "lib/esm/index.d.ts"` が存在しない。`browser` マップが `src` を指し配布物 (`files: ["lib",...]`) に含まれない | `websocket-client/package.json:15-18` | 確認済み (types) / 推測 (browser) |
 | D16 | `websocket-server` の `onMessage` で `let tag = null` (`:69`) を内側 `const { tag }` (`:73`) がシャドウするため、catch 内の `tag` は常に null。パース失敗等のエラー応答が相関できない | `websocket-server/src/websocket-server.ts:69,73,119` | 確認済み |
 | D17 | `PhenylWebSocketClient.handleGeneralGeneralRequestData` (名前重複 typo)。また `subscribe`/request のタイムアウトは `Error` メッセージが 30sec だが実タイマーは 10000ms | `websocket-client/src/index.ts` (`setTimeout(..., 10000)` と文言 "30sec" の不一致) | 確認済み |
