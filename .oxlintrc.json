@@ -77,13 +77,20 @@
         "ts-check": false,
         "minimumDescriptionLength": 3
       }
-    ]
+    ],
+    "typescript/no-explicit-any": "warn"
   },
   "overrides": [
     {
       "files": ["modules/api-explorer-client/**"],
       "rules": {
         "typescript/ban-ts-comment": "off"
+      }
+    },
+    {
+      "files": ["**/test/**", "**/type-test/**", "**/examples/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off"
       }
     }
   ]
