@@ -1,0 +1,717 @@
+/**
+ * The persistence contract (ADR-0014): `toPersistedState` /
+ * `restoreLocalState` (pure; durable vs per-process parts, validation,
+ * never throwing) and `createPersistence` (throttled, serialized saves).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fc from "fast-check";
+import { update } from "sp2";
+import {
+  createClient,
+  createInitialState,
+  createInMemoryPersistenceAdapter,
+  createLocalStore,
+  createPersistence,
+  PERSISTED_STATE_FORMAT,
+  restoreLocalState,
+  toPersistedState,
+} from "../src";
+
+const RUNS = Number(process.env.PHENYL_PROPERTY_RUNS ?? 200);
+const SEED = process.env.PHENYL_PROPERTY_SEED
+  ? Number(process.env.PHENYL_PROPERTY_SEED)
+  : undefined;
+const params = { numRuns: RUNS, ...(SEED !== undefined ? { seed: SEED } : {}) };
+
+const opArb = fc.oneof(
+  fc.integer({ min: -5, max: 5 }).map((k) => ({ $inc: { n: k } })),
+  fc.string({ maxLength: 3 }).map((t) => ({ $push: { tags: t } })),
+  fc.string({ maxLength: 3 }).map((t) => ({ $set: { label: t } }))
+);
+
+const infoArb = (id: string) =>
+  fc
+    .record({
+      n: fc.integer({ min: -100, max: 100 }),
+      versionId: fc.option(fc.string({ minLength: 1, maxLength: 8 }), {
+        nil: null,
+      }),
+      commits: fc.array(opArb, { maxLength: 4 }),
+      ids: fc.constantFrom("trusted", "legacy", "none"),
+    })
+    .map(({ n, versionId, commits, ids }) => {
+      const origin = { id, n, tags: [] as string[] };
+      const info: any = {
+        origin,
+        versionId,
+        commits,
+        head: commits.length > 0 ? update(origin, ...(commits as any[])) : null,
+      };
+      if (ids !== "none") {
+        info.commitIds = commits.map(
+          (_, i) => `${ids === "legacy" ? "legacy-" : ""}${id}-op${i}`
+        );
+      }
+      return info;
+    });
+
+const localStateArb = fc
+  .record({
+    ids: fc.uniqueArray(fc.constantFrom("a", "b", "c", "d"), { maxLength: 4 }),
+    other: fc.boolean(),
+    requests: fc.array(fc.string({ maxLength: 4 }), { maxLength: 3 }),
+    isOnline: fc.boolean(),
+    error: fc.boolean(),
+    session: fc.constantFrom("none", "null", "set"),
+  })
+  .chain((shape) =>
+    fc
+      .tuple(...shape.ids.map((id) => infoArb(id)))
+      .map((infos) => {
+        const memo: Record<string, any> = {};
+        shape.ids.forEach((id, i) => {
+          memo[id] = infos[i];
+        });
+        const state: any = {
+          entities: { memo, ...(shape.other ? { other: {} } : {}) },
+          unreachedCommits: shape.ids
+            .filter((id) => memo[id].commits.length > 0)
+            .map((id) => ({
+              entityName: "memo",
+              id,
+              commitCount: memo[id].commits.length,
+              ...(memo[id].commitIds ? { commitIds: memo[id].commitIds } : {}),
+            })),
+          network: { requests: shape.requests, isOnline: shape.isOnline },
+        };
+        if (shape.error) {
+          state.error = {
+            type: "NetworkFailed",
+            at: "local",
+            message: "lost",
+            actionTag: "t1",
+          };
+        }
+        if (shape.session === "null") state.session = null;
+        if (shape.session === "set") {
+          state.session = {
+            id: "s1",
+            entityName: "user",
+            userId: "u1",
+            expiredAt: "2030-01-01T00:00:00.000Z",
+          };
+        }
+        return state;
+      })
+  );
+
+/** The durable part of a state, as `restoreLocalState` must give it back. */
+function durable(state: any, withSession: boolean) {
+  const expected: any = {
+    entities: state.entities,
+    unreachedCommits: state.unreachedCommits,
+    network: { requests: [], isOnline: true },
+  };
+  if (withSession && state.session !== undefined) {
+    expected.session = state.session;
+  }
+  return expected;
+}
+
+/** Invariants every restored state satisfies. */
+function expectWellFormed(state: any) {
+  expect(state.network).toEqual({ requests: [], isOnline: true });
+  expect(state).not.toHaveProperty("error");
+  expect(Array.isArray(state.unreachedCommits)).toBe(true);
+  for (const entityName of Object.keys(state.entities)) {
+    for (const id of Object.keys(state.entities[entityName])) {
+      const info = state.entities[entityName][id];
+      expect(Array.isArray(info.commits)).toBe(true);
+      // I1: head is recomputed.
+      if (info.commits.length === 0) expect(info.head).toBeNull();
+      else expect(info.head).toEqual(update(info.origin, ...info.commits));
+      if (info.commitIds !== undefined) {
+        expect(info.commitIds).toHaveLength(info.commits.length);
+      }
+    }
+  }
+}
+
+describe("toPersistedState", () => {
+  it("keeps the durable parts only, in a versioned envelope; the session only when asked", () => {
+    const origin = { id: "m1", n: 0, tags: [] };
+    const state: any = {
+      entities: {
+        memo: {
+          m1: {
+            origin,
+            versionId: "v1",
+            commits: [{ $inc: { n: 1 } }],
+            commitIds: ["op1"],
+            head: { id: "m1", n: 1, tags: [] },
+          },
+        },
+      },
+      unreachedCommits: [
+        { entityName: "memo", id: "m1", commitCount: 1, commitIds: ["op1"] },
+      ],
+      network: { requests: ["tag-in-flight"], isOnline: false },
+      error: { type: "NetworkFailed", at: "local", message: "x", actionTag: "t" },
+      session: { id: "s1", entityName: "user", userId: "u1", expiredAt: "" },
+    };
+    const body = {
+      entities: {
+        memo: {
+          m1: {
+            origin,
+            versionId: "v1",
+            commits: [{ $inc: { n: 1 } }],
+            commitIds: ["op1"],
+          },
+        },
+      },
+      unreachedCommits: state.unreachedCommits,
+    };
+    expect(toPersistedState(state, { session: false })).toEqual({
+      format: PERSISTED_STATE_FORMAT,
+      state: body,
+    });
+    expect(toPersistedState(state, { session: true })).toEqual({
+      format: 1,
+      state: { ...body, session: state.session },
+    });
+  });
+});
+
+describe("restoreLocalState", () => {
+  it("no snapshot: the initial state, status empty", () => {
+    for (const input of [null, undefined]) {
+      expect(restoreLocalState(input)).toEqual({
+        state: createInitialState(),
+        report: { status: "empty", format: null, issues: [] },
+      });
+    }
+  });
+
+  it("restore(toPersisted(s)) gives the durable parts of s and resets the per-process ones (also through JSON)", () => {
+    fc.assert(
+      fc.property(localStateArb, fc.boolean(), (state, withSession) => {
+        const snapshot = toPersistedState(state, { session: withSession });
+        for (const input of [snapshot, JSON.parse(JSON.stringify(snapshot))]) {
+          const { state: restored, report } = restoreLocalState(input);
+          expect(report).toEqual({ status: "restored", format: 1, issues: [] });
+          expect(restored).toEqual(durable(state, withSession));
+          expectWellFormed(restored);
+        }
+      }),
+      params
+    );
+  });
+
+  it("a whole LocalState without envelope (format 0, e.g. saved by redux-persist): the same, per-process parts reset", () => {
+    fc.assert(
+      fc.property(localStateArb, (state) => {
+        const { state: restored, report } = restoreLocalState(
+          JSON.parse(JSON.stringify(state))
+        );
+        expect(report).toEqual({ status: "restored", format: 0, issues: [] });
+        expect(restored).toEqual(durable(state, true));
+      }),
+      params
+    );
+  });
+
+  it("restore({ session: false }) drops a saved session", () => {
+    const state: any = {
+      ...createInitialState(),
+      session: { id: "s1", entityName: "user", userId: "u", expiredAt: "" },
+    };
+    const snapshot = toPersistedState(state, { session: true });
+    expect(restoreLocalState(snapshot, { session: false }).state).toEqual(
+      createInitialState()
+    );
+  });
+
+  it("head is recomputed, not trusted", () => {
+    const snapshot = {
+      format: 1,
+      state: {
+        entities: {
+          memo: {
+            m1: {
+              origin: { id: "m1", n: 0 },
+              versionId: "v1",
+              commits: [{ $inc: { n: 2 } }],
+              head: { id: "m1", n: 999 },
+            },
+            m2: {
+              origin: { id: "m2", n: 0 },
+              versionId: "v1",
+              commits: [],
+              head: { id: "m2", n: 5 },
+            },
+          },
+        },
+        unreachedCommits: [],
+      },
+    };
+    const { state } = restoreLocalState<any>(snapshot);
+    expect(state.entities.memo.m1.head).toEqual({ id: "m1", n: 2 });
+    expect(state.entities.memo.m2.head).toBeNull();
+  });
+
+  it("commits are kept exactly as saved (never rewritten: the server compares a resend with what it recorded)", () => {
+    const op = { $set: { b: 1, a: 2 } };
+    const snapshot = JSON.parse(
+      JSON.stringify(
+        toPersistedState(
+          {
+            ...createInitialState(),
+            entities: {
+              memo: {
+                m1: {
+                  origin: { id: "m1" },
+                  versionId: "v1",
+                  commits: [op],
+                  commitIds: ["op1"],
+                  head: { id: "m1", b: 1, a: 2 },
+                },
+              },
+            },
+          } as any,
+          { session: false }
+        )
+      )
+    );
+    const { state } = restoreLocalState<any>(snapshot);
+    expect(JSON.stringify(state.entities.memo.m1.commits)).toBe(
+      JSON.stringify([op])
+    );
+    expect(state.entities.memo.m1.commitIds).toEqual(["op1"]);
+  });
+
+  it("misaligned, duplicate or non-string commitIds are dropped (legacy ids are assigned later), the commits are kept", () => {
+    for (const commitIds of [["op1"], ["op1", "op1"], ["op1", 2], "op1", [""]]) {
+      const commits =
+        Array.isArray(commitIds) && commitIds.length === 1
+          ? [{ $inc: { n: 1 } }]
+          : [{ $inc: { n: 1 } }, { $inc: { n: 2 } }];
+      const { state, report } = restoreLocalState<any>({
+        format: 1,
+        state: {
+          entities: {
+            memo: {
+              m1: { origin: { id: "m1", n: 0 }, versionId: "v", commits, commitIds },
+            },
+          },
+          unreachedCommits: [],
+        },
+      });
+      if (Array.isArray(commitIds) && commitIds.length === 1 && commitIds[0] === "op1") {
+        expect(report.status).toBe("restored");
+        continue;
+      }
+      expect(report.status).toBe("repaired");
+      expect(report.issues.map((i) => i.path)).toEqual([
+        "state.entities.memo.m1.commitIds",
+      ]);
+      expect(state.entities.memo.m1).not.toHaveProperty("commitIds");
+      expect(state.entities.memo.m1.commits).toEqual(commits);
+    }
+  });
+
+  it("drops what it cannot use, reports it with the dropped value, keeps the rest", () => {
+    const good = { origin: { id: "ok", n: 1 }, versionId: "v", commits: [] };
+    const bad = {
+      noOrigin: { versionId: "v", commits: [] },
+      wrongId: { origin: { id: "other" }, versionId: "v", commits: [] },
+      badVersion: { origin: { id: "badVersion" }, versionId: 3, commits: [] },
+      badCommits: { origin: { id: "badCommits" }, versionId: "v", commits: [1] },
+      unapplicable: {
+        origin: { id: "unapplicable", n: 1 },
+        versionId: "v",
+        commits: [{ $push: { n: 1 } }],
+      },
+    };
+    const { state, report } = restoreLocalState<any>({
+      format: 1,
+      state: {
+        entities: { memo: { ok: good, ...bad }, broken: 42 },
+        unreachedCommits: [
+          { entityName: "memo", id: "ok", commitCount: 0 },
+          { entityName: "memo", id: "ok", commitCount: -1 },
+          "x",
+        ],
+        session: { userId: "no id" },
+      },
+    });
+    expect(report.status).toBe("repaired");
+    expect(state.entities).toEqual({ memo: { ok: { ...good, head: null } } });
+    expect(state.unreachedCommits).toEqual([
+      { entityName: "memo", id: "ok", commitCount: 0 },
+    ]);
+    expect(state).not.toHaveProperty("session");
+    const dropped = Object.fromEntries(
+      report.issues.map((i) => [i.path, i.dropped])
+    );
+    for (const [id, value] of Object.entries(bad)) {
+      expect(dropped[`state.entities.memo.${id}`]).toEqual(value);
+    }
+    expect(dropped["state.entities.broken"]).toBe(42);
+    expect(dropped["state.unreachedCommits.1"]).toEqual({
+      entityName: "memo",
+      id: "ok",
+      commitCount: -1,
+    });
+    expect(dropped["state.unreachedCommits.2"]).toBe("x");
+    expect(dropped["state.session"]).toEqual({ userId: "no id" });
+  });
+
+  it("rejects what is not a snapshot of a known format (initial state)", () => {
+    for (const input of [
+      42,
+      "x",
+      [],
+      { format: 2, state: { entities: {} } },
+      { format: "1", state: { entities: {} } },
+      { format: 1, state: null },
+      { format: 1, state: { entities: [] } },
+      { entities: 3 },
+      { something: "else" },
+    ]) {
+      const { state, report } = restoreLocalState(input);
+      expect(report.status).toBe("rejected");
+      expect(state).toEqual(createInitialState());
+    }
+  });
+
+  it("unknown keys are ignored (forward compatible within a format)", () => {
+    const { state, report } = restoreLocalState<any>({
+      format: 1,
+      savedAt: 123,
+      state: {
+        entities: {
+          memo: {
+            m1: { origin: { id: "m1" }, versionId: "v", commits: [], future: 1 },
+          },
+        },
+        unreachedCommits: [],
+        later: { x: 1 },
+      },
+    });
+    expect(report).toEqual({ status: "restored", format: 1, issues: [] });
+    expect(state).toEqual({
+      ...createInitialState(),
+      entities: {
+        memo: { m1: { origin: { id: "m1" }, versionId: "v", commits: [], head: null } },
+      },
+    });
+  });
+
+  it("own __proto__ / constructor keys (from JSON) stay plain data", () => {
+    const input = JSON.parse(
+      '{"format":1,"state":{"entities":{"__proto__":{"constructor":{"origin":{},"versionId":"v","commits":[]}}},"unreachedCommits":[]}}'
+    );
+    const { state } = restoreLocalState<any>(input);
+    expect(Object.prototype.hasOwnProperty.call(state.entities, "__proto__")).toBe(true);
+    expect(({} as any).constructor).toBe(Object);
+    expect(Object.getPrototypeOf(state.entities)).toBe(Object.prototype);
+  });
+
+  it("never throws on garbage, and is idempotent", () => {
+    fc.assert(
+      fc.property(fc.anything({ withNullPrototype: true }), (input) => {
+        const first = restoreLocalState<any>(input);
+        expectWellFormed(first.state);
+        const again = restoreLocalState<any>(
+          toPersistedState(first.state, { session: true })
+        );
+        expect(again.state).toEqual(first.state);
+        expect(restoreLocalState<any>(first.state).state).toEqual(first.state);
+      }),
+      params
+    );
+  });
+
+  it("never throws on a corrupted valid snapshot (one value replaced), is idempotent, and the state is usable", async () => {
+    const corrupted = localStateArb.chain((state) => {
+      const snapshot = JSON.parse(
+        JSON.stringify(toPersistedState(state, { session: true }))
+      );
+      const paths = pathsOf(snapshot);
+      return fc
+        .tuple(
+          fc.constantFrom(...paths),
+          fc.anything({ maxDepth: 2, withNullPrototype: true })
+        )
+        .map(([path, value]) => setAt(snapshot, path, value));
+    });
+    await fc.assert(
+      fc.asyncProperty(corrupted, async (input) => {
+        const first = restoreLocalState<any>(input);
+        expectWellFormed(first.state);
+        expect(
+          restoreLocalState<any>(toPersistedState(first.state, { session: true }))
+            .state
+        ).toEqual(first.state);
+        // Usable: a client over it can commit, push and resume.
+        const failing = () => Promise.reject(networkError());
+        const client = createClient<any>({
+          transport: {
+            push: failing,
+            pull: failing,
+            login: failing,
+            logout: failing,
+            delete: failing,
+          } as any,
+          store: createLocalStore<any>(first.state),
+        });
+        for (const entityName of Object.keys(first.state.entities)) {
+          for (const id of Object.keys(first.state.entities[entityName])) {
+            await client.commit({ entityName, id, operation: { $set: { x: 1 } } });
+          }
+        }
+        await client.resume();
+        await client.repush();
+      }),
+      { ...params, numRuns: Math.max(20, Math.floor(RUNS / 2)) }
+    );
+  });
+});
+
+function networkError() {
+  const e: any = new Error("offline");
+  e.type = "NetworkFailed";
+  e.at = "local";
+  return e;
+}
+
+/** Every path (array of keys) of a JSON value, the root included. */
+function pathsOf(value: unknown, prefix: string[] = []): string[][] {
+  const paths = [prefix];
+  if (value !== null && typeof value === "object") {
+    for (const key of Object.keys(value)) {
+      paths.push(...pathsOf((value as any)[key], [...prefix, key]));
+    }
+  }
+  return paths;
+}
+
+function setAt(root: unknown, path: string[], value: unknown): unknown {
+  if (path.length === 0) return value;
+  const copy = JSON.parse(JSON.stringify(root));
+  let target = copy;
+  for (const key of path.slice(0, -1)) target = target[key];
+  target[path[path.length - 1]] = value;
+  return copy;
+}
+
+describe("createPersistence", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function setup(
+    adapterOverride?: Partial<ReturnType<typeof createInMemoryPersistenceAdapter>>,
+    session = false
+  ) {
+    const adapter = Object.assign(createInMemoryPersistenceAdapter(), adapterOverride);
+    const store = createLocalStore<any>();
+    const errors: unknown[] = [];
+    const persistence = createPersistence<any>({
+      adapter,
+      store,
+      session,
+      throttleMs: 100,
+      onError: (e) => errors.push(e),
+    });
+    store.apply([{ $set: { "entities.memo": {} } }]);
+    return { adapter, store, persistence, errors };
+  }
+
+  const follow = (store: any, id: string, n = 0) =>
+    store.apply([
+      {
+        $set: {
+          [`entities.memo.${id}`]: {
+            origin: { id, n },
+            versionId: "v",
+            commits: [],
+            head: null,
+          },
+        },
+      },
+    ]);
+
+  it("saves the latest state once per throttle window; network-only changes are not saved", async () => {
+    const { adapter, store } = await setup();
+    follow(store, "a");
+    follow(store, "b");
+    expect(adapter.saves).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(adapter.saves).toBe(1);
+    expect(restoreLocalState<any>(await adapter.load()).state.entities.memo).toHaveProperty("b");
+    store.apply([{ $push: { "network.requests": "t1" } }]);
+    store.apply([{ $set: { "network.isOnline": false } }]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(adapter.saves).toBe(1);
+  });
+
+  it("the session is saved only with session: true", async () => {
+    for (const session of [false, true]) {
+      const { adapter, store, persistence } = await setup(undefined, session);
+      store.apply([
+        { $set: { session: { id: "s1", entityName: "user", userId: "u", expiredAt: "" } } },
+      ]);
+      await persistence.flush();
+      const saved = JSON.parse(adapter.saved!);
+      expect("session" in saved.state).toBe(session);
+    }
+  });
+
+  it("one save at a time; changes during a save are saved after it (last write wins)", async () => {
+    let release: () => void = () => {};
+    const snapshots: any[] = [];
+    let calls = 0;
+    const { store, persistence } = await setup({
+      save: (snapshot: any) => {
+        calls++;
+        snapshots.push(JSON.parse(JSON.stringify(snapshot)));
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    follow(store, "a");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toBe(1);
+    follow(store, "b");
+    follow(store, "c");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toBe(1); // waiting for the first save
+    release();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toBe(2);
+    expect(Object.keys(snapshots[1].state.entities.memo)).toEqual(["a", "b", "c"]);
+    release();
+    expect(await persistence.flush()).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("flush() saves now, after the save in progress", async () => {
+    const { adapter, store, persistence } = await setup();
+    follow(store, "a");
+    expect(await persistence.flush()).toBe(true);
+    expect(adapter.saves).toBe(1);
+    expect(await persistence.flush()).toBe(true);
+    expect(adapter.saves).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(adapter.saves).toBe(1);
+  });
+
+  it("adapter errors go to onError, never to the writer; a failed save is retried at the next change / flush", async () => {
+    let fail = true;
+    const { adapter, store, persistence, errors } = await setup();
+    const save = adapter.save.bind(adapter);
+    adapter.save = (s: any) => (fail ? Promise.reject(new Error("disk full")) : save(s));
+    expect(() => follow(store, "a")).not.toThrow();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(errors).toEqual([new Error("disk full")]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(errors).toHaveLength(1); // no retry loop
+    fail = false;
+    expect(await persistence.flush()).toBe(true);
+    expect(JSON.parse(adapter.saved!).state.entities.memo).toHaveProperty("a");
+  });
+
+  it("a save that throws synchronously is reported too", async () => {
+    const { store, persistence, errors } = await setup({
+      save: () => {
+        throw new Error("sync");
+      },
+    });
+    follow(store, "a");
+    expect(await persistence.flush()).toBe(false);
+    expect(errors).toEqual([new Error("sync")]);
+  });
+
+  it("an onError that throws does not reach the writer", async () => {
+    const adapter = createInMemoryPersistenceAdapter();
+    adapter.save = () => Promise.reject(new Error("x"));
+    const store = createLocalStore<any>();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const persistence = createPersistence<any>({
+      adapter,
+      store,
+      session: false,
+      throttleMs: 0,
+      onError: () => {
+        throw new Error("handler");
+      },
+    });
+    store.apply([{ $set: { "entities.memo": {} } }]);
+    expect(await persistence.flush()).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
+  it("clear() removes the snapshot; stop() stops saving", async () => {
+    const { adapter, store, persistence } = await setup();
+    follow(store, "a");
+    await persistence.flush();
+    await persistence.clear();
+    expect(adapter.saved).toBeNull();
+    follow(store, "b");
+    await persistence.flush();
+    expect(adapter.saved).not.toBeNull();
+    persistence.stop();
+    follow(store, "c");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(JSON.parse(adapter.saved!).state.entities.memo).not.toHaveProperty("c");
+  });
+
+  it("clear() without adapter.clear saves the initial state", async () => {
+    const { adapter, store, persistence } = await setup({ clear: undefined });
+    follow(store, "a");
+    await persistence.flush();
+    await persistence.clear();
+    expect(restoreLocalState(await adapter.load()).state).toEqual(createInitialState());
+  });
+
+  it("a save after a reset (logout) never lands before an older one", async () => {
+    const order: string[] = [];
+    const releases: Array<() => void> = [];
+    const { store, persistence } = await setup({
+      save: (snapshot: any) => {
+        order.push(Object.keys(snapshot.state.entities).join(",") || "empty");
+        return new Promise<void>((resolve) => releases.push(resolve));
+      },
+    });
+    follow(store, "a");
+    await vi.advanceTimersByTimeAsync(100);
+    store.reset();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(order).toEqual(["memo"]);
+    releases.shift()!();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(order).toEqual(["memo", "empty"]);
+    releases.shift()!();
+    expect(await persistence.flush()).toBe(true);
+  });
+
+  it("rejects an invalid throttleMs", () => {
+    for (const throttleMs of [-1, Number.NaN, Infinity]) {
+      expect(() =>
+        createPersistence<any>({
+          adapter: createInMemoryPersistenceAdapter(),
+          store: createLocalStore<any>(),
+          session: false,
+          throttleMs,
+        })
+      ).toThrow(TypeError);
+    }
+  });
+});

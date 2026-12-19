@@ -1,0 +1,645 @@
+/**
+ * Persistence of the LocalState across restarts of the application
+ * (ADR-0014): which part of the LocalState is durable, a versioned snapshot
+ * format, a validating restore, and a throttled saver over a storage
+ * adapter.
+ *
+ * Durable: `entities` (origin, versionId, commits, commitIds; `head` is
+ * recomputed on restore), `unreachedCommits`, and `session` when the
+ * application opts in. Per-process (never saved, reset on restore):
+ * `network.requests` (tags of requests of a process that is gone),
+ * `network.isOnline` (re-detected by the application), `error` (it names a
+ * request of that process), and every in-memory record of the engine
+ * (lineages, confirmed operation ids, unknown pushes, the deduplication
+ * proof).
+ */
+import { update } from "sp2";
+import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import { createInitialState } from "./initial-state";
+import { Store } from "./store";
+
+/** The current snapshot format (`PersistedLocalState.format`). */
+export const PERSISTED_STATE_FORMAT = 1;
+
+/**
+ * The durable part of a LocalState, as saved by `toPersistedState`.
+ * `head` is not saved (recomputed from `origin` and `commits` on restore).
+ * `session` is present only when it was saved (`session: true`).
+ */
+export type PersistedLocalStateBody = {
+  entities: Record<
+    string,
+    Record<
+      string,
+      {
+        origin: unknown;
+        versionId: string | null;
+        commits: unknown[];
+        commitIds?: string[];
+      }
+    >
+  >;
+  unreachedCommits: unknown[];
+  session?: unknown;
+};
+
+/** A snapshot of the LocalState (`toPersistedState`). JSON-serializable when the entities are. */
+export type PersistedLocalState = {
+  format: typeof PERSISTED_STATE_FORMAT;
+  state: PersistedLocalStateBody;
+};
+
+export type ToPersistedStateOptions = {
+  /**
+   * Whether the session (`state.session`, whose `id` authenticates every
+   * request) is saved. Required: saving it keeps the user logged in across
+   * restarts, but puts a bearer credential in the storage (readable by
+   * whoever can read that storage, and kept until it expires on the
+   * server). Without it, the restored client sends requests without a
+   * session until the application logs in again (`setSession` / `login`);
+   * the restored commits are kept and can be pushed then.
+   */
+  session: boolean;
+};
+
+function hasOwn(o: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(o, key);
+}
+
+/**
+ * The snapshot to save: the durable part of `state` (see the module
+ * comment). Pure; the parts of `state` are shared, not copied.
+ */
+export function toPersistedState<TM extends GeneralTypeMap>(
+  state: LocalStateOf<TM>,
+  options: ToPersistedStateOptions
+): PersistedLocalState {
+  const entities: PersistedLocalStateBody["entities"] = {};
+  for (const entityName of Object.keys(state.entities)) {
+    const byId = (state.entities as Record<string, Record<string, any>>)[
+      entityName
+    ];
+    const saved: PersistedLocalStateBody["entities"][string] = {};
+    for (const id of Object.keys(byId)) {
+      const info = byId[id];
+      const entry: PersistedLocalStateBody["entities"][string][string] = {
+        origin: info.origin,
+        versionId: info.versionId,
+        commits: info.commits,
+      };
+      if (info.commitIds !== undefined) entry.commitIds = info.commitIds;
+      defineOwn(saved, id, entry);
+    }
+    defineOwn(entities, entityName, saved);
+  }
+  const body: PersistedLocalStateBody = {
+    entities,
+    unreachedCommits: state.unreachedCommits,
+  };
+  if (options.session && state.session !== undefined) {
+    body.session = state.session;
+  }
+  return { format: PERSISTED_STATE_FORMAT, state: body };
+}
+
+/** One problem found by `restoreLocalState`. */
+export type RestoreIssue = {
+  /** Where, e.g. `state.entities.memo.m1.commitIds`. */
+  path: string;
+  /** What was wrong and what was done. */
+  problem: string;
+  /**
+   * The input value that was dropped (an entity info, an unreached-commit
+   * entry, the session), so that the application can salvage it.
+   */
+  dropped?: unknown;
+};
+
+export type RestoreReport = {
+  /**
+   * - `"empty"`: no snapshot (`null` / `undefined`): the initial state.
+   * - `"restored"`: every durable part was restored as saved.
+   * - `"repaired"`: restored, but some parts were dropped or repaired
+   *   (`issues`).
+   * - `"rejected"`: the input is not a snapshot this version can read
+   *   (not an object, an unknown or newer `format`, a body of the wrong
+   *   shape): the initial state.
+   */
+  status: "empty" | "restored" | "repaired" | "rejected";
+  /**
+   * The format read: `1` (`toPersistedState`), `0` (a whole LocalState
+   * without envelope, e.g. the `state.phenyl` saved by redux-persist before
+   * this format existed), or `null` (nothing read).
+   */
+  format: 0 | 1 | null;
+  issues: RestoreIssue[];
+};
+
+export type RestoreResult<TM extends GeneralTypeMap> = {
+  state: LocalStateOf<TM>;
+  report: RestoreReport;
+};
+
+export type RestoreOptions = {
+  /**
+   * Whether a session found in the snapshot is restored (default `true`).
+   * `false` drops it (e.g. the application stopped persisting sessions, or
+   * reads a whole LocalState saved with its session).
+   */
+  session?: boolean;
+};
+
+/**
+ * The LocalState to start from, read from a snapshot (`toPersistedState`,
+ * or a whole LocalState of format 0). Pure, and never throws: input it
+ * cannot read gives the initial state and a report.
+ *
+ * - Per-process parts are reset: `network.requests` is empty,
+ *   `network.isOnline` is `true` (the application re-detects it and calls
+ *   `offline()`), `error` is absent.
+ * - Each entity info is validated: `origin` a plain object (with no `id`
+ *   other than its key), `versionId` a string or `null`, `commits` an array
+ *   of plain objects. Otherwise the info is dropped (reported with the
+ *   value). Commits are kept as they are (never rewritten: a resend is
+ *   compared with what the server recorded).
+ * - `head` is recomputed from `origin` and `commits` (a saved `head` is not
+ *   trusted). An info whose commits cannot be applied to its origin is
+ *   dropped.
+ * - `commitIds` are kept when they are strings, unique and as many as the
+ *   commits; otherwise they are dropped (the engine then assigns legacy ids
+ *   when it reads the entity, and pushes of its commits carry no operation
+ *   ids: a resend to a deduplicating server is not recognized, H7).
+ * - `unreachedCommits` entries of the wrong shape are dropped (the commits
+ *   stay in their entity and are pushed by `resume`).
+ * - A session without a string `id` is dropped.
+ * - Unknown keys (of the envelope, the body, an entity info) are ignored:
+ *   later versions add fields within format 1 only when older readers may
+ *   ignore them; a change that may not be ignored gets a new `format`,
+ *   which this version rejects.
+ */
+export function restoreLocalState<TM extends GeneralTypeMap>(
+  snapshot: unknown,
+  options: RestoreOptions = {}
+): RestoreResult<TM> {
+  try {
+    return restore<TM>(snapshot, options);
+  } catch (error) {
+    return {
+      state: createInitialState<TM>(),
+      report: {
+        status: "rejected",
+        format: null,
+        issues: [
+          { path: "", problem: `unreadable snapshot: ${describe(error)}` },
+        ],
+      },
+    };
+  }
+}
+
+function describe(error: unknown): string {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return "unknown error";
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/** Defines an own enumerable property (also for keys such as `__proto__`). */
+function defineOwn(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function rejected<TM extends GeneralTypeMap>(
+  format: 0 | 1 | null,
+  problem: string
+): RestoreResult<TM> {
+  return {
+    state: createInitialState<TM>(),
+    report: { status: "rejected", format, issues: [{ path: "", problem }] },
+  };
+}
+
+function restore<TM extends GeneralTypeMap>(
+  snapshot: unknown,
+  options: RestoreOptions
+): RestoreResult<TM> {
+  if (snapshot === null || snapshot === undefined) {
+    return {
+      state: createInitialState<TM>(),
+      report: { status: "empty", format: null, issues: [] },
+    };
+  }
+  if (!isPlainObject(snapshot)) {
+    return rejected(null, "not an object");
+  }
+  let format: 0 | 1;
+  let body: Record<string, unknown>;
+  let base: string;
+  if (hasOwn(snapshot, "format")) {
+    if (snapshot.format !== PERSISTED_STATE_FORMAT) {
+      return rejected(
+        null,
+        `unsupported format ${JSON.stringify(snapshot.format) ?? String(snapshot.format)}`
+      );
+    }
+    if (!isPlainObject(snapshot.state)) {
+      return rejected(1, "`state` is not an object");
+    }
+    format = 1;
+    body = snapshot.state;
+    base = "state";
+  } else if (hasOwn(snapshot, "entities")) {
+    format = 0;
+    body = snapshot;
+    base = "";
+  } else {
+    return rejected(null, "neither a snapshot nor a LocalState");
+  }
+  const at = (key: string) => (base === "" ? key : `${base}.${key}`);
+  if (!isPlainObject(body.entities)) {
+    return rejected(format, `\`${at("entities")}\` is not an object`);
+  }
+
+  const issues: RestoreIssue[] = [];
+  const state = createInitialState<TM>() as LocalStateOf<TM>;
+  const entities = state.entities as Record<string, Record<string, unknown>>;
+
+  for (const entityName of Object.keys(body.entities)) {
+    const byId = body.entities[entityName];
+    const path = `${at("entities")}.${entityName}`;
+    if (!isPlainObject(byId)) {
+      issues.push({ path, problem: "not an object: dropped", dropped: byId });
+      continue;
+    }
+    const restored: Record<string, unknown> = {};
+    for (const id of Object.keys(byId)) {
+      const info = restoreEntityInfo(byId[id], id, `${path}.${id}`, issues);
+      if (info !== undefined) defineOwn(restored, id, info);
+    }
+    defineOwn(entities, entityName, restored);
+  }
+
+  if (hasOwn(body, "unreachedCommits")) {
+    const entries = body.unreachedCommits;
+    const path = at("unreachedCommits");
+    if (!Array.isArray(entries)) {
+      issues.push({ path, problem: "not an array: dropped", dropped: entries });
+    } else {
+      entries.forEach((entry, i) => {
+        if (isUnreachedCommit(entry)) {
+          state.unreachedCommits.push(entry as any);
+        } else {
+          issues.push({
+            path: `${path}.${i}`,
+            problem: "malformed entry: dropped",
+            dropped: entry,
+          });
+        }
+      });
+    }
+  }
+
+  if (hasOwn(body, "session") && options.session !== false) {
+    const session = body.session;
+    if (session === null) {
+      state.session = null;
+    } else if (session !== undefined) {
+      if (isPlainObject(session) && typeof session.id === "string") {
+        state.session = session as any;
+      } else {
+        issues.push({
+          path: at("session"),
+          problem: "malformed session: dropped",
+          dropped: session,
+        });
+      }
+    }
+  }
+
+  return {
+    state,
+    report: {
+      status: issues.length === 0 ? "restored" : "repaired",
+      format,
+      issues,
+    },
+  };
+}
+
+function restoreEntityInfo(
+  info: unknown,
+  id: string,
+  path: string,
+  issues: RestoreIssue[]
+): Record<string, unknown> | undefined {
+  const drop = (problem: string) => {
+    issues.push({ path, problem: `${problem}: dropped`, dropped: info });
+    return undefined;
+  };
+  if (!isPlainObject(info)) return drop("not an object");
+  const { origin, versionId, commits } = info;
+  if (!isPlainObject(origin)) return drop("`origin` is not an object");
+  if (hasOwn(origin, "id") && origin.id !== id) {
+    return drop("`origin.id` differs from its key");
+  }
+  if (typeof versionId !== "string" && versionId !== null) {
+    return drop("`versionId` is neither a string nor null");
+  }
+  if (!Array.isArray(commits) || !commits.every(isPlainObject)) {
+    return drop("`commits` is not an array of operations");
+  }
+  let head: unknown = null;
+  if (commits.length > 0) {
+    try {
+      head = update(origin as any, ...(commits as any[]));
+    } catch (error) {
+      return drop(`the commits cannot be applied (${describe(error)})`);
+    }
+  }
+  const restored: Record<string, unknown> = {
+    origin,
+    versionId,
+    commits,
+    head,
+  };
+  if (hasOwn(info, "commitIds")) {
+    const { commitIds } = info;
+    if (
+      Array.isArray(commitIds) &&
+      commitIds.length === commits.length &&
+      commitIds.every((c) => typeof c === "string" && c.length > 0) &&
+      new Set(commitIds).size === commitIds.length
+    ) {
+      restored.commitIds = commitIds;
+    } else if (commitIds !== undefined) {
+      issues.push({
+        path: `${path}.commitIds`,
+        problem:
+          "not unique strings aligned with `commits`: dropped (legacy ids are assigned, no operation ids are sent)",
+        dropped: commitIds,
+      });
+    }
+  }
+  return restored;
+}
+
+function isUnreachedCommit(entry: unknown): boolean {
+  if (!isPlainObject(entry)) return false;
+  const { entityName, id, commitCount, commitIds } = entry;
+  return (
+    typeof entityName === "string" &&
+    typeof id === "string" &&
+    typeof commitCount === "number" &&
+    Number.isInteger(commitCount) &&
+    commitCount >= 0 &&
+    (commitIds === undefined ||
+      (Array.isArray(commitIds) &&
+        commitIds.every((c) => typeof c === "string")))
+  );
+}
+
+/**
+ * Where snapshots are kept. `load` resolves with the last saved snapshot,
+ * or `null` when there is none; `save` replaces it. Calls are never
+ * concurrent (`createPersistence` waits for each to settle). Snapshots are
+ * plain values: an adapter for a string storage serializes them with
+ * `JSON.stringify` (and `load` parses).
+ */
+export interface PersistenceAdapter {
+  load(): Promise<unknown | null>;
+  save(snapshot: PersistedLocalState): Promise<void>;
+  /** Removes the saved snapshot (optional; see `Persistence.clear`). */
+  clear?(): Promise<void>;
+}
+
+/**
+ * An adapter keeping the snapshot in memory as a JSON string (a JSON round
+ * trip, as a real storage does). For tests and demos.
+ */
+export function createInMemoryPersistenceAdapter(
+  initial: unknown = null
+): PersistenceAdapter & { readonly saved: string | null; saves: number } {
+  let saved: string | null =
+    initial === null ? null : JSON.stringify(initial);
+  const adapter = {
+    get saved() {
+      return saved;
+    },
+    saves: 0,
+    async load() {
+      return saved === null ? null : JSON.parse(saved);
+    },
+    async save(snapshot: PersistedLocalState) {
+      saved = JSON.stringify(snapshot);
+      adapter.saves++;
+    },
+    async clear() {
+      saved = null;
+    },
+  };
+  return adapter;
+}
+
+export type PersistenceOptions<TM extends GeneralTypeMap> = {
+  adapter: PersistenceAdapter;
+  /**
+   * The state to persist: a `PhenylClient`, a `ReduxPhenylClient`, a
+   * `LocalStore` (anything with `getState` / `subscribe` of a LocalState).
+   */
+  store: Store<LocalStateOf<TM>>;
+  /** Whether the session is saved (required; see `ToPersistedStateOptions`). */
+  session: boolean;
+  /**
+   * Minimum delay (ms) between a change and its save (default 1000).
+   * Changes within the delay are saved together, as the latest state.
+   * A change made less than this before the process ends is lost unless
+   * `flush()` is called (e.g. when the application goes to the background).
+   */
+  throttleMs?: number;
+  /**
+   * Receives each error of the adapter (`save` / `clear`). Defaults to
+   * `console.error`. Never thrown to the store or the engine.
+   */
+  onError?: (error: unknown) => void;
+};
+
+export interface Persistence {
+  /**
+   * Saves the latest state now if it was not saved yet (cancelling the
+   * pending delay, after the save in progress). Resolves with `true` when
+   * the latest durable state is saved, `false` when a save failed (the
+   * error went to `onError`). Never rejects.
+   */
+  flush(): Promise<boolean>;
+  /**
+   * Cancels the pending save and removes the saved snapshot
+   * (`adapter.clear`, or saving the initial state when the adapter has no
+   * `clear`). Later changes are saved again. Never rejects.
+   */
+  clear(): Promise<void>;
+  /** Stops saving (unsubscribes; a pending save is cancelled, not flushed). */
+  stop(): void;
+}
+
+function reportPersistenceError(error: unknown): void {
+  try {
+    const { console } = globalThis as {
+      console?: { error?: (...args: unknown[]) => void };
+    };
+    if (console && typeof console.error === "function") {
+      console.error("Saving the LocalState failed:", error);
+    }
+  } catch {
+    // Nowhere left to report it.
+  }
+}
+
+type Durable = readonly [unknown, unknown, unknown];
+
+/** The host's timers (typed here: the package is built without DOM / Node types). */
+const timers = globalThis as unknown as {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+};
+
+/**
+ * Saves snapshots of the store's state (`toPersistedState`) through the
+ * adapter: after each change of a durable part, once `throttleMs` has
+ * passed, the latest state is saved.
+ *
+ * - Never blocks writes: the store listener only schedules; the snapshot is
+ *   taken when the save starts.
+ * - One save at a time; changes during a save are saved after it, as the
+ *   latest state (last write wins; an older snapshot never overwrites a
+ *   newer one).
+ * - Changes of per-process parts only (network requests, online flag,
+ *   error) are not saved (the durable parts keep their references).
+ * - Adapter errors go to `onError`. A failed save is retried at the next
+ *   change or `flush()`.
+ */
+export function createPersistence<TM extends GeneralTypeMap>(
+  options: PersistenceOptions<TM>
+): Persistence {
+  const { adapter, store, session } = options;
+  const throttleMs = options.throttleMs ?? 1000;
+  if (!(throttleMs >= 0) || !Number.isFinite(throttleMs)) {
+    throw new TypeError(
+      `throttleMs must be a non-negative finite number (got ${String(throttleMs)})`
+    );
+  }
+  const onError = options.onError ?? reportPersistenceError;
+  const report = (error: unknown) => {
+    try {
+      onError(error);
+    } catch (handlerError) {
+      reportPersistenceError(error);
+      reportPersistenceError(handlerError);
+    }
+  };
+
+  const durableOf = (): Durable => {
+    const s = store.getState();
+    return [s.entities, s.unreachedCommits, session ? s.session : undefined];
+  };
+  const same = (a: Durable, b: Durable) =>
+    a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+  let saved: Durable = durableOf();
+  let timer: unknown;
+  let inFlight: Promise<boolean> | undefined;
+  let stopped = false;
+  let lastFailed = false;
+
+  const dirty = () => !same(durableOf(), saved);
+
+  const cancelTimer = () => {
+    if (timer !== undefined) {
+      timers.clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const schedule = () => {
+    if (stopped || timer !== undefined) return;
+    timer = timers.setTimeout(() => {
+      timer = undefined;
+      // A save in progress reschedules when it ends.
+      if (inFlight === undefined && dirty()) void save();
+    }, throttleMs);
+  };
+
+  const run = async (write: () => Promise<void>, next: Durable) => {
+    try {
+      await write();
+      saved = next;
+      lastFailed = false;
+      return true;
+    } catch (error) {
+      lastFailed = true;
+      report(error);
+      return false;
+    }
+  };
+
+  const settle = (task: Promise<boolean>) => {
+    inFlight = task.finally(() => {
+      inFlight = undefined;
+      if (!lastFailed && dirty()) schedule();
+    });
+    return inFlight;
+  };
+
+  const save = () => {
+    const next = durableOf();
+    const snapshot = toPersistedState(store.getState(), { session });
+    return settle(run(() => adapter.save(snapshot), next));
+  };
+
+  const unsubscribe = store.subscribe(() => {
+    if (!stopped && dirty()) schedule();
+  });
+
+  return {
+    async flush() {
+      cancelTimer();
+      while (inFlight !== undefined) await inFlight;
+      if (!dirty()) return true;
+      cancelTimer();
+      return save();
+    },
+    async clear() {
+      cancelTimer();
+      while (inFlight !== undefined) await inFlight;
+      const next = durableOf();
+      await settle(
+        run(
+          () =>
+            adapter.clear
+              ? adapter.clear()
+              : adapter.save(
+                  toPersistedState(createInitialState<TM>(), { session })
+                ),
+          next
+        )
+      );
+      cancelTimer();
+    },
+    stop() {
+      stopped = true;
+      cancelTimer();
+      unsubscribe();
+    },
+  };
+}

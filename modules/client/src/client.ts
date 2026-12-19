@@ -23,6 +23,7 @@ import { createEntityHandles, EntityHandle } from "./entity-handle";
 import { createLocalStore, LocalStore, Store } from "./store";
 import { OperationIdDedup, SyncTransport } from "./types";
 import { OperationOutcome } from "./outcome";
+import { resumePendingPushes, ResumedPush } from "./resume";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
   /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */
@@ -60,6 +61,13 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
    * `"auto"`): see `SyncEngineOptions.operationIdDedup`.
    */
   operationIdDedup?: OperationIdDedup;
+  /**
+   * When `true`, `online()` also resumes the pending pushes (`resume()`)
+   * after marking the state online, and resolves when they have finished.
+   * Default `false`. Detecting the network is the application's job (it
+   * calls `online()` / `offline()`).
+   */
+  resumeOnOnline?: boolean;
 };
 
 /**
@@ -97,6 +105,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
   readonly store: Store<LocalStateOf<TM>>;
   private readonly engine: SyncEngine<TM, void>;
   private readonly createTag: () => string;
+  private readonly resumeOnOnline: boolean;
   private readonly handles: <EN extends EntityNameOf<TM>>(
     entityName: EN,
     id: string
@@ -109,6 +118,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
       subscribe: (listener: () => void) => store.subscribe(listener),
     });
     this.createTag = options.createTag ?? randomStringWithTimeStamp;
+    this.resumeOnOnline = options.resumeOnOnline === true;
     this.engine = new SyncEngine<TM, void>({
       transport: options.transport,
       createOperationId: options.createOperationId,
@@ -321,8 +331,25 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     await this.engine.resolveUnknown(payload, mode);
   }
 
-  online(): Promise<void> {
-    return this.engine.online();
+  /**
+   * Marks the state online; with `resumeOnOnline`, then resumes the
+   * pending pushes (see `resume`).
+   */
+  async online(): Promise<void> {
+    await this.engine.online();
+    if (this.resumeOnOnline) await this.resume();
+  }
+
+  /**
+   * Pushes the commits of every entity that has commits (e.g. after
+   * restoring a persisted LocalState, or when the network is back), see
+   * `resumePendingPushes`: with operation ids when the commits have
+   * trusted ones, so that a deduplicating server applies a push that was
+   * in flight before a restart exactly once (a server that does not
+   * deduplicate may apply it twice, H7). Never rejects.
+   */
+  resume(): Promise<ResumedPush[]> {
+    return resumePendingPushes(this);
   }
 
   offline(): Promise<void> {

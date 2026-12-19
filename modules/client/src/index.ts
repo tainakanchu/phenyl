@@ -43,3 +43,29 @@ export type {
   SubscribeVersionDiffsOptions,
   VersionDiffTarget,
 } from "./version-diff-subscription";
+export {
+  createInMemoryPersistenceAdapter,
+  createPersistence,
+  PERSISTED_STATE_FORMAT,
+  restoreLocalState,
+  toPersistedState,
+} from "./persistence";
+export type {
+  Persistence,
+  PersistenceAdapter,
+  PersistenceOptions,
+  PersistedLocalState,
+  PersistedLocalStateBody,
+  RestoreIssue,
+  RestoreOptions,
+  RestoreReport,
+  RestoreResult,
+  ToPersistedStateOptions,
+} from "./persistence";
+export {
+  createPersistedClient,
+  UnreadablePersistedStateError,
+} from "./persisted-client";
+export type { PersistedClientOptions } from "./persisted-client";
+export { resumePendingPushes } from "./resume";
+export type { ResumedPush, ResumeTarget } from "./resume";

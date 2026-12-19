@@ -47,7 +47,8 @@
   "devDependencies": {
     "@phenyl/memory-db": "workspace:^",
     "@phenyl/rest-api": "workspace:^",
-    "@types/node": "^20.19.0"
+    "@types/node": "^20.19.0",
+    "fast-check": "^3.23.2"
   },
   "publishConfig": {
     "access": "public"
