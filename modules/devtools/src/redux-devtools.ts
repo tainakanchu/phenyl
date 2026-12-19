@@ -55,10 +55,10 @@ export function actionTypeOf(entry: TimelineEntry): string {
     "phase" in entry && typeof entry.phase === "string"
       ? `/${entry.phase}`
       : entry.type === "unknownBlock"
-        ? `/${entry.change}`
-        : entry.type === "sync"
-          ? `/${entry.event.kind}`
-          : "";
+      ? `/${entry.change}`
+      : entry.type === "sync"
+      ? `/${entry.event.kind}`
+      : "";
   const method = entry.type === "request" ? `/${entry.method}` : "";
   return `phenyl/devtools/${entry.type}${method}${detail}`;
 }
@@ -73,8 +73,10 @@ export function actionTypeOf(entry: TimelineEntry): string {
  * Read-only: time travel, skip, import and dispatch are turned off and
  * messages from the extension are ignored (the engine's state cannot be
  * rewound). An exception of the extension is reported
- * (`reportListenerError`), never thrown into the client. Without an extension (React Native without a debugger, Node,
- * production builds without it), nothing happens: `connected` is false.
+ * (`reportListenerError`), never thrown into the client. Without an
+ * extension (React Native without a debugger, Node, production builds
+ * without it), or when its `connect` throws or returns no connection,
+ * nothing is created or subscribed: `connected` is false.
  *
  * Redux apps (`createRedux` / `createReduxPhenylClient`) already see the
  * phenyl actions in their store's DevTools; `connectReduxDevtools` then adds
@@ -88,28 +90,38 @@ export function connectReduxDevtools(
   if (extension === undefined) {
     return { connected: false, disconnect() {} };
   }
+  // Connected before anything is created or subscribed: an extension that
+  // cannot connect leaves nothing behind.
+  let raw: ReduxDevtoolsConnectionLike | undefined;
+  try {
+    raw = extension.connect({
+      name: options.name ?? "phenyl",
+      maxAge: options.maxAge ?? 200,
+      features: {
+        pause: true,
+        lock: false,
+        persist: false,
+        export: true,
+        import: false,
+        jump: false,
+        skip: false,
+        reorder: false,
+        dispatch: false,
+        test: false,
+      },
+    });
+  } catch (error) {
+    reportListenerError(error);
+    return { connected: false, disconnect() {} };
+  }
+  if (raw == null || typeof raw !== "object") {
+    return { connected: false, disconnect() {} };
+  }
+  const connection = guardConnection(raw);
   const recorder =
     options.recorder ??
     createSyncRecorder(client, { includeData: options.includeData });
   const ownsRecorder = options.recorder === undefined;
-  const connection = guardConnection(
-    extension.connect({
-    name: options.name ?? "phenyl",
-    maxAge: options.maxAge ?? 200,
-    features: {
-      pause: true,
-      lock: false,
-      persist: false,
-      export: true,
-      import: false,
-      jump: false,
-      skip: false,
-      reorder: false,
-      dispatch: false,
-      test: false,
-    },
-    })
-  );
   connection.init(recorder.getState());
 
   const sentEvents = new Set<TimelineEntry>();

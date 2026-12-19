@@ -59,7 +59,9 @@ const recorder = createSyncRecorder(client, { persistence, restoreReport: report
 ### 記録しないもの（プライバシー）
 
 - セッション ID、login の資格情報、login の結果は記録しない（`includeData` でも）。
-- エラーは `type` / `at` / `message` / `writeResult` だけ（stack と `detail` は含めない）。
+- エラーは `type` / `at` / `writeResult` / `actionTag` と、ライブラリ自身のエラーの分類 `kind`（`pushResultUnknown` /
+  `requestTimeout` / `validationFailed` など）だけ（stack と `detail` は含めない）。`message` の文（サーバーやアプリの
+  データを引用しうる）は `includeData: true` のときだけ残す。
 - Entity の本文と操作（request の `data`、Entity の origin / head、LocalState の commits）は既定で捨てる。
   `includeData: true` のときだけコピーして残す。書き出しを共有する前に中身を確かめること。
 - 復元で落とした値（`report.issues[].dropped`）は記録しない。`problem` の文は `includeData` のときだけ記録する（既定は `path` だけ）。
@@ -80,7 +82,8 @@ if (process.env.NODE_ENV !== "production") {
 ブラウザの Redux DevTools 拡張（`__REDUX_DEVTOOLS_EXTENSION__`）があれば接続し、事象を
 `phenyl/devtools/request/push/settled` のような action として、LocalState の変化を `phenyl/devtools/state` として送る
 （状態は整形済み: セッション ID なし、本文は `includeData` のときだけ）。拡張が無い環境（React Native でデバッガが無い、Node）では
-何もしない（戻り値の `connected` が `false`）。
+何もしない（戻り値の `connected` が `false`）。拡張の `connect` が例外を投げた・接続を返さなかったときも
+`connected: false` で、何も購読しない。
 
 **読み取り専用**: time travel（jump / skip）・import・dispatch は無効。engine の状態は巻き戻せないので、
 DevTools は観測にだけ使う。既に作った recorder を使う場合は `{ recorder }` を渡す。

@@ -33,7 +33,8 @@ function fakeExtension() {
     extension,
     calls,
     listening: () => listener !== undefined,
-    sent: () => calls.filter((c) => c.method === "send").map((c) => c.args[0].type),
+    sent: () =>
+      calls.filter((c) => c.method === "send").map((c) => c.args[0].type),
   };
 }
 
@@ -85,7 +86,10 @@ describe("connectReduxDevtools", () => {
       },
     });
     expect(init.method).toBe("init");
-    expect(init.args[0]).toMatchObject({ entities: { [ENTITY]: {} }, hasSession: false });
+    expect(init.args[0]).toMatchObject({
+      entities: { [ENTITY]: {} },
+      hasSession: false,
+    });
 
     await follow(env);
     const pulling = env.client.pull({ entityName: ENTITY, id: env.id } as any);
@@ -103,9 +107,15 @@ describe("connectReduxDevtools", () => {
       "phenyl/devtools/operation/end",
     ]);
     const settled = fake.calls.find(
-      (c) => c.method === "send" && c.args[0].type === "phenyl/devtools/request/pull/settled"
+      (c) =>
+        c.method === "send" &&
+        c.args[0].type === "phenyl/devtools/request/pull/settled"
     )!;
-    expect(settled.args[0].payload).toMatchObject({ type: "request", phase: "settled", ok: true });
+    expect(settled.args[0].payload).toMatchObject({
+      type: "request",
+      phase: "settled",
+      ok: true,
+    });
     expect(settled.args[1].entities[ENTITY][env.id]).toMatchObject({
       versionId: env.inserted.versionId,
       commitCount: 0,
@@ -146,7 +156,10 @@ describe("connectReduxDevtools", () => {
       };
       const bridge = connectReduxDevtools(env.client, { extension });
       await follow(env);
-      const pulling = env.client.pull({ entityName: ENTITY, id: env.id } as any);
+      const pulling = env.client.pull({
+        entityName: ENTITY,
+        id: env.id,
+      } as any);
       await flush();
       await env.take("pull").deliver();
       await expect(pulling).resolves.toBeUndefined();
@@ -159,6 +172,44 @@ describe("connectReduxDevtools", () => {
     }
   });
 
+  for (const [name, connect] of [
+    [
+      "throws",
+      () => {
+        throw new Error("no connection");
+      },
+    ],
+    ["returns nothing", () => undefined],
+  ] as const) {
+    it(`an extension whose connect ${name}: not connected, nothing subscribed`, async () => {
+      const env = await setUp();
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const onDevtoolsEvent = vi.spyOn(env.client, "onDevtoolsEvent");
+      const subscribe = vi.spyOn(env.client, "subscribe");
+      const bridge = connectReduxDevtools(env.client, {
+        extension: { connect } as any,
+      });
+      expect(bridge.connected).toBe(false);
+      expect(onDevtoolsEvent).not.toHaveBeenCalled();
+      expect(subscribe).not.toHaveBeenCalled();
+      bridge.disconnect();
+      await follow(env);
+      spy.mockRestore();
+    });
+  }
+
+  it("the sanitized state is computed once per LocalState", async () => {
+    const env = await setUp();
+    const recorder = createSyncRecorder(env.client);
+    const first = recorder.getState();
+    expect(recorder.getState()).toBe(first);
+    await follow(env);
+    const second = recorder.getState();
+    expect(second).not.toBe(first);
+    expect(recorder.getState()).toBe(second);
+    recorder.dispose();
+  });
+
   it("finds the global extension; never sends the session id or entity bodies", async () => {
     const env = await setUp();
     const fake = fakeExtension();
@@ -169,7 +220,9 @@ describe("connectReduxDevtools", () => {
       session: { id: "canary-session", entityName: "user", userId: "u" },
     } as any);
     await follow(env);
-    expect(env.client.getState().session).toMatchObject({ id: "canary-session" });
+    expect(env.client.getState().session).toMatchObject({
+      id: "canary-session",
+    });
     const json = JSON.stringify(fake.calls);
     expect(json).not.toContain("canary-session");
     expect(json).not.toContain("canary-body");

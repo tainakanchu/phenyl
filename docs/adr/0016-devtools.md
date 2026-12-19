@@ -52,6 +52,12 @@ Redux-backed client は middleware の engine のものを読む（connection �
 - engine は時刻を扱わない（所要時間は recorder が自分の時計で `sent` と `settled` の差から求める）。
 - engine の流れに await・`.then`・書き込みを足さない。request の `settled` は transport の promise に**別の枝**として付けた
   反応で観測し、engine が await する promise は transport のものそのまま。操作の `end` はキューの既存の `finally` から呼ぶ。
+  別の枝は `Promise.prototype.then` で付け、中ですべての例外を捕まえ、枝の終わりも `.catch` するので、未処理の reject を
+  作らない。transport が**ネイティブの promise でない thenable** を返したときは枝を付けない（`then` を呼ぶと遅延評価の
+  thenable は request をもう一度始めうる）: その request には `settled` が無い（`sent` とタイムアウトだけ）。
+- 計測（事象の組み立て・エラーの要約・結果の要約）は例外を engine に出さない: 要約は全域関数（null プロトタイプの
+  エラー、例外を投げる getter でも投げない）で、計測の各箇所は捕まえて `onSyncListenerError` に報告する。
+  listener の有無で操作の結果・`state.error`・promise が settle するまでの tick 数が変わらないことをテストで確かめる。
 - 事象はキューに積み、engine が読み取った状態を持っていない時点で配る: 書き込みの直後（ADR-0015 と同じ `writer` の `finally`）、
   操作の終わり、request の settle、それ以外は事象自身のマイクロタスク。listener が engine の読み取りと書き込みの間で
   動くこと（そこで別の操作を始めること）は無い。永続化の事象も同様にマイクロタスクで配る（保存の途中で listener が
@@ -71,10 +77,16 @@ Redux DevTools 拡張も付けて）実行し、**計測していない Redux �
 
 - engine の事象は、セッション ID、login の command（資格情報）、login / logout の結果を**含めない**。エラーは
   `SyncErrorSummary`（`type` / `at` / `message` / `writeResult`。stack と `detail` は含めない）。
+- エラーの `message` の文（サーバーやアプリのデータを引用しうる）は、recorder では `includeData` のときだけ残す。既定では
+  `type` / `at` / `writeResult` / `actionTag` と、ライブラリ自身のエラーの分類 `kind`（`pushResultUnknown` /
+  `deleteResultUnknown` / `pushResultWriteUnknown` / `followUpPull` / `requestTimeout` / `validationFailed`。メッセージの
+  既知の接頭辞で判定）だけ（`RecordedErrorSummary`。request・outcome・persistence・sync の事象と `getState().error`・
+  `export()` のすべて）。生の listener（`onDevtoolsEvent`）には engine の `SyncErrorSummary` がそのまま渡る。
 - Entity の本文と操作は `data` の下にだけ置く（参照のまま。生の listener は自分で扱う）。
 - `createSyncRecorder` は既定で `data` を捨て、`includeData: true` のときだけ JSON でコピーして残す。LocalState も整形する
   （`SanitizedLocalState`: versionId・commit 数・Operation ID・unreachedCommits の件数・通信中の request 数・オンラインか・
-  `state.error` の `type` / `at` / `message` / `actionTag`・セッションの有無。本文（origin / head / commits）は `includeData` のときだけ）。
+  `state.error` の `type` / `at` / `actionTag` / `kind`（`message` は `includeData` のときだけ）・セッションの有無。本文（origin / head / commits）は
+  `includeData` のときだけ）。`getState()` は LocalState ごとに一度だけ計算する（同じ LocalState なら同じオブジェクト）。
   セッション ID は `includeData` でも残さない。復元の `issues[].dropped`（本文やセッションを含みうる）は記録せず、
   `problem`（データについてのエラーメッセージを含みうる）は `includeData` のときだけ記録する（既定は `path` だけ）。
 - recorder の購読者と Redux DevTools 拡張の例外は報告（`reportListenerError`）するだけで client に投げない（Redux store は
@@ -84,7 +96,8 @@ Redux DevTools 拡張も付けて）実行し、**計測していない Redux �
 ### `@phenyl/devtools`
 
 devDependency として入れる想定の新パッケージ。アプリが呼ばない限り何も動かない（`sideEffects: false`、import しただけでは
-何も購読しない）。依存は `@phenyl/client`（型）だけで、React は任意の peer。
+何も購読しない）。依存は `@phenyl/client`（型と、実行時の import: `reportListenerError`、エラーの述語
+`isPushResultUnknownError` など）で、React は任意の peer。
 
 | entry | 内容 | 環境 |
 |---|---|---|
@@ -102,6 +115,8 @@ devDependency として入れる想定の新パッケージ。アプリが呼ば
   `__REDUX_DEVTOOLS_EXTENSION__`、または `extension` オプション）に接続し、recorder の各事象を
   `phenyl/devtools/<type>[/<method>][/<phase>]` action として、LocalState の変化を `phenyl/devtools/state` として、
   整形した LocalState とともに送る。拡張が無ければ何もしない（`connected: false`。RN・Node・本番で安全）。
+  拡張の `connect` は recorder を作る前に呼び、例外を投げた（報告する）・connection を返さなかったときも `connected: false` で、
+  何も作らず購読もしない。
   グローバルの参照は typeof で守った一箇所だけ。
 - **読み取り専用**: time travel（jump / skip / reorder）・import・dispatch・persist は無効にし、拡張からのメッセージは
   購読しない（無視する）。engine の状態（キュー・lineage・ブロック）は巻き戻せないため。
@@ -117,5 +132,6 @@ devDependency として入れる想定の新パッケージ。アプリが呼ば
 - `request` の `settled` は engine が応答を処理する前に配られることがある（応答の到着の記録）。処理の結果は後に続く
   `outcome` / `registry` / `unknownBlock` / `sync` と LocalState で分かる。
 - タイムアウトした request の遅れた応答も `settled` として記録される（`timeout` の後）。
+- ネイティブの promise でない thenable を返す transport の request には `settled` が記録されない。
 - 生の listener（`onDevtoolsEvent`）には `data` が参照で渡る。保持する場合はコピーする（recorder はコピーする）。
 - 内部の追いつき・検証の pull も `request` として現れる（`operation` は公開された操作の単位）。

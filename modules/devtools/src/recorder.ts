@@ -1,4 +1,11 @@
-import { reportListenerError } from "@phenyl/client";
+import {
+  isDeleteResultUnknownError,
+  isFollowUpPullError,
+  isPushResultUnknownError,
+  isPushResultWriteUnknownError,
+  isRequestTimeoutError,
+  reportListenerError,
+} from "@phenyl/client";
 import type {
   DevtoolsEvent,
   DevtoolsPersistenceEvent,
@@ -6,6 +13,7 @@ import type {
   Persistence,
   RestoreReport,
   SyncConflict,
+  SyncErrorSummary,
   SyncEvent,
 } from "@phenyl/client";
 
@@ -24,6 +32,23 @@ export interface RecordableClient {
   getConflicts?(entityName?: string, id?: string): readonly SyncConflict[];
   subscribeConflicts?(listener: () => void): () => void;
 }
+
+/**
+ * An error as a recorder keeps it (in its events and `getState().error`):
+ * no stack, no `detail`, and the message text only with `includeData`.
+ * `kind` names the library's own errors (`pushResultUnknown`,
+ * `deleteResultUnknown`, `pushResultWriteUnknown`, `followUpPull`,
+ * `requestTimeout`, `validationFailed`), recognized by their message.
+ */
+export type RecordedErrorSummary = {
+  type?: string;
+  at?: string;
+  writeResult?: string;
+  actionTag?: string;
+  kind?: string;
+  /** Only with `includeData`. */
+  message?: string;
+};
 
 /** A restore of a persisted LocalState (`recordRestore`), without the dropped values. */
 export type DevtoolsRestoreEvent = {
@@ -88,14 +113,18 @@ export type EntitySyncView = {
 export type SanitizedLocalState = {
   entities: {
     [entityName: string]: {
-      [id: string]: Omit<EntitySyncView, "entityName" | "id" | "unknownBlocks" | "conflicts" | "inFlight"> & {
+      [id: string]: Omit<
+        EntitySyncView,
+        "entityName" | "id" | "unknownBlocks" | "conflicts" | "inFlight"
+      > & {
         commits?: unknown[];
       };
     };
   };
   unreachedCommits: { entityName: string; id: string; commitCount: number }[];
   network: { requests: number; isOnline: boolean };
-  error?: { type?: string; at?: string; message?: string; actionTag?: string };
+  /** `state.error` (`RecordedErrorSummary`). */
+  error?: RecordedErrorSummary;
   /** Whether there is a session (never its id). */
   hasSession: boolean;
 };
@@ -202,6 +231,7 @@ export function createSyncRecorder(
   let entitiesCache:
     | { state: unknown; version: number; value: readonly EntitySyncView[] }
     | undefined;
+  let stateCache: { state: unknown; value: SanitizedLocalState } | undefined;
   /** Bumped on each change that may change `getEntities` besides the state. */
   let version = 0;
   const listeners = new Set<() => void>();
@@ -222,7 +252,11 @@ export function createSyncRecorder(
 
   const record = (event: RecordedEvent) => {
     const time = now();
-    const entry = { ...sanitizeEvent(event, includeData), seq: ++seq, time } as TimelineEntry;
+    const entry = {
+      ...sanitizeEvent(event, includeData),
+      seq: ++seq,
+      time,
+    } as TimelineEntry;
     if (event.type === "request") {
       if (event.phase === "sent") {
         remember(requestStarts, event.requestId, time);
@@ -304,7 +338,13 @@ export function createSyncRecorder(
       return value;
     },
     getState() {
-      return sanitizeState(client.getState(), includeData);
+      // Computed once per LocalState (it is immutable): the Redux DevTools
+      // bridge sends it with every event.
+      const state = client.getState();
+      if (stateCache === undefined || stateCache.state !== state) {
+        stateCache = { state, value: sanitizeState(state, includeData) };
+      }
+      return stateCache.value;
     },
     subscribe(listener) {
       const wrapped = () => listener();
@@ -363,15 +403,71 @@ export function sanitizeEvent(
     const copy: typeof event = { ...rest };
     if (rest.operationIds) copy.operationIds = [...rest.operationIds];
     if (rest.result) copy.result = copyJSON(rest.result) as typeof rest.result;
-    if (rest.error) copy.error = { ...rest.error };
+    if (rest.error) copy.error = errorView(rest.error, includeData);
     if (includeData && data !== undefined) copy.data = copyJSON(data);
     return copy;
   }
   if (event.type === "sync") {
     // Already sanitized by the engine (`SyncErrorSummary`); copied.
-    return { type: "sync", event: copyJSON(event.event) as SyncEvent };
+    const copy = copyJSON(event.event) as SyncEvent;
+    if (event.event.error) {
+      copy.error = errorView(event.event.error, includeData);
+    }
+    return { type: "sync", event: copy };
   }
-  return copyJSON(event) as RecordedEvent;
+  const copy = copyJSON(event) as RecordedEvent & {
+    error?: SyncErrorSummary;
+    followUpError?: SyncErrorSummary;
+  };
+  const original = event as { error?: unknown; followUpError?: unknown };
+  if (original.error != null) {
+    copy.error = errorView(original.error, includeData);
+  }
+  if (original.followUpError != null) {
+    copy.followUpError = errorView(original.followUpError, includeData);
+  }
+  return copy;
+}
+
+/**
+ * The library errors recognized by their message (`kind` of
+ * `RecordedErrorSummary`), checked in this order.
+ */
+const LIBRARY_ERROR_KINDS: [string, (error: unknown) => boolean][] = [
+  ["pushResultUnknown", isPushResultUnknownError],
+  ["deleteResultUnknown", isDeleteResultUnknownError],
+  ["pushResultWriteUnknown", isPushResultWriteUnknownError],
+  ["followUpPull", isFollowUpPullError],
+  ["requestTimeout", isRequestTimeoutError],
+  [
+    "validationFailed",
+    (error) =>
+      typeof (error as { message?: unknown }).message === "string" &&
+      (error as { message: string }).message.startsWith("Validation Failed."),
+  ],
+];
+
+/**
+ * An error summary as recorded (`RecordedErrorSummary`): `type`, `at`,
+ * `writeResult`, `actionTag` and, for the library's own errors, their
+ * `kind`. The message text (it may quote application or server data) only
+ * with `includeData`.
+ */
+export function errorView(error: unknown, includeData: boolean): any {
+  const out: RecordedErrorSummary = {};
+  if (error == null || typeof error !== "object") return out;
+  try {
+    const e = error as Record<string, unknown>;
+    for (const key of ["type", "at", "writeResult", "actionTag"] as const) {
+      if (typeof e[key] === "string") (out as any)[key] = e[key];
+    }
+    const kind = LIBRARY_ERROR_KINDS.find(([, is]) => is(error))?.[0];
+    if (kind !== undefined) out.kind = kind;
+    if (includeData && typeof e.message === "string") out.message = e.message;
+  } catch {
+    // An error that cannot be read: what was read so far.
+  }
+  return out;
 }
 
 function restoreEventOf(
@@ -499,17 +595,9 @@ export function sanitizeState(
     },
     ...(error
       ? {
-          error: pick(error, ["type", "at", "message", "actionTag"]),
+          error: errorView(error, includeData),
         }
       : {}),
     hasSession: state?.session != null,
   };
-}
-
-function pick(value: any, keys: string[]) {
-  const out: any = {};
-  for (const key of keys) {
-    if (typeof value[key] === "string") out[key] = value[key];
-  }
-  return out;
 }

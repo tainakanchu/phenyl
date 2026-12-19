@@ -110,7 +110,10 @@ function describe(entry: TimelineEntry): string {
   }
   if ("tag" in entry && entry.tag !== undefined) parts.push(`tag=${entry.tag}`);
   if (entry.type === "request" && entry.ok === false && entry.error) {
-    parts.push(`error=${entry.error.type ?? ""} ${entry.error.message}`);
+    const e = entry.error as { type?: string; kind?: string; message?: string };
+    parts.push(
+      `error=${[e.type, e.kind, e.message].filter(Boolean).join(" ")}`
+    );
   }
   if (entry.type === "outcome") parts.push(entry.status);
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs}ms`);

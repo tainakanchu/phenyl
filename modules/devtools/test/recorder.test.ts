@@ -92,16 +92,16 @@ function shape(events: readonly TimelineEntry[]): string[] {
       e.type === "operation"
         ? `${e.operation}:${e.phase}`
         : e.type === "request"
-          ? `${e.method}:${e.phase}`
-          : e.type === "unknownBlock"
-            ? e.change
-            : e.type === "sync"
-              ? e.event.kind
-              : e.type === "outcome"
-                ? e.status
-                : e.type === "persistence"
-                  ? `${e.action}:${e.phase}`
-                  : "";
+        ? `${e.method}:${e.phase}`
+        : e.type === "unknownBlock"
+        ? e.change
+        : e.type === "sync"
+        ? e.event.kind
+        : e.type === "outcome"
+        ? e.status
+        : e.type === "persistence"
+        ? `${e.action}:${e.phase}`
+        : "";
     return detail ? `${e.type} ${detail}` : e.type;
   });
 }
@@ -109,7 +109,10 @@ function shape(events: readonly TimelineEntry[]): string[] {
 const A = { $inc: { n: 1 } };
 
 /** Delivers every request until `op` settles. */
-async function drain(env: { controllable: { pending: any[] }; take: any }, op: Promise<unknown>) {
+async function drain(
+  env: { controllable: { pending: any[] }; take: any },
+  op: Promise<unknown>
+) {
   let done = false;
   const settled = op.finally(() => {
     done = true;
@@ -158,7 +161,10 @@ describe.each(FRONT_ENDS)("createSyncRecorder (%s)", (frontEnd) => {
       requestId: sent.requestId,
       ok: true,
       durationMs: 5,
-      result: { appliedOperationIds: sent.operationIds, duplicateOperationIds: [] },
+      result: {
+        appliedOperationIds: sent.operationIds,
+        duplicateOperationIds: [],
+      },
     });
     expect(settled).not.toHaveProperty("data");
     expect(events.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -189,7 +195,9 @@ describe.each(FRONT_ENDS)("createSyncRecorder (%s)", (frontEnd) => {
     await env.take("pull").deliver();
     await Promise.all([pushing, pulling]);
     await flush();
-    const events = env.recorder.getEvents().filter((e) => e.type === "operation" || e.type === "request");
+    const events = env.recorder
+      .getEvents()
+      .filter((e) => e.type === "operation" || e.type === "request");
     expect(shape(events)).toEqual([
       "operation push:start",
       "operation push:run",
@@ -271,6 +279,14 @@ describe.each(FRONT_ENDS)("createSyncRecorder (%s)", (frontEnd) => {
       .find((e) => e.type === "request" && e.phase === "timeout") as any;
     expect(timeout.timeoutMs).toBe(20);
     expect(env.recorder.getEntities()[0].unknownBlocks).toEqual([]);
+    // The library's own errors keep their classification, not their text.
+    const unknownEvent = env.recorder
+      .getEvents()
+      .find((e) => e.type === "sync" && e.event.kind === "unknown") as any;
+    expect(unknownEvent.event.error).toMatchObject({
+      kind: "pushResultUnknown",
+    });
+    expect(unknownEvent.event.error).not.toHaveProperty("message");
   });
 
   it("deduplication: a push of unknown result resent and reported as duplicate", async () => {
@@ -330,10 +346,37 @@ describe.each(FRONT_ENDS)("createSyncRecorder (%s)", (frontEnd) => {
       .find((e) => e.type === "request" && e.phase === "settled") as any;
     expect(settled).toMatchObject({
       ok: false,
-      error: { type: "Forbidden", at: "server", message: "forbidden here" },
+      error: { type: "Forbidden", at: "server" },
     });
     expect(JSON.stringify(env.recorder.export())).not.toContain("canary");
+    // The server's message text only with includeData (request, outcome,
+    // sync event, state.error).
+    expect(JSON.stringify(env.recorder.export())).not.toContain(
+      "forbidden here"
+    );
     expect(shape(env.recorder.getEvents())).toContain("sync unauthorized");
+    expect(env.recorder.getState().error).toEqual({
+      type: "Forbidden",
+      at: "server",
+      actionTag: expect.any(String),
+    });
+  });
+
+  it("a failed push with includeData: the message is kept", async () => {
+    const env = await createEnv(frontEnd, { recorder: { includeData: true } });
+    await env.counter.commit(A);
+    const pushing = env.counter.push();
+    await flush();
+    env.take("push").fail(createServerError("forbidden here", "Forbidden"));
+    await pushing;
+    await flush();
+    const settled = env.recorder
+      .getEvents()
+      .find((e) => e.type === "request" && e.phase === "settled") as any;
+    expect(settled.error).toMatchObject({ message: "forbidden here" });
+    expect(env.recorder.getState().error).toMatchObject({
+      message: "forbidden here",
+    });
   });
 });
 
@@ -498,14 +541,24 @@ describe("createSyncRecorder: ring buffer, snapshots, export", () => {
   it("an older client without onDevtoolsEvent: only its sync events", () => {
     const listeners: ((event: any) => void)[] = [];
     const recorder = createSyncRecorder({
-      getState: () => ({ entities: {}, unreachedCommits: [], network: { requests: [], isOnline: true } }),
+      getState: () => ({
+        entities: {},
+        unreachedCommits: [],
+        network: { requests: [], isOnline: true },
+      }),
       subscribe: () => () => {},
       onSyncEvent: (listener) => {
         listeners.push(listener);
         return () => {};
       },
     });
-    listeners[0]({ kind: "deleted", entityName: "e", id: "1", source: "pull", resolutions: [] });
+    listeners[0]({
+      kind: "deleted",
+      entityName: "e",
+      id: "1",
+      source: "pull",
+      resolutions: [],
+    });
     expect(shape(recorder.getEvents())).toEqual(["sync deleted"]);
   });
 });
@@ -543,7 +596,10 @@ describe("createSyncRecorder: persistence", () => {
     const types = shape(recorder.getEvents());
     expect(types[0]).toBe("restore");
     expect(types).toEqual(
-      expect.arrayContaining(["persistence save:start", "persistence save:done"])
+      expect.arrayContaining([
+        "persistence save:start",
+        "persistence save:done",
+      ])
     );
     const restore = recorder.getEvents()[0] as any;
     expect(restore).toMatchObject({ status: "repaired", format: 1 });
@@ -575,9 +631,10 @@ describe("createSyncRecorder: persistence", () => {
         type: "persistence",
         action: "save",
         phase: "failed",
-        error: { message: "quota exceeded" },
+        error: {},
       })
     );
+    expect(JSON.stringify(recorder.export())).not.toContain("quota exceeded");
     await persistence.stop();
   });
 });

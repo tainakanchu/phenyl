@@ -3,6 +3,7 @@ export type {
   DevtoolsRestoreEvent,
   EntitySyncView,
   RecordableClient,
+  RecordedErrorSummary,
   RecordedEvent,
   SanitizedLocalState,
   SyncRecorder,
