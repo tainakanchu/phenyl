@@ -112,7 +112,7 @@
 - ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で扱う）、
   未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
 
-## Phase 6 — 次世代同期プロトコル ⬜
+## Phase 6 — 次世代同期プロトコル ✅
 
 - ✅ Operation ID の wire 対応とサーバー側重複排除（ADR-0012。ADR-0004 を実装）: `PushCommand.operationIds`（追加のみ）、`_PhenylMeta.versions[].opId`、
   既知の ID が先頭部分なら飛ばして残りを適用（それ以外・窓の外は `"unknown"` で拒否）、応答の `appliedOperationIds` / `duplicateOperationIds`。memory-db / mongodb でテスト、golden に追加
@@ -130,4 +130,10 @@
   sync-core の純関数（全 sp2 演算子の変更パス、セグメント単位の重なり、自分の操作のエコーの除去。property test: 重ならない操作は可換）、
   `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`（メモリのみ。LocalState・action・request は増えない）、
   解決の補助 `keepLocal` / `discardLocal` / `retryPush`、`useConflicts`。実 in-memory サーバーで `createClient` と Redux-backed client の両方、React 18 でもテスト
-- DevTools
+- ✅ DevTools（ADR-0016。追加のみ）: engine の観測チャネル `onDevtoolsEvent` / `getDevtoolsSnapshot`（キューで待った操作、request の送信・結果・タイムアウト、
+  lineage の更新、結果不明のブロック、確定 ID のレジストリ、outcome、競合の事象。永続化の保存は `Persistence.onDevtoolsEvent`）。
+  listener が無ければ何も作らず、engine の流れに await・書き込みを足さない（事象は書き込みの直後・操作の終わり・自身のマイクロタスクで配る）。
+  新パッケージ `@phenyl/devtools`: `createSyncRecorder`（リングバッファ、Entity ごとの同期状態、`export()` の `format: 1`、
+  セッション ID なし・本文は `includeData` のときだけ）、`connectReduxDevtools`（`createClient` のアプリ用、読み取り専用、拡張が無ければ何もしない）、
+  `usePhenylDevtools`（RN 可）、`PhenylDevtoolsPanel`（`@phenyl/devtools/web`）。
+  同期シナリオとランダム差分テストを全 client front-end に recorder（と例外を投げる listener）を付けて流し、計測しない Redux 経路と一致することを確認。React 18 でもテスト

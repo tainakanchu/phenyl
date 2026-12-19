@@ -80,6 +80,13 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 - `repush` には無い（一つの tag で複数のエントリを送るため）。
 - 独自の `SyncWriter` の例外で操作が reject した場合は結果を返さない（`reject` の扱いは上記のとおり）。
 
+### 開発用の観測（ADR-0016）
+
+`client.onDevtoolsEvent(listener)` は engine の事象（キューで待った操作、request の送信・結果・タイムアウト、lineage の更新、
+結果不明のブロック、確定した Operation ID、outcome、競合の事象）を、`client.getDevtoolsSnapshot()` は engine のメモリ上の記録の
+写しを返す。観測だけで、同期の挙動は変わらない。セッション ID・資格情報は含まず、Entity の本文と操作は `data` の下に参照で入る。
+通常は `@phenyl/devtools` の `createSyncRecorder` / `connectReduxDevtools` / `usePhenylDevtools` から使う（整形とコピーをする）。
+
 ### 競合の分類と通知（ADR-0015）
 
 サーバーは push を最新版の上に適用する（受信順。`versionId` による競合検出はしない）。client は勝者を決めず（LWW にしない）、

@@ -22,6 +22,7 @@ graph TD
     store["✅ Store interface<br/>createLocalStore"]
     client["✅ createClient / entity()"]
     react["✅ @phenyl/react hooks"]
+    devtools["✅ @phenyl/devtools<br/>recorder / DevTools bridge"]
     redux["@phenyl/redux<br/>(adapter)"]
     transport["🚧 Transport<br/>HTTP / WS / in-memory"]
   end
@@ -37,6 +38,7 @@ graph TD
   engine --> transport
   client --> engine
   react --> client
+  devtools --> client
   redux --> engine
   transport --> interfaces
   restapi --> central --> db
@@ -97,6 +99,10 @@ Core を使って副作用を実行する層。責務:
   `samePath`（変更パスの重なり。自分の操作のエコーは除く）/ `rebased` / `deleted` / `unauthorized` / `invalid` / `unknown` の事象を
   対応する書き込みの直後に配る（`onSyncEvent`）。現在の競合は Entity ごとにメモリに持つ（`getConflicts` / `subscribeConflicts`。LocalState・action は増えない）。
   勝者は決めない（LWW にしない）: サーバーの受信順がそのまま結果。パスの計算・重なり・分類は sync-core の純関数（`changedPaths` / `overlappingPaths` / `classifyRebase`）。
+- ✅ 開発用の観測（Phase 6、ADR-0016）: `onDevtoolsEvent` / `getDevtoolsSnapshot` で、キューで待った操作・request の送信と結果・タイムアウト・
+  lineage の更新・結果不明のブロック・確定 ID・outcome・競合の事象を配る。観測だけで、request・書き込み・タイミングは変えない
+  （listener が無ければ何も作らない。engine の流れに await を足さず、事象は engine が状態を読み取っていない時点で配る）。
+  セッション ID・資格情報は含めず、本文と操作は `data` の下だけ。利用者向けの道具は `@phenyl/devtools`（§6）。
 
 実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
 `@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
@@ -233,6 +239,9 @@ if (!user.data) return <Loading />
 - ✅ `createPhenylHooks<TM, C>()` で Entity 名の検査と Entity 型の推論（型テストあり）。
 - ✅ React Native 互換: `src` は DOM API / `react-dom` を使わない（DOM 型なしの build、oxlint、テストで検査）。実機での確認は 🚧。
 - ✅ React 18 / 19 の両方でテストを実行する（`modules/react-react18`）。
+- ✅ DevTools（`@phenyl/devtools`、ADR-0016）: `createSyncRecorder`（engine の事象の timeline と Entity ごとの同期状態、整形済みの書き出し）、
+  `connectReduxDevtools`（`createClient` のアプリを Redux DevTools 拡張で見る。読み取り専用）、`usePhenylDevtools`（`@phenyl/devtools/react`、RN 可）、
+  Web 用の `PhenylDevtoolsPanel`（`@phenyl/devtools/web`）。React は任意の peer で、主 entry は React を読まない。
 - 購読と取得を分けることで、オフライン時・Redux 併用時の挙動を単純に保つ。
 
 ## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）

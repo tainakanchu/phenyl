@@ -458,6 +458,22 @@ await client.resume(); // repush と違い、送信中に終わった commit も
   `useConflicts` に移す。
 - `samePath` は通知であって、データは変えない。サーバーの受信順（push は他者の操作の後に適用）がそのまま結果である。
 
+## Phase 6: DevTools（ADR-0016。追加のみ）
+
+ワイヤプロトコル・LocalState・action・`state.error`・outcome・同期のタイミングは変わらない。使わなければ何も変わらない。
+
+| 追加 | 内容 |
+|---|---|
+| `client.onDevtoolsEvent(listener)` / `client.getDevtoolsSnapshot()`（`PhenylClient`・`ReduxPhenylClient`） | engine の観測事象と、メモリ上の記録（結果不明のブロック・送信中の push・重複排除の証明）の写し |
+| `SyncEngine.onDevtoolsEvent` / `getDevtoolsSnapshot` | 同上（engine を直接使う場合） |
+| `Persistence.onDevtoolsEvent`（`createPersistence` の戻り値。インターフェースでは任意） | 保存・削除の開始と結果 |
+| `@phenyl/devtools`（新パッケージ） | `createSyncRecorder` / `connectReduxDevtools`、`@phenyl/devtools/react` の `usePhenylDevtools`、`@phenyl/devtools/web` の `PhenylDevtoolsPanel` |
+
+- 古い版の `@phenyl/redux` の middleware に接続した Redux-backed client では、事象が来ず snapshot は空になる（recorder はそのまま動く）。
+- 独自の `Persistence` 実装は変更不要（`onDevtoolsEvent` は任意。無ければ保存の事象を記録しないだけ）。
+- Redux DevTools へは読み取り専用で送る（time travel は使えない）。本番ビルドでは呼ばないか、拡張の無い環境では何もしない。
+- 記録・送信する値はセッション ID を含まず、Entity の本文は `includeData: true` のときだけ含む。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
