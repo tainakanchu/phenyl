@@ -116,6 +116,8 @@ pnpm format:check   # check
 pnpm format         # rewrite
 ```
 
+Commits that only reformat the tree are listed in `.git-blame-ignore-revs`. GitHub's blame view skips them; for `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once. Keep such commits free of other changes, and add their full hash to the file in a follow-up commit.
+
 ## Compilation
 
 ```
