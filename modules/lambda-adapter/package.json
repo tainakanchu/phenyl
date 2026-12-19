@@ -49,8 +49,9 @@
   "scripts": {
     "build": "node ../../scripts/build-package.mjs",
     "clean": "rm -rf lib",
-    "lint": "oxlint src",
-    "lint:fix": "oxlint --fix src",
+    "test": "vitest run",
+    "lint": "oxlint src test",
+    "lint:fix": "oxlint --fix src test",
     "type-check": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json --watch"
   },
