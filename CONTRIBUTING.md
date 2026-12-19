@@ -100,9 +100,9 @@ brew install mongodb-community
 ```
 
 ## Lint and format
-Linting uses [oxlint](https://oxc.rs/docs/guide/usage/linter) (rules in `.oxlintrc.json`). `pnpm lint` only reports; it never rewrites files.
+Linting uses [oxlint](https://oxc.rs/docs/guide/usage/linter) (rules in `.oxlintrc.json`; packages that do not pass the full rule set yet use `.oxlintrc.ts-comments.json`, which only enforces the rule below). `pnpm lint` only reports; it never rewrites files.
 
-`// @ts-ignore` and `// @ts-nocheck` are not allowed (`typescript/ban-ts-comment`). Fix the type instead; where a suppression is really needed (for example a test that passes invalid input on purpose), use `// @ts-expect-error` followed by the reason.
+`// @ts-ignore` is not allowed, and `// @ts-nocheck` needs a description (`typescript/ban-ts-comment`; the only one is a frozen legacy copy used by a differential test). Fix the type instead; where a suppression is really needed (for example a test that passes invalid input on purpose), use `// @ts-expect-error` followed by the reason.
 
 ```bash
 pnpm lint       # check
