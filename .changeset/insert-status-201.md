@@ -2,6 +2,9 @@
 "@phenyl/http-rules": major
 "@phenyl/rest-api": major
 "@phenyl/central-state": major
+"@phenyl/express": major
+"@phenyl/http-server": major
+"@phenyl/lambda-adapter": major
 ---
 
 Server response changes (wire protocol):

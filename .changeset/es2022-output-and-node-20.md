@@ -1,8 +1,6 @@
 ---
 "@phenyl/api-explorer": major
 "@phenyl/central-state": major
-"@phenyl/client": major
-"@phenyl/devtools": major
 "@phenyl/express": major
 "@phenyl/http-client": major
 "@phenyl/http-rules": major
@@ -11,12 +9,10 @@
 "@phenyl/lambda-adapter": major
 "@phenyl/memory-db": major
 "@phenyl/mongodb": major
-"@phenyl/react": major
 "@phenyl/redux": major
 "@phenyl/rest-api": major
 "@phenyl/standards": major
 "@phenyl/state": major
-"@phenyl/sync-core": major
 "@phenyl/utils": major
 "@phenyl/websocket-client": major
 "@phenyl/websocket-server": major
