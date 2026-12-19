@@ -45,7 +45,10 @@ export class PhenylExpressMiddlewareCreator {
         path,
       };
       if (query != null) {
-        // @ts-ignore Type 'ParsedQs' is not assignable to type 'QueryStringParams'
+        // Known type mismatch: express parses repeated or bracketed keys
+        // (`?a=1&a=2`, `?a[b]=1`) into arrays / objects, while
+        // QueryStringParams only allows strings. Not handled here.
+        // @ts-expect-error ParsedQs values are not always strings
         encodedHttpRequest.qsParams = query;
       }
       if (!body) {
@@ -98,7 +101,10 @@ export class PhenylExpressMiddlewareCreator {
         path,
       };
       if (query != null) {
-        // @ts-ignore Type 'ParsedQs' is not assignable to type 'QueryStringParams'
+        // Known type mismatch: express parses repeated or bracketed keys
+        // (`?a=1&a=2`, `?a[b]=1`) into arrays / objects, while
+        // QueryStringParams only allows strings. Not handled here.
+        // @ts-expect-error ParsedQs values are not always strings
         encodedHttpRequest.qsParams = query;
       }
       if (!body) {
@@ -118,7 +124,5 @@ export class PhenylExpressMiddlewareCreator {
   }
 }
 
-export const {
-  createPhenylApiMiddleware,
-  createPhenylMiddleware,
-} = PhenylExpressMiddlewareCreator;
+export const { createPhenylApiMiddleware, createPhenylMiddleware } =
+  PhenylExpressMiddlewareCreator;
