@@ -76,13 +76,20 @@ async function createEnv(
 
 /** Starts `op`, delivers every request it sends, and awaits it. */
 async function settled<T>(env: { pending: any[] } & any, op: Promise<T>) {
+  // Observed now: a rejection before the end is returned, not unhandled.
+  const result = op.then(
+    (value) => ({ ok: true as const, value }),
+    (error) => ({ ok: false as const, error })
+  );
   for (let i = 0; i < 10; i++) {
     await flush();
     const call = env.controllable.pending[0];
     if (!call) break;
     env.take().deliver();
   }
-  return op;
+  const r = await result;
+  if (!r.ok) throw r.error;
+  return r.value;
 }
 
 for (const frontEnd of FRONT_ENDS) {
