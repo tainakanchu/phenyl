@@ -80,6 +80,44 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 - `repush` には無い（一つの tag で複数のエントリを送るため）。
 - 独自の `SyncWriter` の例外で操作が reject した場合は結果を返さない（`reject` の扱いは上記のとおり）。
 
+### 競合の分類と通知（ADR-0015）
+
+サーバーは push を最新版の上に適用する（受信順。`versionId` による競合検出はしない）。client は勝者を決めず（LWW にしない）、
+観測した事象を Entity ごとに分類して通知する。LocalState・action・request は増えない（メモリのみ。再起動で消える）。
+
+```ts
+const off = client.onSyncEvent((e) => log(e.kind, e.entityName, e.id, e.paths))
+const conflicts = client.getConflicts("memo", id) // 変わるまで同じ凍結した配列
+const unsubscribe = client.subscribeConflicts(() => render())
+```
+
+| `kind` | 意味 | `resolutions`（推奨する解決） |
+|---|---|---|
+| `rebased`（通知のみ） | サーバーに他者の操作があったが、ローカルの操作と変更パスが重ならなかった | — |
+| `samePath`（`paths`） | 他者の操作とローカルの操作の変更パスが重なった（`a.b` と `a.b.c` も）。`source: "push"` はサーバーが自分の操作を他者の後に適用済み、`"pull"` / `"patch"` は未送信の commits が push すると他者の後に適用される | push: `dismiss`。pull / patch: `keepLocal` / `discardLocal` / `dismiss` |
+| `deleted` | 追従中の Entity にサーバーが NotFound（サーバーで削除された） | `unfollow` |
+| `unauthorized`（`reason`） | Unauthorized（`unauthenticated`: セッション無し・失効、`authorize` が false）/ Forbidden（`forbidden`: 定義が投げた） | `reauthenticate` → `retryPush`、`discardLocal` |
+| `invalid` | 検証で拒否された（`"Validation Failed."`、その他の BadRequest）。同じ commits はまた拒否される | `discardLocal` |
+| `unknown`（`reason`） | 結果不明の push / delete、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト | `resolveUnknown` / `pull` |
+
+- 事象には `source`（`push` / `pull` / `patch` / `delete`）、`tag`（あれば）、整形したエラー（`type` / `at` / `message` / `writeResult` だけ。
+  stack と `detail` は含めない）が付く。事象は対応する LocalState の書き込みの直後に配られる。listener の例外は `onSyncListenerError`
+  （既定は `console.error`）に報告され、操作は続く。
+- 自分の操作のエコー（送信中の push の VersionDiff、古くなった push の後の pull に含まれる自分の push）は他者の操作として扱わない。
+  全体の Entity を返す応答（`hasEntity: 1` など）では `samePath` / `rebased` を判定しない。
+- NetworkFailed は競合ではない（`unreachedCommits` に入り、再送の対象）。
+- 競合は、成り立たなくなったとき（push の確定で `samePath` 以外、pull の成功で `deleted` と pull で解ける `unknown`、ブロックの解除）、
+  Entity の follow し直し・unfollow・delete・`resolveUnknown`・logout・reset、`dismissConflict(entity, kind?)` で消える。
+- `state.error` は従来どおり記録される。`classifySyncFailure(error)` は outcome の `error` にも使える。
+
+解決の補助（アプリが明示的に呼ぶ。既存の操作の組み合わせで、Redux-backed client でも同じ）:
+
+| メソッド | すること |
+|---|---|
+| `keepLocal(entity)` | `samePath` を消して commits をそのまま push する（サーバーは他者の後に適用する。何もマージしない）。push の outcome で resolve |
+| `discardLocal(entity)` | commits を捨ててサーバーの状態を取る: 確定済みの origin / versionId で follow し直し、pull する。結果不明の push はサーバーで適用されているかもしれない。`deleted` には使わない（unfollow する） |
+| `retryPush(entity)` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明があれば先に `resolveUnknown(entity, "retry")`（二重適用の可能性を受け入れる）。push の outcome で resolve |
+
 ### Operation ID（ADR-0007）
 
 commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持つ。Phase 6 からは push の `operationIds` としてサーバーにも送る（下記「サーバー側重複排除」）。

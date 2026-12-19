@@ -118,12 +118,12 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | 障害 | 判定可能性 | 方針 |
 |---|---|---|
 | 送信前の失敗 | 可能（NetworkFailed かつ未送信） | commits に残し再送してよい |
-| サーバー処理中の失敗（`detail.writeResult: "notApplied"` の印、または印の無い `InternalServer` 以外） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
+| サーバー処理中の失敗（`detail.writeResult: "notApplied"` の印、または印の無い `InternalServer` 以外） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（`unauthorized` / `invalid`、§8.2。ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
 | `"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な push 応答 | **不可能** | サーバーが書き込みの後に失敗した（トランザクション終了・ロールバックの失敗、実行後の throw）か、旧サーバーで区別できない。タイムアウトと同じく「結果不明」: `PUSH_RESULT_UNKNOWN_ERROR_PREFIX`（delete は `DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）の error を記録し、commits を残し、その Entity を push しない。すぐに pull で確認し、送信時の versionId が返れば適用されていないので解除する（失敗として扱う。delete は Entity があれば versionId によらず解除）。確認はクライアントが送信時にサーバーの最新にいたことを前提にし、遅れていた場合は `resolveUnknown`・follow し直しでしか解けない。他は後の pull・`resolveUnknown`・follow し直しで解ける（`requestTimeoutMs` の有無によらない。ADR-0009「サーバーの印と InternalServer」「pull による確認」） |
 | 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）を処理するまで（または `resolveUnknown`・follow し直すまで）その Entity を push しない。タイムアウトした delete も同様に push を止める（ADR-0009）。Phase 6（ADR-0012）: サーバーが重複排除することを応答で確かめた後は、次の push が同じ Operation ID で再送して確定する（ブロックしない） |
 | オフライン復帰 | — | 通信状態の検出はアプリ（`offline()` / `online()`）。`isOnline` は push を止めない。復帰後は `resume()`（commits のある Entity をすべて push。`resumeOnOnline` で `online()` から自動。ADR-0014） |
 | 再起動 | 不可能（送信中だったかは分からない） | ADR-0014: 永続化するのは `entities`（`head` は復元時に再計算）・`unreachedCommits`・選んだ場合の `session`。`network.requests`・`isOnline`・`error`・engine のメモリ上の記録（確定済み ID、結果不明の push、重複排除の証明）は引き継がない（ブロックも外れる）。`restoreLocalState` の後 `resume()` で全 commits を push する（送信中だった commit も含む）。信頼できる ID があれば ID 付きで送るので、重複排除するサーバーでは 1 回だけ適用される。旧サーバー・ID の無い commit では、送信中にサーバーが適用していた push を二重に適用し得る（H7）。送信中の `pushAndCommit` の操作はローカルから消える（適用済みなら pull で現れる）。throttle の窓の中の未保存の変化は失われる（`flush()`） |
-| セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push |
+| セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push（`unauthorized` の `reauthenticate` → `retryPush`、§8.2） |
 | ログアウト・再 follow 後の遅延応答 | 可能 | generation が変わった応答・失敗は破棄し、何も確定・記録しない（Phase 1）。成功応答を破棄し、Entity がまだ follow 中なら新しい系譜を pull で追いつかせる（N2。stale なら合計 3 回まで再 pull する。N2-R1） |
 
 ## 6. 仕様とテストの対応（Specification Coverage）
@@ -145,8 +145,8 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 | stale push で中間状態を見せない | redux [C]（store subscriber が A を含まない状態を一度も観測しない） | ✅ |
 | セッション間・系譜間の混入なし | redux H6, [A]（follow / followAll / setSession / logout / reset の各契機）, [B] | 🟡 push / pull の応答・失敗と delete の失敗は ✅（generation 規則）。`phenyl/replace` での置き換え、login 失敗の記録は対象外 |
 | 無関係な Entity の参照維持 | sync-core（同一参照返却） | 🟡 Redux 全体では未検証 |
-| 認可・検証拒否の区別 | — | ❌ 未検証 |
-| 同一プロパティ競合の検出 | — | ❌ 未実装 |
+| 認可・検証拒否の区別 | client `sync-events.test.ts`（`classifySyncFailure` の判定順）/ redux `conflicts.test.ts`（実 in-memory サーバーの定義で Unauthorized・Forbidden・Validation を返し、`createClient` と Redux-backed client の両方で `unauthorized` / `invalid` を検査） | ✅（ADR-0015） |
+| 同一プロパティ競合の検出 | sync-core `conflict.test.ts`（全 sp2 演算子の変更パス、セグメント単位の重なり、自分の操作の除去。property: 重ならない操作は可換、重なりは対称）/ redux `conflicts.test.ts`（push・pull・VersionDiff・古い push 応答の後の pull での `samePath` / `rebased`、自分の操作のエコーで報告しないこと。両 front-end）/ react `conflict-hooks.test.tsx`（`useConflicts`。React 18 でも） | ✅ 通知のみ（ADR-0015） |
 
 ## 7. Phase 1 で導入した Redux middleware の挙動変更（互換性リスク）
 
@@ -343,6 +343,28 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
 - サーバーの `respondWithOperationIds: false`（記録モード）は ID を記録・重複排除するが応答に載せない。新旧ノードが混在する間はこれを使う（ADR-0012「ローリングデプロイ」）。
 - 残る制約: ID の窓（直近 100 version。H7・再起動後の再送で、base より前に適用され切り捨てられた操作は見つからない）、旧サーバー・旧ノード（証明を取り消し、再送しない）、
   legacy ID の commit を含む push（ID を送らない）、独自の `createOperationId`（`"on"` を指定しない限り送らない）。詳細は ADR-0012。
+
+### 8.2 Phase 6: 競合の分類と通知（ADR-0015）
+
+サーバーは push を最新版の上に適用する（サーバー側 rebase。`versionId` による競合検出はしない）。ライブラリは勝者を決めず（LWW にしない）、
+サーバーの受信順をそのまま結果とし、観測した事象を Entity ごとに分類してアプリに**通知**する。要求 §5.4 との対応:
+
+| §5.4 の区別 | 種類 | 検出 | 推奨する解決（`resolutions`） |
+|---|---|---|---|
+| (a) 自動で rebase できる変更 | `rebased`（通知のみ） | サーバーの他者の操作（push 応答の masterOps、pull・古い push 応答の後の pull の `operations`、VersionDiff の `operation`）とローカルの操作（送った操作、未送信の commits）の変更パスが重ならない | なし |
+| (b) 同じプロパティへの競合 | `samePath`（`paths`） | 同じ比較でパスが重なる（`a.b` と `a.b.c`）。自分の操作のエコーは除く。全体の Entity を返す応答では判定しない | push 由来: `dismiss`（サーバーは他者の後に自分の操作を適用済み）。pull / VersionDiff 由来: `keepLocal` / `discardLocal` / `dismiss` |
+| (c) 削除済み Entity への変更 | `deleted` | 追従中の Entity の push / pull / delete にサーバーが NotFound | `unfollow` |
+| (d) Authorization による拒否 | `unauthorized`（`reason`: `unauthenticated` / `forbidden`） | Unauthorized / Forbidden。`authorize` が false の既定の応答は Unauthorized なので、権限不足を区別するには定義から Forbidden を投げる | `reauthenticate` → `retryPush`、`discardLocal` |
+| (e) Validation による拒否 | `invalid` | `"Validation Failed."` で始まるサーバーエラー（型を問わない）、その他の BadRequest | `discardLocal`（同じ commits の再送はまた拒否される） |
+| (f) 結果不明の操作 | `unknown`（`reason`） | 結果不明の push / delete（ADR-0009）、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト | `resolveUnknown` / `pull` |
+
+- 競合ではないもの: NetworkFailed（`unreachedCommits` に入り再送の対象）、適用していないと分かった InternalServer、クライアントが作ったエラー。
+- 事象は対応する LocalState の書き込みの直後に `onSyncEvent` で配る。現在の競合は `getConflicts` / `subscribeConflicts` / `useConflicts`
+  （Entity と種類ごとに最新の一つ、メモリのみ。LocalState・action・request は増えない）。`state.error` は従来どおり。
+- 消える時: push の確定（`samePath` 以外）、pull の成功（`deleted` と pull で解消する `unknown`）、ブロックの解除（結果不明の `unknown`）、
+  Entity の lineage の更新（follow・unfollow・delete・`resolveUnknown`・logout・reset）、`dismissConflict`。
+- 解決の補助は既存の操作の組み合わせ: `keepLocal`（push）、`discardLocal`（確定済み origin で follow し直して pull）、`retryPush`
+  （結果不明なら `resolveUnknown("retry")` の後に push）。
 
 ## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
 

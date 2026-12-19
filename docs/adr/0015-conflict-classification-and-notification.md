@@ -1,0 +1,132 @@
+# ADR-0015: 競合の分類と通知
+
+- Status: Implemented（Phase 6）
+- Date: 2026-12-19
+- Related: ADR-0002（純粋な sync-core）、ADR-0003（古い応答の扱い）、ADR-0009（結果不明の push / delete）、ADR-0011（Redux-backed client）、
+  ADR-0012（Operation ID による重複排除）、ADR-0014（永続化）
+
+## Context
+
+当初の要求（§5.4）は、同期で起きる事象を次のように区別し、すべてを Last Write Wins で片付けないことである:
+
+- (a) 自動で rebase できる変更
+- (b) 同じプロパティへの競合
+- (c) 削除済み Entity への変更
+- (d) Authorization による拒否
+- (e) Validation による拒否
+- (f) 結果不明の操作
+
+現行のプロトコルでは、サーバーは push された操作を**最新版の上に適用する**（サーバー側 rebase。`versionId` による競合検出はしない）。
+push 応答の `operations`（masterOps）は、push の base から最新版までの他者の操作である。クライアントは pull / push の結果の上に
+未送信の commits を載せ直す（sync-core）。つまり (a) と (b) は現状すでに「サーバーの受信順」で解決されていて、区別されていないのは
+**それをアプリに伝える手段**だった。(c)〜(f) は `state.error`（一つの枠）、`*WithOutcome` の outcome、`isFollowUpPullError` などの
+述語で個別に読めたが、Entity ごとの構造化された分類はなかった。
+
+## Decision
+
+### 通知であって解決ではない
+
+ライブラリは勝者を決めない。サーバーの受信順（push は他者の操作の後に適用される）がそのまま結果であり、ライブラリは
+「自分の操作が他者の並行な操作と同じパスに触れた」ことを**通知**するだけである。どう扱うか（そのままにする・ローカルを捨てる・
+修正の commit をする）はアプリが選ぶ。LWW のような自動解決を入れない理由:
+
+- サーバー側 rebase の意味（受信順）を変えずに済む。ワイヤプロトコル・Redux の action・LocalState の形は変えない。
+- 「同じパス」は意味上の競合の必要条件でしかない（`$inc` 同士は可換、別パスでも意味上は衝突しうる）。ライブラリが判定できるのは
+  パスの重なりまでで、解決方針はドメインに依存する。
+- 自動解決は失われた変更を見えなくする。通知なら、アプリは差分を見せて利用者に選ばせられる。
+
+### 分類（`SyncConflictKind` と `rebased`）
+
+| §5.4 | 種類 | 検出 |
+|---|---|---|
+| (a) | `rebased`（通知のみ。競合として保持しない） | 他者の操作とローカルの操作が重ならない |
+| (b) | `samePath`（`paths`） | 他者の操作とローカルの操作の変更パスが重なる（下記） |
+| (c) | `deleted` | 追従中の Entity の push / pull / delete に、サーバーが NotFound を返した |
+| (d) | `unauthorized`（`reason`） | Unauthorized → `"unauthenticated"`、Forbidden → `"forbidden"` |
+| (e) | `invalid` | メッセージが `"Validation Failed."` で始まるサーバーエラー（型を問わない）、またはその他の BadRequest |
+| (f) | `unknown`（`reason`） | 結果不明の push / delete（ADR-0009）、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト |
+
+エラーの分類（`classifySyncFailure`）は既存の述語とエラーの型だけを使い、この順で判定する: 結果不明 → Validation → NotFound →
+Unauthorized / Forbidden → その他の BadRequest → それ以外は競合ではない（NetworkFailed は再送の対象で、競合ではない）。
+`at: "server"` でないエラーは型で分類しない（クライアントが作ったエラーはサーバーについて何も示さない）。
+`authorize` が false を返したときサーバーは Unauthorized（"Authorization Required."）を返すので、セッション切れと権限不足は
+ワイヤ上で区別できない。権限不足を区別したいアプリは、定義から Forbidden を投げる。
+
+### 変更パスと重なり（sync-core、純関数）
+
+- `changedPaths(op)`: sp2 の全 16 演算子。演算子なしは `$set`。`$rename` は元のパスと改名先（同じ親の下の新しい名前）の両方。
+  パスは `parseDocumentPath` でセグメントに分けて正規化する（`a[0].b` と `a.0.b` は同じ）。
+- `pathsOverlap`: 同じパスか、セグメント単位の接頭辞（`a.b` と `a.b.c` は重なる、`a.bc` とは重ならない）。
+- `overlappingPaths(local, remote)`: 両側の重なったパス。空なら両者は可換（property test: どちらの順で適用しても同じ文書）。
+
+### 自分の操作のエコーを除く
+
+サーバーから来る「他者の操作」には、自分の操作が混ざることがある: 古くなった push の後の pull（自分の push を含む）、送信中の
+push の VersionDiff、結果不明の push の後の pull、重複排除された再送の masterOps。同じフィールドを二度編集しただけで競合と
+報告しないよう、`removeOwnOperations` で自分の操作を除く。自分の操作は、サーバーが一つのクライアントの操作を送信順に適用する
+ことを使って順序つき部分列として除き、VersionDiff の 1 操作が自分の操作をまとめたもの（`mergeUpdateOperations`）なら
+それも除く。比較は正規化した JSON コピーで行う。他者の操作が自分の操作と同じなら自分のものとして除かれるが、それは自分の操作が
+変えた以上のものを変えないので競合でもない。
+
+engine が「自分の操作」とするもの: 送信中の push、結果不明の push、確定済みだが commits に残っているもの（F1）。push は
+先頭の commit から送り、送信中・ブロック中はその lineage で commit が取り除かれないので、送った commits は先頭部分である。
+古い lineage のもの（再 follow で残った commits）は信頼できる ID で見つける。
+
+### どこで検出するか（engine）
+
+| 経路 | ローカル | サーバーの操作 | source |
+|---|---|---|---|
+| push 応答（通常経路） | 送った操作 | 応答の `operations`（masterOps） | `push` |
+| push 応答（古い応答の後の pull） | 送った操作 + 未送信の commits | pull の `operations` | `push` |
+| pull | 未送信の commits | pull の `operations` | `pull` |
+| VersionDiff（`patch`） | 未送信の commits | diff の `operation` | `patch` |
+
+全体の Entity を返す応答（`hasEntity: 1`、`pulled` の無い pull）には操作が無いので判定しない（origin の差分から推測しない）。
+engine は既に観測している結果を分類するだけで、同期のロジックは増やさない。通知のために request・書き込み・action を増やさない。
+
+### 通知 API と保持
+
+- `client.onSyncEvent(listener)`: すべての事象（競合と `rebased`）。種類・Entity・tag・`paths`・`reason`・整形したエラー
+  （`type` / `at` / `message` / `writeResult` だけ。stack と `detail` は含めない）・推奨する解決（`resolutions`）。
+- `client.getConflicts(entityName?, id?)` / `subscribeConflicts(listener)`: 現在の競合。Entity と種類ごとに最新の一つ。
+  変わるまで同じ凍結した配列を返す（`useSyncExternalStore` 用）。`dismissConflict(entity, kind?)` で消す。
+- 事象は、それに対応する LocalState の書き込みの**直後**に配る（engine が書き込みを計算する間はキューに積み、書き込みの後に
+  flush）。listener が読む LocalState は事象と一致し、listener が始めた操作が engine の読み取りと書き込みの間に入らない。
+  listener の例外は報告され（既定は `console.error`、`onSyncListenerError` で変更）、操作は続く。
+- `state.error` の一つの枠の意味は変えない（同じエラーは従来どおり記録される）。
+
+**保持はメモリだけで、LocalState には入れない。** 理由:
+
+- 競合は観測した応答から導いた通知で、再起動後に同じ事象は再現できない（`unknown` のブロック自体がメモリ上の記録、ADR-0009）。
+  永続化すると、再起動後の実際の状態と合わない通知が残る。
+- LocalState・Redux の action を変えないので、互換性テスト（golden・3 経路の差分テスト）がそのまま成り立つ。
+  `phenyl/conflict` のような action は作らない（Redux DevTools に事象を流したいアプリは `onSyncEvent` で dispatch すればよい）。
+- 再起動後に必要な情報（未送信の commits、`unreachedCommits`）は既に永続化されている（ADR-0014）。
+
+競合が消える時: 種類ごとに「もう成り立たない」と engine が分かった時（push が確定 → `samePath` 以外、pull が成功 → `deleted` と
+pull で解消する `unknown`、ブロックが解けた → 結果不明の `unknown`）、Entity の lineage が更新された時（follow・unfollow・
+delete・`resolveUnknown`・logout・reset）、`dismissConflict`。`samePath` は通知なので、確定した push では消えない。
+
+### 解決の補助（アプリが明示的に呼ぶ）
+
+既存の操作の組み合わせで、新しい action は作らない（両 front-end で同じ）:
+
+| 補助 | 意味 |
+|---|---|
+| `keepLocal(entity)` | `samePath` を消して、commits をそのまま push する。サーバーは他者の操作の後に適用する（何もマージしない） |
+| `discardLocal(entity)` | ローカルの commits を捨てて、サーバーの状態を取る: 確定済みの origin / versionId で follow し直し（lineage を更新するので、競合・結果不明のブロック・`unreachedCommits` の項目も消える。送信中の応答は古い lineage のものとして扱われる）、pull する。結果不明の push はサーバーで適用されているかもしれない。`deleted` には使わない（pull が NotFound）: unfollow する |
+| `retryPush(entity)` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明があれば先に `resolveUnknown(entity, "retry")`（二重適用の可能性を受け入れる、ADR-0009） |
+| `resolveUnknown` / `pull` / `unfollow` / `dismissConflict` | 既存 |
+
+React では `useConflicts(entityName?, id?)`。
+
+## Consequences
+
+- 追加のみ: ワイヤプロトコル・Redux の action・LocalState の形・`state.error`・outcome は変わらない。
+- 通知はプロセスをまたがない。再起動直後の未送信 commits については、次の push / pull で改めて検出される。
+- `samePath` はパスの重なりであって意味上の競合ではない（`$inc` 同士、配列への `$push` 同士も報告される）。
+  逆に、全体の Entity を返す応答では検出しない。
+- 古い push 応答の後の pull で他者の操作が見えるのは、その pull が持ってきた範囲だけ。その間に VersionDiff で適用された他者の
+  操作は `patch` の時点で検出される。
+- 自分の操作の除去は同一の操作の比較による。サーバーが操作を書き換える（定義の normalize など）と、エコーが他者の操作に
+  見え、`samePath` が過剰に報告されうる（解決は通知を消すだけで、データは変わらない）。

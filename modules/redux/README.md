@@ -75,6 +75,13 @@ store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "discard")); /
 重複排除するサーバー（Phase 6、ADR-0012）では、push は commit の Operation ID を `operationIds` として送り、サーバーが重複排除することを確かめた後は
 結果不明の push を次の push が同じ ID で再送して確定する（`createRedux({ client, operationIdDedup })`。既定 `"auto"`、`"off"` で従来どおり。詳細は `@phenyl/client` の README）。
 
+## 競合の通知（ADR-0015）
+
+`createReduxPhenylClient(store)` の `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict` と解決の補助
+`keepLocal` / `discardLocal` / `retryPush` は、middleware の engine の事象を読む（`@phenyl/client` README「競合の分類と通知」）。
+事象のための action は dispatch しない（Redux DevTools に流したい場合は `onSyncEvent` の中でアプリの action を dispatch する）。
+`discardLocal` は `phenyl/follow`（確定済みの origin）と `phenyl/pull`、`keepLocal` / `retryPush` は `phenyl/push`（必要なら先に `phenyl/resolveUnknown`）を dispatch する。
+
 ## Installation
 
 ```sh

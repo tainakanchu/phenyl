@@ -93,6 +93,10 @@ Core を使って副作用を実行する層。責務:
 - セッション世代（session epoch）の管理: logout / reset 時に世代を進め、旧世代の応答を破棄する。
 - ✅ タイムアウトした push は「結果不明」として扱う（opt-in の `requestTimeoutMs`、ADR-0009）。commits は残すが、遅れた応答が来るか follow し直すまで再送しない。
   ✅ 結果不明の確定・冪等な再送は Phase 6（ADR-0012）: 重複排除するサーバーでは、同じ Operation ID で再送して確定する。
+- ✅ 競合の分類と通知（Phase 6、ADR-0015）: engine は既に観測している結果（push / pull の応答・失敗、VersionDiff）を分類し、
+  `samePath`（変更パスの重なり。自分の操作のエコーは除く）/ `rebased` / `deleted` / `unauthorized` / `invalid` / `unknown` の事象を
+  対応する書き込みの直後に配る（`onSyncEvent`）。現在の競合は Entity ごとにメモリに持つ（`getConflicts` / `subscribeConflicts`。LocalState・action は増えない）。
+  勝者は決めない（LWW にしない）: サーバーの受信順がそのまま結果。パスの計算・重なり・分類は sync-core の純関数（`changedPaths` / `overlappingPaths` / `classifyRebase`）。
 
 実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
 `@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
@@ -202,6 +206,8 @@ await user.push()
   受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
   ✅ `subscribeVersionDiffs(source, client | engine, { pullOnNeedsPull, onError })`: `VersionDiffSubscriber`（`PhenylWebSocketClient` 等）の diff を `patch` に流し、
   opt-in で、適用できず versionId が遅れたままの Entity を pull する（Entity ごとに合流）。
+- ✅ 競合の通知と解決の補助（ADR-0015）: `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`、`keepLocal` / `discardLocal` / `retryPush`
+  （既存の操作の組み合わせ。Redux-backed client も同じ API で、middleware の engine の事象を読む）。
 
 ## 6. React Integration（✅ Phase 4 `@phenyl/react`。Redux-backed client 経由の利用も ✅ Phase 3）
 
@@ -219,6 +225,7 @@ if (!user.data) return <Loading />
 - ✅ 通信（明示的）: `useQuery(fn, deps)`（effect 内で実行、古い実行の結果は捨てる。結果は現在の `deps` を key に導出し、前の `deps` の結果は見せない）/
   `useCommand(fn)`（`[run, state]`、`run` は reject しない）。client の push / delete / login は失敗で reject せず `state.error` に記録するので、
   `useCommand` で包んでも失敗は `success` になる。呼び出しごとの成否は `usePush` / `useDelete`（client の `pushWithOutcome` / `deleteWithOutcome` の結果: ADR-0010）。結果不明の Entity は `useResolveUnknown` で明示的に解く（ADR-0009）。
+  競合は `useConflicts(entityName?, id?)` で購読する（ADR-0015）。
   `SyncTransport` に find / customQuery が無く client も transport を公開しないので、`fn` は client を受け取る利用者の関数とする。
 - ✅ Hooks が依存するのは `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）だけ（ADR-0010）。`PhenylClient` はこれを満たし、
   Redux store を状態保持先とする `ReduxPhenylClient`（§7、ADR-0011）もこれを満たし、`PhenylClient` と同じ公開 API（`*WithOutcome` / `resolveUnknown`）を持つ。

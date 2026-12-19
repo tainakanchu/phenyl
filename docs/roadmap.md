@@ -125,5 +125,9 @@
   `head` を再計算、封筒の無い旧来の LocalState も読む。property test）、`createPersistence`（adapter、throttle、一度に一つの保存、`flush`）、
   `createPersistedClient`、`client.resume()` / `resumeOnOnline`（Redux-backed client にも `resume`）。
   実 in-memory サーバーでの再起動テスト: 送信中・結果不明・NetworkFailed の後でも重複排除するサーバーでは 1 回だけ適用、旧サーバーの二重適用（H7）は既知の制限として固定
-- 競合の分類と通知（同一プロパティ / 削除済み / 認可拒否 / 検証拒否 / 結果不明）
+- ✅ 競合の分類と通知（同一プロパティ / 削除済み / 認可拒否 / 検証拒否 / 結果不明。ADR-0015。追加のみ）: 勝者を決めず（LWW にしない）、サーバーの受信順をそのまま結果として、
+  観測した事象を Entity ごとに `samePath`（変更パスの重なり、`paths`）/ `rebased` / `deleted` / `unauthorized`（`unauthenticated` / `forbidden`）/ `invalid` / `unknown` に分類して通知する。
+  sync-core の純関数（全 sp2 演算子の変更パス、セグメント単位の重なり、自分の操作のエコーの除去。property test: 重ならない操作は可換）、
+  `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`（メモリのみ。LocalState・action・request は増えない）、
+  解決の補助 `keepLocal` / `discardLocal` / `retryPush`、`useConflicts`。実 in-memory サーバーで `createClient` と Redux-backed client の両方、React 18 でもテスト
 - DevTools

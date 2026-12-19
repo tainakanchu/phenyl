@@ -437,6 +437,27 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 - Redux: preloaded state に `{ phenyl: restoreLocalState(raw, { session }).state }` を渡す（`report` も確かめる。session を保存しないなら `session: false`）。`phenyl/replace` はマージなので、起動直後以外は `phenyl/reset` の後に使う。
   redux-persist の transform の例は ADR-0014「Redux」。
 
+## Phase 6: 競合の分類と通知（ADR-0015。追加のみ）
+
+ワイヤプロトコル・LocalState の形式・action・`state.error`・outcome は変わらない（新しい action も dispatch しない）。追加した API:
+
+| 追加 | 内容 |
+|---|---|
+| `changedPaths` / `pathsOverlap` / `overlappingPaths` / `removeOwnOperations` / `classifyRebase`（`@phenyl/sync-core`） | 更新操作の変更パスと重なりの純関数 |
+| `client.onSyncEvent(listener)` | 事象（`samePath` / `rebased` / `deleted` / `unauthorized` / `invalid` / `unknown`）を書き込みの直後に受け取る |
+| `client.getConflicts(entityName?, id?)` / `subscribeConflicts` / `dismissConflict` | 現在の競合（メモリのみ。永続化しない） |
+| `client.keepLocal` / `discardLocal` / `retryPush` | 解決の補助（既存の操作の組み合わせ。アプリが明示的に呼ぶ） |
+| `classifySyncFailure` / `summarizeSyncError` / `resolutionsOf`（`@phenyl/client`） | 失敗の分類（outcome の `error` にも使える） |
+| `ClientOptions.onSyncListenerError` / `SyncEngineOptions.onSyncListenerError` | listener の例外の報告先（既定は `console.error`） |
+| `useConflicts(entityName?, id?)`（`@phenyl/react`、`createPhenylHooks` にも） | 競合の購読 |
+
+`ReduxPhenylClient` も同じメソッドを持つ（middleware の engine の事象を読む）。古い版の `@phenyl/redux` の middleware に接続した場合は、
+事象が来ず、競合は常に空になる。
+
+- 既存の分岐（`state.error` の述語、`useSyncStatus` の `errorKind`、`*WithOutcome`）はそのまま使える。Entity ごとに理由を出し分けたい画面から
+  `useConflicts` に移す。
+- `samePath` は通知であって、データは変えない。サーバーの受信順（push は他者の操作の後に適用）がそのまま結果である。
+
 ## 将来の移行（構想）
 
 - Phase 3: `createRedux`（= `createPhenylRedux`）は維持したまま内部を sync engine に置き換える。
