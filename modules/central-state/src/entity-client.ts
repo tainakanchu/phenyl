@@ -98,7 +98,8 @@ function appliedOrUnknownError(what: string, e: unknown): Error {
  * Optionally set merge strategy by options.validatePushCommand.
  */
 export class PhenylEntityClient<M extends GeneralEntityMap>
-  implements EntityClient<M> {
+  implements EntityClient<M>
+{
   dbClient: DbClient<M>;
   validatePushCommand: PushValidation<M>;
 
@@ -209,7 +210,6 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     const valueWithMeta = Versioning.attachMetaInfoToNewEntity(value);
     const entity = (await this.dbClient.insertAndGet({
       entityName,
-      // @ts-ignore value has MetaInfo
       value: valueWithMeta,
     })) as EntityWithMetaInfo<M[EN]>;
     return Versioning.createGetCommandResult(entity);
@@ -227,7 +227,6 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     );
     const entities = (await this.dbClient.insertAndGetMulti({
       entityName,
-      // @ts-ignore valuesWithMeta is compatible with ProEntity[]
       values: valuesWithMeta,
     })) as EntityWithMetaInfo<M[EN]>[];
     return Versioning.createMultiValuesCommandResult(entities);
@@ -268,9 +267,8 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
   async updateAndGet<EN extends Key<M>>(
     command: IdUpdateCommand<EN>
   ): Promise<GetCommandResult<M[EN]>> {
-    const metaInfoAttachedCommand = Versioning.attachMetaInfoToUpdateCommand(
-      command
-    );
+    const metaInfoAttachedCommand =
+      Versioning.attachMetaInfoToUpdateCommand(command);
     const entity = (await this.dbClient.updateAndGet(
       metaInfoAttachedCommand
     )) as EntityWithMetaInfo<M[EN]>;
@@ -283,9 +281,8 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
   async updateAndFetch<EN extends Key<M>>(
     command: MultiUpdateCommand<EN>
   ): Promise<MultiValuesCommandResult<M[EN]>> {
-    const metaInfoAttachedCommand = Versioning.attachMetaInfoToUpdateCommand(
-      command
-    );
+    const metaInfoAttachedCommand =
+      Versioning.attachMetaInfoToUpdateCommand(command);
     const entities = (await this.dbClient.updateAndFetch(
       metaInfoAttachedCommand
     )) as EntityWithMetaInfo<M[EN]>[];
@@ -336,7 +333,6 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     try {
       this.validatePushCommand(
         command,
-        // @ts-ignore metainfo is stripped
         Versioning.stripMeta(entity),
         masterOperations
       );
@@ -370,21 +366,23 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
       const opIdOf = (i: number) => operationIds?.[skip + i];
 
       if (toApply.length === 1) {
-        const transactionEndOperation = Versioning.createEndTransactionOperation();
+        const transactionEndOperation =
+          Versioning.createEndTransactionOperation();
         // The lock is released by the same write, but the version records
         // the pushed operation only (D36).
-        const metaInfoAttachedCommand = Versioning.attachMetaInfoToUpdateCommand(
-          {
-            entityName,
-            id,
-            operation: mergeUpdateOperations(
-              toApply[0],
-              transactionEndOperation
-            ),
-          },
-          toApply[0],
-          opIdOf(0)
-        );
+        const metaInfoAttachedCommand =
+          Versioning.attachMetaInfoToUpdateCommand(
+            {
+              entityName,
+              id,
+              operation: mergeUpdateOperations(
+                toApply[0],
+                transactionEndOperation
+              ),
+            },
+            toApply[0],
+            opIdOf(0)
+          );
         const updatedEntity = (await this.dbClient.updateAndGet(
           metaInfoAttachedCommand
         )) as EntityWithMetaInfo<M[EN]>;
@@ -470,7 +468,7 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     AM extends GeneralAuthCommandMap = GeneralAuthCommandMap
   >(): SessionClient<AM> {
     return new PhenylSessionClient(
-      (this.dbClient as unknown) as DbClient<PhenylSessionEntityMap>
+      this.dbClient as unknown as DbClient<PhenylSessionEntityMap>
     );
   }
   /**
@@ -528,10 +526,8 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
     return await exponentialBackOff<EntityWithMetaInfo<M[EN]>>(
       async () => {
         const { entityName, id, operations, versionId } = command;
-        const transactionStartOperation = Versioning.createStartTransactionOperation(
-          versionId,
-          operations
-        );
+        const transactionStartOperation =
+          Versioning.createStartTransactionOperation(versionId, operations);
         try {
           const lockedEntity = (await this.dbClient.updateAndGet({
             entityName,

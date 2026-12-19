@@ -1,6 +1,8 @@
 import { describe, it } from "vitest";
 import assert from "assert";
 import { Versioning } from "../src/versioning";
+import type { EntityVersion } from "@phenyl/interfaces";
+import type { GeneralUpdateOperation } from "sp2";
 
 const phenylMeta = {
   versions: [
@@ -184,13 +186,18 @@ describe("Versioning", () => {
 
   describe("attachMetaInfoToUpdateCommand", () => {
     it("attaches meta info to the given update command", () => {
-      const result = Versioning.attachMetaInfoToUpdateCommand({
+      const result = Versioning.attachMetaInfoToUpdateCommand<{
+        operation: GeneralUpdateOperation;
+      }>({
         operation: { $set: { name: "user1" } },
       });
-      assert.deepStrictEqual(result.operation["$set"], { name: "user1" });
+      const operation = result.operation as {
+        $set: object;
+        $push: { "_PhenylMeta.versions": { $each: EntityVersion[] } };
+      };
+      assert.deepStrictEqual(operation["$set"], { name: "user1" });
       assert.strictEqual(
-        // @ts-ignore operation has $push property
-        result.operation["$push"]["_PhenylMeta.versions"]["$each"][0].op,
+        operation["$push"]["_PhenylMeta.versions"]["$each"][0].op,
         '{"$set":{"name":"user1"}}'
       );
     });
@@ -270,7 +277,7 @@ describe("Versioning", () => {
     it("returns null if entity doesn't have _PhenylMeta property", () => {
       const entityWithoutMetaInfo = { id: "user1" };
       const result = Versioning.getOperationDiffsByVersion(
-        // @ts-ignore specify entity without _PhenylMeta property for testing
+        // @ts-expect-error deliberately an entity without _PhenylMeta
         entityWithoutMetaInfo,
         "versionId"
       );
@@ -285,7 +292,7 @@ describe("Versioning", () => {
     });
     it("returns given entity if entity doesn't have _PhenylMeta property", () => {
       const entityWithoutMetaInfo = { id: "user1" };
-      // @ts-ignore specify entity without _PhenylMeta property for testing
+      // @ts-expect-error deliberately an entity without _PhenylMeta
       const result = Versioning.stripMeta(entityWithoutMetaInfo);
       assert.deepStrictEqual(result, entityWithoutMetaInfo);
     });
@@ -306,7 +313,12 @@ describe("planDeduplicatedPush: the window (ADR-0012)", () => {
   it("fewer than 100 versions: never trimmed, whatever the first one (e.g. stored before versioning)", () => {
     const versions = versionsOf(5, JSON.stringify(op(0)));
     assert.deepStrictEqual(
-      Versioning.planDeduplicatedPush(entityWith(versions), null, [op(9)], ["new"]),
+      Versioning.planDeduplicatedPush(
+        entityWith(versions),
+        null,
+        [op(9)],
+        ["new"]
+      ),
       { skip: 0 }
     );
     assert.deepStrictEqual(
@@ -317,7 +329,12 @@ describe("planDeduplicatedPush: the window (ADR-0012)", () => {
 
   it("100 versions starting with the creation: never trimmed", () => {
     assert.deepStrictEqual(
-      Versioning.planDeduplicatedPush(entityWith(versionsOf(100)), null, [op(1)], ["op1"]),
+      Versioning.planDeduplicatedPush(
+        entityWith(versionsOf(100)),
+        null,
+        [op(1)],
+        ["op1"]
+      ),
       { skip: 1 }
     );
   });
@@ -326,10 +343,20 @@ describe("planDeduplicatedPush: the window (ADR-0012)", () => {
     const versions = versionsOf(100, JSON.stringify(op(0)));
     assert.ok(
       "refuse" in
-        Versioning.planDeduplicatedPush(entityWith(versions), null, [op(9)], ["new"])
+        Versioning.planDeduplicatedPush(
+          entityWith(versions),
+          null,
+          [op(9)],
+          ["new"]
+        )
     );
     assert.deepStrictEqual(
-      Versioning.planDeduplicatedPush(entityWith(versions), "v50", [op(9)], ["new"]),
+      Versioning.planDeduplicatedPush(
+        entityWith(versions),
+        "v50",
+        [op(9)],
+        ["new"]
+      ),
       { skip: 0 }
     );
   });

@@ -22,11 +22,11 @@ export type PhenylSessionEntityMap<S extends Session = Session> = {
  */
 export class PhenylSessionClient<
   AM extends GeneralAuthCommandMap = GeneralAuthCommandMap
-> implements SessionClient<AM> {
+> implements SessionClient<AM>
+{
   dbClient: DbClient<PhenylSessionEntityMap<AllSessions<AM>>>;
 
   constructor(dbClient: DbClient<PhenylSessionEntityMap>) {
-    // @ts-ignore  Type 'string' is not assignable to type 'Extract<keyof AM, string>'.
     this.dbClient = dbClient;
   }
 

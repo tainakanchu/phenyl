@@ -238,7 +238,8 @@ export class Versioning {
       const index = recorded.get(operationIds[i])!;
       if (i > 0 && index <= recorded.get(operationIds[i - 1])!) {
         return {
-          refuse: "the already applied operation ids were applied in another order",
+          refuse:
+            "the already applied operation ids were applied in another order",
         };
       }
       if (versions[index].op !== JSON.stringify(operations[i])) {
@@ -295,7 +296,10 @@ export class Versioning {
     // before.
     const version: EntityVersion =
       opId === undefined
-        ? { id: timeStampWithRandomString(), op: JSON.stringify(recordedOperation) }
+        ? {
+            id: timeStampWithRandomString(),
+            op: JSON.stringify(recordedOperation),
+          }
         : {
             id: timeStampWithRandomString(),
             op: JSON.stringify(recordedOperation),
@@ -364,8 +368,10 @@ export class Versioning {
    */
   public static stripMeta<E extends Entity>(entity: EntityWithMetaInfo<E>): E {
     if (entity.hasOwnProperty("_PhenylMeta")) {
-      const copied = Object.assign({}, entity);
-      // @ts-ignore The operand of a 'delete' operator must be optional.
+      const copied: E & { _PhenylMeta?: EntityMetaInfo } = Object.assign(
+        {},
+        entity
+      );
       delete copied._PhenylMeta;
       return copied;
     }
