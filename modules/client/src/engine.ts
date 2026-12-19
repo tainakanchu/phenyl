@@ -547,20 +547,24 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       id,
       ...(tag === undefined ? {} : { tag }),
     };
-    devtools.queue({
-      ...event,
-      phase: "start",
-      queued: this.entityQueue.isBusy(key),
-    });
+    this.instrument(() =>
+      devtools.queue({
+        ...event,
+        phase: "start",
+        queued: this.entityQueue.isBusy(key),
+      })
+    );
     return this.entityQueue.run(
       key,
       () => {
-        devtools.queue({ ...event, phase: "run" });
+        this.instrument(() => devtools.queue({ ...event, phase: "run" }));
         return task();
       },
       (failed) => {
-        devtools.queue({ ...event, phase: "end", failed });
-        devtools.flush();
+        this.instrument(() => {
+          devtools.queue({ ...event, phase: "end", failed });
+          devtools.flush();
+        });
       }
     );
   }
@@ -665,15 +669,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     timeoutMs: number
   ): void {
     if (requestId === undefined || !this.devtools.active) return;
-    const { method, entityName, id, tag } = describe();
-    this.devtools.queue({
-      type: "request",
-      phase: "timeout",
-      requestId,
-      method,
-      ...(entityName === undefined ? {} : { entityName, id }),
-      ...(tag === undefined ? {} : { tag }),
-      timeoutMs,
+    this.instrument(() => {
+      const { method, entityName, id, tag } = describe();
+      this.devtools.queue({
+        type: "request",
+        phase: "timeout",
+        requestId,
+        method,
+        ...(entityName === undefined ? {} : { entityName, id }),
+        ...(tag === undefined ? {} : { tag }),
+        timeoutMs,
+      });
     });
   }
 
