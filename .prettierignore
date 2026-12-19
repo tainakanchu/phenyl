@@ -2,3 +2,7 @@
 
 # Frozen (see pnpm-workspace.yaml); keeps the formatting it was written with.
 modules/api-explorer-client/
+
+# Frozen v4.2.0 copy used as the oracle of the differential test; kept
+# byte-for-byte as copied (see the header of each file).
+modules/redux/test/differential/legacy/
