@@ -8,9 +8,9 @@ import {
   RequestDataWithTypeMap,
   RequestDataWithTypeMapForResponse,
   RequestMethodName,
-  ResponseDataWithTypeMap
+  ResponseDataWithTypeMap,
 } from "../src";
-import { IsExtends, TypeEq, assertNotType, assertType } from "./helpers";
+import { IsExtends, TypeEq, assertType } from "./helpers";
 
 import { SampleTypeMap } from "./helpers/sample-type-map";
 
@@ -60,7 +60,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       };
     };
 
-    assertNotType<
+    assertType<
+      // @ts-expect-error { name: string } is not a pre-entity of "message"
       IsExtends<
         InsertAndGetRequest,
         RequestDataWithTypeMapForResponse<

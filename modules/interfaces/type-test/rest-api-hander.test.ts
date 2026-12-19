@@ -12,9 +12,9 @@ import {
   RequestMethodName,
   ResponseDataWithTypeMap,
   RestApiHandler,
-  GeneralRestApiHandler
+  GeneralRestApiHandler,
 } from "../src";
-import { TypeEq, assertNotType, assertType, IsExtends } from "./helpers";
+import { TypeEq, assertType, IsExtends } from "./helpers";
 
 import { SampleTypeMap } from "./helpers/sample-type-map";
 
@@ -27,15 +27,16 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
    * ApiHandler is a class implementing RestApiHandler.
    */
   class ApiHandler<TM extends GeneralTypeMap = GeneralTypeMap>
-    implements RestApiHandler<TM>, GeneralRestApiHandler {
+    implements RestApiHandler<TM>, GeneralRestApiHandler
+  {
     async handleRequestData<
       MN extends RequestMethodName,
       N extends EveryNameOf<TM, MN>
     >(
       reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
     ): HandlerResult<ResponseDataWithTypeMap<TM, MN, N>> {
-      // @ts-ignore
-      return reqData;
+      // Never executed: only the signature matters to this type test.
+      throw new Error(`not implemented: ${reqData.method}`);
     }
   }
   const apiHandler = new ApiHandler<SampleTypeMap>();
@@ -59,8 +60,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "find",
       payload: {
         entityName: "member",
-        where: {}
-      }
+        where: {},
+      },
     });
     type ExpectedResponseData = {
       type: "find";
@@ -84,16 +85,15 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "find",
       payload: {
         entityName: "member",
-        where: {}
-      }
+        where: {},
+      },
     });
     type ExpectedResponseData = {
       type: "find";
       payload: QueryResult<{ id: string; body: string }>;
     };
-    assertNotType<
-      TypeEq<typeof response, HandlerResult<ExpectedResponseData>>
-    >();
+    // @ts-expect-error the payload of "find" for "member" is not QueryResult of "message"
+    assertType<TypeEq<typeof response, HandlerResult<ExpectedResponseData>>>();
   }
 
   /**
@@ -112,8 +112,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "insertAndGet",
       payload: {
         entityName: "member",
-        value: { name: "John" }
-      }
+        value: { name: "John" },
+      },
     });
     type ExpectedResponseData = {
       type: "insertAndGet";
@@ -137,16 +137,15 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "insertAndGet",
       payload: {
         entityName: "member",
-        value: { name: "John" }
-      }
+        value: { name: "John" },
+      },
     });
     type ExpectedResponseData = {
       type: "insertAndGet";
       payload: GetCommandResult<{ id: string; body: string }>;
     };
-    assertNotType<
-      TypeEq<typeof response, HandlerResult<ExpectedResponseData>>
-    >();
+    // @ts-expect-error the payload of "insertAndGet" for "member" is not GetCommandResult of "message"
+    assertType<TypeEq<typeof response, HandlerResult<ExpectedResponseData>>>();
   }
 
   /**
@@ -167,8 +166,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
         entityName: "member",
         id: "foo",
         operations: [{ $set: { name: "John" } }],
-        versionId: "bar"
-      }
+        versionId: "bar",
+      },
     });
     type ExpectedResponseData = {
       type: "push";
@@ -194,16 +193,15 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
         entityName: "member",
         id: "foo",
         operations: [{ $set: { name: "John" } }],
-        versionId: "bar"
-      }
+        versionId: "bar",
+      },
     });
     type ExpectedResponseData = {
       type: "push";
       payload: PushCommandResult<{ id: string; body: string }>;
     };
-    assertNotType<
-      TypeEq<typeof response, HandlerResult<ExpectedResponseData>>
-    >();
+    // @ts-expect-error the payload of "push" for "member" is not PushCommandResult of "message"
+    assertType<TypeEq<typeof response, HandlerResult<ExpectedResponseData>>>();
   }
 
   /**
@@ -222,8 +220,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "runCustomQuery",
       payload: {
         name: "countMessagesOfMember",
-        params: { memberId: "foo" }
-      }
+        params: { memberId: "foo" },
+      },
     });
     type ExpectedResponseData = {
       type: "runCustomQuery";
@@ -247,16 +245,15 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "runCustomQuery",
       payload: {
         name: "getCurrentVersion",
-        params: {}
-      }
+        params: {},
+      },
     });
     type ExpectedResponseData = {
       type: "runCustomQuery";
       payload: CustomQueryResult<{ count: number }>;
     };
-    assertNotType<
-      TypeEq<typeof response, HandlerResult<ExpectedResponseData>>
-    >();
+    // @ts-expect-error the result of "getCurrentVersion" is not { count: number }
+    assertType<TypeEq<typeof response, HandlerResult<ExpectedResponseData>>>();
   }
 
   /**
@@ -275,8 +272,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "runCustomCommand",
       payload: {
         name: "register",
-        params: { name: "John" }
-      }
+        params: { name: "John" },
+      },
     });
     type ExpectedResponseData = {
       type: "runCustomCommand";
@@ -300,16 +297,15 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "runCustomCommand",
       payload: {
         name: "register",
-        params: { name: "John" }
-      }
+        params: { name: "John" },
+      },
     });
     type ExpectedResponseData = {
       type: "runCustomCommand";
       payload: CustomCommandResult<{ ng: 1 }>;
     };
-    assertNotType<
-      TypeEq<typeof response, HandlerResult<ExpectedResponseData>>
-    >();
+    // @ts-expect-error the result of "register" is not { ng: 1 }
+    assertType<TypeEq<typeof response, HandlerResult<ExpectedResponseData>>>();
   }
 
   /**
@@ -328,8 +324,8 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
       method: "login",
       payload: {
         entityName: "member",
-        credentials: { email: "foo@example.com", password: "foo-bar" }
-      }
+        credentials: { email: "foo@example.com", password: "foo-bar" },
+      },
     });
     type ExpectedResponseData = {
       type: "login";

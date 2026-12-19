@@ -20,7 +20,7 @@
     "clean": "rm -rf lib",
     "lint": "oxlint src type-test",
     "lint:fix": "oxlint --fix src type-test",
-    "test": "tsc --noEmit --ignoreConfig --skipLibCheck type-test/**/*.ts",
+    "test": "tsc -p tsconfig.type-test.json",
     "type-check": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json --watch"
   },

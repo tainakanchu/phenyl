@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
+/* eslint-disable @typescript-eslint/no-unused-vars -- parameters exist only to declare their types */
 import {
   AuthenticationResult,
   CustomCommand,
@@ -7,20 +7,21 @@ import {
   CustomQueryDefinition,
   EntityDefinition,
   EntityRequestData,
-  GeneralTypeMap,
   LoginCommand,
-  UserDefinition
+  Session,
+  UserDefinition,
 } from "../src";
-import { IsExtends, TypeEq, assertType } from "./helpers";
+import { IsExtends, assertType } from "./helpers";
 
 /**
- * Tests for `TypeMapFromFG`.
+ * Tests that definitions with specific (narrower) parameter and result types
+ * still implement the general definition interfaces.
+ *
+ * Each class is checked twice: by `implements` and by an explicit
+ * `IsExtends` assertion on its instance type.
  */
 {
-  type MemberResponse = { id: string; name: string; age: number };
-  type MemberRequest = { id: string; name: string };
   type Credentials = { email: string; password: string };
-  type MemberSessionValue = { externalId: string; ttl: number };
 
   class MemberDefinition implements UserDefinition {
     async authenticate(loginCommand: LoginCommand<"member", Credentials>) {
@@ -32,22 +33,22 @@ import { IsExtends, TypeEq, assertType } from "./helpers";
           expiredAt: "",
           userId: credentials.email,
           externalId: "",
-          ttl: 12345
+          ttl: 12345,
         },
         user: { id: "bar", name: "John", age: 23 },
-        versionId: "foo"
+        versionId: "foo",
       };
       return ret;
     }
   }
+  assertType<IsExtends<MemberDefinition, UserDefinition>>();
 
   /**
-   * Tests for `TypeMapFromFG` withSpecificAuthentication
+   * A user definition whose `authenticate` returns an explicitly typed
+   * AuthenticationResult.
    */
   {
     type MemberResponse = { id: string; name: string; age: number };
-    type MemberRequest = { id: string; name: string };
-    type Credentials = { email: string; password: string };
     type MemberSessionValue = { externalId: string; ttl: number };
 
     class MemberDefinitionWithResultType implements UserDefinition {
@@ -64,50 +65,69 @@ import { IsExtends, TypeEq, assertType } from "./helpers";
             expiredAt: "",
             userId: credentials.email,
             externalId: "",
-            ttl: 12345
+            ttl: 12345,
           },
           user: { id: "bar", name: "John", age: 23 },
-          versionId: "foo"
+          versionId: "foo",
         };
         return ret;
       }
     }
+    assertType<IsExtends<MemberDefinitionWithResultType, UserDefinition>>();
+  }
 
-    type MessageResponse = { id: string; body: string; createdAt: string };
-    type MessageRequest = { id: string; body: string };
+  /**
+   * Entity definitions, with and without optional methods.
+   */
+  {
     class MessageDefinition implements EntityDefinition {}
+    assertType<IsExtends<MessageDefinition, EntityDefinition>>();
 
     type MedicalRecord = { id: string; body: string; createdAt: string };
-    type N = "medicalRecord";
-    type E = MedicalRecord;
 
     class MedicalRecordDefinition implements EntityDefinition {
-      async normalize(reqData: EntityRequestData<N, E>, session) {
+      async normalize(
+        reqData: EntityRequestData<"medicalRecord", MedicalRecord>,
+        _session?: Session
+      ) {
         return reqData;
       }
     }
+    assertType<IsExtends<MedicalRecordDefinition, EntityDefinition>>();
+  }
 
+  /**
+   * Custom query and custom command definitions.
+   */
+  {
     type CountMessagesOfMemberParams = { memberId: string };
     type CountMessagesOfMemberResult = { count: number };
     class CountMessagesOfMemberDefinition implements CustomQueryDefinition {
       async execute(
-        query: CustomQuery<"countMessagesOfMember", CountMessagesOfMemberParams>
+        _query: CustomQuery<
+          "countMessagesOfMember",
+          CountMessagesOfMemberParams
+        >
       ) {
         return {
-          result: { count: 3 } as CountMessagesOfMemberResult
+          result: { count: 3 } as CountMessagesOfMemberResult,
         };
       }
     }
+    assertType<
+      IsExtends<CountMessagesOfMemberDefinition, CustomQueryDefinition>
+    >();
 
     type RegisterParams = { name: string };
     type RegisterResult = { ok: 1 };
 
     class RegisterDefinition implements CustomCommandDefinition {
-      async execute(query: CustomCommand<"register", RegisterParams>) {
+      async execute(_command: CustomCommand<"register", RegisterParams>) {
         return {
-          result: { ok: 1 } as RegisterResult
+          result: { ok: 1 } as RegisterResult,
         };
       }
     }
+    assertType<IsExtends<RegisterDefinition, CustomCommandDefinition>>();
   }
 }

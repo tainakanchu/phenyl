@@ -28,5 +28,3 @@ export type TypeEq<A, B> = Or<
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function assertType<_T extends true>() {}
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function assertNotType<_T extends false>() {}
