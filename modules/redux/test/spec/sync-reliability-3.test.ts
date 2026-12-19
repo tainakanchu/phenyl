@@ -211,11 +211,15 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
     await pushAndExpectConverged(env, 2);
   });
 
-  it("setSession with the user entity: the response of the old lineage is discarded", async () => {
+  // ADR-0014: setSession / login never drop the user's commits. While a
+  // request of the user is in flight, the entity info and its lineage are
+  // kept (only the session is set), so the response is applied as usual.
+  it("setSession with the user entity while its push is in flight: the info and lineage are kept, the response is applied", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p = env.push();
     const call = env.take("push");
+    const before = env.info();
     env.store.dispatch({
       type: "phenyl/setSession",
       payload: {
@@ -225,10 +229,12 @@ describe("[A] re-follow while a push is in flight (lineage rule)", () => {
       },
       tag: "set-session",
     });
+    expect(env.state().session.id).toBe("s1");
+    expect(env.info()).toEqual(before);
     env.commit(A);
     await call.deliver();
-    await deliverCatchUpPull(env); // N2
     await p;
+    expect(env.controllable.all.map((c: any) => c.method)).toEqual(["push"]);
     expect(env.info().origin.n).toBe(1);
     expect(env.info().commits).toEqual([A]);
     await pushAndExpectConverged(env, 2);

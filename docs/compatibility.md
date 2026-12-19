@@ -112,7 +112,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 | `push` (`:292-378`) | `commitAndPush` と同様 (`NetworkFailed` で unreached 追加 + offline) | **reject** (try の外, `:294-299`) |
 | `repush` (`:385-448`) | `state.error` に記録するのみ (`offline` にはしない、unreached は残す)。次の unreached へ継続 | **reject** (途中の反復で。先行分は適用済み) |
 | `delete` (`:453-470`) | `state.error` に記録 (`NetworkFailed` でも offline にならない)。成功時のみ `unfollow` | 該当なし (state を読まない) |
-| `login` (`:502-526`) | `state.error` に記録。成功時 `setSession` (+ `result.user` と `result.versionId` があれば user を follow) | 該当なし |
+| `login` (`:502-526`) | `state.error` に記録。成功時 `setSession` (+ `result.user` と `result.versionId` があれば user を follow。Phase 6 から、user の Entity に commits があれば捨てずに残す: ADR-0014) | 該当なし |
 | `logout` (`:531-537`) | **try/catch 無し → Promise reject**。state は reset されず、`error` も記録されない | 該当なし |
 | `pull` (`:628-663`) | **try/catch 無し → Promise reject**。`network.requests`/`error` も触らない | **reject** (`getEntityInfo`) |
 | `pushAndCommit` (`:552-616`) | `state.error` に記録。コミットはローカルに入らない | **reject**。ただし `networkRequest` 追加済みで `finally` に入らないため **tag が `network.requests` に残留** (`:555-562`) |
@@ -168,7 +168,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 | `rebase(state, PushCommand-like)` | 296 | origin に master op を適用、commits があれば head 再計算、無ければ `head: null` | must keep |
 | `synchronize(state, pushCommand, localCommits)` | 327 | origin に master op + 送信済み localCommits を適用し、残コミット (`commits.slice(localCommits.length)`) と head を再構築 | must keep |
 | `followAll(state, entityName, entities, versionsById)` | 358 | 全 entity を 1 つの `$set` に集約 | must keep |
-| `setSession(state, session, user, versionId?)` | 382 | `$set session`。`user != null && versionId != null` のときだけ user を follow (`:395`) | should keep |
+| `setSession(state, session, user, versionId?)` | 382 | `$set session`。`user != null && versionId != null` のときだけ user を follow (`:395`)。Engine（`login` / `setSession`）はこの関数で follow する前に user の Entity の commits を確かめ、あれば残す（ADR-0014）。この関数自体は変えていない | should keep |
 | `unsetSession()` | 406 | `$unset session` | must keep |
 | `error(e, actionTag)` | 417 | `$set error = {type, at, message, actionTag}` | must keep |
 | `online()` / `offline()` | 437 / 448 | `$set network.isOnline` | must keep |

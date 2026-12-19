@@ -298,11 +298,14 @@ describe("[N4] re-follow removes the unreachedCommits entries of the entity", ()
     expect((await env.serverEntity()).n).toBe(0);
   });
 
-  it("fixed (was BUG): setSession with the user entity", async () => {
+  // ADR-0014: setSession / login keep the user's commits (rebased onto the
+  // user), so the entries still refer to present commits and are kept.
+  it("setSession with the user entity keeps its commits, so its entries", async () => {
     const env = await createSyncEnv();
     env.commit(A);
     await failPush(env);
     expect(env.state().unreachedCommits).toHaveLength(1);
+    const entries = env.state().unreachedCommits;
     await env.store.dispatch({
       type: "phenyl/setSession",
       payload: {
@@ -312,8 +315,8 @@ describe("[N4] re-follow removes the unreachedCommits entries of the entity", ()
       },
       tag: "set-session",
     });
-    expect(env.info().commits).toEqual([]);
-    expect(env.state().unreachedCommits).toEqual([]);
+    expect(env.info().commits).toEqual([A]);
+    expect(env.state().unreachedCommits).toEqual(entries);
   });
 
   it("setSession without a user keeps the entries (the entity is not followed again)", async () => {

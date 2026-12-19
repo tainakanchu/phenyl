@@ -63,6 +63,16 @@ engine のメモリ上の記録（lineage、確定済み ID レジストリ、�
 session の `id` はすべての request を認証する bearer credential。保存すると再起動後もログインしたままになるが、
 ストレージを読める者が使え、サーバーで失効するまで有効。保存しない場合、復元した client はセッション無しで request を送り（サーバーの認可次第で失敗する）、
 アプリが再ログイン（`login` / `setSession`）すれば、残った commits をその後に送れる。
+再ログインは user の Entity の commits を捨てない（以前は user を follow し直して commits と `unreachedCommits` のエントリを捨てていた。
+復元した commits が唯一の写しであり得るので改めた）:
+
+- user の Entity に commits が無い（follow していない）: 従来どおり follow する（エントリも消す）。
+- commits があり、その Entity の request が送信中・待機中でなく、結果不明の push（ADR-0009）にブロックされていない:
+  `origin` / `versionId` をログインで得た user に置き換え、commits と `commitIds` をその上に載せ直す（`head` を計算し直す）。
+  commits は変わらないので `unreachedCommits` のエントリも残す。lineage は新しくする。
+- それ以外（request が送信中・待機中、結果不明の push がブロックしている、commits を新しい user に適用できない）: Entity の info をそのまま残し、
+  lineage も変えず、session だけを設定する。新しい lineage にすると送信中の push の応答が破棄され（その commits は次の push で再送され、
+  ID が無い・旧サーバーなら二重に適用し得る）、結果不明の push のブロックも外れる（ADR-0009）ため。次の push / pull で最新になる。
 どちらが正しいかはアプリ（ストレージの保護、端末の共有、セッションの寿命）によるので、既定値を置かず `session` を必須にした。
 session を保存しないことはプライバシーの境界ではない（Entity の内容は保存される）。保護が必要なら暗号化されたストレージの adapter を使う。
 失効時刻（`expiredAt`）による除去はしない（サーバーが判断する）。

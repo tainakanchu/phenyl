@@ -217,6 +217,43 @@ export class LocalStateUpdater {
   }
 
   /**
+   * Replace the origin and versionId of a followed entity with the given
+   * entity, keeping its local commits (and their `commitIds`) on top: the
+   * follow of the user by setSession / login when the user entity has
+   * commits. Returns `undefined` when the commits cannot be applied to the
+   * new origin (sp2 throws): the caller then keeps the entity info as it is.
+   * Throws when the entity is not followed.
+   */
+  static rebaseFollowed<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
+    state: LocalStateOf<TM>,
+    entityName: EN,
+    entity: ResponseEntityOf<TM, EN>,
+    versionId: string | undefined | null
+  ): GeneralUpdateOperation | undefined {
+    const { commits } = LocalStateFinder.getEntityInfo(state, {
+      entityName,
+      id: entity.id,
+    });
+    let head: unknown = null;
+    if (commits.length > 0) {
+      try {
+        head = update(entity as any, ...commits);
+      } catch {
+        return undefined;
+      }
+    }
+    const path = (key: string) =>
+      createDocumentPath("entities", entityName, entity.id, key);
+    return {
+      $set: {
+        [path("origin")]: entity,
+        [path("versionId")]: versionId,
+        [path("head")]: head,
+      },
+    };
+  }
+
+  /**
    * Remove the entity info from LocalState.
    */
   static unfollow<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(

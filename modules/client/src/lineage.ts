@@ -30,17 +30,6 @@ export class Lineages {
     this.generations.set(entityKey(entityName, id), ++this.generationCounter);
   }
 
-  /** setSession / login follow the user only when both are given. */
-  bumpUser(
-    entityName: string,
-    user: { id: string } | undefined | null,
-    versionId: string | undefined | null
-  ): void {
-    if (user != null && versionId != null) {
-      this.bump(entityName, user.id);
-    }
-  }
-
   reset(): void {
     this.generations.clear();
     this.epoch++;

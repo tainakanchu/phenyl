@@ -333,7 +333,10 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     const p = env.push();
     const call = env.take("push");
     expect(call.args[1]).toBe("s1");
-    setSession(env, "s2", true); // follows the user (v0) in a new session
+    // setSession with the user keeps the info while the push is in flight
+    // (ADR-0014): the re-follow (v0) is explicit.
+    setSession(env, "s2");
+    env.follow();
     await call.deliver();
     await flush();
     const pull = env.take("pull");
@@ -403,13 +406,14 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     expect(env.info().origin.n).toBe(101);
   });
 
-  it("same session: setSession(s1) with the user re-follows and is still caught up", async () => {
+  it("same session: setSession(s1) and a re-follow: still caught up", async () => {
     const env = await createSyncEnv();
     setSession(env, "s1");
     env.commit(A);
     const p = env.push();
     const call = env.take("push");
-    setSession(env, "s1", true);
+    setSession(env, "s1");
+    env.follow(); // re-follow (v0), see above
     env.commit(B);
     await call.deliver();
     await flush();
@@ -428,7 +432,8 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     env.commit(A);
     const p = env.push();
     const call = env.take("push");
-    setSession(env, "s1", true);
+    setSession(env, "s1");
+    env.follow(); // re-follow (v0), see above
     await call.deliver();
     await flush();
     const pull = env.take("pull");

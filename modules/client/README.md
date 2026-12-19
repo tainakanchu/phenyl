@@ -191,7 +191,8 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
 - `createPersistence` は書き込みを止めない（スナップショットは保存の開始時に取る）。保存は一度に一つで、最新の状態が最後に保存される。
   durable な部分が変わらない変化（通信の tag・オンライン状態・error）は保存しない。throttle の窓の中の変化はクラッシュで失われるので、`flush()` を呼ぶ。
 - **session**: 保存すると再起動後もログインしたまま（ストレージを読める者が使える credential が残る）。保存しなければ、再ログインまで request はセッション無しで送られ、
-  commits は残る。保存しないことはプライバシーの境界ではない（Entity は保存される）。必要なら暗号化されたストレージの adapter を使う。
+  commits は残る。再ログイン（`login` / `setSession` に user を渡す）も user の Entity の commits を捨てない（新しい user の上に載せ直すか、
+  その Entity の request が送信中などのときは info をそのまま残す。ADR-0014）。保存しないことはプライバシーの境界ではない（Entity は保存される）。必要なら暗号化されたストレージの adapter を使う。
 
 ### `resume()`
 

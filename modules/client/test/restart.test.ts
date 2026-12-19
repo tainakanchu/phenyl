@@ -430,3 +430,163 @@ describe("createPersistedClient", () => {
     ).rejects.toThrow("io");
   });
 });
+
+describe("logging in again keeps the user's pending commits", () => {
+  const unauthorized = () => {
+    const e: any = new Error("Session expired");
+    e.type = "Unauthorized";
+    e.at = "server";
+    return e;
+  };
+  const sessionOf = (id: string) => ({
+    id: "s2",
+    entityName: ENTITY,
+    userId: id,
+    expiredAt: "2100-01-01T00:00:00.000Z",
+  });
+  /** Changes the counter on the server (another client). */
+  const serverPush = async (env: any, operation: any) =>
+    env.server.push({
+      entityName: ENTITY,
+      id: env.id,
+      operations: [operation],
+      versionId: await env.serverVersionId(),
+    });
+
+  /**
+   * A restart without a session: A failed with NetworkFailed before it
+   * (in unreachedCommits), B was never sent, resume fails Unauthorized.
+   */
+  async function restartedWithoutSession() {
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    env.take("push").fail(networkFailed());
+    await push;
+    await env.client.commit({ ...env.ref, operation: B });
+    await env.persistence.flush();
+    const saved = env.client.entity(ENTITY, env.id).info()!;
+    const { restarted, transport } = await env.restart();
+    const resumed = restarted.resume();
+    await flush();
+    transport.take("push").fail(unauthorized());
+    await resumed;
+    const kept = restarted.entity(ENTITY, env.id).info()!;
+    expect(kept.commits).toEqual([A, B]);
+    expect(restarted.getState().unreachedCommits).toHaveLength(1);
+    return { env, restarted, transport, saved };
+  }
+
+  it("login: the commits and their commitIds are rebased onto the logged-in user, unreached entries kept; resume applies each once", async () => {
+    const { env, restarted, transport, saved } =
+      await restartedWithoutSession();
+    await serverPush(env, { $push: { tags: "s" } });
+    const login = restarted.login({ entityName: ENTITY, credentials: {} } as any);
+    await flush();
+    transport.take("login").respondWith({
+      session: sessionOf(env.id),
+      user: await env.serverEntity(),
+      versionId: await env.serverVersionId(),
+    });
+    await login;
+
+    const info = restarted.entity(ENTITY, env.id).info()!;
+    expect(restarted.getState().session).toMatchObject({ id: "s2" });
+    expect(info.versionId).toBe(await env.serverVersionId());
+    expect(info.origin).toMatchObject({ n: 0, tags: ["s"] });
+    expect(info.commits).toEqual([A, B]);
+    expect(info.commitIds).toEqual(saved.commitIds);
+    expect(info.head).toMatchObject({ n: 11, tags: ["s", "a", "b"] });
+    expect(restarted.getState().unreachedCommits).toHaveLength(1);
+
+    await resumeDelivering(restarted, transport);
+    expect(await env.serverEntity()).toMatchObject({
+      n: 11,
+      tags: ["s", "a", "b"],
+    });
+    expect(restarted.entity(ENTITY, env.id).info()!.commits).toEqual([]);
+    expect(restarted.getState().unreachedCommits).toEqual([]);
+  });
+
+  it("setSession with the user: the same", async () => {
+    const { env, restarted, transport, saved } =
+      await restartedWithoutSession();
+    await restarted.setSession({
+      session: sessionOf(env.id),
+      user: await env.serverEntity(),
+      versionId: await env.serverVersionId(),
+    } as any);
+    const info = restarted.entity(ENTITY, env.id).info()!;
+    expect(info.commits).toEqual([A, B]);
+    expect(info.commitIds).toEqual(saved.commitIds);
+    expect(restarted.getState().unreachedCommits).toHaveLength(1);
+    await resumeDelivering(restarted, transport);
+    expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
+  });
+
+  it("commits that cannot be applied to the logged-in user: the entity info is kept as it was", async () => {
+    const { env, restarted } = await restartedWithoutSession();
+    const before = restarted.entity(ENTITY, env.id).info()!;
+    await serverPush(env, { $set: { tags: 5 } });
+    await restarted.setSession({
+      session: sessionOf(env.id),
+      user: await env.serverEntity(),
+      versionId: await env.serverVersionId(),
+    } as any);
+    expect(restarted.getState().session).toMatchObject({ id: "s2" });
+    expect(restarted.entity(ENTITY, env.id).info()).toEqual(before);
+    expect(restarted.getState().unreachedCommits).toHaveLength(1);
+  });
+
+  it("a push of the user in flight: the entity info is kept as it was, and the push's response is applied", async () => {
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    const call = env.take("push");
+    const before = env.client.entity(ENTITY, env.id).info()!;
+    await env.client.setSession({
+      session: sessionOf(env.id),
+      user: await env.serverEntity(),
+      versionId: await env.serverVersionId(),
+    } as any);
+    expect(env.client.getState().session).toMatchObject({ id: "s2" });
+    expect(env.client.entity(ENTITY, env.id).info()).toEqual(before);
+    await call.deliver();
+    await push;
+    await flush();
+    expect(env.controllable.all.map((c) => c.method)).toEqual(["push"]);
+    const info = env.client.entity(ENTITY, env.id).info()!;
+    expect(info.commits).toEqual([]);
+    expect(info.origin).toMatchObject({ n: 1, tags: ["a"] });
+    expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+  });
+
+  it("a push of the user of unknown result: the entity info is kept and the push stays blocked", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const env = await createEnv({ requestTimeoutMs: 1000 });
+      const push = env.client.commitAndPush({ ...env.ref, operation: A });
+      await flush();
+      const call = env.take("push");
+      await call.executeOnServer();
+      vi.advanceTimersByTime(1000);
+      await flush();
+      await push;
+      expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
+      const before = env.client.entity(ENTITY, env.id).info()!;
+      await env.client.setSession({
+        session: sessionOf(env.id),
+        user: await env.serverEntity(),
+        versionId: await env.serverVersionId(),
+      } as any);
+      expect(env.client.entity(ENTITY, env.id).info()).toEqual(before);
+      // Still blocked: not resent (a server that ignores operationIds
+      // would apply it twice).
+      await env.client.push(env.ref);
+      await flush();
+      expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -18,6 +18,7 @@ import {
   FollowAllActionOf,
   PullActionOf,
   ResponseEntityOf,
+  Session,
   UnreachedCommit,
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
@@ -113,9 +114,9 @@ import { OperationOutcome } from "./outcome";
  *
  * Lineage (generation) rule: the engine keeps a private generation per
  * entity, changed whenever the application replaces or removes the entity
- * info (follow, followAll, setSession / login with a user, unfollow, delete
- * success, logout, reset). A network task captures the generation when
- * it reads the commits it sends. If the generation has changed when the
+ * info (follow, followAll, setSession / login with a user whose info is
+ * replaced, see `sessionOps`, unfollow, delete success, logout, reset). A
+ * network task captures the generation when it reads the commits it sends. If the generation has changed when the
  * response (or failure) arrives, the response belongs to an older lineage and
  * is discarded: no commit is confirmed or removed, origin is not touched and
  * no error / offline / unreachedCommits entry is recorded; the network request
@@ -1556,21 +1557,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // as `failed` (as for a push the server applied).
       const result = response.result as any;
       try {
-        this.lineages.bumpUser(
-          result.session.entityName,
-          result.user,
-          result.versionId
-        );
         ops.push(
-          LocalStateUpdater.setSession(
-            this.state,
+          ...this.sessionOps(
             result.session,
-            result.user as ResponseEntityOf<TM, UN>, // TODO Remove "as"
-            result.versionId
-          ),
-          ...this.clearUnreachedOfUser(
-            result.session.entityName,
-            result.user,
+            result.user as ResponseEntityOf<TM, UN> | undefined, // TODO Remove "as"
             result.versionId
           )
         );
@@ -1803,18 +1793,67 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * `clearUnreachedOpsIfAny` for the user entity that setSession / login
-   * follow (only when both the user and its versionId are given, as
-   * `LocalStateUpdater.setSession`).
+   * The writes of setSession / login: the session, and the follow of the
+   * user when both the user and its versionId are given (as
+   * `LocalStateUpdater.setSession`). Bumps the user's generation when its
+   * entity info is replaced.
+   *
+   * The user entity's local commits are never dropped (they may be the
+   * only copy, e.g. restored after a restart without a session, ADR-0014):
+   * - No commits (or not followed): followed as before (`follow`), its
+   *   unreachedCommits entries cleared.
+   * - Commits, nothing of the entity in flight or queued, and no push of
+   *   unknown result blocking it: rebased onto the user
+   *   (`LocalStateUpdater.rebaseFollowed`: origin and versionId replaced,
+   *   commits and commitIds kept, so are its unreachedCommits entries),
+   *   in a new lineage.
+   * - Otherwise (a request in flight or queued, a blocking push of unknown
+   *   result, or commits that cannot be applied to the user): the entity
+   *   info is kept as it is, in the same lineage, and only the session is
+   *   set. A new lineage would discard the response in flight (its commits
+   *   would be sent again: without operation ids, or on a server that
+   *   ignores them, applied twice) or unblock the unknown push (ADR-0009).
+   *   The next push / pull brings the entity up to date.
    */
-  private clearUnreachedOfUser(
-    entityName: string,
-    user: { id: string } | undefined | null,
+  private sessionOps<UN extends UserEntityNameOf<TM>>(
+    session: Session<UN>,
+    user: ResponseEntityOf<TM, UN> | undefined | null,
     versionId: string | undefined | null
   ): GeneralUpdateOperation[] {
-    return user != null && versionId != null
-      ? this.clearUnreachedOpsIfAny(entityName, user.id)
-      : [];
+    const sessionOnly = LocalStateUpdater.setSession(this.state, session, null);
+    if (user == null || versionId == null) return [sessionOnly];
+    const entityName = session.entityName as EntityNameOf<TM>;
+    const { id } = user;
+    const info = this.isFollowed(entityName, id)
+      ? LocalStateFinder.getEntityInfo(this.state, { entityName, id })
+      : undefined;
+    if (info === undefined || info.commits.length === 0) {
+      this.lineages.bump(entityName, id);
+      return [
+        LocalStateUpdater.setSession(this.state, session, user, versionId),
+        ...this.clearUnreachedOpsIfAny(entityName, id),
+      ];
+    }
+    const key = entityKey(entityName, id);
+    if (
+      this.entityQueue.isBusy(key) ||
+      this.unknownPushes.blocks(
+        key,
+        this.lineages.generationOf(entityName, id),
+        commitIdsOf(info) ?? []
+      )
+    ) {
+      return [sessionOnly];
+    }
+    const rebase = LocalStateUpdater.rebaseFollowed(
+      this.state,
+      entityName,
+      user as ResponseEntityOf<TM, EntityNameOf<TM>>,
+      versionId
+    );
+    if (rebase === undefined) return [sessionOnly];
+    this.lineages.bump(entityName, id);
+    return [sessionOnly, rebase];
   }
 
   /**
@@ -2760,11 +2799,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     payload: SetSessionActionOf<TM, UN>["payload"]
   ) {
     const { user, versionId, session } = payload;
-    this.lineages.bumpUser(session.entityName, user, versionId);
-    return this.assignToState(
-      LocalStateUpdater.setSession(this.state, session, user, versionId),
-      ...this.clearUnreachedOfUser(session.entityName, user, versionId)
-    );
+    return this.assignToState(...this.sessionOps(session, user, versionId));
   }
 
   /**
