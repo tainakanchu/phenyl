@@ -7,7 +7,7 @@ import {
   MultiInsertCommand,
   MultiUpdateCommand,
   PushCommand,
-  SingleInsertCommand
+  SingleInsertCommand,
 } from "./command";
 import { CustomQuery, IdQuery, IdsQuery, PullQuery, WhereQuery } from "./query";
 
@@ -19,7 +19,7 @@ import {
   CustomQueryNameOf,
   CustomQueryParamsOf,
   CustomCommandNameOf,
-  CustomCommandParamsOf
+  CustomCommandParamsOf,
 } from "./custom-map";
 import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map";
 

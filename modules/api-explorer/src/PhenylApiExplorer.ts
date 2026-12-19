@@ -46,7 +46,7 @@ export default class PhenylApiExplorer {
 
             return {
               accountPropName,
-              passwordPropName
+              passwordPropName,
             };
           }
         ),
@@ -58,8 +58,8 @@ export default class PhenylApiExplorer {
         customCommands: shallowMap(
           this.functionalGroup.customCommands,
           () => true
-        )
-      }
+        ),
+      },
     };
     return ejs.render(template, data);
   }
@@ -68,9 +68,9 @@ export default class PhenylApiExplorer {
     return {
       statusCode: 200,
       headers: {
-        "Content-Type": "text/html"
+        "Content-Type": "text/html",
       },
-      body: this.html
+      body: this.html,
     };
   }
 }

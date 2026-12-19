@@ -39,7 +39,7 @@ import {
   LogoutCommandOf,
   LogoutActionOf,
   PatchAction,
-  VersionDiff
+  VersionDiff,
 } from "@phenyl/interfaces";
 
 export class ActionCreator<TM extends GeneralTypeMap> {
@@ -47,7 +47,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/replace",
       payload: state,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -57,14 +57,14 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/useEntities",
       payload: entityNames,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
   reset(): ResetAction {
     return {
       type: "phenyl/reset",
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -72,7 +72,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/assign",
       payload: ops,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -89,17 +89,15 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/setSession",
       payload:
-        versionId == null
-          ? { session, user }
-          : { session, user, versionId },
-      tag: randomStringWithTimeStamp()
+        versionId == null ? { session, user } : { session, user, versionId },
+      tag: randomStringWithTimeStamp(),
     };
   }
 
   unsetSession(): UnsetSessionAction {
     return {
       type: "phenyl/unsetSession",
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -113,9 +111,9 @@ export class ActionCreator<TM extends GeneralTypeMap> {
       payload: {
         entityName,
         entity,
-        versionId
+        versionId,
       },
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -131,9 +129,9 @@ export class ActionCreator<TM extends GeneralTypeMap> {
       payload: {
         entityName,
         entities,
-        versionsById
+        versionsById,
       },
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -145,9 +143,9 @@ export class ActionCreator<TM extends GeneralTypeMap> {
       type: "phenyl/unfollow",
       payload: {
         entityName,
-        id
+        id,
       },
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -157,7 +155,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/delete",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -167,7 +165,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/pushAndCommit",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -177,7 +175,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/commit",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -187,14 +185,14 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/push",
       payload: { until: -1, ...payload },
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
   repush(): RePushAction {
     return {
       type: "phenyl/repush",
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -204,7 +202,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/commitAndPush",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -214,7 +212,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/pull",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -224,7 +222,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/login",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -234,7 +232,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/logout",
       payload,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
@@ -245,25 +243,25 @@ export class ActionCreator<TM extends GeneralTypeMap> {
     return {
       type: "phenyl/patch",
       payload: versionDiff,
-      tag: randomStringWithTimeStamp()
+      tag: randomStringWithTimeStamp(),
     };
   }
 
   online(): OnlineAction {
     return {
-      type: "phenyl/online"
+      type: "phenyl/online",
     };
   }
 
   offline(): OfflineAction {
     return {
-      type: "phenyl/offline"
+      type: "phenyl/offline",
     };
   }
 
   resolveError(): ResolveErrorAction {
     return {
-      type: "phenyl/resolveError"
+      type: "phenyl/resolveError",
     };
   }
 
@@ -277,7 +275,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
   ): ResolveUnknownAction<EN> {
     return {
       type: "phenyl/resolveUnknown",
-      payload: { entityName: payload.entityName, id: payload.id, mode }
+      payload: { entityName: payload.entityName, id: payload.id, mode },
     };
   }
 }

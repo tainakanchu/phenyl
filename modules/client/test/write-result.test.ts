@@ -76,7 +76,10 @@ describe("the server's mark", () => {
       return original(command);
     }) as any;
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await env.take("push").deliver();
     expect((await outcome).status).toBe("failed");
     const { error } = env.client.getState();
@@ -105,10 +108,15 @@ describe("the server's mark", () => {
       },
     });
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await env.take("push").deliver();
     expect((await outcome).status).toBe("failed");
-    expect(env.client.getState().error).toMatchObject({ type: "InternalServer" });
+    expect(env.client.getState().error).toMatchObject({
+      type: "InternalServer",
+    });
     const retry = env.counter.push();
     await env.take("push").deliver();
     await retry;
@@ -129,7 +137,10 @@ describe("the server's mark", () => {
       },
     });
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await env.take("push").deliver();
     await flush();
     await env.deliverAll("pull");
@@ -155,7 +166,10 @@ describe("the server's mark", () => {
     }) as any;
     env.counter.commit(A);
     env.counter.commit(B);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await env.take("push").deliver();
     await flush();
     await env.deliverAll("pull");
@@ -171,7 +185,10 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
     it(`the pull finds the push's base versionId: not applied, unblocked, failed (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
       const env = await createEnv({ requestTimeoutMs });
       env.counter.commit(A);
-      const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+      const outcome = env.client.pushWithOutcome({
+        entityName: ENTITY,
+        id: env.id,
+      });
       await flush();
       const [tag] = env.client.getState().network.requests;
       env.take("push").fail(internal());
@@ -184,8 +201,14 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
       expect(result.status).toBe("failed");
       // Proved not applied by the pull: reported as such.
       expect(isNotAppliedError(result.error)).toBe(true);
-      expect(result.error).toMatchObject({ type: "InternalServer", at: "server" });
-      expect(env.client.getState().error).toMatchObject({ type: "InternalServer", actionTag: tag });
+      expect(result.error).toMatchObject({
+        type: "InternalServer",
+        at: "server",
+      });
+      expect(env.client.getState().error).toMatchObject({
+        type: "InternalServer",
+        actionTag: tag,
+      });
       expect(env.client.getState().network.requests).toEqual([]);
       const retry = env.counter.push();
       await env.take("push").deliver();
@@ -197,7 +220,10 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
   it("the pull finds another versionId: stays unknown", async () => {
     const env = await createEnv();
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     const push = env.take("push");
     await push.executeOnServer();
@@ -214,7 +240,10 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
   it("the verifying pull fails: stays unknown; a later pull of the entity verifies it", async () => {
     const env = await createEnv();
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     env.take("push").fail(internal());
     await flush();
@@ -250,7 +279,9 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
     late.fail(internal());
     await flush();
     await env.deliverAll("pull");
-    expect(env.client.getState().error).toMatchObject({ type: "InternalServer" });
+    expect(env.client.getState().error).toMatchObject({
+      type: "InternalServer",
+    });
     const retry = env.counter.push();
     await env.take("push").deliver();
     await retry;
@@ -260,7 +291,10 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
   it("a malformed push response blocks (and is verified by a pull)", async () => {
     const env = await createEnv();
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     const push = env.take("push");
     await push.executeOnServer();
@@ -278,7 +312,10 @@ describe("an unmarked InternalServer (older server): verified by a pull", () => 
 describe("an unknown delete", () => {
   it("verified by a pull: NotFound means deleted (unfollowed, confirmed)", async () => {
     const env = await createEnv();
-    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     const del = env.take("delete");
     await del.executeOnServer();
@@ -292,7 +329,10 @@ describe("an unknown delete", () => {
 
   it("verified by a pull: the entity with the same versionId means not deleted (failed, pushable)", async () => {
     const env = await createEnv();
-    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     env.take("delete").fail(internal());
     await flush();
@@ -377,7 +417,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
     await writeElsewhere(env);
     forbid = true;
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     await env.take("push").deliver();
     await flush();
@@ -412,7 +455,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
     await writeElsewhere(env);
     forbidPush = true;
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     await env.take("push").deliver();
     await flush();
@@ -450,7 +496,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
       return original(command);
     }) as any;
     env.counter.commit(A);
-    const outcome = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     await env.take("push").deliver();
     await flush();
@@ -478,7 +527,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
     });
     await writeElsewhere(env);
     forbid = true;
-    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     await env.take("delete").deliver();
     await flush();
@@ -497,7 +549,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
   it("an unknown delete of a client behind: a pull finding the entity (another versionId) proves it not deleted", async () => {
     const env = await createEnv();
     await writeElsewhere(env);
-    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     env.take("delete").fail(internal());
     await flush();
@@ -511,7 +566,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
 
   it("an unknown delete: a malformed pull response proves nothing (stays unknown)", async () => {
     const env = await createEnv();
-    const outcome = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = env.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await flush();
     env.take("delete").fail(internal());
     await flush();
@@ -587,7 +645,10 @@ describe("resolveUnknown", () => {
   it('"retry" without operation ids on the wire: the block and its error are cleared, the commits can be pushed again', async () => {
     // operationIdDedup "off": the behaviour before ADR-0012.
     const env = await blocked({ operationIdDedup: "off" });
-    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
+    await env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "retry"
+    );
     expect(env.client.getState().error).toBeUndefined();
     expect(env.counter.info()!.commits).toEqual([A]);
     const push = env.counter.push();
@@ -599,7 +660,10 @@ describe("resolveUnknown", () => {
 
   it('"retry" with operation ids on the wire (ADR-0012): the commits pushed again are deduplicated by the server', async () => {
     const env = await blocked();
-    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
+    await env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "retry"
+    );
     expect(env.client.getState().error).toBeUndefined();
     expect(env.counter.info()!.commits).toEqual([A]);
     const push = env.counter.push();
@@ -613,7 +677,10 @@ describe("resolveUnknown", () => {
   it('"discard": the sent commits are dropped and the entity is pulled', async () => {
     const env = await blocked();
     env.counter.commit(B);
-    const resolve = env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "discard");
+    const resolve = env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "discard"
+    );
     await flush();
     await env.take("pull").deliver();
     await resolve;
@@ -634,7 +701,10 @@ describe("resolveUnknown", () => {
     vi.advanceTimersByTime(TIMEOUT);
     await flush();
     await push;
-    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
+    await env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "retry"
+    );
     await late.deliver();
     await flush();
     await env.deliverAll("pull");
@@ -658,7 +728,10 @@ describe("resolveUnknown", () => {
     vi.advanceTimersByTime(TIMEOUT);
     await flush();
     await push;
-    const resolve = env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "discard");
+    const resolve = env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "discard"
+    );
     await flush();
     await env.take("pull").deliver();
     await resolve;
@@ -674,7 +747,7 @@ describe("resolveUnknown", () => {
     expect((await env.serverEntity()).n).toBe(1);
   });
 
-  it("an unknown delete: \"retry\" unblocks the pushes", async () => {
+  it('an unknown delete: "retry" unblocks the pushes', async () => {
     const env = await createEnv({ requestTimeoutMs: TIMEOUT });
     const del = env.client.delete({ entityName: ENTITY, id: env.id });
     env.take("delete");
@@ -682,7 +755,10 @@ describe("resolveUnknown", () => {
     await flush();
     await del;
     expect(isDeleteResultUnknownError(env.client.getState().error)).toBe(true);
-    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
+    await env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "retry"
+    );
     expect(env.client.getState().error).toBeUndefined();
     env.counter.commit(A);
     const push = env.counter.push();
@@ -723,7 +799,10 @@ describe("resolveUnknown: legacy ids, nothing unknown", () => {
     await flush();
     await push;
     expect(isPushResultUnknownError(client.getState().error)).toBe(true);
-    const resolve = client.resolveUnknown({ entityName: ENTITY, id: base.id }, "discard");
+    const resolve = client.resolveUnknown(
+      { entityName: ENTITY, id: base.id },
+      "discard"
+    );
     await flush();
     await base.take("pull").deliver();
     await resolve;
@@ -734,8 +813,14 @@ describe("resolveUnknown: legacy ids, nothing unknown", () => {
     const env = await createEnv();
     const engine = (env.client as any).engine;
     const before = engine.lineages.generationOf(ENTITY, env.id);
-    await env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry");
-    const discard = env.client.resolveUnknown({ entityName: ENTITY, id: env.id }, "discard");
+    await env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "retry"
+    );
+    const discard = env.client.resolveUnknown(
+      { entityName: ENTITY, id: env.id },
+      "discard"
+    );
     await flush();
     expect(env.pending("pull")).toBe(0);
     await discard;

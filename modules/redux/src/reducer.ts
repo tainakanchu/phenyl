@@ -5,12 +5,12 @@ import {
   LocalStateOf,
   ActionWithTypeMap,
   EntityNameOf,
-  UserEntityNameOf
+  UserEntityNameOf,
 } from "@phenyl/interfaces";
 
 export type PhenylReducerFunction<TM extends GeneralTypeMap> = <
   EN extends EntityNameOf<TM>,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 >(
   state: LocalStateOf<TM> | undefined | null,
   action: ActionWithTypeMap<TM, EN, UN>
@@ -21,11 +21,11 @@ export type PhenylReducerFunction<TM extends GeneralTypeMap> = <
 export { createInitialState };
 
 export function createReducer<
-  TM extends GeneralTypeMap
+  TM extends GeneralTypeMap,
 >(): PhenylReducerFunction<TM> {
   return function reducer<
     EN extends EntityNameOf<TM>,
-    UN extends UserEntityNameOf<TM>
+    UN extends UserEntityNameOf<TM>,
   >(
     state: LocalStateOf<TM> | undefined | null,
     action: ActionWithTypeMap<TM, EN, UN>
@@ -38,7 +38,7 @@ export function createReducer<
       case "phenyl/replace":
         return {
           ...state,
-          ...action.payload
+          ...action.payload,
         };
 
       case "phenyl/reset":

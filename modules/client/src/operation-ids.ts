@@ -55,7 +55,9 @@ export function readWithIds<E>(
   return {
     state,
     persistIds:
-      state === raw ? [] : [commitIdsOperation(entityName, id, state.commitIds!)],
+      state === raw
+        ? []
+        : [commitIdsOperation(entityName, id, state.commitIds!)],
   };
 }
 

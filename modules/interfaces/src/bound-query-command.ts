@@ -2,7 +2,7 @@ import { GeneralTypeMap } from "./type-map";
 import {
   EntityNameOf,
   EntityExtraParamsOf,
-  RequestEntityOf
+  RequestEntityOf,
 } from "./entity-rest-info-map";
 import { WhereQuery, IdQuery, IdsQuery, PullQuery, CustomQuery } from "./query";
 import {
@@ -11,7 +11,7 @@ import {
   CustomQueryParamsOf,
   CustomCommandNameOf,
   CustomCommandParamsOf,
-  CustomCommandExtraParamsOf
+  CustomCommandExtraParamsOf,
 } from "./custom-map";
 import {
   SingleInsertCommand,
@@ -24,7 +24,7 @@ import {
   LoginCommand,
   LogoutCommand,
   IdDeleteCommand,
-  MultiDeleteCommand
+  MultiDeleteCommand,
 } from "./command";
 import { PreEntity } from "./entity";
 import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map";
@@ -32,27 +32,27 @@ import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map";
 export type WhereQueryOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "find" | "findOne"
+  MN extends "find" | "findOne",
 > = WhereQuery<EN, EntityExtraParamsOf<TM, EN, MN>>;
 
 export type IdQueryOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = IdQuery<EN, EntityExtraParamsOf<TM, EN, "get">>;
 
 export type IdsQueryOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = IdsQuery<EN, EntityExtraParamsOf<TM, EN, "getByIds">>;
 
 export type PullQueryOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = PullQuery<EN, EntityExtraParamsOf<TM, EN, "pull">>;
 
 export type CustomQueryOf<
   TM extends GeneralTypeMap,
-  QN extends CustomQueryNameOf<TM>
+  QN extends CustomQueryNameOf<TM>,
 > = CustomQuery<
   QN,
   CustomQueryParamsOf<TM, QN>,
@@ -62,7 +62,7 @@ export type CustomQueryOf<
 export type SingleInsertCommandOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "insertOne" | "insertAndGet"
+  MN extends "insertOne" | "insertAndGet",
 > = SingleInsertCommand<
   EN,
   PreEntity<RequestEntityOf<TM, EN>>,
@@ -72,7 +72,7 @@ export type SingleInsertCommandOf<
 export type MultiInsertCommandOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "insertMulti" | "insertAndGetMulti"
+  MN extends "insertMulti" | "insertAndGetMulti",
 > = MultiInsertCommand<
   EN,
   PreEntity<RequestEntityOf<TM, EN>>,
@@ -82,38 +82,38 @@ export type MultiInsertCommandOf<
 export type IdUpdateCommandOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "updateById" | "updateAndGet"
+  MN extends "updateById" | "updateAndGet",
 > = IdUpdateCommand<EN, EntityExtraParamsOf<TM, EN, MN>>;
 
 export type MultiUpdateCommandOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "updateMulti" | "updateAndFetch"
+  MN extends "updateMulti" | "updateAndFetch",
 > = MultiUpdateCommand<EN, EntityExtraParamsOf<TM, EN, MN>>;
 
 export type PushCommandOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = PushCommand<EN, EntityExtraParamsOf<TM, EN, "push">>;
 
 export type DeleteCommandOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = DeleteCommand<EN, EntityExtraParamsOf<TM, EN, "delete">>;
 
 export type IdDeleteCommandOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = IdDeleteCommand<EN, EntityExtraParamsOf<TM, EN, "delete">>;
 
 export type MultiDeleteCommandOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = MultiDeleteCommand<EN, EntityExtraParamsOf<TM, EN, "delete">>;
 
 export type CustomCommandOf<
   TM extends GeneralTypeMap,
-  CN extends CustomCommandNameOf<TM>
+  CN extends CustomCommandNameOf<TM>,
 > = CustomCommand<
   CN,
   CustomCommandParamsOf<TM, CN>,
@@ -122,7 +122,7 @@ export type CustomCommandOf<
 
 export type LoginCommandOf<
   TM extends GeneralTypeMap,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 > = LoginCommand<
   UN,
   AuthCredentialsOf<TM, UN>,
@@ -131,5 +131,5 @@ export type LoginCommandOf<
 
 export type LogoutCommandOf<
   TM extends GeneralTypeMap,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 > = LogoutCommand<UN, EntityExtraParamsOf<TM, UN, "logout">>;

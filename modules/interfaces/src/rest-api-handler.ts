@@ -1,7 +1,7 @@
 import {
   EveryNameOf,
   RequestDataWithTypeMapForResponse,
-  ResponseDataWithTypeMap
+  ResponseDataWithTypeMap,
 } from "./bound-request-response";
 
 import { ErrorResponseData, GeneralResponseData } from "./response-data";
@@ -26,11 +26,12 @@ export interface GeneralRestApiHandler {
  *
  * If you don't need complicated types, use `GeneralRestApiHandler`.
  */
-export interface RestApiHandler<TM extends GeneralTypeMap>
-  extends GeneralRestApiHandler {
+export interface RestApiHandler<
+  TM extends GeneralTypeMap,
+> extends GeneralRestApiHandler {
   handleRequestData<
     MN extends RequestMethodName,
-    N extends EveryNameOf<TM, MN>
+    N extends EveryNameOf<TM, MN>,
   >(
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): HandlerResult<ResponseDataWithTypeMap<TM, MN, N>>;

@@ -35,7 +35,7 @@ import type { PhenylReactClient } from "./types";
 /** The hooks typed for one TypeMap (and client type), see `createPhenylHooks`. */
 export interface PhenylHooks<
   TM extends GeneralTypeMap,
-  C extends PhenylReactClient<TM>
+  C extends PhenylReactClient<TM>,
 > {
   PhenylProvider(props: { client: C; children?: ReactNode }): ReactElement;
   usePhenylClient(): C;
@@ -81,7 +81,7 @@ export interface PhenylHooks<
     id: string
   ): [
     (mode: "retry" | "discard") => Promise<CommandResult<void>>,
-    CommandState<void>
+    CommandState<void>,
   ];
   useConflicts(): readonly SyncConflict[];
   useConflicts<EN extends EntityNameOf<TM>>(
@@ -105,7 +105,7 @@ export interface PhenylHooks<
  */
 export function createPhenylHooks<
   TM extends GeneralTypeMap,
-  C extends PhenylReactClient<TM> = PhenylReactClient<TM>
+  C extends PhenylReactClient<TM> = PhenylReactClient<TM>,
 >(): PhenylHooks<TM, C> {
   return {
     PhenylProvider: PhenylProvider as PhenylHooks<TM, C>["PhenylProvider"],

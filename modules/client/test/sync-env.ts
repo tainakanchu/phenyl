@@ -112,7 +112,8 @@ export function createControllableClient(real: any) {
   /** Take the oldest unsettled call (optionally of a given method). */
   const take = (method?: string): PendingCall => {
     const idx = pending.findIndex((c) => !method || c.method === method);
-    if (idx < 0) throw new Error(`No pending call${method ? " " + method : ""}`);
+    if (idx < 0)
+      throw new Error(`No pending call${method ? " " + method : ""}`);
     const [call] = pending.splice(idx, 1);
     return call;
   };

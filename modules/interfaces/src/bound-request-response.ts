@@ -18,7 +18,7 @@ import {
   UpdateAndFetchRequestData,
   UpdateAndGetRequestData,
   UpdateMultiRequestData,
-  UpdateOneRequestData
+  UpdateOneRequestData,
 } from "./request-data";
 import {
   DeleteResponseData,
@@ -39,7 +39,7 @@ import {
   UpdateAndFetchResponseData,
   UpdateAndGetResponseData,
   UpdateMultiResponseData,
-  UpdateOneResponseData
+  UpdateOneResponseData,
 } from "./response-data";
 
 import { PreEntity } from "./entity";
@@ -49,7 +49,7 @@ import {
   RequestEntityOf,
   ResponseEntityOf,
   EntityExtraParamsOf,
-  EntityExtraResultOf
+  EntityExtraResultOf,
 } from "./entity-rest-info-map";
 import {
   CustomQueryNameOf,
@@ -61,13 +61,13 @@ import {
   CustomQueryExtraParamsOf,
   CustomCommandExtraParamsOf,
   CustomQueryExtraResultOf,
-  CustomCommandExtraResultOf
+  CustomCommandExtraResultOf,
 } from "./custom-map";
 import {
   UserEntityNameOf,
   AuthCredentialsOf,
   ResponseAuthUserOf,
-  AuthSessionOf
+  AuthSessionOf,
 } from "./auth-command-map";
 
 /**
@@ -87,7 +87,7 @@ import {
 export type RequestDataWithTypeMapForResponse<
   TM extends GeneralTypeMap,
   MN extends RequestMethodName,
-  N extends EveryNameOf<TM, MN>
+  N extends EveryNameOf<TM, MN>,
 > = { method: MN } & Extract<
   RequestDataWithTypeMap<
     TM,
@@ -111,7 +111,7 @@ export type RequestDataWithTypeMap<
   EN extends EntityNameOf<TM>,
   QN extends CustomQueryNameOf<TM>,
   CN extends CustomCommandNameOf<TM>,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 > =
   | FindRequestData<EN, EntityExtraParamsOf<TM, EN, "find">>
   | FindOneRequestData<EN, EntityExtraParamsOf<TM, EN, "findOne">>
@@ -167,7 +167,7 @@ export type RequestDataWithTypeMap<
 export type ResponseDataWithTypeMap<
   TM extends GeneralTypeMap,
   MN extends RequestMethodName,
-  N extends EveryNameOf<TM, MN>
+  N extends EveryNameOf<TM, MN>,
 > = ResponseDataMapWithTypeMap<
   TM,
   N & EntityNameOf<TM>,
@@ -181,7 +181,7 @@ type ResponseDataMapWithTypeMap<
   EN extends EntityNameOf<TM>,
   QN extends CustomQueryNameOf<TM>,
   CN extends CustomCommandNameOf<TM>,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 > = {
   find: FindResponseData<
     ResponseEntityOf<TM, EN>,
@@ -278,8 +278,8 @@ type ResponseDataMapWithTypeMap<
  */
 export type EveryNameOf<
   TM extends GeneralTypeMap,
-  MN extends RequestMethodName
-> = MN extends (
+  MN extends RequestMethodName,
+> = MN extends
   | "find"
   | "findOne"
   | "get"
@@ -294,12 +294,12 @@ export type EveryNameOf<
   | "updateAndGet"
   | "updateAndFetch"
   | "push"
-  | "delete")
+  | "delete"
   ? EntityNameOf<TM>
   : MN extends "runCustomQuery"
-  ? CustomQueryNameOf<TM>
-  : MN extends "runCustomCommand"
-  ? CustomCommandNameOf<TM>
-  : MN extends ("login" | "logout")
-  ? UserEntityNameOf<TM>
-  : string;
+    ? CustomQueryNameOf<TM>
+    : MN extends "runCustomCommand"
+      ? CustomCommandNameOf<TM>
+      : MN extends "login" | "logout"
+        ? UserEntityNameOf<TM>
+        : string;

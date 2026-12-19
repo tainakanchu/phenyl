@@ -3,7 +3,7 @@ import { ServerLogic } from "@phenyl/http-rules";
 import {
   HttpMethod,
   QueryStringParams,
-  ServerParams
+  ServerParams,
 } from "@phenyl/interfaces";
 
 export type LambdaCallback = (err?: Error | null, result?: any) => void;
@@ -61,7 +61,7 @@ export const createLambdaHandler = (
       path: event.path,
       body: event.body,
       headers: event.headers,
-      qsParams: event.queryStringParameters
+      qsParams: event.queryStringParameters,
     };
     const encodedHttpResponse = await logic.handleRequest(encodedHttpRequest);
 

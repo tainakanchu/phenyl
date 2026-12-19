@@ -171,9 +171,9 @@ function restoreIdInEntity<E extends Entity>(
   return replace_idIntoIdInEntity(intermediate);
 }
 
-export class PhenylMongoDbClient<M extends GeneralEntityMap>
-  implements DbClient<M>
-{
+export class PhenylMongoDbClient<
+  M extends GeneralEntityMap,
+> implements DbClient<M> {
   conn: MongoDbConnection;
 
   constructor(conn: MongoDbConnection) {

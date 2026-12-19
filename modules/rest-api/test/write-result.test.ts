@@ -20,7 +20,13 @@ function createApi(
 ) {
   const entityClient = {
     createSessionClient: () => ({ get: async () => null }),
-    push: async () => ({ n: 1, hasEntity: 0, operations: [], versionId: "v2", prevVersionId: "v1" }),
+    push: async () => ({
+      n: 1,
+      hasEntity: 0,
+      operations: [],
+      versionId: "v2",
+      prevVersionId: "v1",
+    }),
     delete: async () => ({ n: 1 }),
     get: async () => ({ n: 1, entity: { id: "x" }, versionId: "v1" }),
     updateById: async () => ({ n: 1, versionId: "v2", prevVersionId: "v1" }),
@@ -44,7 +50,12 @@ function createApi(
 
 const push = {
   method: "push",
-  payload: { entityName: "counter", id: "x", operations: [{ $inc: { n: 1 } }], versionId: "v1" },
+  payload: {
+    entityName: "counter",
+    id: "x",
+    operations: [{ $inc: { n: 1 } }],
+    versionId: "v1",
+  },
 } as const;
 
 async function errorOf(api: PhenylRestApi<any>, reqData: any = push) {
@@ -74,7 +85,9 @@ describe("PhenylRestApi: detail.writeResult", () => {
 
   it("unauthorized, a validation failure and an unknown entity name: notApplied", async () => {
     expect(
-      writeResultOf(await errorOf(createApi({ definition: { authorize: () => false } })))
+      writeResultOf(
+        await errorOf(createApi({ definition: { authorize: () => false } }))
+      )
     ).toBe("notApplied");
     const invalid = await errorOf(
       createApi({
@@ -191,7 +204,10 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
     expect(error.type).toBe("Forbidden");
     expect(writeResultOf(error)).toBe("notApplied");
     expect(push).not.toHaveBeenCalled();
-    const del = await errorOf(api, { method: "delete", payload: { entityName: "counter", id: "x" } });
+    const del = await errorOf(api, {
+      method: "delete",
+      payload: { entityName: "counter", id: "x" },
+    });
     expect(writeResultOf(del)).toBe("notApplied");
   });
 
@@ -214,7 +230,10 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
       definition: {
         wrapExecution: async (reqData: any, session: any, execute: any) => {
           await execute(reqData, session);
-          return { type: "error", payload: createServerError("After.", "Forbidden") };
+          return {
+            type: "error",
+            payload: createServerError("After.", "Forbidden"),
+          };
         },
       },
     });
@@ -268,7 +287,13 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
         push: async () => {
           await gate;
           written = true;
-          return { n: 1, hasEntity: 0, operations: [], versionId: "v2", prevVersionId: "v1" };
+          return {
+            n: 1,
+            hasEntity: 0,
+            operations: [],
+            versionId: "v2",
+            prevVersionId: "v1",
+          };
         },
       },
       definition: {
@@ -298,7 +323,9 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
       entityClient: { push },
       definition: {
         wrapExecution: async (reqData: any, session: any, execute: any) => {
-          late = new Promise((r) => setTimeout(r, 5)).then(() => execute(reqData, session));
+          late = new Promise((r) => setTimeout(r, 5)).then(() =>
+            execute(reqData, session)
+          );
           throw forbidden();
         },
       },
@@ -314,13 +341,24 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
 
   it("a success answered before a deferred execution: the execution still runs", async () => {
     let executed: Promise<unknown> | undefined;
-    const pushFn = vi.fn(async () => ({ n: 1, hasEntity: 0, operations: [], versionId: "v2", prevVersionId: "v1" }));
+    const pushFn = vi.fn(async () => ({
+      n: 1,
+      hasEntity: 0,
+      operations: [],
+      versionId: "v2",
+      prevVersionId: "v1",
+    }));
     const api = createApi({
       entityClient: { push: pushFn },
       definition: {
         wrapExecution: async (reqData: any, session: any, execute: any) => {
-          executed = new Promise((r) => setTimeout(r, 5)).then(() => execute(reqData, session));
-          return { type: "push", payload: { n: 1, hasEntity: 0, operations: [], versionId: null } };
+          executed = new Promise((r) => setTimeout(r, 5)).then(() =>
+            execute(reqData, session)
+          );
+          return {
+            type: "push",
+            payload: { n: 1, hasEntity: 0, operations: [], versionId: null },
+          };
         },
       },
     });
@@ -342,7 +380,11 @@ describe("PhenylRestApi: the verdict of wrapExecution", () => {
     });
     const error = await errorOf(api, {
       method: "updateById",
-      payload: { entityName: "counter", id: "x", operation: { $set: { n: 1 } } },
+      payload: {
+        entityName: "counter",
+        id: "x",
+        operation: { $set: { n: 1 } },
+      },
     });
     expect(writeResultOf(error)).toBe("unknown");
   });
@@ -375,7 +417,10 @@ describe("PhenylRestApi: a wrapExecution timing out over a hanging execution", (
       Promise.race([
         execute(reqData, session),
         new Promise((_, reject) =>
-          setTimeout(() => reject(createServerError("Timed out.", "InternalServer")), 5)
+          setTimeout(
+            () => reject(createServerError("Timed out.", "InternalServer")),
+            5
+          )
         ),
       ]),
   };
@@ -386,7 +431,10 @@ describe("PhenylRestApi: a wrapExecution timing out over a hanging execution", (
     ]);
 
   it("a read is answered when the wrapper times out (notApplied)", async () => {
-    const api = createApi({ entityClient: { get: never }, definition: timeoutWrapper });
+    const api = createApi({
+      entityClient: { get: never },
+      definition: timeoutWrapper,
+    });
     const res = api.handleRequestData({
       method: "get",
       payload: { entityName: "counter", id: "x" },
@@ -398,10 +446,17 @@ describe("PhenylRestApi: a wrapExecution timing out over a hanging execution", (
   });
 
   it("a write other than push / delete is answered when the wrapper times out (unknown)", async () => {
-    const api = createApi({ entityClient: { updateById: never }, definition: timeoutWrapper });
+    const api = createApi({
+      entityClient: { updateById: never },
+      definition: timeoutWrapper,
+    });
     const res = api.handleRequestData({
       method: "updateById",
-      payload: { entityName: "counter", id: "x", operation: { $set: { n: 1 } } },
+      payload: {
+        entityName: "counter",
+        id: "x",
+        operation: { $set: { n: 1 } },
+      },
     } as any);
     expect(await within(res, 100)).toBe("answered");
     const error = JSON.parse(JSON.stringify(((await res) as any).payload));
@@ -409,7 +464,10 @@ describe("PhenylRestApi: a wrapExecution timing out over a hanging execution", (
   });
 
   it("a push waits for its execution (documented: the timeout cannot hasten the answer)", async () => {
-    const api = createApi({ entityClient: { push: never }, definition: timeoutWrapper });
+    const api = createApi({
+      entityClient: { push: never },
+      definition: timeoutWrapper,
+    });
     const res = api.handleRequestData(push as any);
     expect(await within(res, 50)).toBe("hanging");
   });
@@ -432,7 +490,11 @@ describe("PhenylRestApi: the method of each invocation", () => {
           execute(
             {
               method: "updateById",
-              payload: { entityName: "counter", id: "x", operation: { $inc: { n: 1 } } },
+              payload: {
+                entityName: "counter",
+                id: "x",
+                operation: { $inc: { n: 1 } },
+              },
             },
             session
           ),
@@ -517,10 +579,17 @@ describe("PhenylRestApi: the direct client throws a marked copy of the error", (
     const api = appErrorApi();
     const res: any = await api.handleRequestData(push as any);
     expect(Object.getPrototypeOf(res.payload)).toBe(Object.prototype);
-    expect(Object.keys(res.payload).sort()).toEqual(
-      ["at", "detail", "message", "ok", "stack", "type"]
-    );
-    const overJSON = new (Object.getPrototypeOf(api.createDirectClient()).constructor)({
+    expect(Object.keys(res.payload).sort()).toEqual([
+      "at",
+      "detail",
+      "message",
+      "ok",
+      "stack",
+      "type",
+    ]);
+    const overJSON = new (Object.getPrototypeOf(
+      api.createDirectClient()
+    ).constructor)({
       handleRequestData: async (reqData: any) =>
         JSON.parse(JSON.stringify(await api.handleRequestData(reqData))),
     });

@@ -38,7 +38,7 @@ export type MultiUpdateCommandResult<ER extends ExtraResult = ExtraResult> = {
 
 export type MultiValuesCommandResult<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   n: number;
   entities: E[];
@@ -49,7 +49,7 @@ export type MultiValuesCommandResult<
 
 export type GetCommandResult<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   n: number; // TODO necessary?
   entity: E;
@@ -60,7 +60,7 @@ export type GetCommandResult<
 
 export type PushCommandResult<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > =
   | {
       n: number; // TODO necessary?
@@ -103,7 +103,7 @@ export type PushCommandResult<
 
 export type CustomCommandResult<
   CR extends CustomCommandResultObject,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = CR & {
   extra?: ER;
 };
@@ -112,7 +112,7 @@ export type LoginCommandResult<
   EN extends string,
   E extends Entity,
   S extends Object | undefined = Object,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   session: Session<EN, S>;
   user: E | null;
@@ -133,9 +133,8 @@ export type GeneralMultiUpdateCommandResult = MultiUpdateCommandResult;
 export type GeneralMultiValuesCommandResult = MultiValuesCommandResult<Entity>;
 export type GeneralGetCommandResult = GetCommandResult<Entity>;
 export type GeneralPushCommandResult = PushCommandResult<Entity>;
-export type GeneralCustomCommandResult = CustomCommandResult<
-  CustomCommandResultObject
->;
+export type GeneralCustomCommandResult =
+  CustomCommandResult<CustomCommandResultObject>;
 export type GeneralLoginCommandResult = LoginCommandResult<
   string,
   Entity,

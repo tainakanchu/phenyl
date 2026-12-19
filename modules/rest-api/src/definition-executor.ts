@@ -48,7 +48,7 @@ function writeResultOfRun(run: SettledRun): WriteResult {
   if (run.ok) {
     const resData = run.value as { type?: unknown; payload?: unknown } | null;
     return resData != null && resData.type === "error"
-      ? writeResultOf(resData.payload) ?? "unknown"
+      ? (writeResultOf(resData.payload) ?? "unknown")
       : "unknown";
   }
   return writeResultOf(run.error) ?? "unknown";

@@ -44,9 +44,8 @@ export type PathModifier = (path: string) => string;
  *
  * When you need to pass `TypeMap`, use `CustomRequestHandler` instead.
  */
-export type GeneralCustomRequestHandler = Required<
-  GeneralServerParams
->["customRequestHandler"];
+export type GeneralCustomRequestHandler =
+  Required<GeneralServerParams>["customRequestHandler"];
 
 /**
  * Custom Request Handler.

@@ -26,9 +26,9 @@ type MemoryClientParams<M extends GeneralEntityMap> = {
 // sp2's update() returns `Object` for a GeneralUpdateOperation (it may be
 // breaking). The operations from PhenylStateUpdater only touch
 // `pool.<entityName>.<id>`, so the result is still an EntityState<M>.
-export class PhenylMemoryDbClient<M extends GeneralEntityMap>
-  implements DbClient<M>
-{
+export class PhenylMemoryDbClient<
+  M extends GeneralEntityMap,
+> implements DbClient<M> {
   entityState: EntityState<M>;
 
   constructor(params: MemoryClientParams<M> = {}) {

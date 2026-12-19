@@ -8,7 +8,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as root from "../src";
 import { createClient, SyncTransport } from "../src";
-import { createInMemoryTransport, PhenylInMemoryTransport } from "../src/in-memory";
+import {
+  createInMemoryTransport,
+  PhenylInMemoryTransport,
+} from "../src/in-memory";
 import { createSyncServer, ENTITY } from "./sync-env";
 
 const A = { $inc: { n: 1 } };
@@ -45,7 +48,9 @@ describe("createInMemoryTransport", () => {
     });
     expect(pulled).toMatchObject({ pulled: 1, operations: [A] });
     // The other methods of RestApiClient work as well.
-    expect((await transport.get({ entityName: ENTITY, id: env.id })).entity.n).toBe(1);
+    expect(
+      (await transport.get({ entityName: ENTITY, id: env.id })).entity.n
+    ).toBe(1);
   });
 
   it("server errors reject with the same error as the direct client gives", async () => {
@@ -55,7 +60,11 @@ describe("createInMemoryTransport", () => {
     const viaTransport = await transport.pull(query).catch((e: any) => e);
     const viaDirect = await env.server.pull(query).catch((e: any) => e);
     expect(viaTransport).toBeInstanceOf(Error);
-    expect(viaTransport).toMatchObject({ ok: 0, at: "server", type: "NotFound" });
+    expect(viaTransport).toMatchObject({
+      ok: 0,
+      at: "server",
+      type: "NotFound",
+    });
     expect(viaTransport.message).toBe(viaDirect.message);
     expect(viaTransport.type).toBe(viaDirect.type);
   });
@@ -110,7 +119,9 @@ describe("createInMemoryTransport", () => {
   it("latencyMs delays the request and the response", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const env = await createSyncServer();
-    const transport = createInMemoryTransport<any>(env.restApi, { latencyMs: 100 });
+    const transport = createInMemoryTransport<any>(env.restApi, {
+      latencyMs: 100,
+    });
     let done = false;
     const p = transport
       .push({

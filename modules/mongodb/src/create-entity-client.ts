@@ -1,6 +1,6 @@
 import {
   PhenylEntityClient,
-  PhenylEntityClientOptions
+  PhenylEntityClientOptions,
 } from "@phenyl/central-state";
 
 import { GeneralEntityMap } from "@phenyl/interfaces";
@@ -15,7 +15,7 @@ export function createEntityClient<M extends GeneralEntityMap>(
 }
 
 export class PhenylMongoDbEntityClient<
-  M extends GeneralEntityMap
+  M extends GeneralEntityMap,
 > extends PhenylEntityClient<M> {
   constructor(
     conn: MongoDbConnection,

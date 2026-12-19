@@ -5,7 +5,12 @@
 import { describe, it, expect } from "vitest";
 import { createStore, combineReducers, applyMiddleware } from "redux";
 import { createSyncServer, ENTITY } from "../../../client/test/sync-env";
-import { createRedux, createMiddleware, createReducer, ActionCreator } from "../../src";
+import {
+  createRedux,
+  createMiddleware,
+  createReducer,
+  ActionCreator,
+} from "../../src";
 
 async function storeWith(middleware: (client: any) => any) {
   const { controllable, inserted, id } = await createSyncServer();
@@ -15,10 +20,15 @@ async function storeWith(middleware: (client: any) => any) {
   );
   const actions = new ActionCreator<any>();
   store.dispatch(actions.useEntities([ENTITY]));
-  store.dispatch(actions.follow(ENTITY, inserted.entity, inserted.versionId as any));
+  store.dispatch(
+    actions.follow(ENTITY, inserted.entity, inserted.versionId as any)
+  );
   const commit = (n: number) =>
-    store.dispatch(actions.commit({ entityName: ENTITY, id, operation: { $inc: { n } } }));
-  const commitIds = () => store.getState().phenyl.entities[ENTITY][id].commitIds;
+    store.dispatch(
+      actions.commit({ entityName: ENTITY, id, operation: { $inc: { n } } })
+    );
+  const commitIds = () =>
+    store.getState().phenyl.entities[ENTITY][id].commitIds;
   return { commit, commitIds };
 }
 
@@ -27,8 +37,11 @@ describe("createOperationId option", () => {
     let n = 0;
     const { commit, commitIds } = await storeWith(
       (client) =>
-        createRedux<any>({ client, storeKey: "phenyl", createOperationId: () => `op-${n++}` })
-          .middleware
+        createRedux<any>({
+          client,
+          storeKey: "phenyl",
+          createOperationId: () => `op-${n++}`,
+        }).middleware
     );
     commit(1);
     commit(2);
@@ -37,7 +50,11 @@ describe("createOperationId option", () => {
 
   it("createMiddleware accepts it as well", async () => {
     const { commit, commitIds } = await storeWith((client) =>
-      createMiddleware<any>({ client, storeKey: "phenyl", createOperationId: () => "only" })
+      createMiddleware<any>({
+        client,
+        storeKey: "phenyl",
+        createOperationId: () => "only",
+      })
     );
     commit(1);
     expect(commitIds()).toEqual(["only"]);

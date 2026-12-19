@@ -5,11 +5,15 @@
  */
 import { describe, it, expect } from "vitest";
 import { GeneralUpdateOperation, update } from "sp2";
-import { isFollowUpPullError, SyncEngine, SyncTransport, SyncWriter } from "../src";
+import {
+  isFollowUpPullError,
+  SyncEngine,
+  SyncTransport,
+  SyncWriter,
+} from "../src";
 
 type Write =
-  | { type: "apply"; ops: GeneralUpdateOperation[] }
-  | { type: "reset" };
+  { type: "apply"; ops: GeneralUpdateOperation[] } | { type: "reset" };
 
 const initialState = () => ({
   entities: {},
@@ -212,7 +216,9 @@ describe("SyncEngine: writer exceptions", () => {
     await engine.follow({ entityName: "item", entity, versionId: "v1" });
     await engine.commit({ entityName: "item", id: "e1", operation: op });
   };
-  const expectPushedAndConfirmed = (env: ReturnType<typeof createThrowingEnv>) => {
+  const expectPushedAndConfirmed = (
+    env: ReturnType<typeof createThrowingEnv>
+  ) => {
     const info = env.getState().entities.item.e1;
     expect(info.commits).toEqual([]);
     expect(info.origin).toEqual({ id: "e1", n: 1 });
@@ -295,7 +301,9 @@ describe("SyncEngine: writer exceptions", () => {
     const env = createThrowingEnv();
     await followAndCommit(env.engine);
     await env.engine.assignToState({
-      $push: { unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 } },
+      $push: {
+        unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 },
+      },
     });
     const failure = new Error("subscriber failed");
     env.arm({ mode: "after", when: addsTag, error: failure });
@@ -314,11 +322,23 @@ describe("SyncEngine: writer exceptions", () => {
     const env = createThrowingEnv();
     const other = { id: "e2", n: 0 };
     await followAndCommit(env.engine);
-    await env.engine.follow({ entityName: "item", entity: other, versionId: "v1" });
+    await env.engine.follow({
+      entityName: "item",
+      entity: other,
+      versionId: "v1",
+    });
     await env.engine.commit({ entityName: "item", id: "e2", operation: op });
     await env.engine.assignToState(
-      { $push: { unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 } } },
-      { $push: { unreachedCommits: { entityName: "item", id: "e2", commitCount: 1 } } }
+      {
+        $push: {
+          unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 },
+        },
+      },
+      {
+        $push: {
+          unreachedCommits: { entityName: "item", id: "e2", commitCount: 1 },
+        },
+      }
     );
     const tagFailure = new Error("subscriber failed (tag)");
     const resultFailure = new Error("subscriber failed (result)");
@@ -341,11 +361,23 @@ describe("SyncEngine: writer exceptions", () => {
     const env = createThrowingEnv();
     const other = { id: "e2", n: 0 };
     await followAndCommit(env.engine);
-    await env.engine.follow({ entityName: "item", entity: other, versionId: "v1" });
+    await env.engine.follow({
+      entityName: "item",
+      entity: other,
+      versionId: "v1",
+    });
     await env.engine.commit({ entityName: "item", id: "e2", operation: op });
     await env.engine.assignToState(
-      { $push: { unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 } } },
-      { $push: { unreachedCommits: { entityName: "item", id: "e2", commitCount: 1 } } }
+      {
+        $push: {
+          unreachedCommits: { entityName: "item", id: "e1", commitCount: 1 },
+        },
+      },
+      {
+        $push: {
+          unreachedCommits: { entityName: "item", id: "e2", commitCount: 1 },
+        },
+      }
     );
     const failure = new Error("reducer failed");
     env.arm({ mode: "before", when: addsTag, error: failure });
@@ -592,7 +624,9 @@ describe("SyncEngine: bounded bookkeeping", () => {
         push: async () =>
           ({ hasEntity: 0, operations: [], versionId: `v${++version}` }) as any,
         pull: async () => {
-          throw Object.assign(new Error("pull failed"), { type: "NetworkFailed" });
+          throw Object.assign(new Error("pull failed"), {
+            type: "NetworkFailed",
+          });
         },
       } as unknown as SyncTransport<any>,
       writer,
@@ -611,11 +645,17 @@ describe("SyncEngine: bounded bookkeeping", () => {
     await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
     await env.engine.commit({ entityName: "item", id: "e1", operation: op });
     env.dropNextResult();
-    await env.engine.push({ entityName: "item", id: "e1" }, "t1", () => undefined).catch(() => undefined);
+    await env.engine
+      .push({ entityName: "item", id: "e1" }, "t1", () => undefined)
+      .catch(() => undefined);
     expect(env.getState().entities.item.e1.commits).toEqual([op]);
 
     // The confirmed commit is dropped; its pull fails (recorded with t2).
-    await env.engine.push({ entityName: "item", id: "e1" }, "t2", () => undefined);
+    await env.engine.push(
+      { entityName: "item", id: "e1" },
+      "t2",
+      () => undefined
+    );
     expect(env.getState().entities.item.e1.commits).toEqual([]);
     expect(env.getState().error).toMatchObject({ actionTag: "t2" });
     expect((env.engine as any).dropPullFailures.size).toBe(0);
@@ -626,10 +666,16 @@ describe("SyncEngine: bounded bookkeeping", () => {
     await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
     await env.engine.commit({ entityName: "item", id: "e1", operation: op });
     env.dropNextResult();
-    await env.engine.push({ entityName: "item", id: "e1" }, "t1", () => undefined).catch(() => undefined);
+    await env.engine
+      .push({ entityName: "item", id: "e1" }, "t1", () => undefined)
+      .catch(() => undefined);
 
     env.engine.trackOutcome("t2");
-    await env.engine.push({ entityName: "item", id: "e1" }, "t2", () => undefined);
+    await env.engine.push(
+      { entityName: "item", id: "e1" },
+      "t2",
+      () => undefined
+    );
     expect(env.getState().error).toMatchObject({ actionTag: "t2" });
     const outcome = env.engine.takeOutcome("t2");
     expect(outcome.status).toBe("confirmed");
@@ -650,10 +696,15 @@ describe("SyncEngine: bounded bookkeeping", () => {
     const env = createDroppingEnv();
     const confirmed = (env.engine as any).confirmed;
     await env.engine.follow({ entityName: "item", entity, versionId: "v1" });
-    const others = Array.from({ length: confirmed.maxEntities }, (_, i) => `other\u0000${i}`);
+    const others = Array.from(
+      { length: confirmed.maxEntities },
+      (_, i) => `other\u0000${i}`
+    );
     await env.engine.commit({ entityName: "item", id: "e1", operation: op });
     env.dropNextResult();
-    await env.engine.push({ entityName: "item", id: "e1" }, "t1", () => undefined).catch(() => undefined);
+    await env.engine
+      .push({ entityName: "item", id: "e1" }, "t1", () => undefined)
+      .catch(() => undefined);
     expect(confirmed.of("item\u0000e1").size).toBe(1);
     for (const key of others) confirmed.add(key, [`id-${key}`], [op]);
     // e1 (with commits) was recorded first, but is kept; the oldest other

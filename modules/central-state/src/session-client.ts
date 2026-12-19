@@ -21,9 +21,8 @@ export type PhenylSessionEntityMap<S extends Session = Session> = {
  *
  */
 export class PhenylSessionClient<
-  AM extends GeneralAuthCommandMap = GeneralAuthCommandMap
-> implements SessionClient<AM>
-{
+  AM extends GeneralAuthCommandMap = GeneralAuthCommandMap,
+> implements SessionClient<AM> {
   dbClient: DbClient<PhenylSessionEntityMap<AllSessions<AM>>>;
 
   constructor(dbClient: DbClient<PhenylSessionEntityMap>) {

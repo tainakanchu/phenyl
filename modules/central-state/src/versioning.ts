@@ -285,7 +285,7 @@ export class Versioning {
    * operation id of a pushed operation (ADR-0012), when given.
    */
   public static attachMetaInfoToUpdateCommand<
-    T extends { operation: GeneralUpdateOperation }
+    T extends { operation: GeneralUpdateOperation },
   >(
     command: T,
     recordedOperation: GeneralUpdateOperation = command.operation,

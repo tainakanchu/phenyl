@@ -44,7 +44,9 @@ describe("markWriteResult / writeResultOf", () => {
     const e = markWriteResult(null, "unknown");
     expect(e).toBeInstanceOf(Error);
     expect(writeResultOf(e)).toBe("unknown");
-    expect(writeResultOf(markWriteResult("str", "notApplied"))).toBe("notApplied");
+    expect(writeResultOf(markWriteResult("str", "notApplied"))).toBe(
+      "notApplied"
+    );
   });
 
   it("leaves an error with a non-plain detail unmarked", () => {
@@ -91,7 +93,9 @@ describe("markedServerErrorJSON", () => {
     );
     expect(decoded.type).toBe("InternalServer");
     expect(writeResultOf(decoded)).toBe("unknown");
-    expect(wire(markedServerErrorJSON(new CustomError("custom"), "unknown")).code).toBe(42);
+    expect(
+      wire(markedServerErrorJSON(new CustomError("custom"), "unknown")).code
+    ).toBe(42);
   });
 
   it("a non-plain detail keeps the mark over JSON", () => {
@@ -101,7 +105,9 @@ describe("markedServerErrorJSON", () => {
     for (const detail of [new Detail("r"), ["a"], "text", 3]) {
       const e: any = new Error("x");
       e.detail = detail;
-      const decoded = createServerError(wire(markedServerErrorJSON(e, "unknown")));
+      const decoded = createServerError(
+        wire(markedServerErrorJSON(e, "unknown"))
+      );
       expect(decoded.type).toBe("BadRequest");
       expect(writeResultOf(decoded)).toBe("unknown");
     }
@@ -140,18 +146,31 @@ describe("errorOfResponsePayload", () => {
     const copy: any = errorOfResponsePayload(payload);
     expect(copy).toBeInstanceOf(AppError);
     expect(copy).not.toBe(thrown);
-    expect(copy).toMatchObject({ code: "E_APP", message: "app", type: "InternalServer", at: "server" });
+    expect(copy).toMatchObject({
+      code: "E_APP",
+      message: "app",
+      type: "InternalServer",
+      at: "server",
+    });
     expect(copy.detail).toEqual({ reason: "r", writeResult: "unknown" });
     expect(thrown.detail).toEqual({ reason: "r", writeResult: "notApplied" });
-    expect(JSON.parse(JSON.stringify(copy))).toEqual(JSON.parse(JSON.stringify(payload)));
+    expect(JSON.parse(JSON.stringify(copy))).toEqual(
+      JSON.parse(JSON.stringify(payload))
+    );
   });
 
   it("a read-only own property and a non-plain detail", () => {
     class Detail {}
     const thrown: any = new AppError("read-only");
     thrown.detail = new Detail();
-    Object.defineProperty(thrown, "code", { value: "E_RO", writable: false, configurable: false });
-    const copy: any = errorOfResponsePayload(markedServerErrorJSON(thrown, "unknown"));
+    Object.defineProperty(thrown, "code", {
+      value: "E_RO",
+      writable: false,
+      configurable: false,
+    });
+    const copy: any = errorOfResponsePayload(
+      markedServerErrorJSON(thrown, "unknown")
+    );
     expect(copy).toBeInstanceOf(AppError);
     expect(copy.code).toBe("E_RO");
     expect(writeResultOf(copy)).toBe("unknown");
@@ -159,12 +178,16 @@ describe("errorOfResponsePayload", () => {
   });
 
   it("a payload over JSON, or a non-Error throw: createServerError of the payload", () => {
-    const overJSON = JSON.parse(JSON.stringify(markedServerErrorJSON(new AppError("a"), "unknown")));
+    const overJSON = JSON.parse(
+      JSON.stringify(markedServerErrorJSON(new AppError("a"), "unknown"))
+    );
     const decoded: any = errorOfResponsePayload(overJSON);
     expect(Object.getPrototypeOf(decoded)).toBe(Error.prototype);
     expect(decoded.code).toBeUndefined();
     expect(writeResultOf(decoded)).toBe("unknown");
-    const fromString: any = errorOfResponsePayload(markedServerErrorJSON("text", "notApplied"));
+    const fromString: any = errorOfResponsePayload(
+      markedServerErrorJSON("text", "notApplied")
+    );
     expect(fromString.message).toBe("text");
     expect(writeResultOf(fromString)).toBe("notApplied");
   });
@@ -172,7 +195,9 @@ describe("errorOfResponsePayload", () => {
   it("keeps the original's stack trace on the copy", () => {
     class AppError extends Error {}
     const thrown = new AppError("boom");
-    const copy: any = errorOfResponsePayload(markedServerErrorJSON(thrown, "unknown"));
+    const copy: any = errorOfResponsePayload(
+      markedServerErrorJSON(thrown, "unknown")
+    );
     expect(copy).toBeInstanceOf(AppError);
     expect(typeof copy.stack).toBe("string");
     expect(copy.stack).toBe(thrown.stack);
@@ -180,7 +205,9 @@ describe("errorOfResponsePayload", () => {
 
   it("falls back to a plain server error for host errors whose copy is unusable (DOMException)", () => {
     const thrown = new DOMException("timed out", "TimeoutError");
-    const copy: any = errorOfResponsePayload(markedServerErrorJSON(thrown as any, "unknown"));
+    const copy: any = errorOfResponsePayload(
+      markedServerErrorJSON(thrown as any, "unknown")
+    );
     expect(() => copy.message).not.toThrow();
     expect(copy.message).toBe("timed out");
     expect(() => String(copy)).not.toThrow();

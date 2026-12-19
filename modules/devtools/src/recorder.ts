@@ -65,9 +65,7 @@ export type DevtoolsRestoreEvent = {
 
 /** Every kind of event a recorder keeps. */
 export type RecordedEvent =
-  | DevtoolsEvent
-  | DevtoolsPersistenceEvent
-  | DevtoolsRestoreEvent;
+  DevtoolsEvent | DevtoolsPersistenceEvent | DevtoolsRestoreEvent;
 
 /**
  * One entry of the timeline: the event (sanitized, see `createSyncRecorder`)

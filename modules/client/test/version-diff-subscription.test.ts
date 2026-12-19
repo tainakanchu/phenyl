@@ -31,11 +31,20 @@ async function createEnv() {
   await client.useEntities([ENTITY]);
   const counter = client.entity(ENTITY, base.id);
   await counter.follow(base.inserted.entity, base.inserted.versionId);
-  const pulls = () => base.controllable.all.filter((c) => c.method === "pull").length;
+  const pulls = () =>
+    base.controllable.all.filter((c) => c.method === "pull").length;
   /** Another client's push, straight to the server (publishes a diff without operation). */
   const otherPush = async (operation: object) => {
-    const { versionId } = await base.server.get({ entityName: ENTITY, id: base.id });
-    await base.server.push({ entityName: ENTITY, id: base.id, operations: [operation], versionId });
+    const { versionId } = await base.server.get({
+      entityName: ENTITY,
+      id: base.id,
+    });
+    await base.server.push({
+      entityName: ENTITY,
+      id: base.id,
+      operations: [operation],
+      versionId,
+    });
   };
   return { ...base, pubsub, client, counter, pulls, otherPush };
 }
@@ -122,7 +131,9 @@ describe("subscribeVersionDiffs", () => {
 
   it("stops when unsubscribed", async () => {
     const env = await createEnv();
-    const stop = subscribeVersionDiffs(env.pubsub, env.client, { pullOnNeedsPull: true });
+    const stop = subscribeVersionDiffs(env.pubsub, env.client, {
+      pullOnNeedsPull: true,
+    });
     stop();
     env.pubsub.publishVersionDiff({
       entityName: ENTITY,
@@ -139,11 +150,14 @@ describe("subscribeVersionDiffs", () => {
 
   it("calls the source's unsubscribe function when it returns one", () => {
     const off = vi.fn();
-    const stop = subscribeVersionDiffs({ subscribeVersionDiff: () => off }, {
-      getState: () => ({ entities: {} }) as any,
-      patch: async () => {},
-      pull: async () => {},
-    });
+    const stop = subscribeVersionDiffs(
+      { subscribeVersionDiff: () => off },
+      {
+        getState: () => ({ entities: {} }) as any,
+        patch: async () => {},
+        pull: async () => {},
+      }
+    );
     stop();
     expect(off).toHaveBeenCalledTimes(1);
   });
@@ -151,7 +165,10 @@ describe("subscribeVersionDiffs", () => {
   it("reports a failed pull to onError with the diff", async () => {
     const env = await createEnv();
     const onError = vi.fn();
-    subscribeVersionDiffs(env.pubsub, env.client, { pullOnNeedsPull: true, onError });
+    subscribeVersionDiffs(env.pubsub, env.client, {
+      pullOnNeedsPull: true,
+      onError,
+    });
     await env.otherPush({ $inc: { n: 1 } });
     await flush();
     const error = networkFailed();
@@ -159,7 +176,10 @@ describe("subscribeVersionDiffs", () => {
     await flush();
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0][0]).toBe(error);
-    expect(onError.mock.calls[0][1]).toMatchObject({ entityName: ENTITY, id: env.id });
+    expect(onError.mock.calls[0][1]).toMatchObject({
+      entityName: ENTITY,
+      id: env.id,
+    });
   });
 
   it("feeds a SyncEngine as well", async () => {

@@ -97,9 +97,9 @@ function appliedOrUnknownError(what: string, e: unknown): Error {
  * Pass dbClient: DbClient which accesses to data.
  * Optionally set merge strategy by options.validatePushCommand.
  */
-export class PhenylEntityClient<M extends GeneralEntityMap>
-  implements EntityClient<M>
-{
+export class PhenylEntityClient<
+  M extends GeneralEntityMap,
+> implements EntityClient<M> {
   dbClient: DbClient<M>;
   validatePushCommand: PushValidation<M>;
 
@@ -465,7 +465,7 @@ export class PhenylEntityClient<M extends GeneralEntityMap>
    *
    */
   createSessionClient<
-    AM extends GeneralAuthCommandMap = GeneralAuthCommandMap
+    AM extends GeneralAuthCommandMap = GeneralAuthCommandMap,
   >(): SessionClient<AM> {
     return new PhenylSessionClient(
       this.dbClient as unknown as DbClient<PhenylSessionEntityMap>

@@ -61,7 +61,7 @@ export type GeneralResponseData =
  */
 export type EntityResponseData<
   E extends Entity,
-  ERMM extends ExtraResultMethodMap = ExtraResultMethodMap
+  ERMM extends ExtraResultMethodMap = ExtraResultMethodMap,
 > =
   | FindResponseData<E, EntityExtraResultByMethodMap<ERMM, "find">>
   | FindOneResponseData<E, EntityExtraResultByMethodMap<ERMM, "findOne">>
@@ -118,16 +118,14 @@ export type AuthResponseData<
   EN extends string,
   E extends Entity,
   S extends Object | undefined = Object,
-  ERMM extends ExtraResultMethodMap = ExtraResultMethodMap
+  ERMM extends ExtraResultMethodMap = ExtraResultMethodMap,
 > =
   | LoginResponseData<EN, E, S, EntityExtraResultByMethodMap<ERMM, "login">>
   | LogoutResponseData<EntityExtraResultByMethodMap<ERMM, "logout">>
   | ErrorResponseData;
 
 export type GeneralAuthResponseData =
-  | GeneralLoginResponseData
-  | GeneralLogoutResponseData
-  | ErrorResponseData;
+  GeneralLoginResponseData | GeneralLogoutResponseData | ErrorResponseData;
 
 /**
  * ResponseData handled by UserDefinition (EntityResponseData | AuthResponseData).
@@ -137,12 +135,11 @@ export type UserEntityResponseData<
   EN extends string,
   E extends Entity,
   S extends Object | undefined = Object,
-  ERMM extends ExtraResultMethodMap = ExtraResultMethodMap
+  ERMM extends ExtraResultMethodMap = ExtraResultMethodMap,
 > = EntityResponseData<E, ERMM> | AuthResponseData<EN, E, S, ERMM>;
 
 export type GeneralUserEntityResponseData =
-  | GeneralEntityResponseData
-  | GeneralAuthResponseData;
+  GeneralEntityResponseData | GeneralAuthResponseData;
 
 /**
  * ResponseData handled by CustomQueryDefinition.
@@ -150,7 +147,7 @@ export type GeneralUserEntityResponseData =
  */
 export type CustomQueryResponseData<
   QR extends CustomQueryResultObject,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = RunCustomQueryResponseData<QR, ER>;
 
 /**
@@ -159,12 +156,12 @@ export type CustomQueryResponseData<
  */
 export type CustomCommandResponseData<
   CR extends CustomCommandResultObject,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = RunCustomCommandResponseData<CR, ER>;
 
 export type FindResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "find";
   payload: QueryResult<E, ER>;
@@ -172,7 +169,7 @@ export type FindResponseData<
 
 export type FindOneResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "findOne";
   payload: SingleQueryResult<E, ER>;
@@ -180,7 +177,7 @@ export type FindOneResponseData<
 
 export type GetResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "get";
   payload: SingleQueryResult<E, ER>;
@@ -188,7 +185,7 @@ export type GetResponseData<
 
 export type GetByIdsResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "getByIds";
   payload: QueryResult<E, ER>;
@@ -196,7 +193,7 @@ export type GetByIdsResponseData<
 
 export type PullResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "pull";
   payload: PullQueryResult<E, ER>;
@@ -214,7 +211,7 @@ export type InsertMultiResponseData<ER extends ExtraResult = ExtraResult> = {
 
 export type InsertAndGetResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "insertAndGet";
   payload: GetCommandResult<E, ER>;
@@ -222,7 +219,7 @@ export type InsertAndGetResponseData<
 
 export type InsertAndGetMultiResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "insertAndGetMulti";
   payload: MultiValuesCommandResult<E, ER>;
@@ -240,7 +237,7 @@ export type UpdateMultiResponseData<ER extends ExtraResult = ExtraResult> = {
 
 export type UpdateAndGetResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "updateAndGet";
   payload: GetCommandResult<E, ER>;
@@ -248,7 +245,7 @@ export type UpdateAndGetResponseData<
 
 export type UpdateAndFetchResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "updateAndFetch";
   payload: MultiValuesCommandResult<E, ER>;
@@ -256,7 +253,7 @@ export type UpdateAndFetchResponseData<
 
 export type PushResponseData<
   E extends Entity,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "push";
   payload: PushCommandResult<E, ER>;
@@ -269,7 +266,7 @@ export type DeleteResponseData<ER extends ExtraResult = ExtraResult> = {
 
 export type RunCustomQueryResponseData<
   QR extends CustomQueryResultObject,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "runCustomQuery";
   payload: CustomQueryResult<QR, ER>;
@@ -277,7 +274,7 @@ export type RunCustomQueryResponseData<
 
 export type RunCustomCommandResponseData<
   CR extends CustomCommandResultObject,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "runCustomCommand";
   payload: CustomCommandResult<CR, ER>;
@@ -287,7 +284,7 @@ export type LoginResponseData<
   EN extends string,
   E extends Entity,
   S extends Object | undefined = Object,
-  ER extends ExtraResult = ExtraResult
+  ER extends ExtraResult = ExtraResult,
 > = {
   type: "login";
   payload: LoginCommandResult<EN, E, S, ER>;
@@ -311,25 +308,22 @@ export type GeneralPullResponseData = PullResponseData<Entity>;
 export type GeneralInsertOneResponseData = InsertOneResponseData;
 export type GeneralInsertMultiResponseData = InsertMultiResponseData;
 export type GeneralInsertAndGetResponseData = InsertAndGetResponseData<Entity>;
-export type GeneralInsertAndGetMultiResponseData = InsertAndGetMultiResponseData<
-  Entity
->;
+export type GeneralInsertAndGetMultiResponseData =
+  InsertAndGetMultiResponseData<Entity>;
 export type GeneralUpdateOneResponseData = UpdateOneResponseData;
 export type GeneralUpdateMultiResponseData = UpdateMultiResponseData;
 export type GeneralUpdateAndGetResponseData = UpdateAndGetResponseData<Entity>;
-export type GeneralUpdateAndFetchResponseData = UpdateAndFetchResponseData<
-  Entity
->;
+export type GeneralUpdateAndFetchResponseData =
+  UpdateAndFetchResponseData<Entity>;
 export type GeneralPushResponseData = PushResponseData<Entity>;
 export type GeneralDeleteResponseData = DeleteResponseData;
-export type GeneralRunCustomQueryResponseData = RunCustomQueryResponseData<
-  CustomQueryResultObject
->;
+export type GeneralRunCustomQueryResponseData =
+  RunCustomQueryResponseData<CustomQueryResultObject>;
 export type GeneralCustomQueryResponseData = GeneralRunCustomQueryResponseData;
-export type GeneralCustomCommandResponseData = GeneralRunCustomCommandResponseData;
-export type GeneralRunCustomCommandResponseData = RunCustomCommandResponseData<
-  CustomCommandResultObject
->;
+export type GeneralCustomCommandResponseData =
+  GeneralRunCustomCommandResponseData;
+export type GeneralRunCustomCommandResponseData =
+  RunCustomCommandResponseData<CustomCommandResultObject>;
 export type GeneralLoginResponseData = LoginResponseData<
   string,
   Entity,

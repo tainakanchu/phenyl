@@ -25,12 +25,20 @@ const D = { $inc: { n: 1000 } };
 const E = { $inc: { n: 10000 } };
 
 const logoutAction = (env: any) =>
-  env.actions.logout({ entityName: ENTITY, sessionId: "s1", userId: "u1" } as any);
+  env.actions.logout({
+    entityName: ENTITY,
+    sessionId: "s1",
+    userId: "u1",
+  } as any);
 
 /** A foreign update on the server (another client, op-bearing VersionDiff). */
 const foreignUpdate = async (env: any, operation: any) => {
   const before = await env.serverVersionId();
-  const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation });
+  const res = await env.server.updateAndGet({
+    entityName: ENTITY,
+    id: env.id,
+    operation,
+  });
   return {
     operation,
     prevVersionId: before as string,
@@ -39,14 +47,18 @@ const foreignUpdate = async (env: any, operation: any) => {
 };
 
 /** Dispatch the VersionDiff of a foreign update (as a websocket would). */
-const deliverPatch = (env: any, diff: { prevVersionId: string; versionId: string; operation: any }) =>
+const deliverPatch = (
+  env: any,
+  diff: { prevVersionId: string; versionId: string; operation: any }
+) =>
   env.store.dispatch({
     type: "phenyl/patch",
     payload: { entityName: ENTITY, id: env.id, ...diff },
     tag: "patch-tag",
   });
 
-const pullCalls = (env: any) => env.controllable.all.filter((c: any) => c.method === "pull");
+const pullCalls = (env: any) =>
+  env.controllable.all.filter((c: any) => c.method === "pull");
 
 /** Local origin equals the server entity at the server's versionId. */
 const expectOriginIsServer = async (env: any) => {
@@ -157,7 +169,10 @@ describe("[N1] stale push: the follow-up pull is itself made stale by a VersionD
     await p;
     expect(env.info().commits).toEqual([]);
     expect(env.info().origin.n).toBe(110);
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
     expect(env.state().network.requests).toEqual([]);
     const pp = env.pull();
     await env.take("pull").deliver();
@@ -219,7 +234,10 @@ describe("[N1] retries exhausted", () => {
     expect(env.info().commits).toEqual([]); // not re-pushed: the server has A
     expect(env.info().versionId).toBe(r4.versionId);
     expect(env.info().origin.n).toBe(11110); // lacks A until the next pull
-    expect(env.state().error).toMatchObject({ actionTag: action.tag, at: "local" });
+    expect(env.state().error).toMatchObject({
+      actionTag: action.tag,
+      at: "local",
+    });
     expect(env.state().error.message).toMatch(/pull is required/);
     expect(env.state().network.requests).toEqual([]);
     const pp = env.pull();
@@ -263,7 +281,9 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     const p = env.commitAndPush(A);
     const call = env.take("push");
     env.store.dispatch(
-      env.actions.followAll(ENTITY, [env.inserted.entity], { [env.id]: env.inserted.versionId })
+      env.actions.followAll(ENTITY, [env.inserted.entity], {
+        [env.id]: env.inserted.versionId,
+      })
     );
     env.commit(B);
     await call.deliver();
@@ -285,7 +305,12 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     env.store.dispatch({
       type: "phenyl/setSession",
       payload: {
-        session: { id: "s1", entityName: ENTITY, userId: env.id, expiredAt: "2100-01-01T00:00:00.000Z" },
+        session: {
+          id: "s1",
+          entityName: ENTITY,
+          userId: env.id,
+          expiredAt: "2100-01-01T00:00:00.000Z",
+        },
         user: env.inserted.entity,
         versionId: env.inserted.versionId,
       },
@@ -336,7 +361,10 @@ describe("[N2] a discarded successful push response: the new lineage is caught u
     await flush();
     env.take("pull").fail(networkFailed());
     expectAssignResult(env, await p);
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
     expect(env.state().network.requests).toEqual([]);
     expect(env.info().commits).toEqual([B]);
     expect(env.info().origin.n).toBe(0);

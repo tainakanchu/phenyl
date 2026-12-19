@@ -8,7 +8,7 @@ import {
   GeneralMultiInsertCommand,
   GeneralIdUpdateCommand,
   GeneralMultiUpdateCommand,
-  GeneralDeleteCommand
+  GeneralDeleteCommand,
 } from "./command";
 import { Entity, PreEntity } from "./entity";
 import {
@@ -17,7 +17,7 @@ import {
   WhereQuery,
   GeneralWhereQuery,
   GeneralIdQuery,
-  GeneralIdsQuery
+  GeneralIdsQuery,
 } from "./query";
 
 import { GeneralEntityMap } from "./entity-rest-info-map";

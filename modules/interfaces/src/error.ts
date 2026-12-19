@@ -1,11 +1,7 @@
 export type PhenylErrorType = ServerErrorType | LocalErrorType;
 
 export type ServerErrorType =
-  | "BadRequest"
-  | "Unauthorized"
-  | "Forbidden"
-  | "NotFound"
-  | "InternalServer";
+  "BadRequest" | "Unauthorized" | "Forbidden" | "NotFound" | "InternalServer";
 export type LocalErrorType = "NetworkFailed" | "InvalidData" | "CodeProblem";
 
 export type PhenylError<D = any> = ServerError<D> | LocalError<D>;

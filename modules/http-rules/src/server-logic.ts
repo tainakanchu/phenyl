@@ -7,7 +7,7 @@ import {
   PathModifier,
   GeneralRestApiHandler,
   GeneralServerParams,
-  GeneralRestApiClient
+  GeneralRestApiClient,
 } from "@phenyl/interfaces";
 import { createDirectClient, createServerError } from "@phenyl/utils";
 
@@ -53,7 +53,7 @@ export default class ServerLogic {
 
   constructor(params: GeneralServerParams) {
     this.restApiHandler = params.restApiHandler;
-    this.modifyPath = params.modifyPath || (path => path);
+    this.modifyPath = params.modifyPath || ((path) => path);
     this.customRequestHandler = params.customRequestHandler || notFoundHandler;
     this.restApiClient = createDirectClient(this.restApiHandler);
   }
@@ -71,7 +71,7 @@ export default class ServerLogic {
     return isApiRequest(modifiedPath)
       ? await this.handleApiRequest(
           Object.assign(encodedHttpRequest, {
-            path: modifiedPath
+            path: modifiedPath,
           })
         ) //  "path" is modifiedPath here.
       : await this.handleCustomRequest(encodedHttpRequest); //  "path" is original path here.
@@ -93,7 +93,7 @@ export default class ServerLogic {
     } catch (err: any) {
       responseData = {
         type: "error",
-        payload: createServerError(err)
+        payload: createServerError(err),
       };
     }
 
@@ -147,7 +147,7 @@ function createPlainTextResponse(
     statusCode,
     headers: {
       "content-length": Buffer.byteLength(body).toString(),
-      "content-type": "text/plain"
-    }
+      "content-type": "text/plain",
+    },
   };
 }

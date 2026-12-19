@@ -308,7 +308,7 @@ describe("planDeduplicatedPush: the window (ADR-0012)", () => {
       ...(i === 0 ? {} : { opId: `op${i}` }),
     }));
   const entityWith = (versions: { id: string; op: string }[]) =>
-    ({ id: "e1", _PhenylMeta: { versions } } as any);
+    ({ id: "e1", _PhenylMeta: { versions } }) as any;
 
   it("fewer than 100 versions: never trimmed, whatever the first one (e.g. stored before versioning)", () => {
     const versions = versionsOf(5, JSON.stringify(op(0)));

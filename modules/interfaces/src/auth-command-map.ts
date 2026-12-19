@@ -40,7 +40,7 @@ export type AuthCommandMapOf<TM extends GeneralTypeMap> = TM["auths"];
  */
 export type AuthCommandOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["auths"]>
+  EN extends Key<TM["auths"]>,
 > = TM["auths"][EN];
 
 /**
@@ -69,7 +69,7 @@ export type NonUserEntityNameOf<TM extends GeneralTypeMap> = Exclude<
  */
 export type AuthCredentialsOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["auths"]>
+  EN extends Key<TM["auths"]>,
 > = AuthCredentials<AuthCommandMapOf<TM>, EN>;
 
 /**
@@ -77,7 +77,7 @@ export type AuthCredentialsOf<
  */
 export type AuthCredentials<
   AM extends GeneralAuthCommandMap,
-  EN extends Key<AM>
+  EN extends Key<AM>,
 > = AM[EN]["credentials"];
 
 /**
@@ -86,7 +86,7 @@ export type AuthCredentials<
  */
 export type AuthSessionOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["auths"]>
+  EN extends Key<TM["auths"]>,
 > = AuthSessions<AuthCommandMapOf<TM>, EN>;
 
 /**
@@ -95,7 +95,7 @@ export type AuthSessionOf<
  */
 export type AuthSessions<
   AM extends GeneralAuthCommandMap,
-  EN extends Key<AM>
+  EN extends Key<AM>,
 > = "session" extends keyof AM[EN]
   ? AM[EN]["session"] extends undefined
     ? Object
@@ -106,18 +106,16 @@ type ValueOf<T> = T[keyof T];
 /**
  * All possible sessions by given AuthCommandMap.
  */
-export type AllSessions<AM extends GeneralAuthCommandMap> = ValueOf<
-  {
-    [EN in Key<AM>]: Session<
-      EN,
-      "session" extends keyof AM[EN]
-        ? AM[EN]["session"] extends undefined
-          ? Object
-          : AM[EN]["session"]
-        : Object
-    >;
-  }
->;
+export type AllSessions<AM extends GeneralAuthCommandMap> = ValueOf<{
+  [EN in Key<AM>]: Session<
+    EN,
+    "session" extends keyof AM[EN]
+      ? AM[EN]["session"] extends undefined
+        ? Object
+        : AM[EN]["session"]
+      : Object
+  >;
+}>;
 
 /**
  * Logined user type of given user entity name in given TypeMap.
@@ -126,13 +124,13 @@ export type AllSessions<AM extends GeneralAuthCommandMap> = ValueOf<
  */
 export type ResponseAuthUserOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["auths"]>
+  EN extends Key<TM["auths"]>,
 > = ResponseAuthUser<AuthCommandMapOf<TM>, EN, EntityRestInfoMapOf<TM>>;
 
 type EntityRestInfoOfAuth<
   AM extends GeneralAuthCommandMap,
   EN extends Key<AM>,
-  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap
+  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap,
 > = EN extends Key<EM> ? EntityRestInfo<EM, EN> : GeneralEntityRestInfo;
 
 /**
@@ -143,7 +141,7 @@ type EntityRestInfoOfAuth<
 export type AuthUserEntityRestInfo<
   AM extends GeneralAuthCommandMap,
   EN extends Key<AM>,
-  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap
+  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap,
 > = EntityRestInfoOfAuth<AM, EN, EM>;
 
 /**
@@ -154,7 +152,7 @@ export type AuthUserEntityRestInfo<
 export type RequestAuthUser<
   AM extends GeneralAuthCommandMap,
   EN extends Key<AM>,
-  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap
+  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap,
 > = Request<EntityRestInfoOfAuth<AM, EN, EM>>;
 
 /**
@@ -165,5 +163,5 @@ export type RequestAuthUser<
 export type ResponseAuthUser<
   AM extends GeneralAuthCommandMap,
   EN extends Key<AM>,
-  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap
+  EM extends GeneralEntityRestInfoMap = GeneralEntityRestInfoMap,
 > = Response<EntityRestInfoOfAuth<AM, EN, EM>>;

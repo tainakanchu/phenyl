@@ -38,11 +38,7 @@ import { reportListenerError } from "./store";
  *   pull that the LocalState needs failed (`reason`).
  */
 export type SyncConflictKind =
-  | "samePath"
-  | "deleted"
-  | "unauthorized"
-  | "invalid"
-  | "unknown";
+  "samePath" | "deleted" | "unauthorized" | "invalid" | "unknown";
 
 /**
  * A `SyncConflictKind`, or `rebased`: the server had operations of others
@@ -332,8 +328,8 @@ export function rebaseEvent(
     found.kind === "rebased"
       ? []
       : pendingAffected
-      ? ["keepLocal", "discardLocal", "dismiss"]
-      : ["dismiss"];
+        ? ["keepLocal", "discardLocal", "dismiss"]
+        : ["dismiss"];
   return withoutUndefined({
     kind: found.kind,
     entityName,

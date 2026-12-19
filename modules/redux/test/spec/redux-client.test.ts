@@ -368,7 +368,10 @@ describe("createReduxPhenylClient: Redux Toolkit", () => {
       const counter = client.entity(ENTITY, base.id);
       await counter.follow(base.inserted.entity, base.inserted.versionId);
       await counter.commit(A);
-      expect((await client.pushWithOutcome({ entityName: ENTITY, id: base.id })).status).toBe("confirmed");
+      expect(
+        (await client.pushWithOutcome({ entityName: ENTITY, id: base.id }))
+          .status
+      ).toBe("confirmed");
       await counter.pull();
       expect((counter.get() as any).n).toBe(1);
       expect(errors).not.toHaveBeenCalled();

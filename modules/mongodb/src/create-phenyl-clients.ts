@@ -16,9 +16,8 @@ export function createPhenylClients<TM extends GeneralTypeMap>(
     conn,
     options
   );
-  const sessionClient = entityClient.createSessionClient<
-    AuthCommandMapOf<TM>
-  >();
+  const sessionClient =
+    entityClient.createSessionClient<AuthCommandMapOf<TM>>();
 
   return { entityClient, sessionClient };
 }

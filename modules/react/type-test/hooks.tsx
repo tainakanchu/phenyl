@@ -23,11 +23,10 @@ interface TM extends GeneralTypeMap {
   auths: {};
 }
 
-type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B
-  ? 1
-  : 2
-  ? true
-  : false;
+type Equals<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
 function assertType<T extends true>(): T | void {}
 
 declare const transport: SyncTransport<TM>;

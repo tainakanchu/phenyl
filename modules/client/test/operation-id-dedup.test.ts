@@ -72,7 +72,15 @@ async function createEnv(
   const pushes = () =>
     controllable.all.filter((c) => c.method === "push").map((c) => c.payload);
   const ref = { entityName: ENTITY, id: base.id };
-  return { ...base, controllable, take: controllable.take, client, counter, pushes, ref };
+  return {
+    ...base,
+    controllable,
+    take: controllable.take,
+    client,
+    counter,
+    pushes,
+    ref,
+  };
 }
 
 type Env = Awaited<ReturnType<typeof createEnv>>;
@@ -146,7 +154,10 @@ describe("which pushes carry operationIds", () => {
       network: { requests: [], isOnline: true },
       unreachedCommits: [],
     } as any);
-    const client = createClient<any>({ transport: base.controllable.client, store });
+    const client = createClient<any>({
+      transport: base.controllable.client,
+      store,
+    });
     const counter = client.entity(ENTITY, base.id);
     await counter.commit(B);
     expect(counter.info()!.commitIds![0].startsWith("legacy-")).toBe(true);
@@ -196,7 +207,7 @@ describe("which pushes carry operationIds", () => {
     await push;
   });
 
-  it("ids made by the Math.random fallback are not sent later by an engine with Web Crypto (\"auto\"); \"on\" sends them", async () => {
+  it('ids made by the Math.random fallback are not sent later by an engine with Web Crypto ("auto"); "on" sends them', async () => {
     vi.stubGlobal("crypto", undefined);
     const env = await createEnv();
     await env.counter.commit(A);
@@ -305,7 +316,11 @@ describe("the server's refusal of a deduplication (BadRequest marked unknown)", 
     const call = env.take("push");
     // What the server answers when an applied id comes after a new one.
     const refusal = await env.server
-      .push({ ...call.payload, operations: [B, A], operationIds: [call.payload.operationIds[0], appliedId] })
+      .push({
+        ...call.payload,
+        operations: [B, A],
+        operationIds: [call.payload.operationIds[0], appliedId],
+      })
       .catch((e: unknown) => e);
     expect(refusal).toMatchObject({ type: "BadRequest" });
     call.fail(refusal);
@@ -325,7 +340,11 @@ describe("the server's refusal of a deduplication (BadRequest marked unknown)", 
     await flush();
     const call = env.take("push");
     const refusal = await env.server
-      .push({ ...call.payload, operations: [B, A], operationIds: [call.payload.operationIds[0], appliedId] })
+      .push({
+        ...call.payload,
+        operations: [B, A],
+        operationIds: [call.payload.operationIds[0], appliedId],
+      })
       .catch((e: unknown) => e);
     call.fail(refusal);
     await flush();
@@ -336,7 +355,10 @@ describe("the server's refusal of a deduplication (BadRequest marked unknown)", 
     await env.client.resolveUnknown(env.ref, "discard");
     expect(env.counter.info()!.commits).toEqual([B]);
     // Following the entity again drops the commits.
-    const { entity, versionId } = await env.server.get({ entityName: ENTITY, id: env.id });
+    const { entity, versionId } = await env.server.get({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await env.counter.follow(entity, versionId);
     expect(env.counter.info()!.commits).toEqual([]);
     expect(env.counter.get()).toMatchObject({ n: 1, tags: ["a"] });
@@ -351,7 +373,11 @@ describe("a push of unknown result", () => {
     await call.executeOnServer();
     await timeOut();
     await push;
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     return call;
   }
 
@@ -393,7 +419,11 @@ describe("a push of unknown result", () => {
     // The verifying pull finds another versionId: unknown.
     await env.take("pull").deliver();
     await push;
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     const again = env.counter.push();
     await flush();
     await env.take("push").deliver();
@@ -411,13 +441,19 @@ describe("a push of unknown result", () => {
     await flush();
     env
       .take("push")
-      .fail(markWriteResult(createServerError("busy", "BadRequest"), "notApplied"));
+      .fail(
+        markWriteResult(createServerError("busy", "BadRequest"), "notApplied")
+      );
     await again;
     expect(env.client.getState().error).toMatchObject({ message: "busy" });
     expect(env.counter.info()!.commits).toEqual([B]);
     original.fail(networkFailed());
     await flush();
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     // A later resend resolves it.
     const third = env.counter.push();
     await flush();
@@ -432,7 +468,11 @@ describe("a push of unknown result", () => {
     await timedOutPush(env, A);
     await env.counter.push();
     expect(env.pushes()).toHaveLength(1);
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
   });
 
   it("an old server (ignores operationIds): ids are sent, nothing is resent, blocked as before", async () => {
@@ -442,7 +482,11 @@ describe("a push of unknown result", () => {
     await timedOutPush(env, B);
     await env.counter.push();
     expect(env.pushes()).toHaveLength(2);
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
   });
 
   it("the proof is revoked by an id-carrying push answered without appliedOperationIds (e.g. a rolling deploy)", async () => {
@@ -524,7 +568,11 @@ describe("resending a push of unknown result: when it is safe", () => {
     await env.counter.push();
     expect(env.pushes()).toHaveLength(2);
     expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
   });
 
   it("once the entity's versionId moved (pulled), it is not resent: the original may be out of the server's window", async () => {
@@ -583,7 +631,7 @@ describe("resending a push of unknown result: when it is safe", () => {
     expect(await env.serverEntity()).toMatchObject({ n: 121 });
   });
 
-  it("a server in \"record\" mode (respondWithOperationIds: false) proves nothing: not resent, but H7 resends are still applied once", async () => {
+  it('a server in "record" mode (respondWithOperationIds: false) proves nothing: not resent, but H7 resends are still applied once', async () => {
     const env = await createEnv({
       requestTimeoutMs: TIMEOUT,
       respondWithOperationIds: false,
@@ -607,7 +655,7 @@ describe("resending a push of unknown result: when it is safe", () => {
     expect(counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
   });
 
-  it("a resend answered by a node in \"record\" mode (switching to emitting ids) is applied once and resolves it", async () => {
+  it('a resend answered by a node in "record" mode (switching to emitting ids) is applied once and resolves it', async () => {
     const env = await createEnv({ requestTimeoutMs: TIMEOUT });
     await pushDelivered(env, A);
     await timedOutApplied(env, B);

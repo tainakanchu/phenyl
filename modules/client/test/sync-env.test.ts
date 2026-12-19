@@ -24,11 +24,16 @@ function outcome(run: 0 | 1, message = "Request failed"): SyncOutcome {
     server: {
       pool: {
         counter: {
-          [ID[run]]: { id: ID[run], _PhenylMeta: { versions: [{ id: VERSION[run] }] } },
+          [ID[run]]: {
+            id: ID[run],
+            _PhenylMeta: { versions: [{ id: VERSION[run] }] },
+          },
         },
       },
     },
-    requests: [{ method: "pull", args: [{ id: ID[run], versionId: VERSION[run] }] }],
+    requests: [
+      { method: "pull", args: [{ id: ID[run], versionId: VERSION[run] }] },
+    ],
   };
 }
 
@@ -75,7 +80,12 @@ describe("normalizeForComparison", () => {
       const o: any = outcome(run);
       o.local.entities.counter[ID[run]].commitIds = OP[run];
       o.local.unreachedCommits = [
-        { entityName: "counter", id: ID[run], commitCount: 1, commitIds: [OP[run][0]] },
+        {
+          entityName: "counter",
+          id: ID[run],
+          commitCount: 1,
+          commitIds: [OP[run][0]],
+        },
       ];
       return o as SyncOutcome;
     };

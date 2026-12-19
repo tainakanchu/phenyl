@@ -57,11 +57,7 @@ export type DevtoolsOperationEvent = {
 };
 
 export type DevtoolsRequestMethod =
-  | "push"
-  | "pull"
-  | "delete"
-  | "login"
-  | "logout";
+  "push" | "pull" | "delete" | "login" | "logout";
 
 /**
  * A request through the transport:

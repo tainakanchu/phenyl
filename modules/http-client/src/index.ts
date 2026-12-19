@@ -35,7 +35,7 @@ import fetch from "cross-fetch";
  *   login | logout
  */
 export default class PhenylHttpClient<
-  TM extends GeneralTypeMap
+  TM extends GeneralTypeMap,
 > extends PhenylRestApiClient<TM> {
   /**
    * Base URL without "/api".
@@ -65,7 +65,7 @@ export default class PhenylHttpClient<
    */
   async handleRequestData<
     MN extends RequestMethodName,
-    N extends EveryNameOf<TM, MN>
+    N extends EveryNameOf<TM, MN>,
   >(
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): Promise<ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData> {
@@ -89,8 +89,7 @@ export default class PhenylHttpClient<
     // The response is typed by the request: the server answers a request of
     // method MN for N with the corresponding response data.
     return decodeResponse(encodedResponse) as
-      | ResponseDataWithTypeMap<TM, MN, N>
-      | ErrorResponseData;
+      ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData;
   }
 
   /**

@@ -133,9 +133,7 @@ export function isTrustedOperationId(id: string | null | undefined): boolean {
  * (missing, or not of the same length as `commits`). A state with no commits
  * and no `commitIds` has the ids `[]`.
  */
-export function commitIdsOf<E>(
-  s: EntitySyncState<E>
-): string[] | undefined {
+export function commitIdsOf<E>(s: EntitySyncState<E>): string[] | undefined {
   if (s.commitIds == null) return s.commits.length === 0 ? [] : undefined;
   return s.commitIds.length === s.commits.length ? s.commitIds : undefined;
 }
@@ -211,7 +209,10 @@ function isCanonicallySameOperation(
 ): boolean {
   if (isSameOperation(a, b)) return true;
   try {
-    return deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+    return deepEqual(
+      JSON.parse(JSON.stringify(a)),
+      JSON.parse(JSON.stringify(b))
+    );
   } catch {
     return false;
   }
@@ -477,7 +478,9 @@ export function removeCommitsByIds<E>(
   const stateIds = commitIdsOf(s);
   if (stateIds === undefined) return s;
   const remove: ReadonlySet<string> =
-    ids instanceof Map ? confirmedCommitIds(s, ids) : (ids as ReadonlySet<string>);
+    ids instanceof Map
+      ? confirmedCommitIds(s, ids)
+      : (ids as ReadonlySet<string>);
   if (!stateIds.some((id) => remove.has(id))) return s;
   const keep = stateIds.map((id) => !remove.has(id));
   return withParts(

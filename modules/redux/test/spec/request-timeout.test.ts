@@ -32,24 +32,36 @@ describe("requestTimeoutMs option", () => {
     );
     const actions = new ActionCreator<any>();
     store.dispatch(actions.useEntities([ENTITY]));
-    store.dispatch(actions.follow(ENTITY, env.inserted.entity, env.inserted.versionId as any));
+    store.dispatch(
+      actions.follow(ENTITY, env.inserted.entity, env.inserted.versionId as any)
+    );
     const operation = { $inc: { n: 1 } };
-    store.dispatch(actions.commit({ entityName: ENTITY, id: env.id, operation }));
+    store.dispatch(
+      actions.commit({ entityName: ENTITY, id: env.id, operation })
+    );
 
-    const pushed = store.dispatch(actions.push({ entityName: ENTITY, id: env.id }));
+    const pushed = store.dispatch(
+      actions.push({ entityName: ENTITY, id: env.id })
+    );
     const late = env.take("push");
     vi.advanceTimersByTime(500);
     await pushed;
     const state = store.getState().phenyl;
     expect(state.network.requests).toEqual([]);
-    expect(state.error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      state.error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
 
     await store.dispatch(actions.push({ entityName: ENTITY, id: env.id }));
-    expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    expect(
+      env.controllable.all.filter((c) => c.method === "push")
+    ).toHaveLength(1);
 
     await late.deliver();
     await flush();
-    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual([]);
+    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual(
+      []
+    );
     expect((await env.serverEntity()).n).toBe(1);
   });
 });
@@ -69,24 +81,44 @@ describe("phenyl/resolveUnknown", () => {
     );
     const actions = new ActionCreator<any>();
     store.dispatch(actions.useEntities([ENTITY]));
-    store.dispatch(actions.follow(ENTITY, env.inserted.entity, env.inserted.versionId as any));
-    store.dispatch(actions.commit({ entityName: ENTITY, id: env.id, operation: { $inc: { n: 1 } } }));
-    const pushed = store.dispatch(actions.push({ entityName: ENTITY, id: env.id }));
+    store.dispatch(
+      actions.follow(ENTITY, env.inserted.entity, env.inserted.versionId as any)
+    );
+    store.dispatch(
+      actions.commit({
+        entityName: ENTITY,
+        id: env.id,
+        operation: { $inc: { n: 1 } },
+      })
+    );
+    const pushed = store.dispatch(
+      actions.push({ entityName: ENTITY, id: env.id })
+    );
     env.take("push");
     vi.advanceTimersByTime(500);
     await pushed;
-    expect(store.getState().phenyl.error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      store
+        .getState()
+        .phenyl.error.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     return { env, store, actions };
   }
 
   it('"retry" clears the block and the error; the commits are pushed again', async () => {
     const { env, store, actions } = await blockedStore();
-    await store.dispatch(actions.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry"));
+    await store.dispatch(
+      actions.resolveUnknown({ entityName: ENTITY, id: env.id }, "retry")
+    );
     expect(store.getState().phenyl.error).toBeUndefined();
-    const pushed = store.dispatch(actions.push({ entityName: ENTITY, id: env.id }));
+    const pushed = store.dispatch(
+      actions.push({ entityName: ENTITY, id: env.id })
+    );
     await env.take("push").deliver();
     await pushed;
-    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual([]);
+    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual(
+      []
+    );
     expect((await env.serverEntity()).n).toBe(1);
   });
 
@@ -101,6 +133,8 @@ describe("phenyl/resolveUnknown", () => {
     const state = store.getState().phenyl;
     expect(state.error).toBeUndefined();
     expect(state.entities[ENTITY][env.id].commits).toEqual([]);
-    expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    expect(
+      env.controllable.all.filter((c) => c.method === "push")
+    ).toHaveLength(1);
   });
 });

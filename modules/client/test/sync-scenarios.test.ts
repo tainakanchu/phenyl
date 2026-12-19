@@ -49,7 +49,10 @@ describe("createClient over the in-memory server", () => {
     await p;
     await flush();
     const state = env.client.getState();
-    expect(state.error).toMatchObject({ type: "NetworkFailed", actionTag: tag });
+    expect(state.error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: tag,
+    });
     expect(state.network.requests).toEqual([]);
     expect(env.counter.info()!.commits).toEqual([A]);
     expect((await env.serverEntity()).n).toBe(0);

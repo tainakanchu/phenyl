@@ -94,18 +94,28 @@ describe("restart through Redux", () => {
     const client = createReduxPhenylClient<any>(store);
     await resumeDelivering(client, transport);
     expect((await env.serverEntity()).n).toBe(1);
-    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual([]);
+    expect(store.getState().phenyl.entities[ENTITY][env.id].commits).toEqual(
+      []
+    );
   });
 
   it("phenyl/replace merges: keys absent from the restored state (error, session) are kept unless the state is reset first", async () => {
     const { env, adapter } = await crashWithPushInFlight();
     const { state } = restoreLocalState<any>(await adapter.load());
     const actions = new ActionCreator<any>();
-    const error = { type: "NetworkFailed", at: "local", message: "x", actionTag: "t" };
+    const error = {
+      type: "NetworkFailed",
+      at: "local",
+      message: "x",
+      actionTag: "t",
+    };
     const session = { id: "s", entityName: "user", userId: "u", expiredAt: "" };
-    const store = createReduxStore(createControllableClient(env.server).client, {
-      phenyl: { ...state, error, session },
-    });
+    const store = createReduxStore(
+      createControllableClient(env.server).client,
+      {
+        phenyl: { ...state, error, session },
+      }
+    );
     store.dispatch(actions.replace(state));
     expect(store.getState().phenyl).toMatchObject({ error, session });
     store.dispatch(actions.reset());

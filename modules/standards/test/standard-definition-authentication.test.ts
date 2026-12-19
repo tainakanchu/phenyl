@@ -48,9 +48,8 @@ interface MyTypeMap extends GeneralTypeMap {
 }
 
 const memoryClient = createEntityClient<ResponseEntityMapOf<MyTypeMap>>();
-const sessionClient = memoryClient.createSessionClient<
-  AuthCommandMapOf<MyTypeMap>
->();
+const sessionClient =
+  memoryClient.createSessionClient<AuthCommandMapOf<MyTypeMap>>();
 
 class PatientDefinition extends StandardUserDefinition {
   constructor() {

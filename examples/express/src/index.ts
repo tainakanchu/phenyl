@@ -52,7 +52,8 @@ async function main() {
 
   expressWithRestApi.close();
 
-  const expressWithCustomRequestHandler = await setupExpressWithCustomRequestHandler();
+  const expressWithCustomRequestHandler =
+    await setupExpressWithCustomRequestHandler();
 
   await checkCRUDOfUserData(client);
 

@@ -66,7 +66,8 @@ export {
 } from "../../client/test/sync-env";
 export type { Counter, SyncEnvOptions } from "../../client/test/sync-env";
 
-export type FrontEnd = "redux" | "client" | "reduxClient" | "reduxClientOwnTags";
+export type FrontEnd =
+  "redux" | "client" | "reduxClient" | "reduxClientOwnTags";
 
 let currentFrontEnd: FrontEnd = "redux";
 let createdEnvs: { outcome(): SyncOutcome }[] = [];
@@ -113,7 +114,9 @@ export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
   const base = await createSyncServer(options);
   const { id, inserted, controllable } = base;
   if (options.downstreamMiddleware && currentFrontEnd !== "redux") {
-    throw new Error("downstreamMiddleware needs the Redux front-end (itReduxOnly)");
+    throw new Error(
+      "downstreamMiddleware needs the Redux front-end (itReduxOnly)"
+    );
   }
   const actions = new ActionCreator<any>();
   const frontEnd: FrontEndBuilt =
@@ -141,8 +144,10 @@ export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
       id,
     } as any) as Counter;
 
-  const follow = (versionId: string | null = inserted.versionId, entity = inserted.entity) =>
-    store.dispatch(actions.follow(ENTITY, entity, versionId as any));
+  const follow = (
+    versionId: string | null = inserted.versionId,
+    entity = inserted.entity
+  ) => store.dispatch(actions.follow(ENTITY, entity, versionId as any));
   const commit = (operation: any) =>
     store.dispatch(actions.commit({ entityName: ENTITY, id, operation }));
   const push = (until?: number) =>
@@ -155,9 +160,13 @@ export async function createSyncEnv(options: ReduxSyncEnvOptions = {}) {
     );
   const pull = () => store.dispatch(actions.pull({ entityName: ENTITY, id }));
   const commitAndPush = (operation: any) =>
-    store.dispatch(actions.commitAndPush({ entityName: ENTITY, id, operation }));
+    store.dispatch(
+      actions.commitAndPush({ entityName: ENTITY, id, operation })
+    );
   const pushAndCommit = (operation: any) =>
-    store.dispatch(actions.pushAndCommit({ entityName: ENTITY, id, operation }));
+    store.dispatch(
+      actions.pushAndCommit({ entityName: ENTITY, id, operation })
+    );
   const repush = () => store.dispatch(actions.repush());
 
   store.dispatch(actions.useEntities([ENTITY]));
@@ -391,7 +400,8 @@ function createReduxClientFrontEnd(
           tag === undefined ? action : { ...action, tag }
         );
       }
-      if (action.type === CONNECT_ACTION_TYPE) return reduxStore.dispatch(action);
+      if (action.type === CONNECT_ACTION_TYPE)
+        return reduxStore.dispatch(action);
       if (routing === undefined) {
         throw new Error(
           `${action.type} dispatched outside an operation, or twice by one`
@@ -528,7 +538,13 @@ function itOnBothFrontEnds(name: string, fn: TestFn, timeout?: number) {
  * of every failing leg.
  */
 function combineFailures(failures: { frontEnd: FrontEnd; error: any }[]): any {
-  const describeFailure = ({ frontEnd, error }: { frontEnd: FrontEnd; error: any }) =>
+  const describeFailure = ({
+    frontEnd,
+    error,
+  }: {
+    frontEnd: FrontEnd;
+    error: any;
+  }) =>
     `[${frontEnd} front-end] ${error && typeof error.message === "string" ? error.message : String(error)}`;
   const [first] = failures;
   const message = failures.map(describeFailure).join("\n\n");
@@ -570,7 +586,10 @@ type ItFunction = (name: string, fn: TestFn, timeout?: number) => void;
 
 export const it: ItFunction & { skip: ItFunction } = Object.assign(
   itOnBothFrontEnds,
-  { skip: (name: string, fn: TestFn, timeout?: number) => vitestIt.skip(name, fn, timeout) }
+  {
+    skip: (name: string, fn: TestFn, timeout?: number) =>
+      vitestIt.skip(name, fn, timeout),
+  }
 );
 
 /**
@@ -587,7 +606,12 @@ export const itReduxOnly: ItFunction = (name, fn, timeout) =>
  * `commitIds` of the env's entity (ADR-0007).
  */
 export function unreachedEntry(env: { id: string }, commitIds: string[]) {
-  return { entityName: ENTITY, id: env.id, commitCount: commitIds.length, commitIds };
+  return {
+    entityName: ENTITY,
+    id: env.id,
+    commitCount: commitIds.length,
+    commitIds,
+  };
 }
 
 /** Operations used throughout: $inc is non-idempotent, so double application is visible. */

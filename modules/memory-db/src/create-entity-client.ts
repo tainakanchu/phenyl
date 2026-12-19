@@ -17,7 +17,7 @@ export function createEntityClient<M extends GeneralEntityMap>(
 }
 
 export class PhenylMemoryDbEntityClient<
-  M extends GeneralEntityMap
+  M extends GeneralEntityMap,
 > extends PhenylEntityClient<M> {
   // Narrows the type of the property that PhenylEntityClient's constructor
   // sets; no field is emitted.

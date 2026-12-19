@@ -53,7 +53,7 @@ export type UseQueryOptions = {
  */
 export function useQuery<
   T,
-  C extends AnyPhenylReactClient = AnyPhenylReactClient
+  C extends AnyPhenylReactClient = AnyPhenylReactClient,
 >(
   fn: (client: C) => Promise<T>,
   deps: DependencyList,
@@ -168,8 +168,7 @@ export type CommandState<T> = {
 };
 
 export type CommandResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: unknown };
+  { ok: true; data: T } | { ok: false; error: unknown };
 
 /**
  * Wraps an explicit operation (push, a custom command, login, ...) for
@@ -192,7 +191,7 @@ export type CommandResult<T> =
 export function useCommand<
   A extends unknown[],
   T,
-  C extends AnyPhenylReactClient = AnyPhenylReactClient
+  C extends AnyPhenylReactClient = AnyPhenylReactClient,
 >(
   fn: (client: C, ...args: A) => Promise<T>
 ): [(...args: A) => Promise<CommandResult<T>>, CommandState<T>] {
@@ -246,10 +245,7 @@ export function useCommand<
 }
 
 export type OutcomeCommandStatus =
-  | "idle"
-  | "running"
-  | OperationStatus
-  | "error";
+  "idle" | "running" | OperationStatus | "error";
 
 /** The state of `usePush` / `useDelete`. */
 export type OutcomeCommandState = {
@@ -341,7 +337,10 @@ function useOutcomeCommand(
           `The client has no ${method} (a PhenylClient of @phenyl/client has it).`
         );
       }
-      const outcome = await call.call(client, { entityName: name, id: entityId });
+      const outcome = await call.call(client, {
+        entityName: name,
+        id: entityId,
+      });
       if (isLatest()) {
         setState({
           key: callKey,
@@ -459,7 +458,7 @@ export function useResolveUnknown(
   id: string
 ): [
   (mode: "retry" | "discard") => Promise<CommandResult<void>>,
-  CommandState<void>
+  CommandState<void>,
 ] {
   const key = outcomeKey(entityName, id);
   const target = useRef({ entityName, id, key });

@@ -30,7 +30,7 @@ export const FRONTS = [
   "createPhenylMiddleware",
   "PhenylHttpServer",
 ] as const;
-export type Front = typeof FRONTS[number];
+export type Front = (typeof FRONTS)[number];
 
 /** The request on the wire, as `PhenylHttpClient` sends it. */
 export type WireRequest = {

@@ -56,7 +56,7 @@ export type CustomQueryMapOf<TM extends GeneralTypeMap> = TM["customQueries"];
  */
 export type CustomQueryInfoOf<
   TM extends GeneralTypeMap,
-  QN extends Key<TM["customQueries"]>
+  QN extends Key<TM["customQueries"]>,
 > = TM["customQueries"][QN];
 
 /**
@@ -72,7 +72,7 @@ export type CustomQueryNameOf<TM extends GeneralTypeMap> = Key<
  */
 export type CustomQueryParamsOf<
   TM extends GeneralTypeMap,
-  QN extends Key<TM["customQueries"]>
+  QN extends Key<TM["customQueries"]>,
 > = CustomQueryParams<TM["customQueries"], QN>;
 
 /**
@@ -81,7 +81,7 @@ export type CustomQueryParamsOf<
  */
 export type CustomQueryParams<
   QM extends GeneralCustomMap,
-  QN extends Key<QM>
+  QN extends Key<QM>,
 > = CustomParams<QM, QN>;
 
 /**
@@ -90,7 +90,7 @@ export type CustomQueryParams<
  */
 export type CustomQueryResultValueOf<
   TM extends GeneralTypeMap,
-  QN extends Key<TM["customQueries"]>
+  QN extends Key<TM["customQueries"]>,
 > = CustomQueryResultValue<TM["customQueries"], QN>;
 
 /**
@@ -99,7 +99,7 @@ export type CustomQueryResultValueOf<
  */
 export type CustomQueryResultValue<
   QM extends GeneralCustomMap,
-  QN extends Key<QM>
+  QN extends Key<QM>,
 > = CustomResultValue<QM, QN>;
 
 /**
@@ -108,7 +108,7 @@ export type CustomQueryResultValue<
  */
 export type CustomQueryExtraParamsOf<
   TM extends GeneralTypeMap,
-  QN extends Key<TM["customQueries"]>
+  QN extends Key<TM["customQueries"]>,
 > = CustomQueryExtraParams<TM["customQueries"], QN>;
 
 /**
@@ -117,7 +117,7 @@ export type CustomQueryExtraParamsOf<
  */
 export type CustomQueryExtraParams<
   QM extends GeneralCustomMap,
-  QN extends Key<QM>
+  QN extends Key<QM>,
 > = CustomExtraParams<QM, QN>;
 
 /**
@@ -126,7 +126,7 @@ export type CustomQueryExtraParams<
  */
 export type CustomQueryExtraResultOf<
   TM extends GeneralTypeMap,
-  QN extends Key<TM["customQueries"]>
+  QN extends Key<TM["customQueries"]>,
 > = CustomQueryExtraResult<TM["customQueries"], QN>;
 
 /**
@@ -135,7 +135,7 @@ export type CustomQueryExtraResultOf<
  */
 export type CustomQueryExtraResult<
   QM extends GeneralCustomMap,
-  QN extends Key<QM>
+  QN extends Key<QM>,
 > = CustomExtraResult<QM, QN>;
 
 /**
@@ -143,16 +143,15 @@ export type CustomQueryExtraResult<
  * - Key: name of custom command
  * - Value: setting
  */
-export type CustomCommandMapOf<
-  TM extends GeneralTypeMap
-> = TM["customCommands"];
+export type CustomCommandMapOf<TM extends GeneralTypeMap> =
+  TM["customCommands"];
 
 /**
  * Pair of params and result of given custom command name in given TypeMap.
  */
 export type CustomCommandInfoOf<
   TM extends GeneralTypeMap,
-  CN extends Key<TM["customCommands"]>
+  CN extends Key<TM["customCommands"]>,
 > = TM["customCommands"][CN];
 
 /**
@@ -168,7 +167,7 @@ export type CustomCommandNameOf<TM extends GeneralTypeMap> = Key<
  */
 export type CustomCommandParamsOf<
   TM extends GeneralTypeMap,
-  CN extends Key<TM["customCommands"]>
+  CN extends Key<TM["customCommands"]>,
 > = CustomCommandParams<TM["customCommands"], CN>;
 
 /**
@@ -177,7 +176,7 @@ export type CustomCommandParamsOf<
  */
 export type CustomCommandParams<
   CM extends GeneralCustomMap,
-  CN extends Key<CM>
+  CN extends Key<CM>,
 > = CustomParams<CM, CN>;
 
 /**
@@ -186,7 +185,7 @@ export type CustomCommandParams<
  */
 export type CustomCommandResultValueOf<
   TM extends GeneralTypeMap,
-  CN extends Key<TM["customCommands"]>
+  CN extends Key<TM["customCommands"]>,
 > = CustomCommandResultValue<TM["customCommands"], CN>;
 
 /**
@@ -195,7 +194,7 @@ export type CustomCommandResultValueOf<
  */
 export type CustomCommandResultValue<
   CM extends GeneralCustomMap,
-  CN extends Key<CM>
+  CN extends Key<CM>,
 > = CustomResultValue<CM, CN>;
 
 /**
@@ -204,7 +203,7 @@ export type CustomCommandResultValue<
  */
 export type CustomCommandExtraParamsOf<
   TM extends GeneralTypeMap,
-  CN extends Key<TM["customCommands"]>
+  CN extends Key<TM["customCommands"]>,
 > = CustomCommandExtraParams<TM["customCommands"], CN>;
 
 /**
@@ -213,7 +212,7 @@ export type CustomCommandExtraParamsOf<
  */
 export type CustomCommandExtraParams<
   CM extends GeneralCustomMap,
-  CN extends Key<CM>
+  CN extends Key<CM>,
 > = CustomExtraParams<CM, CN>;
 
 /**
@@ -222,7 +221,7 @@ export type CustomCommandExtraParams<
  */
 export type CustomCommandExtraResultOf<
   TM extends GeneralTypeMap,
-  CN extends Key<TM["customCommands"]>
+  CN extends Key<TM["customCommands"]>,
 > = CustomCommandExtraResult<TM["customCommands"], CN>;
 
 /**
@@ -231,41 +230,33 @@ export type CustomCommandExtraResultOf<
  */
 export type CustomCommandExtraResult<
   CM extends GeneralCustomMap,
-  CN extends Key<CM>
+  CN extends Key<CM>,
 > = CustomExtraResult<CM, CN>;
 
-type CustomParams<
-  T extends GeneralCustomMap,
-  N extends Key<T>
-> = "params" extends Key<T[N]>
-  ? T[N]["params"] extends ObjectMap
-    ? Exclude<T[N]["params"], undefined>
-    : ObjectMap
-  : ObjectMap; // If "params" is not set, set ObjectMap.
+type CustomParams<T extends GeneralCustomMap, N extends Key<T>> =
+  "params" extends Key<T[N]>
+    ? T[N]["params"] extends ObjectMap
+      ? Exclude<T[N]["params"], undefined>
+      : ObjectMap
+    : ObjectMap; // If "params" is not set, set ObjectMap.
 
-type CustomResultValue<
-  T extends GeneralCustomMap,
-  N extends Key<T>
-> = "result" extends Key<T[N]>
-  ? T[N]["result"] extends CustomResultObject
-    ? Exclude<T[N]["result"], undefined>
-    : CustomResultObject
-  : CustomResultObject; // If "result" is not set, set CustomResultObject.
+type CustomResultValue<T extends GeneralCustomMap, N extends Key<T>> =
+  "result" extends Key<T[N]>
+    ? T[N]["result"] extends CustomResultObject
+      ? Exclude<T[N]["result"], undefined>
+      : CustomResultObject
+    : CustomResultObject; // If "result" is not set, set CustomResultObject.
 
-type CustomExtraParams<
-  T extends GeneralCustomMap,
-  N extends Key<T>
-> = "extraParams" extends Key<T[N]>
-  ? T[N]["extraParams"] extends ExtraParams
-    ? Exclude<T[N]["extraParams"], undefined>
-    : ExtraParams
-  : ExtraParams;
+type CustomExtraParams<T extends GeneralCustomMap, N extends Key<T>> =
+  "extraParams" extends Key<T[N]>
+    ? T[N]["extraParams"] extends ExtraParams
+      ? Exclude<T[N]["extraParams"], undefined>
+      : ExtraParams
+    : ExtraParams;
 
-type CustomExtraResult<
-  T extends GeneralCustomMap,
-  N extends Key<T>
-> = "extraResult" extends Key<T[N]>
-  ? T[N]["extraResult"] extends ExtraResult
-    ? Exclude<T[N]["extraResult"], undefined>
-    : ExtraResult
-  : ExtraResult;
+type CustomExtraResult<T extends GeneralCustomMap, N extends Key<T>> =
+  "extraResult" extends Key<T[N]>
+    ? T[N]["extraResult"] extends ExtraResult
+      ? Exclude<T[N]["extraResult"], undefined>
+      : ExtraResult
+    : ExtraResult;

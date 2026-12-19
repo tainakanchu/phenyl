@@ -55,10 +55,10 @@ export function actionTypeOf(entry: TimelineEntry): string {
     "phase" in entry && typeof entry.phase === "string"
       ? `/${entry.phase}`
       : entry.type === "unknownBlock"
-      ? `/${entry.change}`
-      : entry.type === "sync"
-      ? `/${entry.event.kind}`
-      : "";
+        ? `/${entry.change}`
+        : entry.type === "sync"
+          ? `/${entry.event.kind}`
+          : "";
   const method = entry.type === "request" ? `/${entry.method}` : "";
   return `phenyl/devtools/${entry.type}${method}${detail}`;
 }

@@ -266,7 +266,7 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
    */
   public async handleRequestData<
     MN extends RequestMethodName,
-    N extends EveryNameOf<TM, MN>
+    N extends EveryNameOf<TM, MN>,
   >(
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): Promise<ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData> {

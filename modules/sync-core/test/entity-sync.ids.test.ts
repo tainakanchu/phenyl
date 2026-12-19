@@ -147,7 +147,11 @@ describe("operation ids: applyPushResult", () => {
   it("an equal operation committed again after a re-follow is not confirmed (was: KNOWN RISK of the deep-equal fallback)", () => {
     const s = commit(follow(entity, "v1"), { $inc: { count: 1 } }, "a1");
     const plan = planPush(s)!;
-    const refollowed = commit(follow(entity, "v1"), { $inc: { count: 1 } }, "a3");
+    const refollowed = commit(
+      follow(entity, "v1"),
+      { $inc: { count: 1 } },
+      "a3"
+    );
     const { state, outcome } = applyPushResult(refollowed, plan, {
       hasEntity: 0,
       operations: [],
@@ -240,11 +244,11 @@ describe("operation ids: applyPushResult", () => {
     expect(normal.outcome.type).toBe("applied");
     expect(normal.state.commits).toEqual([opB]);
     expect(normal.state).not.toHaveProperty("commitIds");
-    const stale = applyPushResult(
-      { ...misaligned, versionId: "v2" },
-      plan,
-      { hasEntity: 0, operations: [], versionId: "v3" }
-    );
+    const stale = applyPushResult({ ...misaligned, versionId: "v2" }, plan, {
+      hasEntity: 0,
+      operations: [],
+      versionId: "v3",
+    });
     expect(stale.outcome.type).toBe("stale");
     expect(stale.state.commits).toEqual([opB]);
     expect(stale.state).not.toHaveProperty("commitIds");
@@ -381,7 +385,9 @@ describe("operation ids: a JSON copy of a commit does not contradict its own id"
     });
 
     it(`confirmedCommitIds / removeCommitsByIds: a JSON copy of a confirmed commit with ${label} is identified`, () => {
-      const s = jsonClone(commit(commit(follow(entity, "v1"), op, "op1"), opB, "op2"));
+      const s = jsonClone(
+        commit(commit(follow(entity, "v1"), op, "op1"), opB, "op2")
+      );
       const confirmed = new Map([["op1", op]]);
       expect(confirmedCommitIds(s, confirmed)).toEqual(new Set(["op1"]));
       const removed = removeCommitsByIds(s, confirmed);
@@ -391,7 +397,9 @@ describe("operation ids: a JSON copy of a commit does not contradict its own id"
   }
 
   it("an operation that cannot be serialized (BigInt) keeps the deep-equal verdict: the ids are contradicted", () => {
-    const big = { $set: { big: BigInt(1) } } as unknown as GeneralUpdateOperation;
+    const big = {
+      $set: { big: BigInt(1) },
+    } as unknown as GeneralUpdateOperation;
     const s = commit(follow(entity, "v1"), opA, "op1");
     expect(confirmedCommitIds(s, new Map([["op1", big]]))).toEqual(new Set());
     expect(confirmedCommitIds(s, new Map([["op1", opA]]))).toEqual(

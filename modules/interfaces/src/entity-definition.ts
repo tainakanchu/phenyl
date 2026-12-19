@@ -1,7 +1,7 @@
 import { GeneralEntityRequestData, GeneralRequestData } from "./request-data";
 import {
   GeneralEntityResponseData,
-  GeneralResponseData
+  GeneralResponseData,
 } from "./response-data";
 
 import { Session } from "./session";

@@ -69,9 +69,9 @@ describe("React Native compatibility", () => {
       "location",
       "globalThis",
     ]);
-    expect(findViolations('const w = (globalThis as any)["win" + "dow"];')).toEqual([
-      "globalThis",
-    ]);
+    expect(
+      findViolations('const w = (globalThis as any)["win" + "dow"];')
+    ).toEqual(["globalThis"]);
     expect(findViolations("const d = self.document;")).toEqual([
       "document",
       "globalThis",

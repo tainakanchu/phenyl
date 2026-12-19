@@ -31,7 +31,7 @@ import { SampleTypeMap } from "./helpers/sample-type-map";
   {
     async handleRequestData<
       MN extends RequestMethodName,
-      N extends EveryNameOf<TM, MN>
+      N extends EveryNameOf<TM, MN>,
     >(
       reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
     ): HandlerResult<ResponseDataWithTypeMap<TM, MN, N>> {

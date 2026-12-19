@@ -54,9 +54,9 @@ describe("React Native compatibility of the non-web entries", () => {
       "redux-devtools.ts",
     ]);
     const found = files.flatMap((name) =>
-      violations(withoutExtensionLookup(readFileSync(join(SRC, name), "utf8"))).map(
-        (v) => `${name}: ${v}`
-      )
+      violations(
+        withoutExtensionLookup(readFileSync(join(SRC, name), "utf8"))
+      ).map((v) => `${name}: ${v}`)
     );
     expect(found).toEqual([]);
   });
@@ -65,7 +65,9 @@ describe("React Native compatibility of the non-web entries", () => {
     const source = readFileSync(join(SRC, "redux-devtools.ts"), "utf8");
     expect(violations(source)).toEqual(["globalThis"]);
     expect(violations(withoutExtensionLookup(source))).toEqual([]);
-    expect(violations('import { createRoot } from "react-dom/client";')).toEqual(["react-dom"]);
+    expect(
+      violations('import { createRoot } from "react-dom/client";')
+    ).toEqual(["react-dom"]);
     expect(violations("document.body")).toEqual(["document"]);
   });
 

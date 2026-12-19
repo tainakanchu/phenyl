@@ -183,8 +183,9 @@ export interface GeneralRestApiEntityClient extends BaseEntityClient {}
  *
  * When you need to pass `RM`(`EntityRestInfoMap`), use `GeneralRestApiEntityClient` instead.
  */
-export interface RestApiEntityClient<RM extends GeneralEntityRestInfoMap>
-  extends GeneralRestApiEntityClient {
+export interface RestApiEntityClient<
+  RM extends GeneralEntityRestInfoMap,
+> extends GeneralRestApiEntityClient {
   find<EN extends Key<RM>>(
     query: WhereQuery<EN, EntityExtraParams<RM, EN, "find">>,
     sessionId?: string | null
@@ -327,8 +328,9 @@ export interface GeneralEntityClient extends BaseEntityClient {
  *
  * When you don't need to pass `M`(`GeneralEntityMap`), use `GeneralEntityClient` instead.
  */
-export interface EntityClient<M extends GeneralEntityMap>
-  extends GeneralEntityClient {
+export interface EntityClient<
+  M extends GeneralEntityMap,
+> extends GeneralEntityClient {
   getDbClient(): DbClient<M>;
   find<EN extends Key<M>>(
     query: WhereQuery<EN>,
@@ -415,7 +417,7 @@ export interface GeneralCustomClient {
  */
 export interface CustomClient<
   QM extends GeneralCustomMap,
-  CM extends GeneralCustomMap
+  CM extends GeneralCustomMap,
 > extends GeneralCustomClient {
   runCustomQuery<QN extends Key<QM>>(
     query: CustomQuery<
@@ -468,7 +470,7 @@ export interface GeneralAuthClient {
  */
 export interface AuthClient<
   RM extends GeneralEntityRestInfoMap,
-  AM extends GeneralAuthCommandMap
+  AM extends GeneralAuthCommandMap,
 > {
   login<UN extends Key<RM> & Key<AM>>(
     command: LoginCommand<
@@ -547,8 +549,9 @@ export interface GeneralPhenylClients {
  *
  * When you don't need to pass `TM`(`GeneralTypeMap`), use `GeneralPhenylClients` instead.
  */
-export interface PhenylClients<TM extends GeneralTypeMap>
-  extends GeneralPhenylClients {
+export interface PhenylClients<
+  TM extends GeneralTypeMap,
+> extends GeneralPhenylClients {
   entityClient: EntityClient<ResponseEntityMapOf<TM>>;
   sessionClient: SessionClient<AuthCommandMapOf<TM>>;
 }

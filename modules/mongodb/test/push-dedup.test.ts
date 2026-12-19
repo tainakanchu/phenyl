@@ -113,7 +113,8 @@ describe("push with operationIds (mongodb)", () => {
       operationIds: ["op-a", "op-b"],
     };
     const first = await client.push(command);
-    const versionsAfterFirst = (await stored(client))._PhenylMeta.versions.length;
+    const versionsAfterFirst = (await stored(client))._PhenylMeta.versions
+      .length;
     const resent = await client.push(command);
     expect(resent).toEqual({
       n: 1,
@@ -125,7 +126,9 @@ describe("push with operationIds (mongodb)", () => {
       duplicateOperationIds: ["op-a", "op-b"],
     });
     expect((await stored(client)).n).toBe(2);
-    expect((await stored(client))._PhenylMeta.versions).toHaveLength(versionsAfterFirst);
+    expect((await stored(client))._PhenylMeta.versions).toHaveLength(
+      versionsAfterFirst
+    );
     expect((await stored(client))._PhenylMeta.locked).toBeUndefined();
   });
 
@@ -193,12 +196,18 @@ describe("push with operationIds (mongodb)", () => {
       appliedOperationIds: ["op-d"],
       duplicateOperationIds: ["op-a"],
     });
-    expect((await stored(client))._PhenylMeta.versions.at(-1).opId).toBe("op-d");
+    expect((await stored(client))._PhenylMeta.versions.at(-1).opId).toBe(
+      "op-d"
+    );
     expect((await stored(client))._PhenylMeta.locked).toBeUndefined();
   });
 
   it.each([
-    ["a duplicate after a new operation", ["op-x", "op-a"], [inc("x"), inc("a")]],
+    [
+      "a duplicate after a new operation",
+      ["op-x", "op-a"],
+      [inc("x"), inc("a")],
+    ],
     ["duplicates in another order", ["op-b", "op-a"], [inc("b"), inc("a")]],
     ["a known id on another operation", ["op-a"], [inc("other")]],
   ])(
@@ -212,7 +221,7 @@ describe("push with operationIds (mongodb)", () => {
         operations: [inc("a"), inc("b")],
         operationIds: ["op-a", "op-b"],
       });
-      const before = JSON.stringify((await stored(client)));
+      const before = JSON.stringify(await stored(client));
       const error = await client
         .push({
           entityName: "dedupcounter",
@@ -227,7 +236,7 @@ describe("push with operationIds (mongodb)", () => {
         );
       expect(error).toMatchObject({ type: "BadRequest", at: "server" });
       expect(writeResultOf(error)).toBe("unknown");
-      expect(JSON.stringify((await stored(client)))).toBe(before);
+      expect(JSON.stringify(await stored(client))).toBe(before);
     }
   );
 
@@ -292,9 +301,11 @@ describe("push with operationIds (mongodb)", () => {
     }
     // The first version and "op-a" are no longer in the window.
     expect(
-      (await stored(client))._PhenylMeta.versions.some((v: any) => v.opId === "op-a")
+      (await stored(client))._PhenylMeta.versions.some(
+        (v: any) => v.opId === "op-a"
+      )
     ).toBe(false);
-    const before = JSON.stringify((await stored(client)));
+    const before = JSON.stringify(await stored(client));
     for (const base of [versionId, null]) {
       const error = await client
         .push({
@@ -311,7 +322,7 @@ describe("push with operationIds (mongodb)", () => {
       expect(error).toMatchObject({ type: "BadRequest", at: "server" });
       expect(writeResultOf(error)).toBe("unknown");
     }
-    expect(JSON.stringify((await stored(client)))).toBe(before);
+    expect(JSON.stringify(await stored(client))).toBe(before);
     // Without ids, the lenient validator applies it as before.
     await client.push({
       entityName: "dedupcounter",
@@ -332,7 +343,7 @@ describe("push with operationIds (mongodb)", () => {
     "operationIds %s: BadRequest, not applied, nothing locked",
     async (_, operationIds) => {
       const { client, versionId } = await setup();
-      const before = JSON.stringify((await stored(client)));
+      const before = JSON.stringify(await stored(client));
       const error = await client
         .push({
           entityName: "dedupcounter",
@@ -347,7 +358,7 @@ describe("push with operationIds (mongodb)", () => {
         );
       expect(error).toMatchObject({ type: "BadRequest", at: "server" });
       expect(writeResultOf(error)).toBe("notApplied");
-      expect(JSON.stringify((await stored(client)))).toBe(before);
+      expect(JSON.stringify(await stored(client))).toBe(before);
     }
   );
 

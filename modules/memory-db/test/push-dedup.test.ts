@@ -107,7 +107,9 @@ describe("push with operationIds (memory-db)", () => {
       duplicateOperationIds: ["op-a", "op-b"],
     });
     expect(stored(client).n).toBe(2);
-    expect(stored(client)._PhenylMeta.versions).toHaveLength(versionsAfterFirst);
+    expect(stored(client)._PhenylMeta.versions).toHaveLength(
+      versionsAfterFirst
+    );
     expect(stored(client)._PhenylMeta.locked).toBeUndefined();
   });
 
@@ -158,9 +160,9 @@ describe("push with operationIds (memory-db)", () => {
       duplicateOperationIds: ["op-a"],
     });
     expect((result as any).entity).not.toHaveProperty("_PhenylMeta");
-    expect(
-      stored(client)._PhenylMeta.versions.map((v: any) => v.opId)
-    ).toEqual([undefined, "op-a", "op-b", "op-c"]);
+    expect(stored(client)._PhenylMeta.versions.map((v: any) => v.opId)).toEqual(
+      [undefined, "op-a", "op-b", "op-c"]
+    );
     // A suffix of one operation (the single-write path) records its id.
     const one = await client.push({
       entityName: "counter",
@@ -180,7 +182,11 @@ describe("push with operationIds (memory-db)", () => {
   });
 
   it.each([
-    ["a duplicate after a new operation", ["op-x", "op-a"], [inc("x"), inc("a")]],
+    [
+      "a duplicate after a new operation",
+      ["op-x", "op-a"],
+      [inc("x"), inc("a")],
+    ],
     ["duplicates in another order", ["op-b", "op-a"], [inc("b"), inc("a")]],
     ["a known id on another operation", ["op-a"], [inc("other")]],
   ])(

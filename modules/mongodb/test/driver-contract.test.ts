@@ -477,8 +477,8 @@ describe("connection options removed from the driver (docs/adr/0013)", () => {
     url.includes("?")
       ? `${url}&${query}`
       : /^mongodb(\+srv)?:\/\/[^/]+$/.test(url)
-      ? `${url}/?${query}`
-      : `${url}?${query}`;
+        ? `${url}/?${query}`
+        : `${url}?${query}`;
 
   it.each([
     [{ keepAlive: true }],

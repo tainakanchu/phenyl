@@ -769,10 +769,10 @@ export async function runSequence(
                 (c) => mine(c) && !(c.method === "push" && c.executed)
               )
             : command.t === "execute"
-            ? pick(command.k, (c) => mine(c) && !c.executed)
-            : command.t === "lose"
-            ? pick(command.k, (c) => mine(c) && c.method === "push")
-            : pick(command.k, mine);
+              ? pick(command.k, (c) => mine(c) && !c.executed)
+              : command.t === "lose"
+                ? pick(command.k, (c) => mine(c) && c.method === "push")
+                : pick(command.k, mine);
         if (!call) {
           settled[i] = "skipped";
           break;
@@ -1365,10 +1365,15 @@ describe("random operation sequences: front-ends agree and the invariants hold",
       );
       resetReached();
       try {
-        await fc.assert(fc.asyncProperty(sequenceArb(false), (commands) => checkSequence(commands)), {
-          numRuns: NUM_RUNS,
-          seed: SEED,
-        });
+        await fc.assert(
+          fc.asyncProperty(sequenceArb(false), (commands) =>
+            checkSequence(commands)
+          ),
+          {
+            numRuns: NUM_RUNS,
+            seed: SEED,
+          }
+        );
         // Below 100 runs the counts are too small for minimums.
         const minimums = NUM_RUNS >= 100 ? MINIMUM_PER_100_RUNS : {};
         for (const [branch, minimum] of Object.entries(minimums)) {

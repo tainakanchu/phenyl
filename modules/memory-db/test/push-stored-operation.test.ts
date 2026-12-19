@@ -39,7 +39,11 @@ describe("the operation stored by a push", () => {
     expect((client.entityState.pool.user.u1 as any)._PhenylMeta.locked).toBe(
       undefined
     );
-    const pulled = await client.pull({ entityName: "user", id: "u1", versionId });
+    const pulled = await client.pull({
+      entityName: "user",
+      id: "u1",
+      versionId,
+    });
     expect(pulled).toEqual({
       pulled: 1,
       operations: [{ $set: { name: "b" } }],

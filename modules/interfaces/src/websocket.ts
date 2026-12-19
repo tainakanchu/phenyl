@@ -2,7 +2,7 @@ import {
   SubscriptionRequest,
   SubscriptionResult,
   VersionDiff,
-  VersionDiffSubscriber
+  VersionDiffSubscriber,
 } from "./versioning";
 
 import { GeneralRequestData } from "./request-data";
@@ -11,8 +11,7 @@ import { GeneralRestApiHandler } from "./rest-api-handler";
 import { ServerError } from "./error";
 
 export type WebSocketClientMessage =
-  | WebSocketClientRequestDataMessage
-  | WebSocketClientSubscriptionRequestMessage;
+  WebSocketClientRequestDataMessage | WebSocketClientSubscriptionRequestMessage;
 
 export type WebSocketClientRequestDataMessage = {
   reqData: GeneralRequestData;

@@ -163,7 +163,7 @@ export class LocalStateUpdater {
    */
   static addUnreachedCommits<
     TM extends GeneralTypeMap,
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(
     state: LocalStateOf<TM>,
     commit: UnreachedCommit<EN>
@@ -193,7 +193,7 @@ export class LocalStateUpdater {
    */
   static removeUnreachedCommits<
     TM extends GeneralTypeMap,
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(
     state: LocalStateOf<TM>,
     commit: UnreachedCommit<EN>
@@ -212,7 +212,7 @@ export class LocalStateUpdater {
    */
   static clearUnreachedCommitsByEntityInfo<
     TM extends GeneralTypeMap,
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(
     state: LocalStateOf<TM>,
     entityName: string,
@@ -283,12 +283,8 @@ export class LocalStateUpdater {
     return {
       $set: {
         [createDocumentPath("entities", entityName, id, "origin")]: newOrigin,
-        [createDocumentPath(
-          "entities",
-          entityName,
-          id,
-          "versionId"
-        )]: versionId,
+        [createDocumentPath("entities", entityName, id, "versionId")]:
+          versionId,
         [createDocumentPath("entities", entityName, id, "head")]: newHead,
       },
     };
@@ -315,12 +311,8 @@ export class LocalStateUpdater {
     return {
       $set: {
         [createDocumentPath("entities", entityName, id, "origin")]: newOrigin,
-        [createDocumentPath(
-          "entities",
-          entityName,
-          id,
-          "versionId"
-        )]: versionId,
+        [createDocumentPath("entities", entityName, id, "versionId")]:
+          versionId,
         [createDocumentPath("entities", entityName, id, "head")]: newHead,
       },
     };

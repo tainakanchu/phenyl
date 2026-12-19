@@ -26,8 +26,10 @@ interface CounterTypeMap extends GeneralTypeMap {
   auths: {};
 }
 
-const { PhenylProvider, useEntity, useSyncStatus } =
-  createPhenylHooks<CounterTypeMap, TestClient<CounterTypeMap>>();
+const { PhenylProvider, useEntity, useSyncStatus } = createPhenylHooks<
+  CounterTypeMap,
+  TestClient<CounterTypeMap>
+>();
 
 function View({ id }: { id: string }) {
   const { data } = useEntity(ENTITY, id);

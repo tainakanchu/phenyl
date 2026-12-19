@@ -21,7 +21,7 @@ export type ForeignIdQuery<N extends string, FN extends string> = ForeignQuery<
 >;
 export type ForeignWhereQuery<
   N extends string,
-  FN extends string
+  FN extends string,
 > = ForeignQuery<FN, WhereQuery<N>>;
 export type ForeignIdsQuery<N extends string, FN extends string> = ForeignQuery<
   FN,

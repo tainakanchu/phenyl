@@ -122,14 +122,14 @@ export function markedServerErrorJSON(
     ...(typeof fields.stack === "string"
       ? {}
       : typeof serverError.stack === "string"
-      ? { stack: serverError.stack }
-      : {}),
+        ? { stack: serverError.stack }
+        : {}),
     detail: {
       ...(isPlainObject(detail)
         ? detail
         : detail === undefined || detail === null
-        ? {}
-        : { value: detail }),
+          ? {}
+          : { value: detail }),
       writeResult,
     },
   };

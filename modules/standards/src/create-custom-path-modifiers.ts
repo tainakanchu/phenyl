@@ -44,7 +44,7 @@ export function createCustomPathModifiers(
   const to = options.to || "/";
   const originalToModified: { [key: string]: string } = {};
   const modifiedToOriginal: { [key: string]: string } = {};
-  customNames.forEach(customName => {
+  customNames.forEach((customName) => {
     const original = `/api/${customName}`;
     const modified = `/api/${customName.split(from).join(to)}`;
     originalToModified[original] = modified;
@@ -56,6 +56,6 @@ export function createCustomPathModifiers(
     },
     modifyPathInServer: (modifiedPath: string): string => {
       return modifiedToOriginal[modifiedPath] || modifiedPath;
-    }
+    },
   };
 }

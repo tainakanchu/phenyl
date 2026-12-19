@@ -21,8 +21,9 @@ export interface Store<S> {
  * operations on the LocalState (the same operations `@phenyl/redux` dispatches
  * as `phenyl/assign`), see ADR-0008.
  */
-export interface LocalStore<TM extends GeneralTypeMap>
-  extends Store<LocalStateOf<TM>> {
+export interface LocalStore<TM extends GeneralTypeMap> extends Store<
+  LocalStateOf<TM>
+> {
   /**
    * Applies the operations (sp2 `update`) synchronously and returns the new
    * state. When nothing changes, the state reference is kept and listeners

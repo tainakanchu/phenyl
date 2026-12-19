@@ -39,7 +39,7 @@ export type InMemoryTransportOptions = {
  * (there is no network).
  */
 export class PhenylInMemoryTransport<
-  TM extends GeneralTypeMap = GeneralTypeMap
+  TM extends GeneralTypeMap = GeneralTypeMap,
 > extends PhenylRestApiClient<TM> {
   private readonly logic: ServerLogic;
   private readonly latencyMs: number;
@@ -56,7 +56,7 @@ export class PhenylInMemoryTransport<
   /** @override */
   async handleRequestData<
     MN extends RequestMethodName,
-    N extends EveryNameOf<TM, MN>
+    N extends EveryNameOf<TM, MN>,
   >(
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): Promise<ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData> {
@@ -70,8 +70,7 @@ export class PhenylInMemoryTransport<
         : jsonCopy(response.body);
     // The response is typed by the request, as in PhenylHttpClient.
     return decodeResponse({ ...response, body }) as
-      | ResponseDataWithTypeMap<TM, MN, N>
-      | ErrorResponseData;
+      ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData;
   }
 
   private wait(): Promise<void> {
@@ -92,7 +91,7 @@ export class PhenylInMemoryTransport<
  *   });
  */
 export function createInMemoryTransport<
-  TM extends GeneralTypeMap = GeneralTypeMap
+  TM extends GeneralTypeMap = GeneralTypeMap,
 >(
   restApiHandler: GeneralRestApiHandler,
   options?: InMemoryTransportOptions

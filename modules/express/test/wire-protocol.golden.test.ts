@@ -37,7 +37,7 @@ import {
 } from "./wire-protocol/harness";
 
 function wireRequestOf(
-  step: typeof cases[number]["steps"][number]
+  step: (typeof cases)[number]["steps"][number]
 ): WireRequest {
   return "reqData" in step ? toWireRequest(step.reqData) : step.raw;
 }
@@ -183,8 +183,7 @@ const EXPRESS_NOT_FOUND = {
     "content-type": "text/html; charset=utf-8",
     "x-content-type-options": "nosniff",
   },
-  text:
-    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /foo</pre>\n</body>\n</html>\n',
+  text: '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /foo</pre>\n</body>\n</html>\n',
 };
 
 describe("response headers by front-end", () => {

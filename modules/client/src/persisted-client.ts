@@ -111,8 +111,11 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
   persistence: Persistence;
   report: RestoreReport;
 }> {
-  const { persistence: persistenceOptions, storeOptions, ...clientOptions } =
-    options;
+  const {
+    persistence: persistenceOptions,
+    storeOptions,
+    ...clientOptions
+  } = options;
   const {
     restore,
     discardUnreadable,

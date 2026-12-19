@@ -46,7 +46,8 @@ function Probe({
   renders.last = view;
   return (
     <p>
-      {view.events.length} events, {view.entities[0]?.commitCount ?? "-"} commits
+      {view.events.length} events, {view.entities[0]?.commitCount ?? "-"}{" "}
+      commits
     </p>
   );
 }
@@ -104,7 +105,9 @@ describe("PhenylDevtoolsPanel", () => {
     await act(async () => {
       await env.pull();
     });
-    expect(screen.getByRole("region", { name: "Phenyl DevTools" })).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: "Phenyl DevTools" })
+    ).toBeTruthy();
     const cells = screen.getAllByRole("cell").map((c) => c.textContent);
     expect(cells).toEqual([
       ENTITY,
@@ -137,10 +140,10 @@ describe("PhenylDevtoolsPanel", () => {
       } as any);
     });
     render(<PhenylDevtoolsPanel recorder={env.recorder} />);
-    expect(screen.getByRole("columnheader", { name: "origin / head" })).toBeTruthy();
-    const data = JSON.parse(
-      screen.getByText(/"origin"/).textContent as string
-    );
+    expect(
+      screen.getByRole("columnheader", { name: "origin / head" })
+    ).toBeTruthy();
+    const data = JSON.parse(screen.getByText(/"origin"/).textContent as string);
     expect(data.origin).toMatchObject({ id: env.id, n: 0 });
     expect(data.head).toMatchObject({ id: env.id, n: 42 });
   });
@@ -148,7 +151,9 @@ describe("PhenylDevtoolsPanel", () => {
   it("without includeData: no origin / head column", async () => {
     const env = await setUp();
     render(<PhenylDevtoolsPanel recorder={env.recorder} />);
-    expect(screen.queryByRole("columnheader", { name: "origin / head" })).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: "origin / head" })
+    ).toBeNull();
     expect(screen.queryByText(/"origin"/)).toBeNull();
   });
 });

@@ -37,7 +37,11 @@ const E = { $inc: { n: 10000 } };
 const PUSH_SUCCEEDED = /^Push succeeded, but the follow-up pull failed: /;
 
 const logoutAction = (env: any) =>
-  env.actions.logout({ entityName: ENTITY, sessionId: "s1", userId: "u1" } as any);
+  env.actions.logout({
+    entityName: ENTITY,
+    sessionId: "s1",
+    userId: "u1",
+  } as any);
 
 const logout = async (env: any) => {
   const lo = env.store.dispatch(logoutAction(env));
@@ -65,7 +69,11 @@ const setSession = (env: any, sessionId: string, withUser = false) =>
 /** A foreign update on the server (another client, op-bearing VersionDiff). */
 const foreignUpdate = async (env: any, operation: any) => {
   const before = await env.serverVersionId();
-  const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation });
+  const res = await env.server.updateAndGet({
+    entityName: ENTITY,
+    id: env.id,
+    operation,
+  });
   return {
     operation,
     prevVersionId: before as string,
@@ -74,14 +82,18 @@ const foreignUpdate = async (env: any, operation: any) => {
 };
 
 /** Dispatch the VersionDiff of a foreign update (as a websocket would). */
-const deliverPatch = (env: any, diff: { prevVersionId: string; versionId: string; operation: any }) =>
+const deliverPatch = (
+  env: any,
+  diff: { prevVersionId: string; versionId: string; operation: any }
+) =>
   env.store.dispatch({
     type: "phenyl/patch",
     payload: { entityName: ENTITY, id: env.id, ...diff },
     tag: "patch-tag",
   });
 
-const pullCalls = (env: any) => env.controllable.all.filter((c: any) => c.method === "pull");
+const pullCalls = (env: any) =>
+  env.controllable.all.filter((c: any) => c.method === "pull");
 
 const expectOriginIsServer = async (env: any) => {
   expect(env.info().origin).toEqual(await env.serverEntity());
@@ -167,7 +179,10 @@ describe("[R1] the N2 catch-up pull is made stale by a VersionDiff", () => {
     await flush();
     env.take("pull").fail(networkFailed());
     await p;
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
     expect(env.state().error.message).toMatch(/Network failed/);
     expect(env.state().network.requests).toEqual([]);
@@ -200,7 +215,10 @@ describe("[R1] the N2 catch-up pull is made stale by a VersionDiff", () => {
     expect(pullCalls(env)).toHaveLength(MAX_STALE_PUSH_PULL_ATTEMPTS);
     expect(env.controllable.pending).toHaveLength(0);
     expect(env.info().origin.n).toBe(1110); // lacks A until the next pull
-    expect(env.state().error).toMatchObject({ actionTag: action.tag, at: "local" });
+    expect(env.state().error).toMatchObject({
+      actionTag: action.tag,
+      at: "local",
+    });
     expect(env.state().error.message).toMatch(/^Push succeeded/);
     expect(env.state().error.message).toMatch(/pull is required/);
     expect(env.state().network.requests).toEqual([]);
@@ -369,8 +387,13 @@ describe("[R2] the catch-up does not cross a logout / reset boundary", () => {
     await p;
     await flush();
     expect(pullCalls(env)).toHaveLength(1); // a failure is not retried
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
-    expect(env.state().error.message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)).toBe(true);
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
+    expect(
+      env.state().error.message.startsWith(FOLLOW_UP_PULL_ERROR_PREFIX)
+    ).toBe(true);
     expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
     expect(env.state().network.requests).toEqual([]);
     const pp = env.pull();
@@ -465,7 +488,9 @@ describe("[R3] a failed follow-up pull after a successful push is distinguishabl
       actionTag: action.tag,
     });
     expect(env.state().error.message).toContain("boom");
-    expect(env.state().error.message).toMatch(/A pull is required to catch up\.$/);
+    expect(env.state().error.message).toMatch(
+      /A pull is required to catch up\.$/
+    );
     expect(env.info().commits).toEqual([]); // confirmed: not to be re-committed
   });
 
@@ -480,7 +505,10 @@ describe("[R3] a failed follow-up pull after a successful push is distinguishabl
     await flush();
     env.take("pull").fail(networkFailed());
     await p;
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
   });
 
@@ -489,7 +517,10 @@ describe("[R3] a failed follow-up pull after a successful push is distinguishabl
     const p = env.commitAndPush(A);
     env.take("push").fail(networkFailed());
     await p;
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", message: "Network failed" });
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      message: "Network failed",
+    });
   });
 });
 
@@ -505,7 +536,10 @@ describe("[R4] a request that rejects with null / undefined", () => {
     const p = env.store.dispatch(action);
     env.take("push").fail(undefined);
     expectAssignResult(env, await p);
-    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      at: "local",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(NO_ERROR);
     expect(env.state().error.message).not.toMatch(PUSH_SUCCEEDED);
     expect(env.state().network.requests).toEqual([]);
@@ -529,7 +563,10 @@ describe("[R4] a request that rejects with null / undefined", () => {
     await flush();
     env.take("pull").fail(undefined);
     expectAssignResult(env, await p);
-    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      at: "local",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
     expect(env.state().error.message).toMatch(NO_ERROR);
     expect(env.info().commits).toEqual([]); // the server has A: not re-pushed
@@ -553,7 +590,10 @@ describe("[R4] a request that rejects with null / undefined", () => {
     await flush();
     env.take("pull").fail(null);
     expectAssignResult(env, await p);
-    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      at: "local",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(PUSH_SUCCEEDED);
     expect(env.state().error.message).toMatch(NO_ERROR);
     expect(env.info().commits).toEqual([]);
@@ -575,7 +615,10 @@ describe("[R4] a request that rejects with null / undefined", () => {
     const d = env.store.dispatch(action);
     env.take("delete").fail(null);
     expectAssignResult(env, await d);
-    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      at: "local",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(NO_ERROR);
     expect(env.state().network.requests).toEqual([]);
     expect(env.info()).toBeDefined();
@@ -583,12 +626,18 @@ describe("[R4] a request that rejects with null / undefined", () => {
 
   it("fixed (was BUG): a login rejecting with null: error recorded, tag removed", async () => {
     const env = await createSyncEnv();
-    const action = env.actions.login({ entityName: "user", credentials: {} } as any);
+    const action = env.actions.login({
+      entityName: "user",
+      credentials: {},
+    } as any);
     const l = env.store.dispatch(action);
     await flush();
     env.take("login").fail(null);
     expectAssignResult(env, await l);
-    expect(env.state().error).toMatchObject({ at: "local", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      at: "local",
+      actionTag: action.tag,
+    });
     expect(env.state().error.message).toMatch(NO_ERROR);
     expect(env.state().network.requests).toEqual([]);
   });
@@ -603,11 +652,17 @@ describe("[E] resolveError", () => {
     env.take("push").fail(networkFailed());
     await p;
     const before = env.state();
-    expect(before.error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(before.error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
     expect(before.network.isOnline).toBe(false);
     expect(before.unreachedCommits).toHaveLength(1);
 
-    expectAssignResult(env, await env.store.dispatch(env.actions.resolveError()));
+    expectAssignResult(
+      env,
+      await env.store.dispatch(env.actions.resolveError())
+    );
     expect(env.state()).not.toHaveProperty("error");
     const { error: _error, ...rest } = before;
     expect(env.state()).toEqual(rest);
@@ -616,7 +671,10 @@ describe("[E] resolveError", () => {
 
     // Without an error, resolveError changes nothing.
     const cleared = env.state();
-    expectAssignResult(env, await env.store.dispatch(env.actions.resolveError()));
+    expectAssignResult(
+      env,
+      await env.store.dispatch(env.actions.resolveError())
+    );
     expect(env.state()).toEqual(cleared);
 
     const r = env.repush();

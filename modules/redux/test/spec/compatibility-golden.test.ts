@@ -248,7 +248,9 @@ describe("golden: actions of ActionCreator", () => {
   });
 
   it("each call has a new tag", () => {
-    expect(actions.commit({} as any).tag).not.toBe(actions.commit({} as any).tag);
+    expect(actions.commit({} as any).tag).not.toBe(
+      actions.commit({} as any).tag
+    );
   });
 });
 
@@ -263,7 +265,8 @@ function shapeOf(value: any): unknown {
     type: value.type,
     keys: Object.keys(value).sort(),
   };
-  if (Array.isArray(value.payload)) shape.payload = `ops[${value.payload.length}]`;
+  if (Array.isArray(value.payload))
+    shape.payload = `ops[${value.payload.length}]`;
   return shape;
 }
 
@@ -315,7 +318,9 @@ describe("golden: what dispatching each operation returns", () => {
       results[name] = await p;
     };
 
-    await record("useEntities", () => env.dispatch(actions.useEntities([ENTITY])));
+    await record("useEntities", () =>
+      env.dispatch(actions.useEntities([ENTITY]))
+    );
     await record("follow", () =>
       env.dispatch(actions.follow(ENTITY, inserted.entity, inserted.versionId))
     );
@@ -351,8 +356,8 @@ describe("golden: what dispatching each operation returns", () => {
     await record("repush (nothing to push)", () =>
       env.dispatch(actions.repush())
     );
-    const prevVersionId = env.store.getState().phenyl.entities[ENTITY][id]
-      .versionId;
+    const prevVersionId =
+      env.store.getState().phenyl.entities[ENTITY][id].versionId;
     await record("patch", () =>
       env.dispatch(
         actions.patch({
@@ -387,9 +392,7 @@ describe("golden: what dispatching each operation returns", () => {
     await record("replace", () =>
       env.dispatch(actions.replace(env.store.getState().phenyl))
     );
-    await record("unfollow", () =>
-      env.dispatch(actions.unfollow(ENTITY, id))
-    );
+    await record("unfollow", () => env.dispatch(actions.unfollow(ENTITY, id)));
     await record("follow (again)", () =>
       env.dispatch(actions.follow(ENTITY, inserted.entity, inserted.versionId))
     );
@@ -828,9 +831,8 @@ describe("golden: the LocalState after a representative flow", () => {
     await env.deliverAll();
     await p4;
 
-    expect(
-      normalizeForComparison([afterFailure, state()] as any)
-    ).toMatchInlineSnapshot(`
+    expect(normalizeForComparison([afterFailure, state()] as any))
+      .toMatchInlineSnapshot(`
       [
         {
           "entities": {

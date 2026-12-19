@@ -53,7 +53,7 @@ import {
   CustomQueryExtraParamsOf,
   CustomCommandExtraParamsOf,
   EntityExtraResultOf,
-  CustomQueryExtraResultOf
+  CustomQueryExtraResultOf,
 } from "@phenyl/interfaces";
 
 import { errorOfResponsePayload } from "./write-result";
@@ -72,11 +72,11 @@ import { errorOfResponsePayload } from "./write-result";
  */
 
 export abstract class PhenylRestApiClient<
-  TM extends GeneralTypeMap = GeneralTypeMap
+  TM extends GeneralTypeMap = GeneralTypeMap,
 > implements RestApiClient<TM> {
   abstract handleRequestData<
     MN extends RequestMethodName,
-    N extends EveryNameOf<TM, MN>
+    N extends EveryNameOf<TM, MN>,
   >(
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): Promise<ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData>; // TODO: use HandlerRequest Type instead of Promise
@@ -92,7 +92,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "find",
       payload: query,
-      sessionId
+      sessionId,
     });
     if (resData.type === "find") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -113,7 +113,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "findOne",
       payload: query,
-      sessionId
+      sessionId,
     });
     if (resData.type === "findOne") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -134,7 +134,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "get",
       payload: query,
-      sessionId
+      sessionId,
     });
     if (resData.type === "get") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -155,7 +155,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "getByIds",
       payload: query,
-      sessionId
+      sessionId,
     });
     if (resData.type === "getByIds") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -176,7 +176,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "pull",
       payload: query,
-      sessionId
+      sessionId,
     });
     if (resData.type === "pull") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -198,7 +198,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "insertOne",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "insertOne") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -220,7 +220,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "insertMulti",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "insertMulti") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -245,7 +245,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "insertAndGet",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "insertAndGet") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -270,7 +270,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "insertAndGetMulti",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "insertAndGetMulti") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -286,7 +286,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "updateById",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "updateById") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -304,7 +304,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "updateMulti",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "updateMulti") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -325,7 +325,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "updateAndGet",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "updateAndGet") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -349,7 +349,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "updateAndFetch",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "updateAndFetch") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -370,7 +370,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "push",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "push") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -386,7 +386,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "delete",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "delete") return resData.payload;
     throw errorOfResponsePayload(resData.payload);
@@ -412,7 +412,7 @@ export abstract class PhenylRestApiClient<
       method: "runCustomQuery",
       // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
       payload: query as any,
-      sessionId
+      sessionId,
     });
     // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
     if (resData.type === "runCustomQuery") return resData.payload as any;
@@ -439,7 +439,7 @@ export abstract class PhenylRestApiClient<
       method: "runCustomCommand",
       // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
       payload: command as any,
-      sessionId
+      sessionId,
     });
     // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
     if (resData.type === "runCustomCommand") return resData.payload as any;
@@ -467,7 +467,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "login",
       payload: command,
-      sessionId
+      sessionId,
     });
     // TS 6 can no longer relate these generic conditional types (TS 4.3 did); type-only cast.
     if (resData.type === "login") return resData.payload as any;
@@ -484,7 +484,7 @@ export abstract class PhenylRestApiClient<
     const resData = await this.handleRequestData({
       method: "logout",
       payload: command,
-      sessionId
+      sessionId,
     });
     if (resData.type === "logout") return resData.payload;
     throw errorOfResponsePayload(resData.payload);

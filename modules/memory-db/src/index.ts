@@ -1,6 +1,6 @@
 export {
   PhenylMemoryDbEntityClient,
-  createEntityClient
+  createEntityClient,
 } from "./create-entity-client";
 
 export { PhenylMemoryDbClient } from "./phenyl-memory-db-client";

@@ -3,7 +3,7 @@ import { ExtraParams } from "./extra";
 
 export interface WhereQuery<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN;
   where: FindOperation;
@@ -15,7 +15,7 @@ export interface WhereQuery<
 
 export interface IdQuery<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN;
   id: string;
@@ -24,7 +24,7 @@ export interface IdQuery<
 
 export interface IdsQuery<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN;
   ids: Array<string>;
@@ -33,7 +33,7 @@ export interface IdsQuery<
 
 export interface PullQuery<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN;
   id: string;
@@ -44,7 +44,7 @@ export interface PullQuery<
 export interface CustomQuery<
   CQ extends string,
   QP extends Object,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   name: CQ;
   params: QP;

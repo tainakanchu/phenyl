@@ -2,7 +2,7 @@ import {
   VersionDiff,
   VersionDiffListener,
   VersionDiffPublisher,
-  VersionDiffSubscriber
+  VersionDiffSubscriber,
 } from "@phenyl/interfaces";
 /**
  * Direct VersionDiff Pub/Sub between PhenylRestApi and PhenylWebSocketServer.
@@ -20,7 +20,8 @@ import {
  */
 
 export class DirectVersionDiffPubSub
-  implements VersionDiffPublisher, VersionDiffSubscriber {
+  implements VersionDiffPublisher, VersionDiffSubscriber
+{
   listeners: Array<VersionDiffListener>;
 
   constructor() {
@@ -32,6 +33,6 @@ export class DirectVersionDiffPubSub
   }
 
   publishVersionDiff(versionDiff: VersionDiff) {
-    this.listeners.forEach(listener => listener(versionDiff));
+    this.listeners.forEach((listener) => listener(versionDiff));
   }
 }

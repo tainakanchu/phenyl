@@ -26,7 +26,7 @@ import {
 
 export type UseEntityResult<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = {
   /** The local entity (`head ?? origin`), undefined when not followed. */
   data: ResponseEntityOf<TM, EN> | undefined;
@@ -76,7 +76,7 @@ const MISSING_ID_ACTIONS: EntityActions = Object.freeze({
  */
 export function useEntity<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(entityName: EN, id: string | null | undefined): UseEntityResult<TM, EN> {
   const client = usePhenylClient<PhenylReactClient<TM>>();
   const handle = useMemo(
@@ -86,7 +86,7 @@ export function useEntity<
   const [subscribe, getSnapshot, actions] = useMemo((): [
     (listener: () => void) => () => void,
     () => LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined,
-    EntityActions
+    EntityActions,
   ] => {
     if (!handle) return [noopSubscribe, getUndefined, MISSING_ID_ACTIONS];
     return [
@@ -103,7 +103,7 @@ export function useEntity<
   const info = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return useMemo(
     () => ({
-      data: info ? info.head ?? info.origin : undefined,
+      data: info ? (info.head ?? info.origin) : undefined,
       info,
       isFollowed: info !== undefined,
       hasPendingCommits: info !== undefined && info.commits.length > 0,
@@ -150,18 +150,18 @@ const EMPTY: readonly never[] = Object.freeze([]);
  */
 export function useEntities<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(entityName: EN): readonly ResponseEntityOf<TM, EN>[];
 export function useEntities<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(
   entityName: EN,
   ids: readonly string[]
 ): readonly (ResponseEntityOf<TM, EN> | undefined)[];
 export function useEntities<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(
   entityName: EN,
   ids?: readonly string[]
@@ -170,8 +170,7 @@ export function useEntities<
   const selector = useCallback(
     (state: LocalStateOf<TM>) => {
       const byId = state.entities[entityName] as
-        | Record<string, LocalEntityInfo<ResponseEntityOf<TM, EN>>>
-        | undefined;
+        Record<string, LocalEntityInfo<ResponseEntityOf<TM, EN>>> | undefined;
       const list: string[] | undefined =
         idsKey === undefined ? undefined : JSON.parse(idsKey);
       if (!byId) {
@@ -185,7 +184,7 @@ export function useEntities<
           )
         : Object.values(byId);
       const result = infos.map((info) =>
-        info ? info.head ?? info.origin : undefined
+        info ? (info.head ?? info.origin) : undefined
       );
       return result.length === 0 ? EMPTY : result;
     },
@@ -308,11 +307,11 @@ export function syncErrorKind(error: unknown): SyncErrorKind | undefined {
 export function useSyncStatus(): SyncStatus;
 export function useSyncStatus<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(entityName: EN, id?: string | null): SyncStatus;
 export function useSyncStatus<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(entityName?: EN, id?: string | null): SyncStatus {
   if (entityName === undefined && id != null) {
     throw new Error(

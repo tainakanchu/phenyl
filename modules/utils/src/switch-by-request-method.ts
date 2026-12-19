@@ -14,7 +14,7 @@ export async function switchByRequestMethod<
   QN extends CustomQueryNameOf<TM>,
   CN extends CustomCommandNameOf<TM>,
   UN extends UserEntityNameOf<TM>,
-  T
+  T,
 >(
   reqData: RequestDataWithTypeMap<TM, EN, QN, CN, UN>,
   funcs: RequestDataHandlers<TM, T>

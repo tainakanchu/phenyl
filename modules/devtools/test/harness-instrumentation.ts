@@ -60,7 +60,13 @@ export function instrumentHarness(mode: "recorder" | "throwing"): void {
     // Not vacuous: the tools were attached and saw the engine at work.
     expect(seen.clients).toBeGreaterThan(0);
     expect(seen.events).toBeGreaterThan(0);
-    for (const type of ["operation", "request", "lineage", "registry", "outcome"]) {
+    for (const type of [
+      "operation",
+      "request",
+      "lineage",
+      "registry",
+      "outcome",
+    ]) {
       expect(seen.types, type).toContain(type);
     }
   });

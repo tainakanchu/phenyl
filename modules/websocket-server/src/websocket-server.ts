@@ -9,7 +9,7 @@ import {
   WebSocketClientMessage,
   WebSocketServerParams,
   SubscriptionResult,
-  VersionDiff
+  VersionDiff,
 } from "@phenyl/interfaces";
 import http from "http";
 import https from "https";
@@ -35,7 +35,7 @@ export class PhenylWebSocketServer {
     this.restApiHandler = params.restApiHandler;
     this.clients = [];
     const wss = new WebSocket.Server({
-      server
+      server,
     });
     wss.on("connection", (ws: WebSocket) => {
       const clientInfo = new WebSocketClientInfo(ws);
@@ -51,10 +51,10 @@ export class PhenylWebSocketServer {
         (versionDiff: VersionDiff) => {
           const { entityName, id } = versionDiff;
           this.clients
-            .filter(client => client.isSubscribed(entityName, id))
-            .forEach(client =>
+            .filter((client) => client.isSubscribed(entityName, id))
+            .forEach((client) =>
               client.send({
-                versionDiff
+                versionDiff,
               })
             );
         }
@@ -80,29 +80,27 @@ export class PhenylWebSocketServer {
         );
         return clientInfo.send({
           tag,
-          resData
+          resData,
         });
       } else if (
         (clientMessage as WebSocketClientSubscriptionRequestMessage)
           .subscription != null
       ) {
-        const {
-          payload,
-          sessionId
-        } = (clientMessage as WebSocketClientSubscriptionRequestMessage).subscription;
+        const { payload, sessionId } = (
+          clientMessage as WebSocketClientSubscriptionRequestMessage
+        ).subscription;
         const getRequestData = {
           method: "get" as "get",
           payload,
-          sessionId
+          sessionId,
         };
-        const getResult = await this.restApiHandler.handleRequestData(
-          getRequestData
-        );
+        const getResult =
+          await this.restApiHandler.handleRequestData(getRequestData);
         const result = getResult.type !== "error";
         const subscriptionResult: SubscriptionResult = {
           entityName: payload.entityName,
           id: payload.id,
-          result // TODO: set ttl.
+          result, // TODO: set ttl.
         };
 
         if (result) {
@@ -111,13 +109,13 @@ export class PhenylWebSocketServer {
 
         return clientInfo.send({
           tag,
-          subscriptionResult
+          subscriptionResult,
         });
       }
     } catch (e: any) {
       return clientInfo.send({
         tag,
-        error: createServerError(e)
+        error: createServerError(e),
       });
     }
   }

@@ -1,7 +1,7 @@
 import {
   FindOperation,
   GeneralUpdateOperation,
-  SimpleFindOperation
+  SimpleFindOperation,
 } from "sp2";
 
 import { ProEntity } from "./entity";
@@ -16,7 +16,7 @@ import { ExtraParams } from "./extra";
 export interface SingleInsertCommand<
   EN extends string,
   PE extends ProEntity,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN; // "insert" key in MongoDB reference
   value: PE; // "documents" key in MongoDB reference
@@ -33,7 +33,7 @@ export interface SingleInsertCommand<
 export interface MultiInsertCommand<
   EN extends string,
   PE extends ProEntity,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN; // "insert" key in MongoDB reference
   values: PE[]; // "documents" key in MongoDB reference
@@ -48,7 +48,7 @@ export interface MultiInsertCommand<
  */
 export type UpdateCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = IdUpdateCommand<EN, EP> | MultiUpdateCommand<EN, EP>;
 
 /**
@@ -58,7 +58,7 @@ export type UpdateCommand<
  */
 export interface IdUpdateCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN; // "update" key in MongoDB reference
   id: string;
@@ -74,7 +74,7 @@ export interface IdUpdateCommand<
  */
 export interface MultiUpdateCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN; // "update" key in MongoDB reference
   where: FindOperation; // "q" key in MongoDB reference
@@ -88,7 +88,7 @@ export interface MultiUpdateCommand<
  */
 export interface PushCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN;
   id: string;
@@ -111,7 +111,7 @@ export interface PushCommand<
  */
 export type DeleteCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = IdDeleteCommand<EN, EP> | MultiDeleteCommand<EN, EP>;
 
 /**
@@ -121,7 +121,7 @@ export type DeleteCommand<
  */
 export interface IdDeleteCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN; // "delete" key in MongoDB reference
   id: string;
@@ -135,7 +135,7 @@ export interface IdDeleteCommand<
  */
 export interface MultiDeleteCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN; // "delete" key in MongoDB reference
   where: FindOperation; // "q" key in MongoDB reference
@@ -147,7 +147,7 @@ export interface MultiDeleteCommand<
 export interface CustomCommand<
   CN extends string,
   CP extends Object,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   name: CN; // custom insert command name
   params: CP;
@@ -157,7 +157,7 @@ export interface CustomCommand<
 export interface LoginCommand<
   EN extends string,
   C extends Object,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   entityName: EN;
   credentials: C;
@@ -166,7 +166,7 @@ export interface LoginCommand<
 
 export interface LogoutCommand<
   EN extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > {
   sessionId: string;
   userId: string;

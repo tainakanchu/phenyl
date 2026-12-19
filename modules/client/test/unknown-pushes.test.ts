@@ -13,7 +13,9 @@ describe("UnknownPushes bound", () => {
     expect(unknowns.blocks("live", "g2", ["op-1"])).toBe(true);
     expect(unknowns.size).toBe(MAX_UNKNOWN_PUSHES);
     // The most recent unprotected entries are kept.
-    expect(unknowns.blocks(`gone-${MAX_UNKNOWN_PUSHES + 9}`, "g", [])).toBe(true);
+    expect(unknowns.blocks(`gone-${MAX_UNKNOWN_PUSHES + 9}`, "g", [])).toBe(
+      true
+    );
     expect(unknowns.blocks("gone-0", "g", [])).toBe(false);
   });
 

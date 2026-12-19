@@ -29,7 +29,12 @@ class GatewayClient extends PhenylRestApiClient<any> {
 }
 async function gatewayError(): Promise<any> {
   return new GatewayClient()
-    .push({ entityName: ENTITY, id: "x", operations: [], versionId: null } as any)
+    .push({
+      entityName: ENTITY,
+      id: "x",
+      operations: [],
+      versionId: null,
+    } as any)
     .catch((e) => e);
 }
 
@@ -107,7 +112,9 @@ describe("push timeout: the result is unknown", () => {
       at: "local",
       actionTag: tag,
     });
-    expect(state.error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      state.error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     expect(env.counter.info()!.commits).toEqual([A]);
     // Not a send failure: nothing for repush, still online.
     expect(state.unreachedCommits).toEqual([]);
@@ -130,7 +137,11 @@ describe("push timeout: the result is unknown", () => {
     env.counter.commit(B);
     await env.counter.push();
     expect(env.sent("push")).toBe(1);
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     expect(env.counter.info()!.commits).toEqual([A, B]);
 
     await late.deliver();
@@ -191,7 +202,11 @@ describe("push timeout: the result is unknown", () => {
     const late = env.take("push");
     await timeOut();
     await push;
-    expect(env.client.getState().error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      env.client
+        .getState()
+        .error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     await late.deliver();
     await flush();
     expect(env.client.getState().error).toBeUndefined();
@@ -207,7 +222,9 @@ describe("push timeout: the result is unknown", () => {
     await first;
     await second;
     expect(env.sent("push")).toBe(1);
-    expect(env.client.getState().error!.message).toMatch(/an earlier push of this entity timed out/);
+    expect(env.client.getState().error!.message).toMatch(
+      /an earlier push of this entity timed out/
+    );
     await late.deliver();
     await flush();
     expect((await env.serverEntity()).n).toBe(1);
@@ -263,7 +280,10 @@ describe("push timeout: the result is unknown", () => {
 
   const localFailures: Array<[string, () => any]> = [
     // e.g. PhenylHttpClient on a 502 / 504 HTML body.
-    ["a SyntaxError", () => new SyntaxError("Unexpected token < in JSON at position 0")],
+    [
+      "a SyntaxError",
+      () => new SyntaxError("Unexpected token < in JSON at position 0"),
+    ],
     ["NetworkFailed", () => networkFailed("connection reset")],
     // A gateway JSON body that is not a Phenyl response, decoded by
     // PhenylRestApiClient.
@@ -290,7 +310,11 @@ describe("push timeout: the result is unknown", () => {
 
       // Still blocked: push / commitAndPush / repush send nothing.
       await env.counter.push();
-      await env.client.commitAndPush({ entityName: ENTITY, id: env.id, operation: B });
+      await env.client.commitAndPush({
+        entityName: ENTITY,
+        id: env.id,
+        operation: B,
+      });
       await env.client.repush();
       expect(env.sent("push")).toBe(1);
       expect(env.client.getState().unreachedCommits).toEqual([]);
@@ -343,13 +367,23 @@ describe("push timeout: the result is unknown", () => {
     await timeOut();
     await push;
 
-    await env.client.commitAndPush({ entityName: ENTITY, id: env.id, operation: B });
-    await env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: B });
+    await env.client.commitAndPush({
+      entityName: ENTITY,
+      id: env.id,
+      operation: B,
+    });
+    await env.client.pushAndCommit({
+      entityName: ENTITY,
+      id: env.id,
+      operation: B,
+    });
     await env.client.repush();
     expect(env.sent("push")).toBe(2);
     const state = env.client.getState();
     expect(state.network.requests).toEqual([]);
-    expect(state.error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)).toBe(true);
+    expect(
+      state.error!.message.startsWith(PUSH_RESULT_UNKNOWN_ERROR_PREFIX)
+    ).toBe(true);
     // commitAndPush committed B locally; pushAndCommit did not.
     expect(env.counter.info()!.commits).toEqual([A, B]);
     expect(state.unreachedCommits).toHaveLength(1);
@@ -362,14 +396,22 @@ describe("push timeout: the result is unknown", () => {
 
   it("pushAndCommit timeout, then pushAndCommit again before the late success: the operation is applied once", async () => {
     const env = await createEnv();
-    const first = env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: A });
+    const first = env.client.pushAndCommit({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
     await flush();
     const late = env.take("push");
     await timeOut();
     await first;
     expect(env.counter.info()!.commits).toEqual([]);
 
-    await env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: A });
+    await env.client.pushAndCommit({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
     expect(env.sent("push")).toBe(1);
 
     await late.deliver();
@@ -429,7 +471,9 @@ describe("pull / delete timeout", () => {
     });
     const pull = env.counter.pull();
     const late = env.take("pull");
-    const rejected = expect(pull).rejects.toMatchObject({ type: "NetworkFailed" });
+    const rejected = expect(pull).rejects.toMatchObject({
+      type: "NetworkFailed",
+    });
     await timeOut();
     await rejected;
     await pull.catch((e: any) =>
@@ -468,7 +512,11 @@ describe("pull / delete timeout", () => {
     await timeOut();
     await push;
     const { error } = env.client.getState();
-    expect(error!.message.startsWith("Push succeeded, but the follow-up pull failed: ")).toBe(true);
+    expect(
+      error!.message.startsWith(
+        "Push succeeded, but the follow-up pull failed: "
+      )
+    ).toBe(true);
   });
 
   it("a delete that times out records a result-unknown error; its late success unfollows the entity", async () => {
@@ -479,7 +527,9 @@ describe("pull / delete timeout", () => {
     await del;
     const state = env.client.getState();
     expect(state.network.requests).toEqual([]);
-    expect(state.error!.message).toMatch(/^The result of the delete is unknown: /);
+    expect(state.error!.message).toMatch(
+      /^The result of the delete is unknown: /
+    );
     expect(env.counter.info()).toBeDefined();
 
     await late.deliver();
@@ -502,8 +552,16 @@ describe("unknown delete", () => {
     await timedOutDelete(env);
     env.counter.commit(A);
     await env.counter.push();
-    await env.client.commitAndPush({ entityName: ENTITY, id: env.id, operation: B });
-    await env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: B });
+    await env.client.commitAndPush({
+      entityName: ENTITY,
+      id: env.id,
+      operation: B,
+    });
+    await env.client.pushAndCommit({
+      entityName: ENTITY,
+      id: env.id,
+      operation: B,
+    });
     expect(env.sent("push")).toBe(0);
     const { error } = env.client.getState();
     expect(isDeleteResultUnknownError(error)).toBe(true);
@@ -526,7 +584,10 @@ describe("unknown delete", () => {
     const late2 = await timedOutDelete(env2);
     late2.fail(createServerError("Forbidden", "Forbidden"));
     await flush();
-    expect(env2.client.getState().error).toMatchObject({ at: "server", type: "Forbidden" });
+    expect(env2.client.getState().error).toMatchObject({
+      at: "server",
+      type: "Forbidden",
+    });
     env2.counter.commit(A);
     const p = env2.counter.push();
     await env2.take("push").deliver();
@@ -595,7 +656,9 @@ describe("stale result-unknown errors", () => {
     env.counter.commit(B);
     await env.counter.push();
     const refused = env.client.getState().error;
-    expect(refused!.message).toMatch(/an earlier push of this entity timed out/);
+    expect(refused!.message).toMatch(
+      /an earlier push of this entity timed out/
+    );
     await late.deliver();
     await flush();
     expect(env.client.getState().error).toBeUndefined();
@@ -609,13 +672,18 @@ describe("stale result-unknown errors", () => {
     await timeOut();
     await push;
     // Another operation records its own error meanwhile.
-    const login = env.client.login({ entityName: "user", credentials: {} } as any);
+    const login = env.client.login({
+      entityName: "user",
+      credentials: {},
+    } as any);
     await flush();
     env.take("login").fail(networkFailed("login failed"));
     await login.catch(() => undefined);
     await late.deliver();
     await flush();
-    expect(env.client.getState().error).toMatchObject({ message: "login failed" });
+    expect(env.client.getState().error).toMatchObject({
+      message: "login failed",
+    });
   });
 });
 
@@ -646,7 +714,10 @@ describe("stale result-unknown errors with several blockers (N2)", () => {
 
   it("the delete-unknown error of a never-followed id is cleared by a successful push once it is followed", async () => {
     const env = await createEnv();
-    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0 } } as any);
+    const other = await env.server.insertAndGet({
+      entityName: ENTITY,
+      value: { n: 0 },
+    } as any);
     const id = other.entity.id;
     const del = env.client.delete({ entityName: ENTITY, id });
     env.take("delete");
@@ -731,9 +802,9 @@ describe("SyncEngine requestTimeoutMs", () => {
       writer: { apply: () => undefined, reset: () => undefined },
     };
     for (const requestTimeoutMs of [0, -1, NaN, Infinity]) {
-      expect(() => new SyncEngine<any, void>({ ...options, requestTimeoutMs })).toThrow(
-        RangeError
-      );
+      expect(
+        () => new SyncEngine<any, void>({ ...options, requestTimeoutMs })
+      ).toThrow(RangeError);
     }
     expect(new SyncEngine<any, void>(options).requestTimeoutMs).toBeUndefined();
   });
@@ -756,7 +827,11 @@ describe("SyncEngine requestTimeoutMs", () => {
     await engine.commit({ entityName: ENTITY, id: env.id, operation: A });
     const saved = structuredClone(store.getState());
 
-    const push = engine.push({ entityName: ENTITY, id: env.id } as any, "t1", () => undefined);
+    const push = engine.push(
+      { entityName: ENTITY, id: env.id } as any,
+      "t1",
+      () => undefined
+    );
     const late = env.take("push");
     await timeOut();
     await push;
@@ -765,17 +840,29 @@ describe("SyncEngine requestTimeoutMs", () => {
     // commit ids), then pushes.
     engine.reset();
     store.apply([{ $set: { entities: saved.entities } }]);
-    await engine.push({ entityName: ENTITY, id: env.id } as any, "t2", () => undefined);
-    expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    await engine.push(
+      { entityName: ENTITY, id: env.id } as any,
+      "t2",
+      () => undefined
+    );
+    expect(
+      env.controllable.all.filter((c) => c.method === "push")
+    ).toHaveLength(1);
 
     // The late success (of an older lineage) confirms the ids: the next push
     // drops the restored commit and pulls instead of sending it.
     await late.deliver();
     await flush();
-    const p = engine.push({ entityName: ENTITY, id: env.id } as any, "t3", () => undefined);
+    const p = engine.push(
+      { entityName: ENTITY, id: env.id } as any,
+      "t3",
+      () => undefined
+    );
     await env.take("pull").deliver();
     await p;
-    expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    expect(
+      env.controllable.all.filter((c) => c.method === "push")
+    ).toHaveLength(1);
     expect((await env.serverEntity()).n).toBe(1);
     const info = store.getState().entities[ENTITY][env.id];
     expect(info.commits).toEqual([]);
@@ -785,7 +872,10 @@ describe("SyncEngine requestTimeoutMs", () => {
 
 describe("InternalServer: the server may have applied the request (result unknown)", () => {
   const internal = () =>
-    createServerError("The push may have been applied, but ...", "InternalServer");
+    createServerError(
+      "The push may have been applied, but ...",
+      "InternalServer"
+    );
 
   /** The pull that verifies it (`verifyAnswered`) fails: the result stays unknown. */
   async function failVerifyingPull(env: Awaited<ReturnType<typeof createEnv>>) {
@@ -810,7 +900,11 @@ describe("InternalServer: the server may have applied the request (result unknow
       await push;
       const state = env.client.getState();
       expect(isPushResultUnknownError(state.error)).toBe(true);
-      expect(state.error).toMatchObject({ type: "InvalidData", at: "local", actionTag: tag });
+      expect(state.error).toMatchObject({
+        type: "InvalidData",
+        at: "local",
+        actionTag: tag,
+      });
       expect(state.error!.message).toMatch(/internal error/);
       expect(state.network.requests).toEqual([]);
       expect(state.unreachedCommits).toEqual([]);
@@ -818,7 +912,11 @@ describe("InternalServer: the server may have applied the request (result unknow
 
       // Not sent again: it may have been applied.
       await env.counter.push();
-      await env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: B });
+      await env.client.pushAndCommit({
+        entityName: ENTITY,
+        id: env.id,
+        operation: B,
+      });
       expect(env.sent("push")).toBe(1);
       expect(isPushResultUnknownError(env.client.getState().error)).toBe(true);
 
@@ -832,7 +930,11 @@ describe("InternalServer: the server may have applied the request (result unknow
 
     it(`a timely pushAndCommit failing with InternalServer is not committed and blocks the entity (requestTimeoutMs: ${requestTimeoutMs})`, async () => {
       const env = await createEnv({ requestTimeoutMs });
-      const p = env.client.pushAndCommit({ entityName: ENTITY, id: env.id, operation: A });
+      const p = env.client.pushAndCommit({
+        entityName: ENTITY,
+        id: env.id,
+        operation: A,
+      });
       await flush();
       env.take("push").fail(internal());
       await failVerifyingPull(env);

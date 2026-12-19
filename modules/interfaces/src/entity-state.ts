@@ -4,7 +4,7 @@ import {
   MultiUpdateCommand,
   GeneralIdUpdateCommand,
   GeneralMultiUpdateCommand,
-  GeneralDeleteCommand
+  GeneralDeleteCommand,
 } from "./command";
 import {
   IdQuery,
@@ -12,7 +12,7 @@ import {
   WhereQuery,
   GeneralWhereQuery,
   GeneralIdQuery,
-  GeneralIdsQuery
+  GeneralIdsQuery,
 } from "./query";
 
 import { Entity } from "./entity";
@@ -21,7 +21,7 @@ import { GeneralUpdateOperation } from "sp2";
 import { Key } from "./utils";
 
 export type EntityPool<M extends GeneralEntityMap> = {
-  [EN in Key<M>]: EntitiesById<M[EN]>
+  [EN in Key<M>]: EntitiesById<M[EN]>;
 };
 export type EntitiesById<T extends Entity> = { [id: string]: T };
 
@@ -41,8 +41,9 @@ export interface GeneralEntityStateFinder {
   has(query: GeneralIdQuery): boolean;
 }
 
-export interface EntityStateFinder<M extends GeneralEntityMap>
-  extends GeneralEntityStateFinder {
+export interface EntityStateFinder<
+  M extends GeneralEntityMap,
+> extends GeneralEntityStateFinder {
   find<EN extends Key<M>>(query: WhereQuery<EN>): M[EN][];
 
   findOne<EN extends Key<M>>(query: WhereQuery<EN>): M[EN] | null;
@@ -64,8 +65,9 @@ export interface GeneralEntityStateUpdater {
   delete(command: GeneralDeleteCommand): GeneralUpdateOperation;
 }
 
-export interface EntityStateUpdater<M extends GeneralEntityMap>
-  extends GeneralEntityStateUpdater {
+export interface EntityStateUpdater<
+  M extends GeneralEntityMap,
+> extends GeneralEntityStateUpdater {
   register<EN extends Key<M>>(
     entityName: EN,
     ...entities: M[EN][]

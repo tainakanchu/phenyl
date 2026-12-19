@@ -7,7 +7,7 @@ export const PhenylContext = createContext<AnyPhenylReactClient | null>(null);
 PhenylContext.displayName = "PhenylContext";
 
 export type PhenylProviderProps<
-  C extends AnyPhenylReactClient = AnyPhenylReactClient
+  C extends AnyPhenylReactClient = AnyPhenylReactClient,
 > = {
   client: C;
   children?: ReactNode;
@@ -28,7 +28,7 @@ export function PhenylProvider(props: PhenylProviderProps) {
 
 /** The client given to the nearest `PhenylProvider`. Throws without one. */
 export function usePhenylClient<
-  C extends AnyPhenylReactClient = PhenylReactClient<GeneralTypeMap>
+  C extends AnyPhenylReactClient = PhenylReactClient<GeneralTypeMap>,
 >(): C {
   const client = useContext(PhenylContext);
   if (!client) {

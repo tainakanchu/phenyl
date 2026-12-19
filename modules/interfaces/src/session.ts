@@ -2,7 +2,7 @@ import { PreEntity } from "./entity";
 
 export type Session<
   EN extends string = string,
-  S extends Object | undefined = Object
+  S extends Object | undefined = Object,
 > = {
   id: string;
   expiredAt: string;
@@ -12,5 +12,5 @@ export type Session<
 
 export type PreSession<
   EN extends string = string,
-  S extends Object | undefined = Object
+  S extends Object | undefined = Object,
 > = PreEntity<Session<EN, S>>;

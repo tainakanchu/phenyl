@@ -9,8 +9,8 @@ type And<A extends boolean, B extends boolean> = A extends true
 type Or<A extends boolean, B extends boolean> = A extends true
   ? true
   : B extends true
-  ? true
-  : false;
+    ? true
+    : false;
 
 type Not<X extends boolean> = X extends true ? false : true;
 

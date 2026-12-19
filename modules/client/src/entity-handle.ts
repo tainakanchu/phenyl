@@ -20,7 +20,7 @@ import { LocalStateFinder } from "./local-state-finder";
  */
 export interface EntityHandle<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > {
   readonly entityName: EN;
   readonly id: string;
@@ -95,7 +95,7 @@ export function createEntityHandles<TM extends GeneralTypeMap>(
 
 function createEntityHandle<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 >(
   target: EntityHandleTarget<TM>,
   entityName: EN,
@@ -104,15 +104,14 @@ function createEntityHandle<
   // Own properties only (an id such as "constructor" is an id like any other).
   const readInfo = () =>
     LocalStateFinder.findEntityInfo(target.getState(), { entityName, id }) as
-      | LocalEntityInfo<ResponseEntityOf<TM, EN>>
-      | undefined;
+      LocalEntityInfo<ResponseEntityOf<TM, EN>> | undefined;
   return {
     entityName,
     id,
     info: readInfo,
     get: () => {
       const info = readInfo();
-      return info ? info.head ?? info.origin : undefined;
+      return info ? (info.head ?? info.origin) : undefined;
     },
     follow: (entity, versionId) => {
       if (entity.id !== id) {

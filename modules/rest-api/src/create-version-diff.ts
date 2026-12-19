@@ -15,7 +15,7 @@ import {
   UpdateAndGetResponseData,
   UpdateMultiResponseData,
   UpdateOneResponseData,
-  VersionDiff
+  VersionDiff,
 } from "@phenyl/interfaces";
 /**
  *
@@ -79,7 +79,7 @@ export function createVersionDiff(
 
 function createVersionDiffByIdUpdateCommand<
   EN extends string,
-  E extends Entity
+  E extends Entity,
 >(
   command: IdUpdateCommand<EN>,
   result: IdUpdateCommandResult | GetCommandResult<E>
@@ -92,7 +92,7 @@ function createVersionDiffByIdUpdateCommand<
       entityName,
       id,
       versionId,
-      prevVersionId
+      prevVersionId,
     };
   }
 
@@ -101,7 +101,7 @@ function createVersionDiffByIdUpdateCommand<
 
 function createVersionDiffByMultiUpdateCommand<
   EN extends string,
-  E extends Entity
+  E extends Entity,
 >(
   command: MultiUpdateCommand<EN>,
   result: MultiValuesCommandResult<E> | MultiUpdateCommandResult
@@ -110,7 +110,7 @@ function createVersionDiffByMultiUpdateCommand<
   if (!versionsById || !prevVersionsById) return [];
   const { entityName, operation } = command;
 
-  return Object.keys(versionsById).map(entityId => {
+  return Object.keys(versionsById).map((entityId) => {
     const versionId = versionsById[entityId];
     const prevVersionId = prevVersionsById[entityId];
 
@@ -120,7 +120,7 @@ function createVersionDiffByMultiUpdateCommand<
         id: entityId,
         operation,
         versionId,
-        prevVersionId
+        prevVersionId,
       };
     }
 
@@ -148,7 +148,7 @@ function createVersionDiffByPushCommand<EN extends string, E extends Entity>(
       entityName,
       id,
       versionId,
-      prevVersionId
+      prevVersionId,
     };
   }
 

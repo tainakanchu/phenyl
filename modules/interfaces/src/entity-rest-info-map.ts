@@ -30,7 +30,7 @@ export interface GeneralEntityMap {
 }
 
 export type ExtraMethodMap<EX extends ObjectMap> = {
-  [MN in MethodName]?: EX
+  [MN in MethodName]?: EX;
 } & {
   common?: EX;
   create?: EX;
@@ -57,8 +57,7 @@ export type ExtraResultMethodMap = ExtraMethodMap<ExtraResult>;
  *
  */
 export type GeneralEntityRestInfo =
-  | DetailedEntityRestInfo
-  | SimpleEntityRestInfo;
+  DetailedEntityRestInfo | SimpleEntityRestInfo;
 
 export type DetailedEntityRestInfo = {
   request: Entity;
@@ -106,7 +105,7 @@ export type EntityRestInfoMapOf<TM extends GeneralTypeMap> = TM["entities"];
  * - Value: type of given entity's request
  */
 export type RequestEntityMapOf<TM extends GeneralTypeMap> = {
-  [K in Key<TM["entities"]>]: Request<TM["entities"][K]>
+  [K in Key<TM["entities"]>]: Request<TM["entities"][K]>;
 };
 
 /**
@@ -115,7 +114,7 @@ export type RequestEntityMapOf<TM extends GeneralTypeMap> = {
  * - Value: type of given entity's response
  */
 export type ResponseEntityMapOf<TM extends GeneralTypeMap> = {
-  [K in Key<TM["entities"]>]: Response<TM["entities"][K]>
+  [K in Key<TM["entities"]>]: Response<TM["entities"][K]>;
 };
 
 /**
@@ -123,12 +122,12 @@ export type ResponseEntityMapOf<TM extends GeneralTypeMap> = {
  */
 export type EntityRestInfoOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["entities"]>
+  EN extends Key<TM["entities"]>,
 > = EntityRestInfo<TM["entities"], EN>;
 
 export type EntityRestInfo<
   EM extends GeneralEntityRestInfoMap,
-  EN extends Key<EM>
+  EN extends Key<EM>,
 > = EM[EN];
 
 /**
@@ -136,12 +135,12 @@ export type EntityRestInfo<
  */
 export type RequestEntityOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["entities"]>
+  EN extends Key<TM["entities"]>,
 > = RequestEntity<TM["entities"], EN>;
 
 export type RequestEntity<
   EM extends GeneralEntityRestInfoMap,
-  EN extends Key<EM>
+  EN extends Key<EM>,
 > = Request<EM[EN]>;
 
 /**
@@ -149,12 +148,12 @@ export type RequestEntity<
  */
 export type ResponseEntityOf<
   TM extends GeneralTypeMap,
-  EN extends Key<TM["entities"]>
+  EN extends Key<TM["entities"]>,
 > = ResponseEntity<TM["entities"], EN>;
 
 export type ResponseEntity<
   EM extends GeneralEntityRestInfoMap,
-  EN extends Key<EM>
+  EN extends Key<EM>,
 > = Response<EM[EN]>;
 
 /**
@@ -163,20 +162,20 @@ export type ResponseEntity<
 export type EntityExtraParamsOf<
   TM extends GeneralTypeMap,
   EN extends Key<TM["entities"]>,
-  MN extends MethodName
+  MN extends MethodName,
 > = EntityExtraParams<TM["entities"], EN, MN>;
 
 export type EntityExtraParams<
   EM extends GeneralEntityRestInfoMap,
   EN extends Key<EM>,
-  MN extends MethodName
+  MN extends MethodName,
 > = EM[EN]["extraParams"] extends ExtraParamsMethodMap
   ? EntityExtraParamsByMethodMap<EM[EN]["extraParams"], MN>
   : ExtraParams;
 
 export type EntityExtraParamsByMethodMap<
   EPMM extends ExtraParamsMethodMap,
-  MN extends MethodName
+  MN extends MethodName,
 > = ExtraByMethodMap<ExtraParams, EPMM, MN>;
 
 /**
@@ -185,20 +184,20 @@ export type EntityExtraParamsByMethodMap<
 export type EntityExtraResultOf<
   TM extends GeneralTypeMap,
   EN extends Key<TM["entities"]>,
-  MN extends MethodName
+  MN extends MethodName,
 > = EntityExtraResult<TM["entities"], EN, MN>;
 
 export type EntityExtraResult<
   EM extends GeneralEntityRestInfoMap,
   EN extends Key<EM>,
-  MN extends MethodName
+  MN extends MethodName,
 > = EM[EN]["extraResult"] extends ExtraResultMethodMap
   ? EntityExtraResultByMethodMap<EM[EN]["extraResult"], MN>
   : ExtraResult;
 
 export type EntityExtraResultByMethodMap<
   ERMM extends ExtraResultMethodMap,
-  MN extends MethodName
+  MN extends MethodName,
 > = ExtraByMethodMap<ExtraResult, ERMM, MN>;
 
 /**
@@ -206,30 +205,30 @@ export type EntityExtraResultByMethodMap<
  */
 export type EntityNameOf<TM extends GeneralTypeMap> = Key<TM["entities"]>;
 
-export type Request<
-  T extends GeneralEntityRestInfo
-> = T extends DetailedEntityRestInfo
-  ? T["request"]
-  : T extends SimpleEntityRestInfo
-  ? T["type"]
-  : Entity;
+export type Request<T extends GeneralEntityRestInfo> =
+  T extends DetailedEntityRestInfo
+    ? T["request"]
+    : T extends SimpleEntityRestInfo
+      ? T["type"]
+      : Entity;
 
-export type Response<
-  T extends GeneralEntityRestInfo
-> = T extends DetailedEntityRestInfo
-  ? T["response"]
-  : T extends SimpleEntityRestInfo
-  ? T["type"]
-  : Entity;
+export type Response<T extends GeneralEntityRestInfo> =
+  T extends DetailedEntityRestInfo
+    ? T["response"]
+    : T extends SimpleEntityRestInfo
+      ? T["type"]
+      : Entity;
 
 type ObjKeyDefault<O, K, D> = K extends keyof O
-  ? (O[K] extends D ? Exclude<O[K], undefined> : D)
+  ? O[K] extends D
+    ? Exclude<O[K], undefined>
+    : D
   : D;
 
 type ExtraByMethodMap<
   EX extends ObjectMap,
   EMM extends ExtraMethodMap<EX>,
-  MN extends MethodName
+  MN extends MethodName,
 > = ObjKeyDefault<EMM, MN, EX> &
   ObjKeyDefault<EMM, MethodNameTypeMap[MN], EX> &
   ObjKeyDefault<EMM, "common", EX>;

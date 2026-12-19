@@ -92,16 +92,16 @@ function shape(events: readonly TimelineEntry[]): string[] {
       e.type === "operation"
         ? `${e.operation}:${e.phase}`
         : e.type === "request"
-        ? `${e.method}:${e.phase}`
-        : e.type === "unknownBlock"
-        ? e.change
-        : e.type === "sync"
-        ? e.event.kind
-        : e.type === "outcome"
-        ? e.status
-        : e.type === "persistence"
-        ? `${e.action}:${e.phase}`
-        : "";
+          ? `${e.method}:${e.phase}`
+          : e.type === "unknownBlock"
+            ? e.change
+            : e.type === "sync"
+              ? e.event.kind
+              : e.type === "outcome"
+                ? e.status
+                : e.type === "persistence"
+                  ? `${e.action}:${e.phase}`
+                  : "";
     return detail ? `${e.type} ${detail}` : e.type;
   });
 }

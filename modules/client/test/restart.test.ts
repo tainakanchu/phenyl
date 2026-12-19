@@ -48,7 +48,9 @@ function oldServer(server: any) {
   });
 }
 
-async function createEnv(options: { old?: boolean; requestTimeoutMs?: number } = {}) {
+async function createEnv(
+  options: { old?: boolean; requestTimeoutMs?: number } = {}
+) {
   const base = await createSyncServer();
   const backend = options.old ? oldServer(base.server) : base.server;
   const controllable = createControllableClient(backend);
@@ -64,10 +66,9 @@ async function createEnv(options: { old?: boolean; requestTimeoutMs?: number } =
     throttleMs: 50,
   });
   await client.useEntities([ENTITY]);
-  await client.entity(ENTITY, base.id).follow(
-    base.inserted.entity,
-    base.inserted.versionId
-  );
+  await client
+    .entity(ENTITY, base.id)
+    .follow(base.inserted.entity, base.inserted.versionId);
   const ref = { entityName: ENTITY, id: base.id };
 
   /** A new process: a new client (and transport) over the saved snapshot. */
@@ -152,7 +153,11 @@ describe("restart with a push in flight", () => {
 
     const resumed = await resumeDelivering(restarted, transport);
     expect(resumed).toEqual([
-      { entityName: ENTITY, id: env.id, outcome: expect.objectContaining({ status: "confirmed" }) },
+      {
+        entityName: ENTITY,
+        id: env.id,
+        outcome: expect.objectContaining({ status: "confirmed" }),
+      },
     ]);
     const sent = transport.all.filter((c) => c.method === "push");
     expect(sent).toHaveLength(1);
@@ -194,7 +199,10 @@ describe("restart with a push in flight", () => {
     const { restarted, transport } = await env.restart();
     await resumeDelivering(restarted, transport);
     expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
-    expect(restarted.entity(ENTITY, env.id).get()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(restarted.entity(ENTITY, env.id).get()).toMatchObject({
+      n: 11,
+      tags: ["a", "b"],
+    });
   });
 
   it("known limitation (ADR-0012 window): after 100+ other versions the resend is refused; a pull and a new push apply it again", async () => {
@@ -243,7 +251,10 @@ describe("restart with a push in flight", () => {
     await flush();
     await transport.take("pull").deliver();
     await pull;
-    expect(restarted.entity(ENTITY, env.id).get()).toMatchObject({ n: 1, tags: ["a"] });
+    expect(restarted.entity(ENTITY, env.id).get()).toMatchObject({
+      n: 1,
+      tags: ["a"],
+    });
   });
 });
 
@@ -332,7 +343,9 @@ describe("resume", () => {
     env.take("push").fail(networkFailed());
     const [result] = await resumed;
     expect(result.outcome!.status).toBe("failed");
-    expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+    expect(
+      env.controllable.all.filter((c) => c.method === "push")
+    ).toHaveLength(1);
     expect(env.client.getState().unreachedCommits).toHaveLength(1);
   });
 
@@ -358,7 +371,9 @@ describe("resume", () => {
     const env = await createEnv();
     await env.client.commit({ ...env.ref, operation: A });
     await env.persistence.flush();
-    const { restarted, transport } = await env.restart({ resumeOnOnline: true });
+    const { restarted, transport } = await env.restart({
+      resumeOnOnline: true,
+    });
     await restarted.offline();
     expect(transport.all).toEqual([]);
     const online = restarted.online();
@@ -394,7 +409,9 @@ describe("createPersistedClient", () => {
     await resumeDelivering(client, transport);
     expect(await persistence.flush()).toBe(true);
     expect(
-      restoreLocalState<any>(await env.adapter.load()).state.entities[ENTITY][env.id].commits
+      restoreLocalState<any>(await env.adapter.load()).state.entities[ENTITY][
+        env.id
+      ].commits
     ).toEqual([]);
   });
 
@@ -607,7 +624,10 @@ describe("logging in again keeps the user's pending commits", () => {
     const { env, restarted, transport, saved } =
       await restartedWithoutSession();
     await serverPush(env, { $push: { tags: "s" } });
-    const login = restarted.login({ entityName: ENTITY, credentials: {} } as any);
+    const login = restarted.login({
+      entityName: ENTITY,
+      credentials: {},
+    } as any);
     await flush();
     transport.take("login").respondWith({
       session: sessionOf(env.id),
@@ -710,7 +730,9 @@ describe("logging in again keeps the user's pending commits", () => {
       // would apply it twice).
       await env.client.push(env.ref);
       await flush();
-      expect(env.controllable.all.filter((c) => c.method === "push")).toHaveLength(1);
+      expect(
+        env.controllable.all.filter((c) => c.method === "push")
+      ).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

@@ -21,7 +21,11 @@ const followOp = (id: string, n = 0) => ({
 
 function storeWithTwoEntities(): LocalStore<any> {
   const store = createLocalStore<any>();
-  store.apply([{ $set: { "entities.item": {} } }, followOp("a"), followOp("b")]);
+  store.apply([
+    { $set: { "entities.item": {} } },
+    followOp("a"),
+    followOp("b"),
+  ]);
   return store;
 }
 
@@ -103,7 +107,11 @@ describe("createLocalStore", () => {
       lastSeen.writer = count();
       if (count() < 3) {
         store.apply([
-          { $push: { unreachedCommits: { entityName: "item", id: "x", commitCount: 1 } } },
+          {
+            $push: {
+              unreachedCommits: { entityName: "item", id: "x", commitCount: 1 },
+            },
+          },
         ]);
         // The write is applied immediately, even during the notification.
         expect(count()).toBe(lastSeen.writer + 1);
@@ -113,7 +121,11 @@ describe("createLocalStore", () => {
       lastSeen.last = count();
     });
     store.apply([
-      { $push: { unreachedCommits: { entityName: "item", id: "x", commitCount: 1 } } },
+      {
+        $push: {
+          unreachedCommits: { entityName: "item", id: "x", commitCount: 1 },
+        },
+      },
     ]);
     expect(count()).toBe(3);
     expect(lastSeen).toEqual({ first: 3, writer: 3, last: 3 });
@@ -370,7 +382,7 @@ describe("createLocalStore", () => {
 });
 
 describe("preserveReferences", () => {
-  it("keeps an own \"__proto__\" key as an own key (not the prototype)", () => {
+  it('keeps an own "__proto__" key as an own key (not the prototype)', () => {
     const prev = JSON.parse('{"a":{"__proto__":{"x":1}},"b":{"y":1}}');
     const next = JSON.parse('{"a":{"__proto__":{"x":2}},"b":{"y":1}}');
     const result: any = preserveReferences(prev, next);
@@ -388,7 +400,7 @@ describe("preserveReferences", () => {
     expect(JSON.stringify(result)).toBe(JSON.stringify(next));
   });
 
-  it("returns prev when an own \"__proto__\" key is deep-equal", () => {
+  it('returns prev when an own "__proto__" key is deep-equal', () => {
     const prev = JSON.parse('{"a":{"__proto__":{"x":1}}}');
     const next = JSON.parse('{"a":{"__proto__":{"x":1}}}');
     expect(preserveReferences(prev, next)).toBe(prev);

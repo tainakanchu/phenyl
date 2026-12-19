@@ -1,6 +1,4 @@
-import {
-  EntityDefinition,
-} from "@phenyl/interfaces";
+import { EntityDefinition } from "@phenyl/interfaces";
 
 /**
  * [deprecated] Standard entity definition.
@@ -8,8 +6,7 @@ import {
  * Instead, implements `EntityDefinition`.
  */
 export class StandardEntityDefinition implements EntityDefinition {
-  async authorize(
-  ): Promise<boolean> {
+  async authorize(): Promise<boolean> {
     return false;
   }
 }

@@ -7,13 +7,13 @@ import {
   IdUpdateCommand,
   Key,
   MultiDeleteCommand,
-  MultiUpdateCommand
+  MultiUpdateCommand,
 } from "@phenyl/interfaces";
 import {
   GeneralUpdateOperation,
   UpdateOperand,
   mergeUpdateOperations,
-  retargetOperation
+  retargetOperation,
 } from "sp2";
 
 import PhenylStateFinder from "./phenyl-state-finder";
@@ -22,8 +22,9 @@ import PhenylStateFinder from "./phenyl-state-finder";
  *
  */
 
-export default class PhenylStateUpdater<M extends GeneralEntityMap>
-  implements EntityStateUpdater<M> {
+export default class PhenylStateUpdater<
+  M extends GeneralEntityMap,
+> implements EntityStateUpdater<M> {
   state: EntityState<M>;
 
   constructor(state: EntityState<M>) {
@@ -100,7 +101,7 @@ export default class PhenylStateUpdater<M extends GeneralEntityMap>
     if (
       !PhenylStateFinder.has(state, {
         entityName,
-        id
+        id,
       })
     ) {
       throw new Error("Could not find any entity to update.");
@@ -120,9 +121,9 @@ export default class PhenylStateUpdater<M extends GeneralEntityMap>
     const { where, entityName, operation } = command;
     const targetEntities = PhenylStateFinder.find(state, {
       entityName,
-      where
+      where,
     });
-    const operationList = targetEntities.map(targetEntity => {
+    const operationList = targetEntities.map((targetEntity) => {
       const docPath = ["pool", entityName, targetEntity.id].join(".");
       return retargetOperation(docPath, operation);
     });
@@ -140,12 +141,12 @@ export default class PhenylStateUpdater<M extends GeneralEntityMap>
     entityName: EN,
     ...entities: M[EN][]
   ): GeneralUpdateOperation {
-    const operationList = entities.map(entity => {
+    const operationList = entities.map((entity) => {
       const docPath = ["pool", entityName, entity.id].join(".");
       return {
         $set: {
-          [docPath]: entity
-        }
+          [docPath]: entity,
+        },
       };
     });
     return mergeUpdateOperations(...operationList);
@@ -159,9 +160,10 @@ export default class PhenylStateUpdater<M extends GeneralEntityMap>
     command: DeleteCommand<EN>
   ): GeneralUpdateOperation {
     if ((command as MultiDeleteCommand<Key<M>>).where) {
-      return this.deleteByFindOperation(state, command as MultiDeleteCommand<
-        Key<M>
-      >);
+      return this.deleteByFindOperation(
+        state,
+        command as MultiDeleteCommand<Key<M>>
+      );
     }
 
     return this.deleteById(state, command as IdDeleteCommand<Key<M>>);
@@ -178,8 +180,8 @@ export default class PhenylStateUpdater<M extends GeneralEntityMap>
     const docPath = ["pool", entityName, id].join(".");
     return {
       $unset: {
-        [docPath]: ""
-      }
+        [docPath]: "",
+      },
     };
   }
   /**
@@ -193,15 +195,15 @@ export default class PhenylStateUpdater<M extends GeneralEntityMap>
     const { where, entityName } = command;
     const targetEntities = PhenylStateFinder.find(state, {
       entityName,
-      where
+      where,
     });
     const $unset: UpdateOperand<"$unset"> = {};
-    targetEntities.forEach(targetEntity => {
+    targetEntities.forEach((targetEntity) => {
       const docPath = ["pool", entityName, targetEntity.id].join(".");
       $unset[docPath] = "";
     });
     return {
-      $unset
+      $unset,
     };
   }
 }

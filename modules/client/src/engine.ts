@@ -3084,8 +3084,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     this.dropPullFailures.delete(tag);
     // `LocalStateUpdater.error` stores the tag next to the error fields.
     const error = this.state.error as
-      | { actionTag?: string; message?: unknown }
-      | undefined;
+      { actionTag?: string; message?: unknown } | undefined;
     return error != null &&
       error.actionTag === tag &&
       typeof error.message === "string" &&

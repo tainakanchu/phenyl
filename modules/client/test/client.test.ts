@@ -91,7 +91,12 @@ describe("createClient", () => {
     const { transport, calls } = createTransport();
     const client = createClient<TestTypeMap>({ transport });
     await client.useEntities(["user"]);
-    for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    for (const id of [
+      "constructor",
+      "__proto__",
+      "toString",
+      "hasOwnProperty",
+    ]) {
       const handle = client.entity("user", id);
       expect(handle.get()).toBeUndefined();
       expect(handle.info()).toBeUndefined();
@@ -209,7 +214,11 @@ describe("createClient", () => {
     });
     await client.useEntities(["user"]);
     await client.follow({ entityName: "user", entity: alice, versionId: "v1" });
-    client.commit({ entityName: "user", id: "u1", operation: { $set: { name: "B" } } });
+    client.commit({
+      entityName: "user",
+      id: "u1",
+      operation: { $set: { name: "B" } },
+    });
     const pushed = client.push({ entityName: "user", id: "u1" });
     expect(store.getState().network.requests).toEqual(["tag-1"]);
     await pushed;
@@ -225,7 +234,11 @@ describe("createClient", () => {
     const unsubscribe = user.subscribe(() => userCalls++);
 
     await client.follow({ entityName: "memo", entity: memo, versionId: "v1" });
-    await client.commit({ entityName: "memo", id: "m1", operation: { $set: { body: "x" } } });
+    await client.commit({
+      entityName: "memo",
+      id: "m1",
+      operation: { $set: { body: "x" } },
+    });
     await client.offline();
     expect(userCalls).toBe(0);
 
@@ -362,16 +375,25 @@ describe("createClient", () => {
       });
       const client = createClient<TestTypeMap>({ transport, store });
       await client.useEntities(["user"]);
-      await client.follow({ entityName: "user", entity: alice, versionId: "v1" });
+      await client.follow({
+        entityName: "user",
+        entity: alice,
+        versionId: "v1",
+      });
       const failure = new Error("listener failed");
       client.subscribe(() => {
         throw failure;
       });
       const user = client.entity("user", "u1");
-      await expect(user.commit({ $set: { name: "Bob" } })).resolves.toBeUndefined();
+      await expect(
+        user.commit({ $set: { name: "Bob" } })
+      ).resolves.toBeUndefined();
       await expect(user.push()).resolves.toBeUndefined();
       expect(calls.map((c) => c.method)).toEqual(["push"]);
-      expect(user.info()).toMatchObject({ commits: [], origin: { name: "Bob" } });
+      expect(user.info()).toMatchObject({
+        commits: [],
+        origin: { name: "Bob" },
+      });
       expect(client.getState().network.requests).toEqual([]);
       expect(client.getState().error).toBeUndefined();
       // One listener error per write (commit, network request, push
@@ -395,7 +417,10 @@ describe("createClient", () => {
 
   it("an entity that was never followed: commit / push / pull / commitAndPush / pushAndCommit reject, patch is a no-op", async () => {
     const { transport, calls } = createTransport();
-    const client = createClient<TestTypeMap>({ transport, createTag: () => "t" });
+    const client = createClient<TestTypeMap>({
+      transport,
+      createTag: () => "t",
+    });
     await client.useEntities(["user"]);
     const before = client.getState();
     const id = { entityName: "user" as const, id: "u1" };
@@ -407,7 +432,12 @@ describe("createClient", () => {
     await expect(client.pushAndCommit({ ...id, operation })).rejects.toThrow();
     expect(client.getState()).toEqual(before);
     expect(
-      await client.patch({ ...id, prevVersionId: "v1", versionId: "v2", operation } as any)
+      await client.patch({
+        ...id,
+        prevVersionId: "v1",
+        versionId: "v2",
+        operation,
+      } as any)
     ).toBeUndefined();
     expect(client.getState()).toEqual(before);
     expect(calls).toEqual([]);
@@ -430,7 +460,9 @@ describe("createClient", () => {
     });
     user.subscribe(() => seen.push(user.get()?.name));
 
-    await expect(user.commit({ $set: { name: "Bob" } })).resolves.toBeUndefined();
+    await expect(
+      user.commit({ $set: { name: "Bob" } })
+    ).resolves.toBeUndefined();
     expect(user.info()).toMatchObject({ commits: [{ $set: { name: "Bob" } }] });
     expect(errors).toEqual([failure]);
 

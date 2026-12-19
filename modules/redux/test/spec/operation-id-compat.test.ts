@@ -67,7 +67,9 @@ describe("operation ids through Redux (ADR-0012)", () => {
       actions.follow(ENTITY, env.inserted.entity, env.inserted.versionId)
     );
     const where = { entityName: ENTITY, id: env.id };
-    const push = store.dispatch(actions.commitAndPush({ ...where, operation: A }));
+    const push = store.dispatch(
+      actions.commitAndPush({ ...where, operation: A })
+    );
     await flush();
     const call = env.take("push");
     expect(call.payload.operationIds).toEqual(

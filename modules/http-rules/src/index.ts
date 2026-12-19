@@ -14,5 +14,5 @@ export {
   encodeResponse,
   decodeResponse,
   getStatusCode,
-  ServerLogic
+  ServerLogic,
 };

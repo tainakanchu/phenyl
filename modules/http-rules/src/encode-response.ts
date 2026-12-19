@@ -10,9 +10,9 @@ export default function encodeResponse(
     body: json,
     headers: {
       "content-type": "application/json",
-      "content-length": byteLength(json).toString()
+      "content-length": byteLength(json).toString(),
     },
-    statusCode: getStatusCode(responseData)
+    statusCode: getStatusCode(responseData),
   };
 }
 

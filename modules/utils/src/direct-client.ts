@@ -38,7 +38,7 @@ export function createDirectClient(
  */
 
 export class PhenylRestApiDirectClient<
-  TM extends GeneralTypeMap = GeneralTypeMap
+  TM extends GeneralTypeMap = GeneralTypeMap,
 > extends PhenylRestApiClient<TM> {
   restApiHandler: RestApiHandler<TM>;
   constructor(restApiHandler: RestApiHandler<TM>) {
@@ -52,7 +52,7 @@ export class PhenylRestApiDirectClient<
    */
   handleRequestData<
     MN extends RequestMethodName,
-    N extends EveryNameOf<TM, MN>
+    N extends EveryNameOf<TM, MN>,
   >(
     reqData: RequestDataWithTypeMapForResponse<TM, MN, N>
   ): Promise<ResponseDataWithTypeMap<TM, MN, N> | ErrorResponseData> {

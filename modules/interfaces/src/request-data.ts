@@ -7,14 +7,14 @@ import {
   MultiInsertCommand,
   MultiUpdateCommand,
   PushCommand,
-  SingleInsertCommand
+  SingleInsertCommand,
 } from "./command";
 import { CustomQuery, IdQuery, IdsQuery, PullQuery, WhereQuery } from "./query";
 import { Entity, PreEntity, ProEntity } from "./entity";
 import { ObjectMap } from "./utils";
 import {
   ExtraParamsMethodMap,
-  EntityExtraParamsByMethodMap
+  EntityExtraParamsByMethodMap,
 } from "./entity-rest-info-map";
 import { ExtraParams } from "./extra";
 
@@ -39,7 +39,7 @@ export type RequestMethodName = GeneralRequestData["method"];
 export type EntityRequestData<
   EN extends string,
   E extends Entity,
-  EPMM extends ExtraParamsMethodMap = ExtraParamsMethodMap
+  EPMM extends ExtraParamsMethodMap = ExtraParamsMethodMap,
 > =
   | FindRequestData<EN, EntityExtraParamsByMethodMap<EPMM, "find">>
   | FindOneRequestData<EN, EntityExtraParamsByMethodMap<EPMM, "findOne">>
@@ -111,7 +111,7 @@ export type GeneralEntityRequestData =
 export type AuthRequestData<
   EN extends string,
   C extends Object,
-  EPMM extends ExtraParamsMethodMap = ExtraParamsMethodMap
+  EPMM extends ExtraParamsMethodMap = ExtraParamsMethodMap,
 > =
   | LoginRequestData<EN, C, EntityExtraParamsByMethodMap<EPMM, "login">>
   | LogoutRequestData<EN, EntityExtraParamsByMethodMap<EPMM, "logout">>;
@@ -121,8 +121,7 @@ export type AuthRequestData<
  * Credentials are not validated and any objects can be passed.
  */
 export type GeneralAuthRequestData =
-  | GeneralLoginRequestData
-  | GeneralLogoutRequestData;
+  GeneralLoginRequestData | GeneralLogoutRequestData;
 
 export type AuthRequestMethodName = GeneralAuthRequestData["method"];
 
@@ -134,7 +133,7 @@ export type UserEntityRequestData<
   EN extends string,
   E extends Entity,
   C extends Object,
-  EPMM extends ExtraParamsMethodMap = ExtraParamsMethodMap
+  EPMM extends ExtraParamsMethodMap = ExtraParamsMethodMap,
 > = EntityRequestData<EN, E, EPMM> | AuthRequestData<EN, C, EPMM>;
 
 /**
@@ -142,12 +141,11 @@ export type UserEntityRequestData<
  * Credentials are not validated and any objects can be passed.
  */
 export type GeneralUserEntityRequestData =
-  | GeneralEntityRequestData
-  | GeneralAuthRequestData;
+  GeneralEntityRequestData | GeneralAuthRequestData;
 
 export type FindRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "find";
   payload: WhereQuery<N, EP>;
@@ -156,7 +154,7 @@ export type FindRequestData<
 
 export type FindOneRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "findOne";
   payload: WhereQuery<N, EP>;
@@ -165,7 +163,7 @@ export type FindOneRequestData<
 
 export type GetRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "get";
   payload: IdQuery<N, EP>;
@@ -174,7 +172,7 @@ export type GetRequestData<
 
 export type GetByIdsRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "getByIds";
   payload: IdsQuery<N, EP>;
@@ -183,7 +181,7 @@ export type GetByIdsRequestData<
 
 export type PullRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "pull";
   payload: PullQuery<N, EP>;
@@ -193,7 +191,7 @@ export type PullRequestData<
 export type InsertOneRequestData<
   N extends string,
   P extends ProEntity,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "insertOne";
   payload: SingleInsertCommand<N, P, EP>;
@@ -203,7 +201,7 @@ export type InsertOneRequestData<
 export type InsertMultiRequestData<
   N extends string,
   P extends ProEntity,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "insertMulti";
   payload: MultiInsertCommand<N, P, EP>;
@@ -213,7 +211,7 @@ export type InsertMultiRequestData<
 export type InsertAndGetRequestData<
   N extends string,
   P extends ProEntity,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "insertAndGet";
   payload: SingleInsertCommand<N, P, EP>;
@@ -223,7 +221,7 @@ export type InsertAndGetRequestData<
 export type InsertAndGetMultiRequestData<
   N extends string,
   P extends ProEntity,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "insertAndGetMulti";
   payload: MultiInsertCommand<N, P, EP>;
@@ -232,7 +230,7 @@ export type InsertAndGetMultiRequestData<
 
 export type UpdateOneRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "updateById";
   payload: IdUpdateCommand<N, EP>;
@@ -241,7 +239,7 @@ export type UpdateOneRequestData<
 
 export type UpdateMultiRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "updateMulti";
   payload: MultiUpdateCommand<N, EP>;
@@ -250,7 +248,7 @@ export type UpdateMultiRequestData<
 
 export type UpdateAndGetRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "updateAndGet";
   payload: IdUpdateCommand<N, EP>;
@@ -259,7 +257,7 @@ export type UpdateAndGetRequestData<
 
 export type UpdateAndFetchRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "updateAndFetch";
   payload: MultiUpdateCommand<N, EP>;
@@ -268,7 +266,7 @@ export type UpdateAndFetchRequestData<
 
 export type PushRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "push";
   payload: PushCommand<N, EP>;
@@ -277,7 +275,7 @@ export type PushRequestData<
 
 export type DeleteRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "delete";
   payload: DeleteCommand<N, EP>;
@@ -287,7 +285,7 @@ export type DeleteRequestData<
 export type RunCustomQueryRequestData<
   N extends string,
   QP extends ObjectMap,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "runCustomQuery";
   payload: CustomQuery<N, QP, EP>;
@@ -297,13 +295,13 @@ export type RunCustomQueryRequestData<
 export type CustomQueryRequestData<
   N extends string,
   QP extends ObjectMap,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = RunCustomQueryRequestData<N, QP, EP>;
 
 export type RunCustomCommandRequestData<
   N extends string,
   CP extends ObjectMap,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "runCustomCommand";
   payload: CustomCommand<N, CP, EP>;
@@ -312,13 +310,13 @@ export type RunCustomCommandRequestData<
 export type CustomCommandRequestData<
   N extends string,
   CP extends ObjectMap,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = RunCustomCommandRequestData<N, CP, EP>;
 
 export type LoginRequestData<
   N extends string,
   C extends Object,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "login";
   payload: LoginCommand<N, C, EP>;
@@ -327,7 +325,7 @@ export type LoginRequestData<
 
 export type LogoutRequestData<
   N extends string,
-  EP extends ExtraParams = ExtraParams
+  EP extends ExtraParams = ExtraParams,
 > = {
   method: "logout";
   payload: LogoutCommand<N, EP>;
@@ -370,9 +368,8 @@ export type GeneralUpdateMultiRequestData = UpdateMultiRequestData<string>;
 
 export type GeneralUpdateAndGetRequestData = UpdateAndGetRequestData<string>;
 
-export type GeneralUpdateAndFetchRequestData = UpdateAndFetchRequestData<
-  string
->;
+export type GeneralUpdateAndFetchRequestData =
+  UpdateAndFetchRequestData<string>;
 
 export type GeneralPushRequestData = PushRequestData<string>;
 
@@ -391,7 +388,8 @@ export type GeneralRunCustomCommandRequestData = RunCustomCommandRequestData<
 >;
 
 // Alias
-export type GeneralCustomCommandRequestData = GeneralRunCustomCommandRequestData;
+export type GeneralCustomCommandRequestData =
+  GeneralRunCustomCommandRequestData;
 
 export type GeneralLoginRequestData = LoginRequestData<string, Object>;
 

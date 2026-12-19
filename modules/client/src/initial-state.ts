@@ -11,7 +11,7 @@ import {
  * (`phenyl/reset`), so both front-ends start from and reset to the same state.
  */
 export function createInitialState<
-  TM extends GeneralTypeMap
+  TM extends GeneralTypeMap,
 >(): LocalStateOf<TM> {
   return {
     entities: {} as LocalEntityState<EntityRestInfoMapOf<TM>>,

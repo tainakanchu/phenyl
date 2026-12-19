@@ -84,9 +84,7 @@ const REGISTRY_KEY = Symbol.for("phenyl.reduxConnectRegistry");
 export const AMBIGUOUS_CONNECTION = Symbol.for("phenyl.reduxConnectAmbiguous");
 
 type RegistryEntry =
-  | PhenylReduxConnectionLike
-  | typeof AMBIGUOUS_CONNECTION
-  | undefined;
+  PhenylReduxConnectionLike | typeof AMBIGUOUS_CONNECTION | undefined;
 
 type Registry = Map<string, RegistryEntry>;
 

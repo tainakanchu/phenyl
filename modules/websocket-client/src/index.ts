@@ -182,9 +182,8 @@ export default class PhenylWebSocketClient implements VersionDiffSubscriber {
     tag: string
   ): SubscriptionResult | undefined | null {
     try {
-      const parsed: WebSocketServerSubscriptionResultMessage = JSON.parse(
-        message
-      );
+      const parsed: WebSocketServerSubscriptionResultMessage =
+        JSON.parse(message);
       return parsed.subscriptionResult != null &&
         parsed.tag != null &&
         parsed.tag === tag

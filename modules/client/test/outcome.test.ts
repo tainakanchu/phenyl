@@ -64,7 +64,9 @@ describe("pushWithOutcome", () => {
     const outcome = await p;
     expect(outcome.status).toBe("failed");
     expect(outcome.error).toMatchObject({ type: "BadRequest" });
-    expect(env.client.getState().error).toMatchObject({ actionTag: outcome.tag });
+    expect(env.client.getState().error).toMatchObject({
+      actionTag: outcome.tag,
+    });
     expect(env.counter.info()!.commits).toEqual([A]);
   });
 
@@ -73,7 +75,10 @@ describe("pushWithOutcome", () => {
     env.counter.commit(A);
     const p = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
     env.take("push").fail(networkFailed());
-    expect(await p).toMatchObject({ status: "failed", error: { type: "NetworkFailed" } });
+    expect(await p).toMatchObject({
+      status: "failed",
+      error: { type: "NetworkFailed" },
+    });
   });
 
   it("unknown: the push timed out (a late success does not change the returned outcome)", async () => {
@@ -111,7 +116,10 @@ describe("pushWithOutcome", () => {
     env.take("push");
     await timeOut();
     await first;
-    const outcome = await env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = await env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     expect(outcome.status).toBe("unknown");
     expect(isPushResultUnknownError(outcome.error)).toBe(true);
     expect(env.sent("push")).toBe(1);
@@ -119,7 +127,10 @@ describe("pushWithOutcome", () => {
 
   it("nothing: no commit to push", async () => {
     const env = await createEnv();
-    const outcome = await env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const outcome = await env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     expect(outcome).toMatchObject({ status: "nothing" });
     expect(env.sent("push")).toBe(0);
   });
@@ -160,8 +171,14 @@ describe("pushWithOutcome", () => {
   it("nothing: the commits were already pushed by an earlier queued push", async () => {
     const env = await createEnv();
     env.counter.commit(A);
-    const first = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
-    const second = env.client.pushWithOutcome({ entityName: ENTITY, id: env.id });
+    const first = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
+    const second = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     await env.take("push").deliver();
     expect((await first).status).toBe("confirmed");
     expect((await second).status).toBe("nothing");
@@ -187,24 +204,43 @@ describe("pushWithOutcome", () => {
 describe("commitAndPushWithOutcome / pushAndCommitWithOutcome", () => {
   it("commitAndPush: confirmed / failed", async () => {
     const env = await createEnv();
-    const ok = env.client.commitAndPushWithOutcome({ entityName: ENTITY, id: env.id, operation: A });
+    const ok = env.client.commitAndPushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
     await env.take("push").deliver();
     expect((await ok).status).toBe("confirmed");
-    const ko = env.client.commitAndPushWithOutcome({ entityName: ENTITY, id: env.id, operation: A });
+    const ko = env.client.commitAndPushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
     env.take("push").fail(networkFailed());
     expect((await ko).status).toBe("failed");
   });
 
   it("pushAndCommit: confirmed / failed", async () => {
     const env = await createEnv();
-    const ok = env.client.pushAndCommitWithOutcome({ entityName: ENTITY, id: env.id, operation: A });
+    const ok = env.client.pushAndCommitWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
     await flush();
     await env.take("push").deliver();
     expect((await ok).status).toBe("confirmed");
-    const ko = env.client.pushAndCommitWithOutcome({ entityName: ENTITY, id: env.id, operation: A });
+    const ko = env.client.pushAndCommitWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+      operation: A,
+    });
     await flush();
     env.take("push").fail(createServerError("Rejected", "Forbidden"));
-    expect(await ko).toMatchObject({ status: "failed", error: { type: "Forbidden" } });
+    expect(await ko).toMatchObject({
+      status: "failed",
+      error: { type: "Forbidden" },
+    });
   });
 });
 
@@ -213,9 +249,15 @@ describe("deleteWithOutcome / loginWithOutcome", () => {
     const env = await createEnv();
     const ko = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
     env.take("delete").fail(createServerError("Forbidden", "Forbidden"));
-    expect(await ko).toMatchObject({ status: "failed", error: { type: "Forbidden" } });
+    expect(await ko).toMatchObject({
+      status: "failed",
+      error: { type: "Forbidden" },
+    });
 
-    const unknown = env.client.deleteWithOutcome({ entityName: ENTITY, id: env.id });
+    const unknown = env.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
     const late = env.take("delete");
     await timeOut();
     const outcome: OperationOutcome = await unknown;
@@ -225,22 +267,34 @@ describe("deleteWithOutcome / loginWithOutcome", () => {
     await flush();
 
     const env2 = await createEnv();
-    const ok = env2.client.deleteWithOutcome({ entityName: ENTITY, id: env2.id });
+    const ok = env2.client.deleteWithOutcome({
+      entityName: ENTITY,
+      id: env2.id,
+    });
     await env2.take("delete").deliver();
     expect((await ok).status).toBe("confirmed");
   });
 
   it("login: failed", async () => {
     const env = await createEnv();
-    const p = env.client.loginWithOutcome({ entityName: "user", credentials: {} } as any);
+    const p = env.client.loginWithOutcome({
+      entityName: "user",
+      credentials: {},
+    } as any);
     await flush();
     env.take("login").fail(networkFailed("login failed"));
-    expect(await p).toMatchObject({ status: "failed", error: { message: "login failed" } });
+    expect(await p).toMatchObject({
+      status: "failed",
+      error: { message: "login failed" },
+    });
   });
 
   it("login: the server logged in but the result cannot be written: confirmed with a followUpError (not flipped to failed)", async () => {
     const env = await createEnv();
-    const p = env.client.loginWithOutcome({ entityName: "user", credentials: {} } as any);
+    const p = env.client.loginWithOutcome({
+      entityName: "user",
+      credentials: {},
+    } as any);
     await flush();
     const [tag] = env.client.getState().network.requests;
     // A user without an id: building the follow of the user throws.

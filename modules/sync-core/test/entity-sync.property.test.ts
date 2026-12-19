@@ -626,7 +626,8 @@ describe("entity sync properties", () => {
             origin,
             versionId: "v1",
             commits,
-            head: commits.length === 0 ? null : (update(origin, ...commits) as Doc),
+            head:
+              commits.length === 0 ? null : (update(origin, ...commits) as Doc),
             commitIds: local.map(([, id]) => id),
           };
           const sent = {
@@ -646,7 +647,9 @@ describe("entity sync properties", () => {
             if (j < state.commits.length && state.commits[j] === op) {
               j++;
             } else {
-              expect(sent.operations.some((sentOp) => deepEqual(sentOp, op))).toBe(true);
+              expect(
+                sent.operations.some((sentOp) => deepEqual(sentOp, op))
+              ).toBe(true);
             }
           }
           expect(j).toBe(state.commits.length);

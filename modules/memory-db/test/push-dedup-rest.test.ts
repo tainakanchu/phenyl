@@ -67,7 +67,10 @@ describe("push with operationIds through PhenylRestApi", () => {
     expect(res.type).toBe("error");
     expect(wire(res.payload)).toMatchObject({ type: "BadRequest" });
     expect(writeResultOf(wire(res.payload))).toBe("notApplied");
-    const { entity } = await entityClient.get({ entityName: "counter", id: "c1" });
+    const { entity } = await entityClient.get({
+      entityName: "counter",
+      id: "c1",
+    });
     expect(entity.n).toBe(0);
   });
 
@@ -104,7 +107,7 @@ describe("push with operationIds through PhenylRestApi", () => {
     });
   });
 
-  it("respondWithOperationIds false (\"record\"): deduplicated as before, no ids in the responses, no VersionDiff for a full duplicate", async () => {
+  it('respondWithOperationIds false ("record"): deduplicated as before, no ids in the responses, no VersionDiff for a full duplicate', async () => {
     const { push, published, entityClient } = await setup({
       respondWithOperationIds: false,
     });
@@ -124,7 +127,10 @@ describe("push with operationIds through PhenylRestApi", () => {
     expect(resent.payload).not.toHaveProperty("appliedOperationIds");
     expect(resent.payload).not.toHaveProperty("duplicateOperationIds");
     expect(published).toHaveLength(1);
-    const { entity } = await entityClient.get({ entityName: "counter", id: "c1" });
+    const { entity } = await entityClient.get({
+      entityName: "counter",
+      id: "c1",
+    });
     expect(entity.n).toBe(1);
     // The ids are still recorded.
     const stored = (entityClient as any).entityState.pool.counter.c1;

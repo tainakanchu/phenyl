@@ -63,7 +63,10 @@ function presentAlignedIds(info: {
 export function commitWithoutIds<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
->(state: LocalStateOf<TM>, command: IdUpdateCommand<EN>): GeneralUpdateOperation {
+>(
+  state: LocalStateOf<TM>,
+  command: IdUpdateCommand<EN>
+): GeneralUpdateOperation {
   const { entityName, id, operation } = command;
   if (!LocalStateFinder.hasEntity(state, { entityName, id })) {
     throw new Error(
@@ -273,7 +276,7 @@ export class LocalStateUpdater {
    */
   static addUnreachedCommits<
     TM extends GeneralTypeMap,
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(
     state: LocalStateOf<TM>,
     commit: UnreachedCommit<EN>
@@ -303,7 +306,7 @@ export class LocalStateUpdater {
    */
   static removeUnreachedCommits<
     TM extends GeneralTypeMap,
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(
     state: LocalStateOf<TM>,
     commit: UnreachedCommit<EN>
@@ -324,7 +327,7 @@ export class LocalStateUpdater {
     TM extends GeneralTypeMap,
     // Unused, kept for API compatibility (explicit type arguments).
     // oxlint-disable-next-line no-unused-vars
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(
     state: LocalStateOf<TM>,
     entityName: string,
@@ -420,12 +423,8 @@ export class LocalStateUpdater {
     return {
       $set: {
         [createDocumentPath("entities", entityName, id, "origin")]: newOrigin,
-        [createDocumentPath(
-          "entities",
-          entityName,
-          id,
-          "versionId"
-        )]: versionId,
+        [createDocumentPath("entities", entityName, id, "versionId")]:
+          versionId,
         [createDocumentPath("entities", entityName, id, "head")]: newHead,
       },
     };

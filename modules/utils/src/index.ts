@@ -2,7 +2,7 @@ export * from "./request-assertion";
 export {
   createError,
   createServerError,
-  createLocalError
+  createLocalError,
 } from "./create-error";
 export { PhenylRestApiClient } from "./phenyl-rest-api-client";
 export { createDirectClient, PhenylRestApiDirectClient } from "./direct-client";
@@ -10,13 +10,13 @@ export { switchByRequestMethod } from "./switch-by-request-method";
 export {
   randomString,
   randomStringWithTimeStamp,
-  timeStampWithRandomString
+  timeStampWithRandomString,
 } from "./random-string";
 export { visitEntitiesInResponseData } from "./visit-entities-in-response-data";
 export {
   errorOfResponsePayload,
   markWriteResult,
   markedServerErrorJSON,
-  writeResultOf
+  writeResultOf,
 } from "./write-result";
 export type { WriteResult } from "./write-result";

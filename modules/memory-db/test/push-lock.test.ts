@@ -131,7 +131,9 @@ describe("PhenylEntityClient#push lock", () => {
     });
     vi.runOnlyPendingTimers();
     await push;
-    expect((await client.get({ entityName: "user", id: entity.id })).entity.name).toBe("x");
+    expect(
+      (await client.get({ entityName: "user", id: entity.id })).entity.name
+    ).toBe("x");
   });
 });
 
@@ -139,7 +141,9 @@ describe("PhenylEntityClient#push lock with a DbClient that reports a filter mis
   // Older @phenyl/memory-db / @phenyl/mongodb (and third-party DbClients)
   // throw NotFound when the entity exists but does not match the lock
   // filter. Such a mismatch is contention, not a missing entity.
-  const withNotFoundOnMismatch = (client: ReturnType<typeof createEntityClient<M>>) => {
+  const withNotFoundOnMismatch = (
+    client: ReturnType<typeof createEntityClient<M>>
+  ) => {
     const db = client.dbClient;
     const original = db.updateAndGet.bind(db);
     db.updateAndGet = (async (command: any) => {
@@ -159,7 +163,9 @@ describe("PhenylEntityClient#push lock with a DbClient that reports a filter mis
 
   it("two concurrent pushes are both applied (the second one waits for the lock)", async () => {
     vi.useRealTimers();
-    const client = createEntityClient<M & { counter: { id: string; n: number } }>({
+    const client = createEntityClient<
+      M & { counter: { id: string; n: number } }
+    >({
       validatePushCommand: () => true,
     });
     withNotFoundOnMismatch(client as any);
@@ -218,7 +224,8 @@ describe("PhenylEntityClient#push errors after the operations may have been writ
     const db = client.dbClient;
     const original = db.updateAndGet.bind(db);
     db.updateAndGet = (async (command: any) => {
-      if (command.filter == null) throw new Error("plain error after the write");
+      if (command.filter == null)
+        throw new Error("plain error after the write");
       return original(command);
     }) as any;
     const error: any = await client
@@ -377,7 +384,12 @@ describe("PhenylEntityClient#push / #delete: detail.writeResult", () => {
     }) as any;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const settled = client
-      .push({ entityName: "user", id, operations: [{ $set: { name: "x" } }], versionId })
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }],
+        versionId,
+      })
       .catch((e) => e);
     for (let i = 0; i < 10; i++) {
       await flush();
@@ -395,7 +407,9 @@ describe("PhenylEntityClient#push / #delete: detail.writeResult", () => {
     db.delete = (async () => {
       throw new DriverError("connection reset");
     }) as any;
-    const error: any = await client.delete({ entityName: "user", id }).catch((e) => e);
+    const error: any = await client
+      .delete({ entityName: "user", id })
+      .catch((e) => e);
     expect(error).toBeInstanceOf(DriverError);
     expect(error.detail).toEqual({ writeResult: "unknown" });
     db.delete = (async () => {
@@ -403,7 +417,9 @@ describe("PhenylEntityClient#push / #delete: detail.writeResult", () => {
       e.type = "NotFound";
       throw e;
     }) as any;
-    const missing: any = await client.delete({ entityName: "user", id }).catch((e) => e);
+    const missing: any = await client
+      .delete({ entityName: "user", id })
+      .catch((e) => e);
     db.delete = original;
     expect(missing).toMatchObject({ type: "NotFound" });
     expect(missing.detail).toMatchObject({ writeResult: "notApplied" });

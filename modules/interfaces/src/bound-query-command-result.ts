@@ -2,13 +2,13 @@ import { GeneralTypeMap } from "./type-map";
 import {
   EntityNameOf,
   ResponseEntityOf,
-  EntityExtraResultOf
+  EntityExtraResultOf,
 } from "./entity-rest-info-map";
 import {
   QueryResult,
   SingleQueryResult,
   PullQueryResult,
-  CustomQueryResult
+  CustomQueryResult,
 } from "./query-result";
 import {
   SingleInsertCommandResult,
@@ -21,27 +21,27 @@ import {
   DeleteCommandResult,
   CustomCommandResult,
   LoginCommandResult,
-  LogoutCommandResult
+  LogoutCommandResult,
 } from "./command-result";
 import {
   CustomQueryNameOf,
   CustomQueryResultValueOf,
   CustomQueryExtraResultOf,
   CustomCommandResultValueOf,
-  CustomCommandExtraResultOf
+  CustomCommandExtraResultOf,
 } from "./custom-map";
 import { UserEntityNameOf, AuthSessionOf } from "./auth-command-map";
 
 export type QueryResultOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "find" | "getByIds"
+  MN extends "find" | "getByIds",
 > = QueryResult<ResponseEntityOf<TM, EN>, EntityExtraResultOf<TM, EN, MN>>;
 
 export type SingleQueryResultOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "findOne" | "get"
+  MN extends "findOne" | "get",
 > = SingleQueryResult<
   ResponseEntityOf<TM, EN>,
   EntityExtraResultOf<TM, EN, MN>
@@ -49,7 +49,7 @@ export type SingleQueryResultOf<
 
 export type PullQueryResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = PullQueryResult<
   ResponseEntityOf<TM, EN>,
   EntityExtraResultOf<TM, EN, "pull">
@@ -57,7 +57,7 @@ export type PullQueryResultOf<
 
 export type CustomQueryResultOf<
   TM extends GeneralTypeMap,
-  QN extends CustomQueryNameOf<TM>
+  QN extends CustomQueryNameOf<TM>,
 > = CustomQueryResult<
   CustomQueryResultValueOf<TM, QN>,
   CustomQueryExtraResultOf<TM, QN>
@@ -65,24 +65,24 @@ export type CustomQueryResultOf<
 
 export type SingleInsertCommandResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = SingleInsertCommandResult<EntityExtraResultOf<TM, EN, "insertOne">>;
 
 export type MultiInsertCommandResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = MultiInsertCommandResult<EntityExtraResultOf<TM, EN, "insertMulti">>;
 
 export type GetCommandResultOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "insertAndGet" | "updateAndGet"
+  MN extends "insertAndGet" | "updateAndGet",
 > = GetCommandResult<ResponseEntityOf<TM, EN>, EntityExtraResultOf<TM, EN, MN>>;
 
 export type MultiValuesCommandResultOf<
   TM extends GeneralTypeMap,
   EN extends EntityNameOf<TM>,
-  MN extends "insertAndGetMulti" | "updateAndFetch"
+  MN extends "insertAndGetMulti" | "updateAndFetch",
 > = MultiValuesCommandResult<
   ResponseEntityOf<TM, EN>,
   EntityExtraResultOf<TM, EN, MN>
@@ -90,17 +90,17 @@ export type MultiValuesCommandResultOf<
 
 export type IdUpdateCommandResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = IdUpdateCommandResult<EntityExtraResultOf<TM, EN, "updateById">>;
 
 export type MultiUpdateCommandResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = MultiUpdateCommandResult<EntityExtraResultOf<TM, EN, "updateMulti">>;
 
 export type PushCommandResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = PushCommandResult<
   ResponseEntityOf<TM, EN>,
   EntityExtraResultOf<TM, EN, "push">
@@ -108,12 +108,12 @@ export type PushCommandResultOf<
 
 export type DeleteCommandResultOf<
   TM extends GeneralTypeMap,
-  EN extends EntityNameOf<TM>
+  EN extends EntityNameOf<TM>,
 > = DeleteCommandResult<EntityExtraResultOf<TM, EN, "delete">>;
 
 export type CustomCommandResultOf<
   TM extends GeneralTypeMap,
-  CN extends CustomQueryNameOf<TM>
+  CN extends CustomQueryNameOf<TM>,
 > = CustomCommandResult<
   CustomCommandResultValueOf<TM, CN>,
   CustomCommandExtraResultOf<TM, CN>
@@ -121,7 +121,7 @@ export type CustomCommandResultOf<
 
 export type LoginCommandResultOf<
   TM extends GeneralTypeMap,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 > = LoginCommandResult<
   UN,
   ResponseEntityOf<TM, UN>,
@@ -131,5 +131,5 @@ export type LoginCommandResultOf<
 
 export type LogoutCommandResultOf<
   TM extends GeneralTypeMap,
-  UN extends UserEntityNameOf<TM>
+  UN extends UserEntityNameOf<TM>,
 > = LogoutCommandResult<EntityExtraResultOf<TM, UN, "logout">>;

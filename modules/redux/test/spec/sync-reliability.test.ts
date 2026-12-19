@@ -17,7 +17,17 @@
  * application is visible: A = +1, B = +10, C = +100.
  */
 import { describe, expect } from "vitest";
-import { createSyncEnv, A, B, C, ENTITY, flush, it, itReduxOnly, expectAssignResult } from "../sync-helper";
+import {
+  createSyncEnv,
+  A,
+  B,
+  C,
+  ENTITY,
+  flush,
+  it,
+  itReduxOnly,
+  expectAssignResult,
+} from "../sync-helper";
 
 describe("[H1] commit during an in-flight push", () => {
   it("current behavior (OK): diff response (hasEntity: 0) keeps the commit made during the push", async () => {
@@ -136,7 +146,11 @@ describe("[H2] patch action (VersionDiff)", () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     // Another client updates the entity on the server.
-    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    const res = await env.server.updateAndGet({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     expect(res.prevVersionId).toBe(v0);
 
     await env.store.dispatch({
@@ -169,10 +183,20 @@ describe("[H2] patch action (VersionDiff)", () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
     env.commit(A);
-    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    const res = await env.server.updateAndGet({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     await env.store.dispatch({
       type: "phenyl/patch",
-      payload: { entityName: ENTITY, id: env.id, prevVersionId: v0, versionId: res.versionId, operation: C },
+      payload: {
+        entityName: ENTITY,
+        id: env.id,
+        prevVersionId: v0,
+        versionId: res.versionId,
+        operation: C,
+      },
       tag: "patch-tag",
     });
     expect(env.info().origin.n).toBe(100);
@@ -185,7 +209,13 @@ describe("[H2] patch action (VersionDiff)", () => {
     const before = env.info();
     await env.store.dispatch({
       type: "phenyl/patch",
-      payload: { entityName: ENTITY, id: env.id, prevVersionId: "other", versionId: "x", operation: C },
+      payload: {
+        entityName: ENTITY,
+        id: env.id,
+        prevVersionId: "other",
+        versionId: "x",
+        operation: C,
+      },
       tag: "patch-tag",
     });
     expect(env.info()).toBe(before);
@@ -199,7 +229,12 @@ describe("[H2] patch action (VersionDiff)", () => {
     const before = env.info();
     await env.store.dispatch({
       type: "phenyl/patch",
-      payload: { entityName: ENTITY, id: env.id, prevVersionId: before.versionId, versionId: "x" },
+      payload: {
+        entityName: ENTITY,
+        id: env.id,
+        prevVersionId: before.versionId,
+        versionId: "x",
+      },
       tag: "patch-tag",
     });
     expect(env.info()).toBe(before);
@@ -212,7 +247,13 @@ describe("[H2] patch action (VersionDiff)", () => {
     const before = env.state();
     const result = await env.store.dispatch({
       type: "phenyl/patch",
-      payload: { entityName: ENTITY, id: "unknown", prevVersionId: "a", versionId: "b", operation: C },
+      payload: {
+        entityName: ENTITY,
+        id: "unknown",
+        prevVersionId: "a",
+        versionId: "b",
+        operation: C,
+      },
       tag: "patch-tag",
     });
     expectAssignResult(env, result, { type: "phenyl/assign", payload: [] });
@@ -226,18 +267,36 @@ describe("[H2] patch action (VersionDiff)", () => {
     const env = await createSyncEnv({ publishedDiffs });
     publishedDiffs.length = 0;
 
-    await env.server.updateById({ entityName: ENTITY, id: env.id, operation: C });
+    await env.server.updateById({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     expect(publishedDiffs).toHaveLength(1);
     expect(publishedDiffs[0]).not.toHaveProperty("operation");
-    expect(Object.keys(publishedDiffs[0]).sort()).toEqual(["entityName", "id", "prevVersionId", "versionId"]);
+    expect(Object.keys(publishedDiffs[0]).sort()).toEqual([
+      "entityName",
+      "id",
+      "prevVersionId",
+      "versionId",
+    ]);
 
     const vNow = await env.serverVersionId();
-    await env.server.push({ entityName: ENTITY, id: env.id, versionId: vNow, operations: [A] });
+    await env.server.push({
+      entityName: ENTITY,
+      id: env.id,
+      versionId: vNow,
+      operations: [A],
+    });
     expect(publishedDiffs).toHaveLength(2);
     expect(publishedDiffs[1]).not.toHaveProperty("operation");
     expect(publishedDiffs[1]).not.toHaveProperty("operations");
 
-    await env.server.updateMulti({ entityName: ENTITY, where: { id: env.id }, operation: B });
+    await env.server.updateMulti({
+      entityName: ENTITY,
+      where: { id: env.id },
+      operation: B,
+    });
     expect(publishedDiffs).toHaveLength(3);
     expect(publishedDiffs[2].operation).toEqual(B);
   });
@@ -296,17 +355,20 @@ describe("[H3] two concurrent pushes of the same entity", () => {
     expect(env.state().network.requests).toEqual([]);
   });
 
-  itReduxOnly("a queued push with nothing left to push resolves like an empty push (next(action))", async () => {
-    const env = await createSyncEnv();
-    env.commit(A);
-    const p1 = env.push();
-    const action = env.actions.push({ entityName: ENTITY, id: env.id });
-    const p2 = env.store.dispatch(action);
-    await env.take("push").deliver();
-    await p1;
-    expect(await p2).toBe(action);
-    expect(env.controllable.pending).toHaveLength(0);
-  });
+  itReduxOnly(
+    "a queued push with nothing left to push resolves like an empty push (next(action))",
+    async () => {
+      const env = await createSyncEnv();
+      env.commit(A);
+      const p1 = env.push();
+      const action = env.actions.push({ entityName: ENTITY, id: env.id });
+      const p2 = env.store.dispatch(action);
+      await env.take("push").deliver();
+      await p1;
+      expect(await p2).toBe(action);
+      expect(env.controllable.pending).toHaveLength(0);
+    }
+  );
 
   it("an error in a queued task does not break the queue", async () => {
     const env = await createSyncEnv();
@@ -371,7 +433,11 @@ describe("[H5] pull with full-entity response while local commits exist", () => 
     const env = await createSyncEnv();
     env.follow(null); // unknown version -> pull returns the full entity
     env.commit(A);
-    await env.server.updateById({ entityName: ENTITY, id: env.id, operation: C });
+    await env.server.updateById({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
 
     const pp = env.pull();
     const pull = env.take("pull");
@@ -387,7 +453,11 @@ describe("[H5] pull with full-entity response while local commits exist", () => 
   it("current behavior (OK): pull with diff response rebases local commits", async () => {
     const env = await createSyncEnv();
     env.commit(A);
-    await env.server.updateById({ entityName: ENTITY, id: env.id, operation: C });
+    await env.server.updateById({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     const pp = env.pull();
     const pull = env.take("pull");
     await pull.deliver();

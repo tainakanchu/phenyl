@@ -6,12 +6,12 @@ import { Key } from "./utils";
 import {
   GeneralEntityRestInfoMap,
   ResponseEntity,
-  EntityRestInfoMapOf
+  EntityRestInfoMapOf,
 } from "./entity-rest-info-map";
 import {
   GeneralAuthCommandMap,
   AllSessions,
-  AuthCommandMapOf
+  AuthCommandMapOf,
 } from "./auth-command-map";
 import { GeneralTypeMap } from "./type-map";
 
@@ -33,7 +33,7 @@ export type LocalEntityInfoById<E extends Entity> = {
 };
 
 export type LocalEntityState<RM extends GeneralEntityRestInfoMap> = {
-  [EN in Key<RM>]: LocalEntityInfoById<ResponseEntity<RM, EN>>
+  [EN in Key<RM>]: LocalEntityInfoById<ResponseEntity<RM, EN>>;
 };
 
 export type UnreachedCommit<EN extends string> = {
@@ -50,7 +50,7 @@ export type UnreachedCommit<EN extends string> = {
 
 export type LocalState<
   RM extends GeneralEntityRestInfoMap,
-  AM extends GeneralAuthCommandMap
+  AM extends GeneralAuthCommandMap,
 > = {
   entities: LocalEntityState<RM>;
   network: {

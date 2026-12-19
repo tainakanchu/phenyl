@@ -26,7 +26,11 @@ const badRequest = () => {
 };
 
 const logoutAction = (env: any) =>
-  env.actions.logout({ entityName: "counter", sessionId: "s1", userId: "u1" } as any);
+  env.actions.logout({
+    entityName: "counter",
+    sessionId: "s1",
+    userId: "u1",
+  } as any);
 
 describe("[H6] logout while a push is in flight", () => {
   // CORRECT: a response for a request issued before logout/reset should be
@@ -100,7 +104,9 @@ describe("[H7] NetworkFailed on a push that the server actually saved", () => {
     push.fail(networkFailed()); // ...but the response is lost
     await p;
     expect(env.info().commits).toEqual([A]);
-    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([
+      { ...unreachedEntry(env, env.info().commitIds), commitCount: 1 },
+    ]);
     expect(env.state().network.isOnline).toBe(false);
     expect(env.state().error.type).toBe("NetworkFailed");
     expect((await env.serverEntity()).n).toBe(1);
@@ -131,7 +137,9 @@ describe("[H7] NetworkFailed on a push that the server actually saved", () => {
     push.fail(networkFailed()); // ...but the response is lost
     await p;
     expect(env.info().commits).toEqual([A]);
-    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([
+      { ...unreachedEntry(env, env.info().commitIds), commitCount: 1 },
+    ]);
 
     const r = env.repush();
     await flush();
@@ -162,7 +170,9 @@ describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; cou
     const p1 = env.push();
     env.take("push").fail(networkFailed());
     await p1;
-    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([
+      { ...unreachedEntry(env, env.info().commitIds), commitCount: 1 },
+    ]);
     env.commit(B);
     const p2 = env.push();
     const c2 = env.take("push");
@@ -232,7 +242,9 @@ describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; cou
     expect(c2.payload.operations).toEqual([B]);
     c2.fail(networkFailed());
     await p2;
-    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([
+      { ...unreachedEntry(env, env.info().commitIds), commitCount: 1 },
+    ]);
     const r = env.repush();
     await flush();
     const re = env.take("push");
@@ -262,7 +274,9 @@ describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; cou
     await env.take("pull").deliver();
     await pp;
     expect(env.info().commits).toEqual([A]);
-    expect(env.state().unreachedCommits).toEqual([{ ...unreachedEntry(env, env.info().commitIds), commitCount: 1 }]);
+    expect(env.state().unreachedCommits).toEqual([
+      { ...unreachedEntry(env, env.info().commitIds), commitCount: 1 },
+    ]);
 
     env.commit(B); // never attempted
     const r = env.repush();
@@ -336,7 +350,9 @@ describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; cou
     env.take("push").fail(networkFailed());
     await p1;
     const [idA, idB] = env.info().commitIds;
-    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, [idA, idB])]);
+    expect(env.state().unreachedCommits).toEqual([
+      unreachedEntry(env, [idA, idB]),
+    ]);
     env.commit(C);
     const p2 = env.push(1);
     const c2 = env.take("push");
@@ -344,7 +360,9 @@ describe("[H8] unreachedCommits bookkeeping (by operation id since ADR-0007; cou
     await c2.deliver();
     await p2;
     expect(env.info().commits).toEqual([B, C]);
-    expect(env.state().unreachedCommits).toEqual([unreachedEntry(env, [idA, idB])]);
+    expect(env.state().unreachedCommits).toEqual([
+      unreachedEntry(env, [idA, idB]),
+    ]);
     const r = env.repush();
     await flush();
     const re = env.take("push");
@@ -440,13 +458,26 @@ describe("[H9] pushAndCommit", () => {
 describe("[H10] network.requests bookkeeping", () => {
   it("current behavior (OK): interleaved requests (different entities) completing out of order are all removed", async () => {
     const env = await createSyncEnv();
-    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0, tags: [] } });
-    env.store.dispatch(env.actions.follow(ENTITY, other.entity, other.versionId));
+    const other = await env.server.insertAndGet({
+      entityName: ENTITY,
+      value: { n: 0, tags: [] },
+    });
+    env.store.dispatch(
+      env.actions.follow(ENTITY, other.entity, other.versionId)
+    );
     env.commit(A);
-    env.store.dispatch(env.actions.commit({ entityName: ENTITY, id: other.entity.id, operation: A }));
+    env.store.dispatch(
+      env.actions.commit({
+        entityName: ENTITY,
+        id: other.entity.id,
+        operation: A,
+      })
+    );
     const p1 = env.push();
     const c1 = env.take("push");
-    const p2 = env.store.dispatch(env.actions.push({ entityName: ENTITY, id: other.entity.id }));
+    const p2 = env.store.dispatch(
+      env.actions.push({ entityName: ENTITY, id: other.entity.id })
+    );
     const c2 = env.take("push");
     expect(env.state().network.requests).toHaveLength(2);
     c2.fail(badRequest());
@@ -530,13 +561,23 @@ describe("[H11] response ordering inversion", () => {
   it("fixed (was BUG): stale pull response (versionId moved by a VersionDiff meanwhile) is ignored", async () => {
     const env = await createSyncEnv();
     const v0 = env.inserted.versionId;
-    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    const res = await env.server.updateAndGet({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     const pp = env.pull();
     const pull = env.take("pull");
     expect(pull.payload.versionId).toBe(v0);
     await env.store.dispatch({
       type: "phenyl/patch",
-      payload: { entityName: ENTITY, id: env.id, prevVersionId: v0, versionId: res.versionId, operation: C },
+      payload: {
+        entityName: ENTITY,
+        id: env.id,
+        prevVersionId: v0,
+        versionId: res.versionId,
+        operation: C,
+      },
       tag: "patch-tag",
     });
     expect(env.info().origin.n).toBe(100);
@@ -549,9 +590,20 @@ describe("[H11] response ordering inversion", () => {
 });
 
 describe("[core] stale responses (versionId moved while a request is in flight)", () => {
-  const patchAction = (env: any, prevVersionId: string, versionId: string, operation: any) => ({
+  const patchAction = (
+    env: any,
+    prevVersionId: string,
+    versionId: string,
+    operation: any
+  ) => ({
     type: "phenyl/patch",
-    payload: { entityName: ENTITY, id: env.id, prevVersionId, versionId, operation },
+    payload: {
+      entityName: ENTITY,
+      id: env.id,
+      prevVersionId,
+      versionId,
+      operation,
+    },
     tag: "patch-tag",
   });
 
@@ -562,7 +614,11 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     const p = env.push();
     const push = env.take("push");
     // Another client updates the entity; its VersionDiff arrives first.
-    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    const res = await env.server.updateAndGet({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     await env.store.dispatch(patchAction(env, v0, res.versionId, C));
     expect(env.info().origin.n).toBe(100);
     expect(env.head().n).toBe(101);
@@ -594,13 +650,20 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     const action = env.actions.push({ entityName: ENTITY, id: env.id });
     const p = env.store.dispatch(action);
     const push = env.take("push");
-    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    const res = await env.server.updateAndGet({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     await env.store.dispatch(patchAction(env, v0, res.versionId, C));
     await push.deliver();
     await flush();
     env.take("pull").fail(networkFailed());
     await p;
-    expect(env.state().error).toMatchObject({ type: "NetworkFailed", actionTag: action.tag });
+    expect(env.state().error).toMatchObject({
+      type: "NetworkFailed",
+      actionTag: action.tag,
+    });
     expect(env.info().commits).toEqual([]);
     expect(env.info().origin.n).toBe(100); // stays behind until the next pull
   });
@@ -611,7 +674,11 @@ describe("[core] stale responses (versionId moved while a request is in flight)"
     const p = env.pushAndCommit(A);
     await flush();
     const push = env.take("push");
-    const res = await env.server.updateAndGet({ entityName: ENTITY, id: env.id, operation: C });
+    const res = await env.server.updateAndGet({
+      entityName: ENTITY,
+      id: env.id,
+      operation: C,
+    });
     await env.store.dispatch(patchAction(env, v0, res.versionId, C));
     env.commit(B);
     await push.deliver();
@@ -664,9 +731,16 @@ describe("[queue] per-entity serialization of network operations", () => {
     env.commit(A);
     const p1 = env.push();
     const p2 = env.push(); // queued: reads commits when it starts
-    const action = env.actions.commitAndPush({ entityName: ENTITY, id: env.id, operation: B });
+    const action = env.actions.commitAndPush({
+      entityName: ENTITY,
+      id: env.id,
+      operation: B,
+    });
     const p3 = env.store.dispatch(action); // B committed now, push queued after p2
-    expect(env.state().network.requests).toEqual([expect.any(String), action.tag]);
+    expect(env.state().network.requests).toEqual([
+      expect.any(String),
+      action.tag,
+    ]);
     const c1 = env.take("push");
     expect(c1.payload.operations).toEqual([A]);
     await c1.deliver();
@@ -706,7 +780,9 @@ describe("[queue] per-entity serialization of network operations", () => {
     const env = await createSyncEnv();
     env.commit(A);
     const p1 = env.push();
-    const d = env.store.dispatch(env.actions.delete({ entityName: ENTITY, id: env.id }));
+    const d = env.store.dispatch(
+      env.actions.delete({ entityName: ENTITY, id: env.id })
+    );
     expect(() => env.take("delete")).toThrow(/No pending call/);
     await env.take("push").deliver();
     await p1;
@@ -718,12 +794,22 @@ describe("[queue] per-entity serialization of network operations", () => {
 
   it("operations on different entities are not serialized", async () => {
     const env = await createSyncEnv();
-    const other = await env.server.insertAndGet({ entityName: ENTITY, value: { n: 0, tags: [] } });
-    env.store.dispatch(env.actions.follow(ENTITY, other.entity, other.versionId));
+    const other = await env.server.insertAndGet({
+      entityName: ENTITY,
+      value: { n: 0, tags: [] },
+    });
+    env.store.dispatch(
+      env.actions.follow(ENTITY, other.entity, other.versionId)
+    );
     env.commit(A);
     env.push();
-    env.store.dispatch(env.actions.pull({ entityName: ENTITY, id: other.entity.id }));
-    expect(env.controllable.pending.map((c) => c.method)).toEqual(["push", "pull"]);
+    env.store.dispatch(
+      env.actions.pull({ entityName: ENTITY, id: other.entity.id })
+    );
+    expect(env.controllable.pending.map((c) => c.method)).toEqual([
+      "push",
+      "pull",
+    ]);
   });
 });
 
@@ -733,7 +819,12 @@ describe("[queue] entity removed while operations wait in the queue", () => {
     env.commit(A);
     const p1 = env.push();
     const push1 = env.take("push");
-    const queued = [env.push(), env.pushAndCommit(C), env.pull(), env.commitAndPush(B)];
+    const queued = [
+      env.push(),
+      env.pushAndCommit(C),
+      env.pull(),
+      env.commitAndPush(B),
+    ];
 
     const lo = env.store.dispatch(logoutAction(env));
     env.take("logout").respondWith({ ok: 1 });
@@ -769,10 +860,14 @@ describe("[queue] entity removed while operations wait in the queue", () => {
   it("current behavior (OK): an operation on an entity that was never followed still rejects", async () => {
     const env = await createSyncEnv();
     await expect(
-      env.store.dispatch(env.actions.push({ entityName: ENTITY, id: "unknown" }))
+      env.store.dispatch(
+        env.actions.push({ entityName: ENTITY, id: "unknown" })
+      )
     ).rejects.toThrow(/No id found/);
     await expect(
-      env.store.dispatch(env.actions.pull({ entityName: ENTITY, id: "unknown" }))
+      env.store.dispatch(
+        env.actions.pull({ entityName: ENTITY, id: "unknown" })
+      )
     ).rejects.toThrow(/No id found/);
   });
 });

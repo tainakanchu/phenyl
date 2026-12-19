@@ -29,7 +29,10 @@ describe("getStatusCode", () => {
 
   const ok: GeneralResponseData[] = [
     { type: "get", payload: { entity: { id: "a" } } },
-    { type: "updateById", payload: { n: 1, prevVersionId: "v1", versionId: "v2" } },
+    {
+      type: "updateById",
+      payload: { n: 1, prevVersionId: "v1", versionId: "v2" },
+    },
     { type: "delete", payload: { n: 1 } },
     { type: "logout", payload: { ok: 1 } },
   ] as GeneralResponseData[];

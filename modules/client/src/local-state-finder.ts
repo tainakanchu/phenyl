@@ -4,7 +4,7 @@ import {
   EntityNameOf,
   LocalStateOf,
   ResponseEntityOf,
-  IdQuery
+  IdQuery,
 } from "@phenyl/interfaces";
 
 const hasOwn = (object: object, key: string): boolean =>
@@ -112,7 +112,7 @@ export class LocalStateFinder {
 
   static hasDiffBetweenOriginAndHead<
     TM extends GeneralTypeMap,
-    EN extends EntityNameOf<TM>
+    EN extends EntityNameOf<TM>,
   >(state: LocalStateOf<TM>, query: IdQuery<EN>): boolean {
     const head = this.getHeadEntity(state, query);
     const origin = this.getEntityInfo(state, query).origin;

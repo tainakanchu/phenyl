@@ -27,14 +27,22 @@ import { listenOnEphemeralPort } from "../helper";
 describe("SyncTransport implementations (types)", () => {
   it("PhenylHttpClient and the in-memory transport are SyncTransports", () => {
     // For every type map.
-    const asTransport = <TM extends GeneralTypeMap>(c: PhenylHttpClient<TM>): SyncTransport<TM> => c;
-    const http: SyncTransport<GeneralTypeMap> = new PhenylHttpClient<GeneralTypeMap>({
-      url: "http://localhost",
-    });
-    const inMemory: SyncTransport<GeneralTypeMap> = {} as PhenylInMemoryTransport<GeneralTypeMap>;
-    const full: RestApiClient<GeneralTypeMap> = {} as PhenylInMemoryTransport<GeneralTypeMap>;
+    const asTransport = <TM extends GeneralTypeMap>(
+      c: PhenylHttpClient<TM>
+    ): SyncTransport<TM> => c;
+    const http: SyncTransport<GeneralTypeMap> =
+      new PhenylHttpClient<GeneralTypeMap>({
+        url: "http://localhost",
+      });
+    const inMemory: SyncTransport<GeneralTypeMap> =
+      {} as PhenylInMemoryTransport<GeneralTypeMap>;
+    const full: RestApiClient<GeneralTypeMap> =
+      {} as PhenylInMemoryTransport<GeneralTypeMap>;
     // @ts-expect-error a SyncTransport needs push / pull / login / logout / delete
-    const missing: SyncTransport<GeneralTypeMap> = { push: http.push, pull: http.pull };
+    const missing: SyncTransport<GeneralTypeMap> = {
+      push: http.push,
+      pull: http.pull,
+    };
     expect([asTransport, inMemory, full, missing]).toHaveLength(4);
   });
 });
@@ -61,7 +69,10 @@ function createRestApi() {
       },
       nonUsers: { memo: {} },
     } as any,
-    { entityClient: dbClient as any, sessionClient: dbClient.createSessionClient() }
+    {
+      entityClient: dbClient as any,
+      sessionClient: dbClient.createSessionClient(),
+    }
   );
   return { dbClient, restApi };
 }
@@ -144,11 +155,18 @@ async function runScenario(
     )
   );
   steps.pull = await attempt(() =>
-    transport.pull({ entityName: "memo", id: memo.id, versionId: v0 } as any, sessionId)
+    transport.pull(
+      { entityName: "memo", id: memo.id, versionId: v0 } as any,
+      sessionId
+    )
   );
   steps.pullFull = await attempt(() =>
     transport.pull(
-      { entityName: "memo", id: memo.id, versionId: "unknown-version-id-0000" } as any,
+      {
+        entityName: "memo",
+        id: memo.id,
+        versionId: "unknown-version-id-0000",
+      } as any,
       sessionId
     )
   );
@@ -159,7 +177,10 @@ async function runScenario(
     transport.delete({ entityName: "memo", id: memo.id } as any, sessionId)
   );
   steps.pullDeleted = await attempt(() =>
-    transport.pull({ entityName: "memo", id: memo.id, versionId: v0 } as any, sessionId)
+    transport.pull(
+      { entityName: "memo", id: memo.id, versionId: v0 } as any,
+      sessionId
+    )
   );
   steps.logout = await attempt(() =>
     transport.logout(
@@ -212,7 +233,11 @@ describe("createInMemoryTransport behaves like PhenylHttpClient", () => {
     // The scenario exercises successes of every method, and server errors of push, pull and login.
     const steps = (viaHttp as any)[0].local;
     expect(steps.login.result).toBeDefined();
-    expect(steps.loginFailure).toMatchObject({ error: true, isError: true, at: "server" });
+    expect(steps.loginFailure).toMatchObject({
+      error: true,
+      isError: true,
+      at: "server",
+    });
     expect(steps.push.result).toBeDefined();
     expect(steps.pushStale).toMatchObject({ error: true, type: "BadRequest" });
     expect(steps.delete.result).toBeDefined();

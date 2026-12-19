@@ -5,7 +5,7 @@ import {
   IdQuery,
   IdsQuery,
   Key,
-  WhereQuery
+  WhereQuery,
 } from "@phenyl/interfaces";
 import { retrieve, sortByNotation } from "sp2";
 
@@ -13,8 +13,9 @@ import { retrieve, sortByNotation } from "sp2";
  *
  */
 
-export default class PhenylStateFinder<M extends GeneralEntityMap>
-  implements EntityStateFinder<M> {
+export default class PhenylStateFinder<
+  M extends GeneralEntityMap,
+> implements EntityStateFinder<M> {
   state: EntityState<M>;
 
   constructor(state: EntityState<M>) {
@@ -75,7 +76,7 @@ export default class PhenylStateFinder<M extends GeneralEntityMap>
       throw new Error(`entityName: "${entityName}" is not found.`);
     }
 
-    return Object.keys(pool).map(key => pool[key]);
+    return Object.keys(pool).map((key) => pool[key]);
   }
   /**
    *
@@ -130,10 +131,10 @@ export default class PhenylStateFinder<M extends GeneralEntityMap>
   ): M[EN][] {
     const { ids, entityName } = query; // TODO: handle error
 
-    return ids.map(id =>
+    return ids.map((id) =>
       this.get(state, {
         entityName,
-        id
+        id,
       })
     );
   }

@@ -97,7 +97,11 @@ describe("ConfirmedOperations", () => {
     const r = new ConfirmedOperations();
     expect(r.capacityPerEntity).toBe(1000);
     const first = Array.from({ length: 1000 }, (_, i) => `id${i}`);
-    r.add("e/1", first, first.map((_, i) => op(i)));
+    r.add(
+      "e/1",
+      first,
+      first.map((_, i) => op(i))
+    );
     r.add("e/1", ["id1000"], [op(1000)]);
     expect(r.of("e/1").size).toBe(1000);
     expect(r.of("e/1").has("id0")).toBe(false);
@@ -113,7 +117,9 @@ describe("defaultCreateOperationId", () => {
 
   it("uses crypto.randomUUID when available", () => {
     const id = defaultCreateOperationId();
-    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    );
     expect(defaultCreateOperationId()).not.toBe(id);
   });
 
@@ -141,7 +147,9 @@ describe("defaultCreateOperationId", () => {
 
   it("uses crypto.getRandomValues when crypto.randomUUID is missing", () => {
     const real = globalThis.crypto;
-    const getRandomValues = vi.fn((array: Uint8Array) => real.getRandomValues(array));
+    const getRandomValues = vi.fn((array: Uint8Array) =>
+      real.getRandomValues(array)
+    );
     vi.stubGlobal("crypto", { getRandomValues });
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     try {

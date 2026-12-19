@@ -18,7 +18,7 @@ export function shallowMap(
   return ret;
 }
 export const pkgDir = (name: string): string => {
-  const dir = (require.resolve.paths(name) || []).find(p =>
+  const dir = (require.resolve.paths(name) || []).find((p) =>
     fs.existsSync(path.join(p, name, "package.json"))
   );
 

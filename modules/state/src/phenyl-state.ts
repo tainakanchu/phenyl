@@ -10,7 +10,7 @@ import {
   IdsQuery,
   Key,
   MultiUpdateCommand,
-  WhereQuery
+  WhereQuery,
 } from "@phenyl/interfaces";
 
 import { GeneralUpdateOperation } from "sp2";
@@ -26,7 +26,8 @@ export type PhenylStateParams<M extends GeneralEntityMap> = {
  */
 
 export default class PhenylState<M extends GeneralEntityMap>
-  implements EntityState<M>, EntityStateFinder<M>, EntityStateUpdater<M> {
+  implements EntityState<M>, EntityStateFinder<M>, EntityStateUpdater<M>
+{
   pool: EntityPool<M>;
 
   constructor(plain: PhenylStateParams<M> = {}) {

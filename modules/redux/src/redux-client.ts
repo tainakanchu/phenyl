@@ -97,9 +97,9 @@ export type ReduxPhenylClientOptions = {
  *
  * The sync logic is that of the middleware's engine: this client holds none.
  */
-export class ReduxPhenylClient<TM extends GeneralTypeMap>
-  implements EntityHandleTarget<TM>
-{
+export class ReduxPhenylClient<
+  TM extends GeneralTypeMap,
+> implements EntityHandleTarget<TM> {
   readonly reduxStore: ReduxStoreLike;
   readonly storeKey: string;
   /**

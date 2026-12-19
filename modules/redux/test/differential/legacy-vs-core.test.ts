@@ -78,7 +78,10 @@ const rootOf = (info: Info): any => ({
 });
 
 /** Applies a LocalStateUpdater operation and returns the resulting entity info. */
-const runLegacy = (info: Info, makeOp: (root: any) => GeneralUpdateOperation): Info => {
+const runLegacy = (
+  info: Info,
+  makeOp: (root: any) => GeneralUpdateOperation
+): Info => {
   const root = rootOf(info);
   const next: any = update(root, makeOp(root));
   return next.entities[EN][ID];
@@ -90,11 +93,18 @@ const countLeadingMatches = (
   pushed: GeneralUpdateOperation[]
 ): number => {
   let i = 0;
-  while (i < commits.length && i < pushed.length && deepEqual(commits[i], pushed[i])) i++;
+  while (
+    i < commits.length &&
+    i < pushed.length &&
+    deepEqual(commits[i], pushed[i])
+  )
+    i++;
   return i;
 };
 
-const isFullPush = (r: PushResult<Doc>): r is Extract<PushResult<Doc>, { entity: Doc }> =>
+const isFullPush = (
+  r: PushResult<Doc>
+): r is Extract<PushResult<Doc>, { entity: Doc }> =>
   r.hasEntity === 1 || r.hasEntity === true;
 
 const isDiffPull = (
@@ -106,7 +116,11 @@ const isDiffPull = (
 // Legacy transitions (what the middleware did before sync-core)
 // ---------------------------------------------------------------------------
 
-function legacyPush(current: Info, sent: SentPush, result: PushResult<Doc>): Info {
+function legacyPush(
+  current: Info,
+  sent: SentPush,
+  result: PushResult<Doc>
+): Info {
   if (isFullPush(result)) {
     return runLegacy(current, (root) =>
       LocalStateUpdater.follow(root, EN, result.entity, result.versionId)
@@ -115,7 +129,12 @@ function legacyPush(current: Info, sent: SentPush, result: PushResult<Doc>): Inf
   return runLegacy(current, (root) =>
     LocalStateUpdater.synchronize(
       root,
-      { entityName: EN, id: ID, operations: result.operations, versionId: result.versionId as string },
+      {
+        entityName: EN,
+        id: ID,
+        operations: result.operations,
+        versionId: result.versionId as string,
+      },
       sent.operations
     )
   );
@@ -149,17 +168,23 @@ export function classifyPush(
   core: { state: Info; outcome: { type: string } }
 ): Category {
   if (deepEqual(legacy, core.state)) return "agree";
-  const isPrefix = findConfirmedPrefixLength(current.commits, sent.operations) >= 0;
+  const isPrefix =
+    findConfirmedPrefixLength(current.commits, sent.operations) >= 0;
 
   if (current.versionId !== sent.baseVersionId || !isPrefix) {
     // Expected: origin / versionId untouched, the confirmed leading commits
     // removed, needsPull reported.
-    const remaining = current.commits.slice(countLeadingMatches(current.commits, sent.operations));
+    const remaining = current.commits.slice(
+      countLeadingMatches(current.commits, sent.operations)
+    );
     const ok =
       core.outcome.type === "stale" &&
       core.state.origin === current.origin &&
       core.state.versionId === current.versionId &&
-      deepEqual(core.state, makeInfo(current.origin, current.versionId as string | null, remaining));
+      deepEqual(
+        core.state,
+        makeInfo(current.origin, current.versionId as string | null, remaining)
+      );
     return ok ? "intentional-bug-fix:stale-response-not-applied" : "unexpected";
   }
 
@@ -168,9 +193,14 @@ export function classifyPush(
     const remaining = current.commits.slice(sent.operations.length);
     const ok =
       core.outcome.type === "applied" &&
-      deepEqual(core.state, makeInfo(result.entity, result.versionId as string, remaining)) &&
+      deepEqual(
+        core.state,
+        makeInfo(result.entity, result.versionId as string, remaining)
+      ) &&
       legacy.commits.length === 0;
-    return ok ? "intentional-bug-fix:full-entity-keeps-remaining-commits" : "unexpected";
+    return ok
+      ? "intentional-bug-fix:full-entity-keeps-remaining-commits"
+      : "unexpected";
   }
   return "unexpected";
 }
@@ -192,9 +222,14 @@ export function classifyPull(
   if (!isDiffPull(result) && current.commits.length > 0) {
     const ok =
       core.outcome.type === "applied" &&
-      deepEqual(core.state, makeInfo(result.entity, result.versionId as string, current.commits)) &&
+      deepEqual(
+        core.state,
+        makeInfo(result.entity, result.versionId as string, current.commits)
+      ) &&
       legacy.commits.length === 0;
-    return ok ? "intentional-bug-fix:full-entity-keeps-remaining-commits" : "unexpected";
+    return ok
+      ? "intentional-bug-fix:full-entity-keeps-remaining-commits"
+      : "unexpected";
   }
   return "unexpected";
 }
@@ -228,25 +263,32 @@ export function classifyPatch(
       core.outcome.type === "applied" &&
       deepEqual(
         core.state,
-        makeInfo(update(current.origin, diff.operation) as Doc, diff.versionId, current.commits)
+        makeInfo(
+          update(current.origin, diff.operation) as Doc,
+          diff.versionId,
+          current.commits
+        )
       );
     return ok ? "intentional-bug-fix:patch-applies-operation" : "unexpected";
   }
   const ok = core.outcome.type === "ignored" && core.state === current;
-  return ok ? "intentional-bug-fix:patch-without-operation-ignored" : "unexpected";
+  return ok
+    ? "intentional-bug-fix:patch-without-operation-ignored"
+    : "unexpected";
 }
 
 // ---------------------------------------------------------------------------
 // Arbitraries
 // ---------------------------------------------------------------------------
 
-const opArb: fc.Arbitrary<GeneralUpdateOperation> = fc.constantFrom<GeneralUpdateOperation>(
-  { $inc: { n: 1 } },
-  { $inc: { n: 10 } },
-  { $set: { n: 5 } },
-  { $push: { tags: "x" } },
-  { $push: { tags: "y" } }
-);
+const opArb: fc.Arbitrary<GeneralUpdateOperation> =
+  fc.constantFrom<GeneralUpdateOperation>(
+    { $inc: { n: 1 } },
+    { $inc: { n: 10 } },
+    { $set: { n: 5 } },
+    { $push: { tags: "x" } },
+    { $push: { tags: "y" } }
+  );
 
 const docArb: fc.Arbitrary<Doc> = fc
   .record({
@@ -269,7 +311,9 @@ const changesArb = fc.record({
   /** Local commits made after sending. */
   later: fc.array(opArb, { maxLength: 2 }),
   /** versionId moved meanwhile (e.g. a VersionDiff or another response). */
-  moved: sometimes(fc.record({ op: opArb, versionId: fc.constantFrom("m1", "m2") })),
+  moved: sometimes(
+    fc.record({ op: opArb, versionId: fc.constantFrom("m1", "m2") })
+  ),
   /** Commits replaced meanwhile (e.g. follow / revert). */
   replaced: sometimes(fc.array(opArb, { maxLength: 3 })),
 });
@@ -282,8 +326,12 @@ type Changes = {
 
 const applyChanges = (atSend: Info, c: Changes): Info => {
   const commits = c.replaced ?? [...atSend.commits, ...c.later];
-  const origin = c.moved ? (update(atSend.origin, c.moved.op) as Doc) : atSend.origin;
-  const versionId = c.moved ? c.moved.versionId : (atSend.versionId as string | null);
+  const origin = c.moved
+    ? (update(atSend.origin, c.moved.op) as Doc)
+    : atSend.origin;
+  const versionId = c.moved
+    ? c.moved.versionId
+    : (atSend.versionId as string | null);
   return makeInfo(origin, versionId, commits);
 };
 
@@ -354,8 +402,12 @@ describe("differential: legacy LocalStateUpdater vs @phenyl/sync-core", () => {
     );
     expect(counts["unexpected"]).toBeUndefined();
     expect(counts["agree"]).toBeGreaterThan(0);
-    expect(counts["intentional-bug-fix:stale-response-not-applied"]).toBeGreaterThan(0);
-    expect(counts["intentional-bug-fix:full-entity-keeps-remaining-commits"]).toBeGreaterThan(0);
+    expect(
+      counts["intentional-bug-fix:stale-response-not-applied"]
+    ).toBeGreaterThan(0);
+    expect(
+      counts["intentional-bug-fix:full-entity-keeps-remaining-commits"]
+    ).toBeGreaterThan(0);
   });
 
   it("pull response: legacy follow/rebase vs applyPullResult", () => {
@@ -387,8 +439,12 @@ describe("differential: legacy LocalStateUpdater vs @phenyl/sync-core", () => {
     );
     expect(counts["unexpected"]).toBeUndefined();
     expect(counts["agree"]).toBeGreaterThan(0);
-    expect(counts["intentional-bug-fix:stale-response-not-applied"]).toBeGreaterThan(0);
-    expect(counts["intentional-bug-fix:full-entity-keeps-remaining-commits"]).toBeGreaterThan(0);
+    expect(
+      counts["intentional-bug-fix:stale-response-not-applied"]
+    ).toBeGreaterThan(0);
+    expect(
+      counts["intentional-bug-fix:full-entity-keeps-remaining-commits"]
+    ).toBeGreaterThan(0);
   });
 
   it("patch: legacy patch vs applyVersionDiff", () => {
@@ -401,7 +457,14 @@ describe("differential: legacy LocalStateUpdater vs @phenyl/sync-core", () => {
         fc.constantFrom<string | null>("v0", "v1", null, "other"),
         fc.constantFrom("w1", "w2"),
         fc.option(opArb, { nil: undefined }),
-        (origin, versionId, commits, prevVersionId, nextVersionId, operation) => {
+        (
+          origin,
+          versionId,
+          commits,
+          prevVersionId,
+          nextVersionId,
+          operation
+        ) => {
           const current = makeInfo(origin, versionId, commits);
           const diff: DiffInput = {
             prevVersionId,
@@ -409,7 +472,11 @@ describe("differential: legacy LocalStateUpdater vs @phenyl/sync-core", () => {
             ...(operation ? { operation } : {}),
           };
           const legacy = runLegacy(current, (root) =>
-            LocalStateUpdater.patch(root, { entityName: EN, id: ID, ...diff } as any)
+            LocalStateUpdater.patch(root, {
+              entityName: EN,
+              id: ID,
+              ...diff,
+            } as any)
           );
           const core = applyVersionDiff(current, diff);
           const category = classifyPatch(current, diff, legacy, core);
@@ -428,8 +495,12 @@ describe("differential: legacy LocalStateUpdater vs @phenyl/sync-core", () => {
     );
     expect(counts["unexpected"]).toBeUndefined();
     expect(counts["agree"]).toBeGreaterThan(0);
-    expect(counts["intentional-bug-fix:patch-applies-operation"]).toBeGreaterThan(0);
-    expect(counts["intentional-bug-fix:patch-without-operation-ignored"]).toBeGreaterThan(0);
+    expect(
+      counts["intentional-bug-fix:patch-applies-operation"]
+    ).toBeGreaterThan(0);
+    expect(
+      counts["intentional-bug-fix:patch-without-operation-ignored"]
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -441,30 +512,52 @@ describe("differential classifiers", () => {
   it("flags a core result that is wrong for its class as unexpected", () => {
     const current = makeInfo(origin, "v0", [A, B]);
     const sent: SentPush = { baseVersionId: "v0", operations: [A] };
-    const result: PushResult<Doc> = { hasEntity: 1, entity: { id: ID, n: 1, tags: [] }, versionId: "r1" };
+    const result: PushResult<Doc> = {
+      hasEntity: 1,
+      entity: { id: ID, n: 1, tags: [] },
+      versionId: "r1",
+    };
     const legacy = legacyPush(current, sent, result);
     const core = applyPushResult(current, sent, result);
     expect(classifyPush(current, sent, result, legacy, core)).toBe(
       "intentional-bug-fix:full-entity-keeps-remaining-commits"
     );
     // A core that drops B too would not be an accepted fix.
-    const wrong = { state: makeInfo(result.entity, "r1", []), outcome: { type: "applied" } };
+    const wrong = {
+      state: makeInfo(result.entity, "r1", []),
+      outcome: { type: "applied" },
+    };
     const legacyKeeping = makeInfo(result.entity, "r1", [B]);
-    expect(classifyPush(current, sent, result, legacyKeeping, wrong)).toBe("unexpected");
+    expect(classifyPush(current, sent, result, legacyKeeping, wrong)).toBe(
+      "unexpected"
+    );
   });
 
   it("a disagreement on a normal diff push is unexpected", () => {
     const current = makeInfo(origin, "v0", [A]);
     const sent: SentPush = { baseVersionId: "v0", operations: [A] };
-    const result: PushResult<Doc> = { hasEntity: 0, operations: [], versionId: "r1" };
+    const result: PushResult<Doc> = {
+      hasEntity: 0,
+      operations: [],
+      versionId: "r1",
+    };
     const legacy = legacyPush(current, sent, result);
-    const wrong = { state: makeInfo(origin, "r1", []), outcome: { type: "applied" } };
-    expect(classifyPush(current, sent, result, legacy, wrong)).toBe("unexpected");
+    const wrong = {
+      state: makeInfo(origin, "r1", []),
+      outcome: { type: "applied" },
+    };
+    expect(classifyPush(current, sent, result, legacy, wrong)).toBe(
+      "unexpected"
+    );
   });
 
   it("patch: only the known legacy bug shape is accepted", () => {
     const current = makeInfo(origin, "v0", []);
-    const diff: DiffInput = { prevVersionId: "v0", versionId: "w1", operation: A };
+    const diff: DiffInput = {
+      prevVersionId: "v0",
+      versionId: "w1",
+      operation: A,
+    };
     const legacy = runLegacy(current, (root) =>
       LocalStateUpdater.patch(root, { entityName: EN, id: ID, ...diff } as any)
     );
@@ -476,20 +569,29 @@ describe("differential classifiers", () => {
       "intentional-bug-fix:patch-applies-operation"
     );
     // A core that bumps versionId without applying the op is not a fix.
-    const wrong = { state: makeInfo(origin, "w1", []), outcome: { type: "applied" } };
+    const wrong = {
+      state: makeInfo(origin, "w1", []),
+      outcome: { type: "applied" },
+    };
     expect(classifyPatch(current, diff, legacy, wrong)).toBe("unexpected");
   });
 
   it("stale pull: core must leave the state untouched", () => {
     const current = makeInfo(origin, "v1", [A]);
     const sent: SentPull = { baseVersionId: "v0" };
-    const result: PullResult<Doc> = { pulled: 1, operations: [B], versionId: "r1" };
+    const result: PullResult<Doc> = {
+      pulled: 1,
+      operations: [B],
+      versionId: "r1",
+    };
     const legacy = legacyPull(current, result);
     const core = applyPullResult(current, sent, result);
     expect(classifyPull(current, sent, result, legacy, core)).toBe(
       "intentional-bug-fix:stale-response-not-applied"
     );
     const wrong = { state: { ...current }, outcome: { type: "stale" } };
-    expect(classifyPull(current, sent, result, legacy, wrong)).toBe("unexpected");
+    expect(classifyPull(current, sent, result, legacy, wrong)).toBe(
+      "unexpected"
+    );
   });
 });
