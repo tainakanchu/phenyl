@@ -101,13 +101,13 @@ describe("Integration", () => {
   });
 
   it("should be use entities", () => {
-    // @ts-ignore entityName cannot contain "dummy001" and "dummy002"
+    // @ts-expect-error "dummy001" and "dummy002" are deliberately not in the entity map
     store.dispatch(actions.useEntities(["patient", "dummy001", "dummy002"]));
     const { entities } = store.getState().phenyl;
     assert.strictEqual(Object.keys(entities.patient).length, 1);
-    // @ts-ignore entities has dummy
+    // @ts-expect-error registered at runtime by useEntities() above
     assert.deepStrictEqual(entities.dummy001, {});
-    // @ts-ignore entities has dummy
+    // @ts-expect-error registered at runtime by useEntities() above
     assert.deepStrictEqual(entities.dummy002, {});
   });
 

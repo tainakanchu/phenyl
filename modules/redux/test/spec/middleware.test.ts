@@ -180,9 +180,8 @@ describe("middlewareHandler", () => {
 
         const afterState = middlewareHandler.state;
         assert.strictEqual(originPatient.entity.name, "Shingo Suzuki");
-        const { origin, commits } = afterState.entities.patient[
-          insertedPatient.entity.id
-        ];
+        const { origin, commits } =
+          afterState.entities.patient[insertedPatient.entity.id];
         assert.strictEqual(afterState.unreachedCommits.length, 0);
         assert.strictEqual(origin.name, "Shingo Suzuki");
         assert.strictEqual(commits.length, 0);
@@ -205,9 +204,8 @@ describe("middlewareHandler", () => {
 
         const afterState = middlewareHandler.state;
         assert.strictEqual(originPatient.entity.name, "Shin Suzuki");
-        const { origin, commits } = afterState.entities.patient[
-          insertedPatient.entity.id
-        ];
+        const { origin, commits } =
+          afterState.entities.patient[insertedPatient.entity.id];
         assert.strictEqual(afterState.unreachedCommits.length, 1);
         assert.strictEqual(origin.name, "Shin Suzuki");
         assert.strictEqual(commits.length, 1);
@@ -368,7 +366,6 @@ describe("middlewareHandler", () => {
           tag: "",
         };
 
-        // @ts-ignore The action of the return value of followAll has payload
         const { type, payload } = await middlewareHandler.followAll(actions);
         assert.strictEqual(type, "phenyl/assign");
         assert.deepStrictEqual(
@@ -758,7 +755,8 @@ describe("middlewareHandler", () => {
                 email: "shinout@example.com",
                 id: insertedPatient.entity.id,
               },
-              [`entities.patient.${insertedPatient.entity.id}.versionId`]: "new versionId",
+              [`entities.patient.${insertedPatient.entity.id}.versionId`]:
+                "new versionId",
               [`entities.patient.${insertedPatient.entity.id}.head`]: null,
             },
           },
