@@ -31,6 +31,10 @@
       "require": {
         "types": "./lib/index.d.ts",
         "default": "./lib/index.js"
+      },
+      "default": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
       }
     },
     "./react": {
@@ -41,6 +45,10 @@
       "require": {
         "types": "./lib/react.d.ts",
         "default": "./lib/react.js"
+      },
+      "default": {
+        "types": "./lib/react.d.ts",
+        "default": "./lib/react.js"
       }
     },
     "./web": {
@@ -49,6 +57,10 @@
         "default": "./lib/esm/web.js"
       },
       "require": {
+        "types": "./lib/web.d.ts",
+        "default": "./lib/web.js"
+      },
+      "default": {
         "types": "./lib/web.d.ts",
         "default": "./lib/web.js"
       }

@@ -29,6 +29,10 @@
       "require": {
         "types": "./lib/index.d.ts",
         "default": "./lib/index.js"
+      },
+      "default": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
       }
     },
     "./in-memory": {
@@ -37,6 +41,10 @@
         "default": "./lib/esm/in-memory.js"
       },
       "require": {
+        "types": "./lib/in-memory.d.ts",
+        "default": "./lib/in-memory.js"
+      },
+      "default": {
         "types": "./lib/in-memory.d.ts",
         "default": "./lib/in-memory.js"
       }

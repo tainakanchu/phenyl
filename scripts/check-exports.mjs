@@ -141,6 +141,14 @@ for (const [dir, pkg] of publicPackages()) {
     if (!value.require || !value.import) {
       problems.push(`exports["${key}"] lacks a require or import condition`);
     }
+    // Fallback for resolvers with neither condition: the CommonJS build.
+    const keys = Object.keys(value);
+    if (
+      keys.at(-1) !== "default" ||
+      JSON.stringify(value.default) !== JSON.stringify(value.require)
+    ) {
+      problems.push(`exports["${key}"] lacks a last "default" = "require"`);
+    }
   }
   const main = entries.find(([key]) => key === ".");
   if (!main) problems.push(`no "." export`);

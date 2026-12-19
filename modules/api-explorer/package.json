@@ -31,6 +31,10 @@
       "require": {
         "types": "./lib/PhenylApiExplorer.d.ts",
         "default": "./lib/PhenylApiExplorer.js"
+      },
+      "default": {
+        "types": "./lib/PhenylApiExplorer.d.ts",
+        "default": "./lib/PhenylApiExplorer.js"
       }
     },
     "./lib/*.js": {
