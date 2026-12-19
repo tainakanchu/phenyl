@@ -63,7 +63,7 @@ tsdown / tsup（rolldown / esbuild でバンドルし、`.d.ts` は別のプラ�
 - `.d.ts` が tsc の出力ではなくなる。`check:dts` で検査してきた宣言と同じものを配布できる保証がなくなる。
 - バンドルするとモジュール構成が変わり、`lib/*` の deep import を保てない。
 
-相対 import はソースに `.js` 拡張子を付ける（別コミット。CommonJS の出力は変わらない）。
+相対 import はソースに `.js` 拡張子を付ける（別コミット。CommonJS の出力の `require` にも `.js` が付くが、解決先は変わらない）。
 `rewriteRelativeImportExtensions` は `.ts` 拡張子の import を書き換えるだけで、拡張子の無い import には効かない。
 `module: nodenext` で ESM を出力するには、ソースのパッケージを `"type": "module"` にする必要がある。
 ESM 出力の型検査は `bundler` 解決で行うため、拡張子の付け忘れはコンパイラでは見つからない。そこで `check:exports` が
@@ -84,6 +84,13 @@ CommonJS 専用の依存の default import は、両方の出力で同じ値に�
 - 依存する側（`react` → `client`、`redux` → `client`、`devtools` → `client`）は、どちらの形式で読み込まれても同じ `@phenyl/client` を使う。
   devtools の recorder は engine に直接つながるので、engine が一つなら devtools のリスナーも分かれない。
 - 代償: この 3 パッケージは、ESM として読み込んでも中身は CommonJS で、バンドラの tree-shaking は効かない。
+
+`SINGLE_INSTANCE` の 3 パッケージは依存（`utils` / `sync-core` / `http-rules` / `interfaces`）も常に CommonJS 版を読む。
+そのため、`@phenyl/utils` などを自分でも `import` する ESM のアプリでは、利用者が `require` と `import` を混ぜなくても、
+これらの依存は構造上 2 つ読み込まれる。これらはモジュール単位の状態を持たず、パッケージ間で受け渡す値は
+コピーをまたいでも通じる形にしている（エラーの判定は `type` / `at` の文字列、`writeResult` は `detail` のプレーンオブジェクト、
+`markedServerErrorJSON` の元の Error は `Symbol.for` のキー）。`check:exports` は、ESM 版の `@phenyl/utils` が作った値を
+`@phenyl/client`（CommonJS 版の `@phenyl/utils` を使う）が正しく扱えることも確認する。
 
 その他の 18 パッケージは ESM を実際にコンパイルして配布し、hazard を受け入れる。モジュール単位の状態を持たず、
 ライブラリ自身もパッケージをまたいだ `instanceof` を使わないため、2 つ読み込まれても動作は変わらない。
@@ -122,7 +129,8 @@ CommonJS 専用の依存の default import は、両方の出力で同じ値に�
 - `pnpm check:exports`（`scripts/check-exports.mjs`）: 全パッケージの全 entry を Node.js で `require()` と `import()` し、
   解決先（`lib/` と `lib/esm/`）、`main` / `module` との一致、export 名の一致、`SINGLE_INSTANCE` の同一性、
   ルート shim と `lib/*` の deep import を確認する。`lib/esm` の拡張子の無い相対 import と、
-  CommonJS interop に依存する振る舞い（`standards` の既定の `encrypt`）も検査する。
+  CommonJS interop に依存する振る舞い（`standards` の既定の `encrypt`、`api-explorer` の `.cts` を経由した
+  `@phenyl/api-explorer-client` の探索）と、上記のコピーをまたいだ値の受け渡しも検査する。
 - `pnpm check:pack`（`scripts/check-pack.mjs`）: `pnpm pack` した tarball に `src/` / `test/` / 設定ファイルが無く、
   マニフェストが名指しするパス（`main` / `module` / `types` / `browser` / `exports` / `files`）がすべて含まれることを確認し、
   `@arethetypeswrong/cli`（0.18.6。`minimumReleaseAge` を満たす最新）で node10 / node16（CommonJS・ESM）/ bundler の型解決を検査する。
