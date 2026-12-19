@@ -39,10 +39,10 @@
 
   client の engine が持つ確認済み id のレジストリ（`confirmedOf`）や devtools のリスナーは engine / recorder のインスタンスごとの状態で、
   モジュール単位ではない。分かれるとすれば engine を含む `@phenyl/client` そのものが 2 つになる場合である。
-- 実例として、この変更の途中で `exports` に `import` / `require` を加えたところ、Vitest 5（Vite 8）が同じテスト実行の中で、
-  `@phenyl/state` などを import 元によって ESM 版・CommonJS 版の両方に解決した（環境変数でレポーターが変わると結果も変わった）。
-  `memory-db` のテストで `PhenylSessionClient` の `instanceof` が外れた。hazard は「利用者が `require` と `import` を混ぜたとき」だけの話ではなく、
-  ツール側の解決でも起きる。
+- この変更の途中で一度、Vitest 5（Vite 8）の実行で `memory-db` のテストの `PhenylSessionClient` の `instanceof` が外れ、
+  `@phenyl/state` などが CommonJS 版として読み込まれているのを観測した。ただし原因は特定できず、その後は再現しない
+  （turbo 経由・環境変数を変えた実行・Node.js 22 で繰り返し実行し、解決先は一貫して `lib/esm`）。ツールの解決で
+  2 つのコピーができるという確証は無い。
 
 ## Decision
 
@@ -86,8 +86,10 @@ CommonJS 専用の依存の default import は、両方の出力で同じ値に�
 - 代償: この 3 パッケージは、ESM として読み込んでも中身は CommonJS で、バンドラの tree-shaking は効かない。
 
 `SINGLE_INSTANCE` の 3 パッケージは依存（`utils` / `sync-core` / `http-rules` / `interfaces`）も常に CommonJS 版を読む。
-そのため、`@phenyl/utils` などを自分でも `import` する ESM のアプリでは、利用者が `require` と `import` を混ぜなくても、
-これらの依存は構造上 2 つ読み込まれる。これらはモジュール単位の状態を持たず、パッケージ間で受け渡す値は
+一方、ESM を実際に配布するパッケージ（`http-client` / `websocket-client` / `devtools` など）を `import` すると、それらの依存は ESM 版になる。
+そのため `client` や `redux` と ESM 配布のパッケージを組み合わせる ESM のアプリでは（利用者が `require` と `import` を混ぜなくても）、
+`utils` / `sync-core` / `http-rules` / `interfaces` が CommonJS 版と ESM 版の 2 つ読み込まれる。代償はバンドルの大きさだけである:
+これらはモジュール単位の状態を持たず、パッケージ間で受け渡す値は
 コピーをまたいでも通じる形にしている（エラーの判定は `type` / `at` の文字列、`writeResult` は `detail` のプレーンオブジェクト、
 `markedServerErrorJSON` の元の Error は `Symbol.for` のキー）。`check:exports` は、ESM 版の `@phenyl/utils` が作った値を
 `@phenyl/client`（CommonJS 版の `@phenyl/utils` を使う）が正しく扱えることも確認する。
@@ -106,7 +108,9 @@ CommonJS 専用の依存の default import は、両方の出力で同じ値に�
 "exports": {
   ".": {
     "import": { "types": "./lib/esm/index.d.ts", "default": "./lib/esm/index.js" },
-    "require": { "types": "./lib/index.d.ts", "default": "./lib/index.js" }
+    "require": { "types": "./lib/index.d.ts", "default": "./lib/index.js" },
+    // どちらの条件も使わないリゾルバ向けの最後の候補: CommonJS 版
+    "default": { "types": "./lib/index.d.ts", "default": "./lib/index.js" }
   },
   // exports を持っていなかった 19 パッケージだけ: 従来の deep import を CommonJS のまま残す
   "./lib/*.js": { "types": "./lib/*.d.ts", "default": "./lib/*.js" },
@@ -118,7 +122,8 @@ CommonJS 専用の依存の default import は、両方の出力で同じ値に�
 - 条件は形式ごとに `types` を入れ子にする（`import` → `lib/esm` の宣言、`require` → `lib/` の宣言）。
 - `client` の `./in-memory`、`devtools` の `./react` / `./web` も同じ形にする。ルートの shim は CommonJS 版を指したまま残す。
 - `lib/*` の deep import は公開 API ではないが、`exports` を加えると使えなくなるため残す（CommonJS のみ）。
-  `client` / `devtools` には従来から無いので加えない。
+  `client` / `devtools` には従来から無いので加えない。パターンなので `lib/esm/*` も同じ経路で解決できる（ESM 版のファイル）。
+  ディレクトリとしての `@phenyl/x/lib`（`lib/index.js` の暗黙の解決）は `exports` のパターンでは解決できなくなる。
 - `"sideEffects": false` を全パッケージに付ける（import 時に副作用のあるモジュールは無い）。
 - `websocket-client`: `types` を `lib/index.d.ts` にし（D15）、`browser` マップを両方の出力のファイル
   （`./lib/websocket.js`、`./lib/esm/websocket.js` → `*.browser.js`）に向ける。
@@ -139,17 +144,18 @@ CommonJS 専用の依存の default import は、両方の出力で同じ値に�
   node16 / nodenext の出力を Node.js で実行する。turbo の `test` で実行する。
 - `check:dts` は `exports` の入れ子の条件をたどり、ESM の宣言も検査する。D15 の既知の例外は削除した。
 
-### 5. テストは CommonJS 版に対して実行する
+### 5. テストは ES modules 版に対して実行する
 
-`vitest.shared.mts` は `@phenyl/*` を各 export の `require` のファイルに明示的に alias する。Vite に任せると、
-上記のとおり同じ実行の中で両方の版に解決されることがあるため。テストの対象はこれまでと同じ CommonJS 版になり、
-ESM 版は `check:exports` / `check:pack` / `ts-consumer-tests` で検証する。
+Vitest は `@phenyl/*` を `exports` の `import` 条件で解決し、`lib/esm` を Node.js にそのまま読ませる。
+テストは依存パッケージの ESM 版（`SINGLE_INSTANCE` の 3 パッケージは、その ESM entry の裏の CommonJS 版）を使う。
+CommonJS の entry は `check:exports` / `check:pack` / `ts-consumer-tests` で検証する。
 
 ## Consequences
 
 - 利用者から見た破壊的変更（5.0.0。changeset と `migration.md` に記載）:
   - `exports` を持たなかった 19 パッケージに `exports` が付き、`lib/` 以外のパス（`@phenyl/x/src/...` など。もともと配布していない）は解決できなくなる。
-    `lib/*` の deep import は残る（ESM から読んでも CommonJS 版）。
+    `lib/*` の deep import は残る（ESM から読んでも CommonJS 版）。ただしディレクトリとしての `require("@phenyl/x/lib")` は解決できない。
+    `@phenyl/api-explorer/lib/utils` の `pkgDir` は `lib/package-dir.cjs` に移したが、`lib/utils` からも再 export する。
   - Node.js の ESM から default export を持つパッケージ（`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`）を
     default import すると、従来の `module.exports` オブジェクトではなくクラスそのものになる。`.default` で取り出していたコードは修正が要る。
   - `module` フィールドとバンドラの `import` 条件が ESM 版を指す。18 パッケージはバンドラが CommonJS の代わりに ESM のコードを読む。

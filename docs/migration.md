@@ -34,11 +34,11 @@ ES modules 版（`lib/esm/`）を読む。型は形式ごとの宣言を読む�
 
 | 項目 | 旧 | 新 | 利用者への影響 |
 |---|---|---|---|
-| `exports` | `client` / `devtools` のみ | **全パッケージ** | `exports` を持たなかったパッケージは `lib/*` の deep import（例: `@phenyl/redux/lib/middleware`）を残す。読み込まれるのは CommonJS 版（`import` しても）。それ以外のパッケージ内のパスは解決できなくなる（`src/` などはもともと配布していない）。deep import は公開 API ではないので、index から import できるものはそちらに移すこと |
+| `exports` | `client` / `devtools` のみ | **全パッケージ**（`import` / `require` / 最後の `default` = CommonJS） | `exports` を持たなかったパッケージは `lib/*` の deep import（例: `@phenyl/redux/lib/middleware`）を残す。読み込まれるのは CommonJS 版（`import` しても）。それ以外のパッケージ内のパスは解決できなくなる（`src/` などはもともと配布していない）。ディレクトリとしての `require("@phenyl/x/lib")` も解決できなくなる（`@phenyl/x` を使う）。パターンなので `@phenyl/x/lib/esm/...` も解決できるが、ESM 版の内部ファイルで公開 API ではない。`@phenyl/api-explorer/lib/utils` の `pkgDir` は引き続き使える（`lib/package-dir.cjs` から再 export）。deep import は公開 API ではないので、index から import できるものはそちらに移すこと |
 | Node.js の ESM からの default import（`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`） | `module.exports` オブジェクト（`.default` にクラス） | **クラスそのもの** | `(await import("@phenyl/http-client")).default.default` や `X.default` のように取り出していたコードは `.default` を外す。CommonJS とバンドラ経由の利用は変わらない |
 | `module` フィールド | CommonJS のファイル | ES modules 版 | `exports` を読まず `module` を読むバンドラは ES modules 版を使う |
 | `client` / `react` / `redux` | CommonJS | ES modules の entry は CommonJS 版を再 export する | `import` と `require` が混在しても engine・React context・エラークラス（`UnreadablePersistedStateError` など）は一つ。ES modules として読んでも tree-shaking は効かない |
-| その他のパッケージ | CommonJS | ES modules 版を別にコンパイル | 同じプロセスで `require` と `import` を混ぜると 2 つのコピーになる。状態は持たないので動作は変わらないが、クラスの `instanceof` 判定（例: `PhenylSessionClient`）は外れることがある。混ぜないこと。なお `client` / `react` / `redux` は依存（`utils` / `sync-core` など）の CommonJS 版を読むため、それらを自分でも `import` する ESM のアプリでは依存が 2 つ読み込まれる（受け渡す値はコピーをまたいで通じる。ADR-0018） |
+| その他のパッケージ | CommonJS | ES modules 版を別にコンパイル | 同じプロセスで `require` と `import` を混ぜると 2 つのコピーになる。状態は持たないので動作は変わらないが、クラスの `instanceof` 判定（例: `PhenylSessionClient`）は外れることがある。混ぜないこと。なお `client` / `react` / `redux` は依存（`utils` / `sync-core` / `http-rules` / `interfaces`）の CommonJS 版を読み、ESM 配布のパッケージ（`http-client` / `websocket-client` / `devtools` など）は ESM 版を読む。両方を `import` する ESM のアプリではこれらの依存が 2 つ読み込まれ、バンドルが大きくなる（状態は持たず、受け渡す値はコピーをまたいで通じるので動作は変わらない。ADR-0018） |
 | `"sideEffects"` | `devtools` のみ `false` | 全パッケージ `false` | バンドラが未使用のモジュールを除ける |
 | `websocket-client` の `types` / `browser` | 存在しないパス（D15） | `lib/index.d.ts`、両方の出力の `websocket.browser.js` | TypeScript で型が得られる。ブラウザ向けバンドルはグローバルの `WebSocket` を使う |
 
