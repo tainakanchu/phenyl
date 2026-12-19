@@ -82,7 +82,7 @@ store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "discard")); /
 事象のための action は dispatch しない（Redux DevTools に流したい場合は `onSyncEvent` の中でアプリの action を dispatch する）。
 request 単位の事象（ADR-0016）は `onDevtoolsEvent` で読める。`@phenyl/devtools` の `createSyncRecorder(client)` や
 `connectReduxDevtools(client)` に Redux-backed client をそのまま渡せる（store の DevTools の `phenyl/*` action とは別のインスタンスで表示）。
-`discardLocal` は `phenyl/follow`（確定済みの origin）と `phenyl/pull`、`keepLocal` / `retryPush` は `phenyl/push`（必要なら先に `phenyl/resolveUnknown`）を dispatch する。
+`discardLocal` は `phenyl/follow`（確定済みの origin）と `phenyl/pull`、`keepLocal` / `retryPush` は `phenyl/push`（`retryPush` は `acceptDoubleApply: true` のときだけ先に `phenyl/resolveUnknown`）を dispatch する。
 
 ## Installation
 

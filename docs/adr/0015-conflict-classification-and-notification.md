@@ -54,8 +54,11 @@ Unauthorized / Forbidden → その他の BadRequest → それ以外は競合�
 
 ### 変更パスと重なり（sync-core、純関数）
 
-- `changedPaths(op)`: sp2 の全 16 演算子。演算子なしは `$set`。`$rename` は元のパスと改名先（同じ親の下の新しい名前）の両方。
-  パスは `parseDocumentPath` でセグメントに分けて正規化する（`a[0].b` と `a.0.b` は同じ）。
+- `changedPaths(op)`: sp2 の全 16 演算子（`allUpdateOperators`。それ以外の `$` キー、例えばクエリの `$and` は何も変えない。
+  配列の operand も無視）。演算子なしは `$set`。`$rename` は元のパスと改名先の両方。sp2 の改名先は同じ親の下の**文字どおりのキー**
+  （パスではない）なので、`{ "a.b": "x.y" }` の改名先は `a` のキー `"x.y"`。
+  パスは `parseDocumentPath` でセグメントに分けて正規化する（`a[0].b` と `a.0.b` は同じ。数字でない添字 `a[x]` は何も変えない）。
+  出力はドット記法で、セグメント中の `.` と `\` はバックスラッシュでエスケープする（`a\.b` は一つのキー `"a.b"`。`a.x\.y`）。
 - `pathsOverlap`: 同じパスか、セグメント単位の接頭辞（`a.b` と `a.b.c` は重なる、`a.bc` とは重ならない）。
 - `overlappingPaths(local, remote)`: 両側の重なったパス。空なら両者は可換（property test: どちらの順で適用しても同じ文書）。
 

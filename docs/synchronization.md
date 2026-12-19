@@ -363,8 +363,9 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   （Entity と種類ごとに最新の一つ、メモリのみ。LocalState・action・request は増えない）。`state.error` は従来どおり。
 - 消える時: push の確定（失敗の競合と、まだ push していない commits についての `samePath`）、pull の成功（`deleted` と pull で解消する `unknown`）、ブロックの解除（結果不明の `unknown`）、
   Entity の lineage の更新（follow・unfollow・delete・`resolveUnknown`・logout・reset）、`dismissConflict`。
-- 解決の補助は既存の操作の組み合わせ: `keepLocal`（push）、`discardLocal`（確定済み origin で follow し直して pull）、`retryPush`
-  （結果不明なら `resolveUnknown("retry")` の後に push）。
+- 解決の補助は既存の操作の組み合わせ: `keepLocal`（push。`samePath` は確定で消える）、`discardLocal`（確定済み origin で follow し直して pull）、
+  `retryPush`（結果不明があるときは、重複排除が証明済みなら安全な再送として push、そうでなければ拒否。`acceptDoubleApply: true` のときだけ
+  `resolveUnknown("retry")` の後に push）。
 
 ## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
 

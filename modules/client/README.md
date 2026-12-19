@@ -103,14 +103,17 @@ const unsubscribe = client.subscribeConflicts(() => render())
 | `rebased`（通知のみ） | サーバーに他者の操作があったが、ローカルの操作と変更パスが重ならなかった | — |
 | `samePath`（`paths`） | 他者の操作とローカルの操作（送った操作と残っている commits）の変更パスが重なった（`a.b` と `a.b.c` も）。送った操作はサーバーが他者の後に適用済み、まだ push していない commits は push すると他者の後に適用される | まだ push していない commits が関わる: `keepLocal` / `discardLocal` / `dismiss`。送った操作だけ: `dismiss` |
 | `deleted` | 追従中の Entity にサーバーが NotFound（サーバーで削除された） | `unfollow` |
-| `unauthorized`（`reason`） | Unauthorized（`unauthenticated`: セッション無し・失効、`authorize` が false）/ Forbidden（`forbidden`: 定義が投げた） | `reauthenticate` → `retryPush`、`discardLocal` |
-| `invalid` | 検証で拒否された（`"Validation Failed."`、その他の BadRequest）。同じ commits はまた拒否される | `discardLocal` |
+| `unauthorized`（`reason`） | Unauthorized（`unauthenticated`: セッション無し・失効、`authorize` が false）/ Forbidden（`forbidden`: 定義が投げた） | `reauthenticate` → `retryPush`、`discardLocal`（pull の失敗: `reauthenticate` → `pull`、forbidden は `unfollow`） |
+| `invalid` | 検証で拒否された（`"Validation Failed."`、その他の BadRequest）。同じ commits はまた拒否される | `discardLocal`（pull の失敗: `pull`） |
 | `unknown`（`reason`） | 結果不明の push / delete、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト | `resolveUnknown` / `pull` |
 
 - 事象には `source`（`push` / `pull` / `patch` / `delete`）、`tag`（あれば）、整形したエラー（`type` / `at` / `message` / `writeResult` だけ。
   stack と `detail` は含めない）が付く。事象は対応する LocalState の書き込みの直後に配られる。listener の例外は `onSyncListenerError`
   （既定は `console.error`）に報告され、操作は続く。
 - 自分の操作のエコー（送信中の push の VersionDiff、古くなった push の後の pull に含まれる自分の push）は他者の操作として扱わない。
+  push 応答の他者の操作（push の base から push までのもの）は、適用済みかもしれない操作を再送した push のときだけエコーを除く。
+  それ以外では、送った操作と同じ他者の操作（両方が `$inc {n: 1}`）も `samePath` として報告する。
+- 失敗の競合は追従中の Entity についてだけ保持する。
   全体の Entity を返す応答（`hasEntity: 1` など）では `samePath` / `rebased` を判定しない。
 - NetworkFailed は競合ではない（`unreachedCommits` に入り、再送の対象）。
 - 競合は、成り立たなくなったとき（push の確定で失敗の競合と `keepLocal` を勧める `samePath`、pull の成功で `deleted` と pull で解ける `unknown`、ブロックの解除）、
@@ -121,9 +124,9 @@ const unsubscribe = client.subscribeConflicts(() => render())
 
 | メソッド | すること |
 |---|---|
-| `keepLocal(entity)` | `samePath` を消して commits をそのまま push する（サーバーは他者の後に適用する。何もマージしない）。push の outcome で resolve |
+| `keepLocal(entity)` | commits をそのまま push する（サーバーは他者の後に適用する。何もマージしない）。`samePath` は push の確定で消える（失敗・拒否なら残る）。push の outcome で resolve |
 | `discardLocal(entity)` | commits を捨ててサーバーの状態を取る: 確定済みの origin / versionId で follow し直し、pull する。結果不明の push はサーバーで適用されているかもしれない。`deleted` には使わない（unfollow する） |
-| `retryPush(entity)` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明があれば先に `resolveUnknown(entity, "retry")`（二重適用の可能性を受け入れる）。push の outcome で resolve |
+| `retryPush(entity, { acceptDoubleApply? })` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明の push / delete があるときは、既定ではサーバーが重複排除を証明済みのときだけ送り、そうでなければ拒否される（outcome `unknown`、競合は残る）。`acceptDoubleApply: true` のときだけ先に `resolveUnknown(entity, "retry")`（二重適用の可能性を受け入れる）。push の outcome で resolve |
 
 ### Operation ID（ADR-0007）
 
