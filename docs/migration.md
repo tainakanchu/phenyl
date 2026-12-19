@@ -18,7 +18,7 @@
 | 項目 | 旧 | 新 | 利用者への影響 |
 |---|---|---|---|
 | 出力 JS | ES5 + CommonJS | **ES2022** + CommonJS（ESM 出力はまだ無い） | ES2022 を実行できない環境（古いブラウザ、古い React Native / Hermes の構成など）ではアプリ側でトランスパイルが必要。Babel / Metro で `node_modules/@phenyl/*` を変換対象に含める |
-| クラス | ES5 の関数として出力 | **native `class`** | `StandardUserDefinition` / `PhenylRestApiClient` などを継承するアプリが ES5 ターゲット（TS `target: es5` や Babel の class 変換）でコンパイルされていると、`Class constructor X cannot be invoked without 'new'` で失敗する。アプリ側を ES2015 以上のターゲットにするか、`@phenyl/*` も同じ変換に通さないこと |
+| クラス | ES5 の関数として出力 | **native `class`** | `StandardUserDefinition` / `PhenylRestApiClient` などを継承するアプリが ES5 ターゲット（TS `target: es5` や Babel の class 変換）でコンパイルされていると、`Class constructor X cannot be invoked without 'new'` で失敗する。アプリ側を ES2015 以上のターゲットにするか、`@phenyl/*` もアプリと同じ変換に通すこと（継承元も ES5 の関数になれば動く） |
 | `engines.node` | 未指定 | **`>=20`** | Node 18 以前はサポート外 |
 | 型定義 (`.d.ts`) | TS 4.3 で生成 | TS 7 で生成 | 内容は同じ（`declare type` → `type` などの表記のみ）。`/// <reference types="node" />` が付かなくなったため、`http-server` 等の型を使う場合は利用側に `@types/node` が必要（以前も実質必要だった） |
 | `@phenyl/api-explorer-client` | ソースからビルド | **凍結**（ビルド不能な CRA のため。公開済み 4.2.0 をそのまま利用） | `@phenyl/api-explorer` は従来どおり動作（4.2.0 の `build/index.html` を配信） |
