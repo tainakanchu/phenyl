@@ -13,14 +13,14 @@
 import type { ReactNode } from "react";
 import { applyMiddleware, combineReducers, createStore } from "redux";
 import type { AnyAction, Store } from "redux";
-import { createClient } from "@phenyl/client";
+import { createClient, createLocalStore } from "@phenyl/client";
 import type {
   ClientOptions,
   PhenylClient,
   SyncTransport,
 } from "@phenyl/client";
 import { createRedux, createReduxPhenylClient } from "@phenyl/redux";
-import type { GeneralTypeMap } from "@phenyl/interfaces";
+import type { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
 import { createPhenylHooks } from "../src";
 
 export type FrontEnd = "client" | "redux";
@@ -57,9 +57,20 @@ export let lastReduxStore: Store<any> | undefined;
  * `options.store` / `options.createTag` are not supported.
  */
 export function createFrontEndClient<TM extends GeneralTypeMap>(
-  options: ClientOptions<TM>
+  options: ClientOptions<TM>,
+  /**
+   * The LocalState to start from (e.g. restored after a restart): the
+   * store's initial state on "client", the preloaded state on "redux".
+   */
+  initialState?: LocalStateOf<TM>
 ): TestClient<TM> {
-  if (FRONT_END === "client") return createClient<TM>(options);
+  if (FRONT_END === "client") {
+    return createClient<TM>(
+      initialState === undefined
+        ? options
+        : { ...options, store: createLocalStore<TM>(initialState) }
+    );
+  }
   if (options.store || options.createTag) {
     throw new Error(
       "store / createTag are not supported on the redux front-end"
@@ -75,6 +86,7 @@ export function createFrontEndClient<TM extends GeneralTypeMap>(
       phenyl: phenylRedux.reducer as any,
       unrelated: unrelatedReducer,
     }),
+    (initialState === undefined ? undefined : { phenyl: initialState }) as any,
     applyMiddleware(phenylRedux.middleware)
   );
   lastReduxStore = store;
