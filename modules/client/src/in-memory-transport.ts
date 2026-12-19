@@ -68,8 +68,10 @@ export class PhenylInMemoryTransport<
       typeof response.body === "string"
         ? JSON.parse(response.body)
         : jsonCopy(response.body);
-    // @ts-ignore the response is typed by the request, as in PhenylHttpClient
-    return decodeResponse({ ...response, body });
+    // The response is typed by the request, as in PhenylHttpClient.
+    return decodeResponse({ ...response, body }) as
+      | ResponseDataWithTypeMap<TM, MN, N>
+      | ErrorResponseData;
   }
 
   private wait(): Promise<void> {

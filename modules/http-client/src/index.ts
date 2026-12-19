@@ -73,11 +73,12 @@ export default class PhenylHttpClient<
     const { method, headers, path, qsParams, body } = encodeRequest(reqData);
     const qs = stringifyQsParams(qsParams);
     const url = `${this.url}${this.modifyPath(path)}${qs}`;
-    const response = await fetch(
-      url,
-      // @ts-ignore incompatible fetch type and EncodedHttpRequest
-      { method, headers, body }
-    ).catch((e: Error) => {
+    const response = await fetch(url, {
+      method,
+      // encodeRequest() builds the headers with string values only.
+      headers: headers as Record<string, string>,
+      body,
+    }).catch((e: Error) => {
       throw createLocalError(e, "NetworkFailed");
     });
     const encodedResponse = {
@@ -85,8 +86,11 @@ export default class PhenylHttpClient<
       statusCode: response.status,
       headers: response.headers,
     }; // FIXME: headers from polyfilled fetch don't implement Headers API.
-    // @ts-ignore http-client will not receive any types beyond this point
-    return decodeResponse(encodedResponse);
+    // The response is typed by the request: the server answers a request of
+    // method MN for N with the corresponding response data.
+    return decodeResponse(encodedResponse) as
+      | ResponseDataWithTypeMap<TM, MN, N>
+      | ErrorResponseData;
   }
 
   /**
