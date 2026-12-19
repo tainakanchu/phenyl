@@ -98,8 +98,12 @@ describe("changedPaths", () => {
 
   it("an escaped dot stays inside its segment", () => {
     expect(changedPaths({ $set: { "a\\.b": 1 } })).toEqual(["a\\.b"]);
-    expect(overlappingPaths([{ $set: { "a\\.b": 1 } }], [{ $set: { a: 1 } }])).toEqual([]);
-    expect(overlappingPaths([{ $set: { "a\\.b": 1 } }], [{ $set: { "a.b": 1 } }])).toEqual([]);
+    expect(
+      overlappingPaths([{ $set: { "a\\.b": 1 } }], [{ $set: { a: 1 } }])
+    ).toEqual([]);
+    expect(
+      overlappingPaths([{ $set: { "a\\.b": 1 } }], [{ $set: { "a.b": 1 } }])
+    ).toEqual([]);
     expect(pathsOverlap("a\\.b", "a")).toBe(false);
     expect(pathsOverlap("a\\.b.c", "a\\.b")).toBe(true);
   });
@@ -110,7 +114,9 @@ describe("changedPaths", () => {
 
   it("keys that are not update operators, and array operands, contribute nothing", () => {
     expect(changedPaths({ $and: [{ a: 1 }, { b: 2 }] } as any)).toEqual([]);
-    expect(changedPaths({ $where: { a: 1 }, $set: { b: 1 } } as any)).toEqual(["b"]);
+    expect(changedPaths({ $where: { a: 1 }, $set: { b: 1 } } as any)).toEqual([
+      "b",
+    ]);
     expect(changedPaths({ $set: [1, 2] } as any)).toEqual([]);
   });
 });
