@@ -1,0 +1,468 @@
+/**
+ * Conflict classification and notification (ADR-0015), over the real
+ * in-memory server, through both front-ends that expose it:
+ * `createClient` of `@phenyl/client` and the Redux-backed client
+ * (`createReduxPhenylClient`, whose conflicts come from the middleware's
+ * engine).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AnyAction, applyMiddleware, combineReducers, createStore } from "redux";
+import { createServerError } from "@phenyl/utils";
+import { createClient } from "@phenyl/client";
+import type { SyncConflict, SyncEvent } from "@phenyl/client";
+import { createRedux, createReduxPhenylClient } from "../../src";
+import {
+  createSyncServer,
+  ENTITY,
+  flush,
+  networkFailed,
+  SyncEnvOptions,
+} from "../../../client/test/sync-env";
+
+const TIMEOUT = 1000;
+
+type FrontEnd = "client" | "reduxClient";
+const FRONT_ENDS: FrontEnd[] = ["client", "reduxClient"];
+
+async function createEnv(
+  frontEnd: FrontEnd,
+  options: SyncEnvOptions & { requestTimeoutMs?: number } = {}
+) {
+  const base = await createSyncServer(options);
+  const transport = base.controllable.client;
+  let client: any;
+  if (frontEnd === "client") {
+    client = createClient<any>({
+      transport,
+      requestTimeoutMs: options.requestTimeoutMs,
+    });
+  } else {
+    const phenylRedux = createRedux<any>({
+      client: transport,
+      requestTimeoutMs: options.requestTimeoutMs,
+    });
+    const store = createStore(
+      combineReducers({
+        phenyl: (state: any, action: AnyAction) =>
+          phenylRedux.reducer(state, action as any),
+      }),
+      applyMiddleware(phenylRedux.middleware)
+    );
+    client = createReduxPhenylClient(store);
+  }
+  await client.useEntities([ENTITY]);
+  const counter = client.entity(ENTITY, base.id);
+  await counter.follow(base.inserted.entity, base.inserted.versionId);
+  const events: SyncEvent[] = [];
+  client.onSyncEvent((e: SyncEvent) => events.push(e));
+  const ref = { entityName: ENTITY, id: base.id };
+  const conflicts = (): readonly SyncConflict[] =>
+    client.getConflicts(ENTITY, base.id);
+  /** Another client's push, applied on the server directly. */
+  const otherPush = async (operation: object) => {
+    await base.server.push({
+      ...ref,
+      versionId: await base.serverVersionId(),
+      operations: [operation],
+    });
+  };
+  return { ...base, client, counter, events, ref, conflicts, otherPush };
+}
+
+/** Starts `op`, delivers every request it sends, and awaits it. */
+async function settled<T>(env: { pending: any[] } & any, op: Promise<T>) {
+  for (let i = 0; i < 10; i++) {
+    await flush();
+    const call = env.controllable.pending[0];
+    if (!call) break;
+    env.take().deliver();
+  }
+  return op;
+}
+
+for (const frontEnd of FRONT_ENDS) {
+  describe(`conflicts (${frontEnd})`, () => {
+    describe("samePath / rebased", () => {
+      it("push over a concurrent change of the same field: samePath with the paths (server order kept, no LWW imposed)", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.push());
+        const samePath = env.events.filter((e) => e.kind === "samePath");
+        expect(samePath).toEqual([
+          {
+            kind: "samePath",
+            entityName: ENTITY,
+            id: env.id,
+            source: "push",
+            tag: expect.any(String),
+            paths: ["n"],
+            resolutions: ["dismiss"],
+          },
+        ]);
+        expect(env.conflicts()).toEqual(samePath);
+        // The server applied the push after the other change (its order).
+        expect((await env.serverEntity()).n).toBe(5);
+        expect(env.counter.info()!.commits).toEqual([]);
+      });
+
+      it("nested paths overlap by prefix", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { "meta.title": "L" } });
+        await env.otherPush({ $set: { meta: { title: "R", by: "x" } } });
+        await settled(env, env.counter.push());
+        expect(env.conflicts().map((c) => c.paths)).toEqual([
+          ["meta", "meta.title"],
+        ]);
+      });
+
+      it("push over a concurrent change of another field: rebased, no conflict", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $push: { tags: "a" } });
+        await env.otherPush({ $inc: { n: 1 } });
+        await settled(env, env.counter.push());
+        expect(env.events.map((e) => e.kind)).toEqual(["rebased"]);
+        expect(env.events[0]).toMatchObject({ source: "push", resolutions: [] });
+        expect(env.conflicts()).toEqual([]);
+        expect(await env.serverEntity()).toMatchObject({ n: 1, tags: ["a"] });
+      });
+
+      it("no event when nobody else wrote", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await settled(env, env.counter.push());
+        expect(env.events).toEqual([]);
+      });
+
+      it("pull under pending commits touching the same field: samePath (source pull) until keepLocal pushes them", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.pull());
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "samePath",
+            source: "pull",
+            paths: ["n"],
+            resolutions: ["keepLocal", "discardLocal", "dismiss"],
+          }),
+        ]);
+        expect(env.counter.info()!.commits).toEqual([{ $set: { n: 5 } }]);
+        const outcome: any = await settled(env, env.client.keepLocal(env.ref));
+        expect(outcome.status).toBe("confirmed");
+        expect(env.conflicts()).toEqual([]);
+        expect((await env.serverEntity()).n).toBe(5);
+      });
+
+      it("discardLocal drops the pending commits and takes the server's state", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.pull());
+        expect(env.conflicts()).toHaveLength(1);
+        await settled(env, env.client.discardLocal(env.ref));
+        expect(env.counter.info()!.commits).toEqual([]);
+        expect(env.counter.info()!.origin.n).toBe(7);
+        expect(env.conflicts()).toEqual([]);
+        expect(env.client.getState().error).toBeUndefined();
+      });
+
+      it("a VersionDiff of another writer under pending commits: samePath (source patch)", async () => {
+        const diffs: any[] = [];
+        const env = await createEnv(frontEnd, { publishedDiffs: diffs });
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.server.updateMulti({
+          entityName: ENTITY,
+          where: { id: env.id },
+          operation: { $set: { n: 9 } },
+        });
+        expect(diffs).toHaveLength(1);
+        await env.client.patch(diffs[0]);
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({ kind: "samePath", source: "patch", paths: ["n"] }),
+        ]);
+      });
+
+      it("own operations echoed back are not concurrent changes: the VersionDiff of the push in flight", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 1 } });
+        const pushed = env.counter.push();
+        await flush();
+        const call = env.take("push");
+        const result = await call.executeOnServer();
+        // A second edit of the same field while the push is in flight.
+        await env.counter.commit({ $set: { n: 2 } });
+        // The VersionDiff of the own push arrives before its response.
+        await env.client.patch({
+          ...env.ref,
+          prevVersionId: env.inserted.versionId,
+          versionId: result.versionId,
+          operation: { $set: { n: 1 } },
+        });
+        call.release();
+        await settled(env, pushed);
+        expect(env.events.filter((e) => e.kind === "samePath")).toEqual([]);
+        expect(env.conflicts()).toEqual([]);
+      });
+
+      it("own operations echoed back: the follow-up pull of a stale push", async () => {
+        const diffs: any[] = [];
+        const env = await createEnv(frontEnd, { publishedDiffs: diffs });
+        await env.counter.commit({ $set: { n: 1 } });
+        const pushed = env.counter.push();
+        await flush();
+        const call = env.take("push");
+        // Another writer changes another field; its VersionDiff moves the
+        // local versionId while the push is in flight.
+        await env.server.updateMulti({
+          entityName: ENTITY,
+          where: { id: env.id },
+          operation: { $push: { tags: "x" } },
+        });
+        await env.client.patch(diffs[0]);
+        // A second edit of the same field.
+        await env.counter.commit({ $set: { n: 2 } });
+        await call.deliver();
+        await settled(env, pushed);
+        // The pull brought the own push back ({ $set: { n: 1 } }), which
+        // touches the same field as the pending commit: not a conflict.
+        expect(env.events.filter((e) => e.kind === "samePath")).toEqual([]);
+        expect(env.counter.info()!.commits).toEqual([{ $set: { n: 2 } }]);
+      });
+
+      it("a foreign change in the follow-up pull of a stale push is a samePath", async () => {
+        const diffs: any[] = [];
+        const env = await createEnv(frontEnd, { publishedDiffs: diffs });
+        await env.counter.commit({ $set: { n: 1 } });
+        const pushed = env.counter.push();
+        await flush();
+        const call = env.take("push");
+        await env.server.updateMulti({
+          entityName: ENTITY,
+          where: { id: env.id },
+          operation: { $push: { tags: "x" } },
+        });
+        // A foreign change of the same field, applied before the push.
+        await env.otherPush({ $set: { n: 9 } });
+        await env.client.patch(diffs[0]);
+        await call.deliver();
+        await settled(env, pushed);
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({ kind: "samePath", source: "push", paths: ["n"] }),
+        ]);
+      });
+    });
+
+    describe("failures", () => {
+      it("deleted: the entity was deleted on the server while local commits were pending (push and pull)", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $inc: { n: 1 } });
+        await env.server.delete(env.ref);
+        await settled(env, env.counter.push());
+        expect(env.conflicts()).toEqual([
+          {
+            kind: "deleted",
+            entityName: ENTITY,
+            id: env.id,
+            source: "push",
+            tag: expect.any(String),
+            error: {
+              type: "NotFound",
+              at: "server",
+              message: expect.any(String),
+              writeResult: "notApplied",
+            },
+            resolutions: ["unfollow", "dismiss"],
+          },
+        ]);
+        env.client.dismissConflict(env.ref);
+        expect(env.conflicts()).toEqual([]);
+        await expect(settled(env, env.counter.pull())).rejects.toMatchObject({
+          type: "NotFound",
+        });
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({ kind: "deleted", source: "pull" }),
+        ]);
+        await env.client.unfollow(env.ref);
+        expect(env.conflicts()).toEqual([]);
+      });
+
+      it("unauthorized (unauthenticated): authorize returned false; cleared by a confirmed push", async () => {
+        let allow = false;
+        const env = await createEnv(frontEnd, {
+          definition: {
+            authorize: (req: any) => req.method !== "push" || allow,
+          },
+        });
+        await env.counter.commit({ $inc: { n: 1 } });
+        await settled(env, env.counter.push());
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "unauthorized",
+            reason: "unauthenticated",
+            source: "push",
+            resolutions: ["reauthenticate", "retryPush", "discardLocal", "dismiss"],
+          }),
+        ]);
+        expect(env.counter.info()!.commits).toHaveLength(1);
+        allow = true;
+        const outcome: any = await settled(env, env.client.retryPush(env.ref));
+        expect(outcome.status).toBe("confirmed");
+        expect(env.conflicts()).toEqual([]);
+      });
+
+      it("unauthorized (forbidden): a definition threw Forbidden", async () => {
+        const env = await createEnv(frontEnd, {
+          definition: {
+            authorize: (req: any) => {
+              if (req.method === "push") {
+                throw createServerError("Not the owner", "Forbidden");
+              }
+              return true;
+            },
+          },
+        });
+        await env.counter.commit({ $inc: { n: 1 } });
+        await settled(env, env.counter.push());
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "unauthorized",
+            reason: "forbidden",
+            error: expect.objectContaining({ type: "Forbidden", message: "Not the owner" }),
+          }),
+        ]);
+      });
+
+      it("invalid: the validation refused the push (sanitized error: no stack, no detail)", async () => {
+        const env = await createEnv(frontEnd, {
+          definition: {
+            validate: (req: any) => {
+              if (req.method === "push") throw new Error("n is too large");
+            },
+          },
+        });
+        await env.counter.commit({ $set: { n: 1000 } });
+        await settled(env, env.counter.push());
+        const [conflict] = env.conflicts();
+        expect(conflict).toMatchObject({
+          kind: "invalid",
+          source: "push",
+          error: { type: "BadRequest", message: "Validation Failed. n is too large" },
+          resolutions: ["discardLocal", "dismiss"],
+        });
+        expect(Object.keys(conflict.error!).sort()).toEqual([
+          "at",
+          "message",
+          "type",
+          "writeResult",
+        ]);
+        await settled(env, env.client.discardLocal(env.ref));
+        expect(env.counter.info()!.commits).toEqual([]);
+        expect(env.conflicts()).toEqual([]);
+      });
+
+      it("a network failure is not a conflict", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $inc: { n: 1 } });
+        const p = env.counter.push();
+        await flush();
+        env.take("push").fail(networkFailed());
+        await p;
+        expect(env.events).toEqual([]);
+        expect(env.conflicts()).toEqual([]);
+      });
+    });
+
+    describe("unknown", () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("a timed-out push: unknown (pushResult) until resolveUnknown", async () => {
+        const env = await createEnv(frontEnd, { requestTimeoutMs: TIMEOUT });
+        await env.counter.commit({ $inc: { n: 1 } });
+        const p = env.counter.push();
+        await flush();
+        vi.advanceTimersByTime(TIMEOUT);
+        await p;
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({
+            kind: "unknown",
+            reason: "pushResult",
+            source: "push",
+            resolutions: ["resolveUnknown", "dismiss"],
+          }),
+        ]);
+        await env.client.resolveUnknown(env.ref, "retry");
+        expect(env.conflicts()).toEqual([]);
+      });
+
+      it("a timed-out pull: unknown (pullTimeout), cleared by a pull that succeeds", async () => {
+        const env = await createEnv(frontEnd, { requestTimeoutMs: TIMEOUT });
+        const p = env.counter.pull();
+        await flush();
+        vi.advanceTimersByTime(TIMEOUT);
+        await expect(p).rejects.toThrow();
+        expect(env.conflicts()).toEqual([
+          expect.objectContaining({ kind: "unknown", reason: "pullTimeout", source: "pull" }),
+        ]);
+        env.take("pull");
+        await settled(env, env.counter.pull());
+        expect(env.conflicts()).toEqual([]);
+      });
+    });
+
+    describe("lifecycle and query", () => {
+      it("getConflicts keeps its reference until the conflicts change; subscribeConflicts notifies", async () => {
+        const env = await createEnv(frontEnd);
+        const empty = env.client.getConflicts();
+        expect(env.client.getConflicts()).toBe(empty);
+        let notified = 0;
+        const unsubscribe = env.client.subscribeConflicts(() => notified++);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.push());
+        expect(notified).toBe(1);
+        const all = env.client.getConflicts();
+        expect(all).toHaveLength(1);
+        expect(env.client.getConflicts()).toBe(all);
+        expect(env.client.getConflicts(ENTITY)).toEqual(all);
+        expect(env.client.getConflicts("other")).toEqual([]);
+        expect(Object.isFrozen(all)).toBe(true);
+        // Re-following the entity renews its lineage: its conflicts go.
+        await env.counter.follow(await env.serverEntity(), await env.serverVersionId());
+        expect(notified).toBe(2);
+        expect(env.client.getConflicts()).toEqual([]);
+        unsubscribe();
+      });
+
+      it("reset drops every conflict", async () => {
+        const env = await createEnv(frontEnd);
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.push());
+        expect(env.client.getConflicts()).toHaveLength(1);
+        env.client.reset();
+        expect(env.client.getConflicts()).toEqual([]);
+      });
+
+      it("a throwing listener does not break the operation", async () => {
+        const env = await createEnv(frontEnd);
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        env.client.onSyncEvent(() => {
+          throw new Error("listener");
+        });
+        await env.counter.commit({ $set: { n: 5 } });
+        await env.otherPush({ $set: { n: 7 } });
+        await settled(env, env.counter.push());
+        expect(env.counter.info()!.commits).toEqual([]);
+        expect(env.conflicts()).toHaveLength(1);
+        expect(spy).toHaveBeenCalled();
+        spy.mockRestore();
+      });
+    });
+  });
+}

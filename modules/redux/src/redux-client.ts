@@ -17,13 +17,21 @@ import {
   UnfollowAction,
   UserEntityNameOf,
 } from "@phenyl/interfaces";
-import { createEntityHandles, resumePendingPushes } from "@phenyl/client";
+import {
+  createEntityHandles,
+  discardLocal,
+  keepLocal,
+  resumePendingPushes,
+  retryPush,
+} from "@phenyl/client";
 import type {
   EntityHandle,
   EntityHandleTarget,
   OperationOutcome,
   ResumedPush,
   Store,
+  SyncConflict,
+  SyncEvent,
 } from "@phenyl/client";
 import { ActionCreator } from "./action-creator";
 import {
@@ -346,11 +354,69 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
     return resumePendingPushes(this);
   }
 
+  /**
+   * See `PhenylClient.onSyncEvent` (ADR-0015): the events of the
+   * middleware's engine. No action is dispatched for them. With a
+   * middleware of an older `@phenyl/redux` (no sync events), nothing is
+   * ever called.
+   */
+  onSyncEvent(listener: (event: SyncEvent) => void): () => void {
+    return this.connection.syncEvents?.onSyncEvent(listener) ?? (() => {});
+  }
+
+  /** See `PhenylClient.getConflicts` (empty with an older middleware). */
+  getConflicts = (entityName?: string, id?: string): readonly SyncConflict[] =>
+    this.connection.syncEvents?.getConflicts(entityName, id) ?? NO_CONFLICTS;
+
+  /** See `PhenylClient.subscribeConflicts`. */
+  subscribeConflicts = (listener: () => void): (() => void) =>
+    this.connection.syncEvents?.subscribeConflicts(listener) ?? (() => {});
+
+  /** See `PhenylClient.dismissConflict`. */
+  dismissConflict<EN extends EntityNameOf<TM>>(
+    payload: { entityName: EN; id: string },
+    kind?: SyncConflict["kind"]
+  ): void {
+    this.connection.syncEvents?.dismissConflict(payload, kind);
+  }
+
+  /**
+   * See `PhenylClient.discardLocal` (dispatches `phenyl/follow` with the
+   * confirmed origin, then `phenyl/pull`).
+   */
+  discardLocal<EN extends EntityNameOf<TM>>(payload: {
+    entityName: EN;
+    id: string;
+  }): Promise<void> {
+    return discardLocal<TM>(this as any, payload);
+  }
+
+  /** See `PhenylClient.keepLocal` (dispatches `phenyl/push`). */
+  keepLocal<EN extends EntityNameOf<TM>>(payload: {
+    entityName: EN;
+    id: string;
+  }): Promise<OperationOutcome> {
+    return keepLocal<TM>(this as any, payload);
+  }
+
+  /**
+   * See `PhenylClient.retryPush` (dispatches `phenyl/resolveUnknown` when
+   * needed, then `phenyl/push`).
+   */
+  retryPush<EN extends EntityNameOf<TM>>(payload: {
+    entityName: EN;
+    id: string;
+  }): Promise<OperationOutcome> {
+    return retryPush<TM>(this as any, payload);
+  }
+
   /** Dispatches `phenyl/reset` (synchronously). */
   reset(): void {
     this.reduxStore.dispatch(this.actions.reset());
   }
 }
+
+const NO_CONFLICTS: readonly SyncConflict[] = Object.freeze([]);
 
 /**
  * Dispatches the probe (`phenyl/@@connect`) and returns the connection of

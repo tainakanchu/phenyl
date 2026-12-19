@@ -38,6 +38,7 @@ import {
   registerConnection,
   resolveStoreKey,
 } from "./connection";
+import type { PhenylReduxSyncEvents } from "./connection";
 
 // Moved to @phenyl/client with the sync engine; re-exported from this module
 // path, where they were defined before.
@@ -100,7 +101,11 @@ export function createMiddleware<TM extends GeneralTypeMap>(
       options.requestTimeoutMs,
       options.operationIdDedup
     );
-    const connection = new PhenylReduxConnection(storeKey, handler);
+    const connection = new PhenylReduxConnection(
+      storeKey,
+      handler,
+      handler.syncEvents
+    );
     return <EN extends EntityNameOf<TM>, UN extends UserEntityNameOf<TM>>(
       action: ActionWithTypeMap<TM, EN, UN>
     ): Promise<AnyAction> | AnyAction | PhenylReduxConnection => {
@@ -264,6 +269,20 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   /** The outcome of a tracked `tag`, and stops tracking it. */
   takeOutcome(tag: string): OperationOutcome {
     return this.engine.takeOutcome(tag);
+  }
+
+  /**
+   * The engine's sync events and conflicts (ADR-0015), for the Redux-backed
+   * client. In memory only: no action is dispatched for them.
+   */
+  get syncEvents(): PhenylReduxSyncEvents {
+    const engine = this.engine;
+    return {
+      onSyncEvent: (listener) => engine.onSyncEvent(listener),
+      subscribeConflicts: (listener) => engine.subscribeConflicts(listener),
+      getConflicts: (entityName, id) => engine.getConflicts(entityName, id),
+      dismissConflict: (payload, kind) => engine.dismissConflict(payload, kind),
+    };
   }
 
   /**

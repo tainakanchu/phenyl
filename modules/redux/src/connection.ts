@@ -1,4 +1,20 @@
 import { OperationOutcome } from "@phenyl/client";
+import type { SyncConflict, SyncEvent } from "@phenyl/client";
+
+/**
+ * The sync events and conflicts of the middleware's engine (ADR-0015).
+ * Optional in `PhenylReduxConnectionLike`: a connection made by an older
+ * copy of `@phenyl/redux` has none.
+ */
+export interface PhenylReduxSyncEvents {
+  onSyncEvent(listener: (event: SyncEvent) => void): () => void;
+  subscribeConflicts(listener: () => void): () => void;
+  getConflicts(entityName?: string, id?: string): readonly SyncConflict[];
+  dismissConflict(
+    payload: { entityName: string; id: string },
+    kind?: SyncConflict["kind"]
+  ): void;
+}
 
 /**
  * The type of the internal action with which `createReduxPhenylClient`
@@ -134,6 +150,8 @@ export interface PhenylReduxConnectionLike {
   readonly storeKey: string;
   trackOutcome(tag: string): void;
   takeOutcome(tag: string): OperationOutcome;
+  /** See `PhenylReduxSyncEvents` (absent in older copies). */
+  readonly syncEvents?: PhenylReduxSyncEvents;
 }
 
 /** Whether `value` is a `PhenylReduxConnection` (of any copy of `@phenyl/redux`). */
@@ -164,7 +182,8 @@ export class PhenylReduxConnection implements PhenylReduxConnectionLike {
     private readonly outcomes: {
       trackOutcome(tag: string): void;
       takeOutcome(tag: string): OperationOutcome;
-    }
+    },
+    readonly syncEvents?: PhenylReduxSyncEvents
   ) {}
 
   trackOutcome(tag: string): void {
