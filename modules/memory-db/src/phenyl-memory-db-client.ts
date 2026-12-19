@@ -282,7 +282,11 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
           where: command.where,
           entityName,
         }).length
-      : 1;
+      : PhenylStateFinder.has(this.entityState, { entityName, id: command.id })
+      ? 1
+      : 0;
+    // Nothing to delete (as @phenyl/mongodb, which returns its deletedCount).
+    if (n === 0) return 0;
     const operation = PhenylStateUpdater.delete(this.entityState, command);
     this.entityState = update(this.entityState, operation) as EntityState<M>;
     return n;

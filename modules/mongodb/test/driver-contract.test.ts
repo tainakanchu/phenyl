@@ -12,6 +12,7 @@ import { MongoDbConnection, connect } from "../src/connection";
 import { PhenylMongoDbClient } from "../src/mongodb-client";
 import { createPhenylClients } from "../src/create-phenyl-clients";
 import PhenylRestApi from "@phenyl/rest-api";
+import type { DeleteCommand } from "@phenyl/interfaces";
 
 type M = { contract: { id: string; name: string; n: number; tags: string[] } };
 
@@ -389,6 +390,14 @@ describe("results and errors", () => {
     expect(await client.delete({ entityName, id: "" })).toBe(1);
     expect(await raw().countDocuments({ name: "empty" })).toBe(1);
     await client.delete({ entityName, where: { name: "empty" } });
+  });
+
+  it("a delete command with neither id nor where deletes nothing (as memory-db, D42)", async () => {
+    await raw().insertOne({ _id: "x" as any, name: "neither", n: 0, tags: [] });
+    const command = { entityName } as unknown as DeleteCommand<"contract">;
+    expect(await client.delete(command)).toBe(0);
+    expect(await raw().countDocuments({ name: "neither" })).toBe(1);
+    await client.delete({ entityName, where: { name: "neither" } });
   });
 });
 
