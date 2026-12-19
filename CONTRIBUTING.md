@@ -124,7 +124,22 @@ Commits that only reformat the tree are listed in `.git-blame-ignore-revs`. GitH
 pnpm build
 ```
 
-This command generates `lib/**/*.js` and `lib/**/*.d.ts` from `src/**/*.ts`.
+This command generates, from `src/**/*.ts` (`scripts/build-package.mjs`, ADR-0018):
+
+- `lib/**/*.js` and `lib/**/*.d.ts`: CommonJS, loaded by `require` (`main`, `types`).
+- `lib/esm/**`: ES modules, loaded by `import` (`module`), with a `{"type":"module"}` `package.json`. For `@phenyl/client`, `@phenyl/react` and `@phenyl/redux`, which hold module-level state, `lib/esm` only has entry points that re-export the CommonJS build, so that both formats share one instance (`SINGLE_INSTANCE` in `scripts/packages.mjs`; add a package there if it starts holding module-level state).
+
+Relative imports in `src` name the emitted file (`./engine.js`, `./dir/index.js`), as ES modules require. A new entry point needs an `exports` entry of the same shape as the existing ones (`import` and `require` conditions, each with `types` and `default`).
+
+The checks of the published output (run in CI's `type-check` job):
+
+```
+pnpm check:dts      # the published declarations compile without skipLibCheck
+pnpm check:exports  # every entry point loads with require() and import(), with the same exports
+pnpm check:pack     # packed tarballs: no sources or tests, every declared path, @arethetypeswrong/cli
+```
+
+`@phenyl/ts-consumer-tests` (run by `pnpm test`) compiles a TypeScript consumer under the node10, node16 and bundler module resolutions.
 
 ## Changesets
 

@@ -3,6 +3,7 @@
 現行 Phenyl（v4.x, `@phenyl/redux` 利用）から段階的に移行するための方針。
 **API・データ形式の破壊的変更は、Phase 5 の HTTP ステータスコードの 1 点だけ**（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」。メジャーバージョンでリリースする）。
 ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
+配布物の形も変わる（ES modules 版の追加と全パッケージの `exports`。deep import の範囲と、Node.js の ESM からの default import が変わる。下記「ES modules と CommonJS の両方の出力」）。
 `@phenyl/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenyl/mongodb`: MongoDB ドライバの更新」）。
 
 ## 方針
@@ -17,13 +18,32 @@
 
 | 項目 | 旧 | 新 | 利用者への影響 |
 |---|---|---|---|
-| 出力 JS | ES5 + CommonJS | **ES2022** + CommonJS（ESM 出力はまだ無い） | ES2022 を実行できない環境（古いブラウザ、古い React Native / Hermes の構成など）ではアプリ側でトランスパイルが必要。Babel / Metro で `node_modules/@phenyl/*` を変換対象に含める |
+| 出力 JS | ES5 + CommonJS | **ES2022** + CommonJS と ES modules（下記「ES modules と CommonJS の両方の出力」） | ES2022 を実行できない環境（古いブラウザ、古い React Native / Hermes の構成など）ではアプリ側でトランスパイルが必要。Babel / Metro で `node_modules/@phenyl/*` を変換対象に含める |
 | クラス | ES5 の関数として出力 | **native `class`** | `StandardUserDefinition` / `PhenylRestApiClient` などを継承するアプリが ES5 ターゲット（TS `target: es5` や Babel の class 変換）でコンパイルされていると、`Class constructor X cannot be invoked without 'new'` で失敗する。アプリ側を ES2015 以上のターゲットにするか、`@phenyl/*` もアプリと同じ変換に通すこと（継承元も ES5 の関数になれば動く） |
 | `engines.node` | 未指定 | **`>=20`** | Node 18 以前はサポート外 |
 | 型定義 (`.d.ts`) | TS 4.3 で生成 | TS 7 で生成 | 内容は同じ（`declare type` → `type` などの表記のみ）。`/// <reference types="node" />` が付かなくなったため、`http-server` 等の型を使う場合は利用側に `@types/node` が必要（以前も実質必要だった） |
 | `@phenyl/api-explorer-client` | ソースからビルド | **凍結**（ビルド不能な CRA のため。公開済み 4.2.0 をそのまま利用） | `@phenyl/api-explorer` は従来どおり動作（4.2.0 の `build/index.html` を配信） |
 
 クラスフィールドは `useDefineForClassFields: false` で出力しており、ES5 出力時と同じ初期化順序を保つ。
+
+## ES modules と CommonJS の両方の出力（ADR-0018）
+
+全パッケージが `exports` を持ち、`require` は従来どおり CommonJS 版（`lib/`）を、`import`（Node.js の ES modules とバンドラ）は
+ES modules 版（`lib/esm/`）を読む。型は形式ごとの宣言を読む。`main` / `types` は変わらないので、`exports` を読まない環境
+（TypeScript `moduleResolution: node10`、package exports 無効の Metro）の解決先は従来と同じ。
+
+| 項目 | 旧 | 新 | 利用者への影響 |
+|---|---|---|---|
+| `exports` | `client` / `devtools` のみ | **全パッケージ** | `exports` を持たなかったパッケージは `lib/*` の deep import（例: `@phenyl/redux/lib/middleware`）を残す。読み込まれるのは CommonJS 版（`import` しても）。それ以外のパッケージ内のパスは解決できなくなる（`src/` などはもともと配布していない）。deep import は公開 API ではないので、index から import できるものはそちらに移すこと |
+| Node.js の ESM からの default import（`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`） | `module.exports` オブジェクト（`.default` にクラス） | **クラスそのもの** | `(await import("@phenyl/http-client")).default.default` や `X.default` のように取り出していたコードは `.default` を外す。CommonJS とバンドラ経由の利用は変わらない |
+| `module` フィールド | CommonJS のファイル | ES modules 版 | `exports` を読まず `module` を読むバンドラは ES modules 版を使う |
+| `client` / `react` / `redux` | CommonJS | ES modules の entry は CommonJS 版を再 export する | `import` と `require` が混在しても engine・React context・エラークラス（`UnreadablePersistedStateError` など）は一つ。ES modules として読んでも tree-shaking は効かない |
+| その他のパッケージ | CommonJS | ES modules 版を別にコンパイル | 同じプロセスで `require` と `import` を混ぜると 2 つのコピーになる。状態は持たないので動作は変わらないが、クラスの `instanceof` 判定（例: `PhenylSessionClient`）は外れることがある。混ぜないこと |
+| `"sideEffects"` | `devtools` のみ `false` | 全パッケージ `false` | バンドラが未使用のモジュールを除ける |
+| `websocket-client` の `types` / `browser` | 存在しないパス（D15） | `lib/index.d.ts`、両方の出力の `websocket.browser.js` | TypeScript で型が得られる。ブラウザ向けバンドルはグローバルの `WebSocket` を使う |
+
+`client` の `@phenyl/client/in-memory`、`devtools` の `@phenyl/devtools/react` / `@phenyl/devtools/web` は従来どおり使える
+（ルートの shim も残す）。
 
 ## `@phenyl/mongodb`: MongoDB ドライバの更新（ADR-0013）
 
