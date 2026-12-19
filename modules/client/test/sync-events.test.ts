@@ -171,6 +171,48 @@ describe("SyncEventHub", () => {
     expect(hub.getConflicts()).toHaveLength(1);
   });
 
+  it("getConflicts inside an onSyncEvent listener sees the conflict being delivered", () => {
+    const hub = new SyncEventHub();
+    // Snapshots taken before the change.
+    expect(hub.getConflicts()).toEqual([]);
+    expect(hub.getConflicts("memo")).toEqual([]);
+    const seen: number[][] = [];
+    hub.onSyncEvent(() => {
+      seen.push([
+        hub.getConflicts().length,
+        hub.getConflicts("memo").length,
+        hub.getConflicts("memo", "1").length,
+      ]);
+    });
+    hub.queue(conflict("invalid", "1"));
+    hub.queue(conflict("deleted", "2"));
+    hub.flush();
+    expect(seen).toEqual([
+      [1, 1, 1],
+      [2, 2, 1],
+    ]);
+    hub.queueClearAll();
+    hub.queue(conflict("invalid", "3"));
+    hub.flush();
+    expect(seen[2]).toEqual([1, 1, 0]);
+  });
+
+  it("lookups of entities without conflicts are not cached (bounded memory), and return one frozen empty array", () => {
+    const hub = new SyncEventHub();
+    const first = hub.getConflicts("memo", "0");
+    for (let i = 0; i < 1000; i++) {
+      expect(hub.getConflicts("memo", String(i))).toBe(first);
+      expect(hub.getConflicts("name" + i)).toBe(first);
+    }
+    expect(Object.isFrozen(first)).toBe(true);
+    expect((hub as any).snapshots.size).toBe(0);
+    hub.queue(conflict("invalid", "1"));
+    hub.flush();
+    const one = hub.getConflicts("memo", "1");
+    expect(hub.getConflicts("memo", "1")).toBe(one);
+    expect(hub.getConflicts("memo", "2")).toBe(first);
+  });
+
   it("clears by predicate and clears all; no notification when nothing changed", () => {
     const hub = new SyncEventHub();
     let notified = 0;

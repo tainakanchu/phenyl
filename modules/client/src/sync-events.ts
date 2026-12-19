@@ -328,7 +328,10 @@ export class SyncEventHub {
   private listeners = new Set<(event: SyncEvent) => void>();
   private conflictListeners = new Set<() => void>();
   private conflicts = new Map<string, readonly SyncConflict[]>();
-  /** `getConflicts` results, until the next change. */
+  /**
+   * `getConflicts` results of several entities (not empty), until the next
+   * change (cleared by every change, `put` / `remove` / clear all).
+   */
   private snapshots = new Map<string, readonly SyncConflict[]>();
   private pending: (() => boolean)[] = [];
 
@@ -366,6 +369,7 @@ export class SyncEventHub {
     this.pending.push(() => {
       if (this.conflicts.size === 0) return false;
       this.conflicts.clear();
+      this.snapshots.clear();
       return true;
     });
   }
@@ -409,32 +413,31 @@ export class SyncEventHub {
   /**
    * The current conflicts: of one entity, of every entity of a name, or
    * all. The same (frozen) array is returned until they change, as
-   * `useSyncExternalStore` needs.
+   * `useSyncExternalStore` needs (also inside an `onSyncEvent` listener:
+   * the snapshots are renewed by each change, before its event). No
+   * conflict: one shared frozen empty array. Only the lists of several
+   * entities are cached, and only when not empty, so the cache holds at
+   * most one entry per entity name with conflicts, plus one.
    */
   getConflicts(entityName?: string, id?: string): readonly SyncConflict[] {
-    const cacheKey =
-      entityName === undefined
-        ? ""
-        : id === undefined
-        ? "n" + entityName
-        : "e" + entityKey(entityName, id);
+    if (entityName !== undefined && id !== undefined) {
+      // Already a stable frozen array (`put` / `remove`).
+      return this.conflicts.get(entityKey(entityName, id)) ?? EMPTY;
+    }
+    const cacheKey = entityName === undefined ? "" : "n" + entityName;
     const cached = this.snapshots.get(cacheKey);
     if (cached !== undefined) return cached;
-    let result: readonly SyncConflict[];
-    if (entityName !== undefined && id !== undefined) {
-      result = this.conflicts.get(entityKey(entityName, id)) ?? EMPTY;
-    } else {
-      const all: SyncConflict[] = [];
-      for (const [key, list] of this.conflicts) {
-        if (
-          entityName === undefined ||
-          fromEntityKey(key).entityName === entityName
-        ) {
-          all.push(...list);
-        }
+    const all: SyncConflict[] = [];
+    for (const [key, list] of this.conflicts) {
+      if (
+        entityName === undefined ||
+        fromEntityKey(key).entityName === entityName
+      ) {
+        all.push(...list);
       }
-      result = all.length === 0 ? EMPTY : Object.freeze(all);
     }
+    if (all.length === 0) return EMPTY;
+    const result = Object.freeze(all);
     this.snapshots.set(cacheKey, result);
     return result;
   }
@@ -448,6 +451,7 @@ export class SyncEventHub {
       key,
       Object.freeze([...others, Object.freeze(conflict)])
     );
+    this.snapshots.clear();
     return true;
   }
 
@@ -461,6 +465,7 @@ export class SyncEventHub {
     if (kept.length === list.length) return false;
     if (kept.length === 0) this.conflicts.delete(key);
     else this.conflicts.set(key, Object.freeze(kept));
+    this.snapshots.clear();
     return true;
   }
 
@@ -472,7 +477,6 @@ export class SyncEventHub {
   }
 
   private notifyConflicts(): void {
-    this.snapshots.clear();
     for (const listener of [...this.conflictListeners]) this.call(listener);
   }
 
