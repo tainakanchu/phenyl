@@ -20,7 +20,7 @@ import {
   GeneralUserEntityRequestData,
 } from "@phenyl/interfaces";
 
-import { RestApiExecution } from "./decls";
+import { RestApiExecution } from "./decls.js";
 
 /**
  * Instance containing ExecutionWrapper and ValidationHandler to attach foreign Entity by foreign key.

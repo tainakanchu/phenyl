@@ -1,4 +1,4 @@
-import { Entity, PreEntity } from "./entity";
+import { Entity, PreEntity } from "./entity.js";
 
 export interface KvsClient<T extends Entity> {
   get(id?: string): Promise<T | undefined>;

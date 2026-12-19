@@ -12,7 +12,7 @@ import {
   GeneralRestApiClient,
 } from "@phenyl/interfaces";
 
-import { PhenylRestApiClient } from "./phenyl-rest-api-client";
+import { PhenylRestApiClient } from "./phenyl-rest-api-client.js";
 
 export function createDirectClient<TM extends GeneralTypeMap>(
   restApiHandler: RestApiHandler<TM>

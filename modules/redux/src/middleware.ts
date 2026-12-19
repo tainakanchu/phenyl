@@ -27,14 +27,14 @@ import {
 } from "@phenyl/interfaces";
 import { GeneralUpdateOperation } from "sp2";
 import { OperationIdDedup, OperationOutcome, SyncEngine } from "@phenyl/client";
-import { ActionCreator } from "./action-creator";
+import { ActionCreator } from "./action-creator.js";
 import {
   isConnectAction,
   PhenylReduxConnection,
   registerConnection,
   resolveStoreKey,
-} from "./connection";
-import type { PhenylReduxSyncEvents } from "./connection";
+} from "./connection.js";
+import type { PhenylReduxSyncEvents } from "./connection.js";
 
 // Moved to @phenyl/client with the sync engine; re-exported from this module
 // path, where they were defined before.

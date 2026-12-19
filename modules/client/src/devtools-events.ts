@@ -1,5 +1,5 @@
-import { reportListenerError } from "./store";
-import { SyncErrorSummary, SyncEvent } from "./sync-events";
+import { reportListenerError } from "./store.js";
+import { SyncErrorSummary, SyncEvent } from "./sync-events.js";
 
 /**
  * Developer-tool events of a sync engine (ADR-0016): what the engine did,

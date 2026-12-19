@@ -17,7 +17,7 @@ import {
   GeneralCustomCommand,
   GeneralLoginCommand,
   GeneralLogoutCommand,
-} from "./command";
+} from "./command.js";
 import {
   CustomCommandResult,
   DeleteCommandResult,
@@ -40,7 +40,7 @@ import {
   GeneralCustomCommandResult,
   GeneralLogoutCommandResult,
   GeneralLoginCommandResult,
-} from "./command-result";
+} from "./command-result.js";
 import {
   CustomQuery,
   IdQuery,
@@ -52,7 +52,7 @@ import {
   GeneralIdQuery,
   GeneralPullQuery,
   GeneralCustomQuery,
-} from "./query";
+} from "./query.js";
 import {
   CustomQueryResult,
   PullQueryResult,
@@ -62,13 +62,13 @@ import {
   GeneralSingleQueryResult,
   GeneralPullQueryResult,
   GeneralCustomQueryResult,
-} from "./query-result";
+} from "./query-result.js";
 
-import { Key } from "./utils";
-import { KvsClient } from "./kvs-client";
-import { PreEntity } from "./entity";
-import { RestApiHandler, GeneralRestApiHandler } from "./rest-api-handler";
-import { DbClient, GeneralDbClient } from "./db-client";
+import { Key } from "./utils.js";
+import { KvsClient } from "./kvs-client.js";
+import { PreEntity } from "./entity.js";
+import { RestApiHandler, GeneralRestApiHandler } from "./rest-api-handler.js";
+import { DbClient, GeneralDbClient } from "./db-client.js";
 import {
   GeneralEntityRestInfoMap,
   ResponseEntity,
@@ -78,7 +78,7 @@ import {
   ResponseEntityMapOf,
   EntityExtraParams,
   EntityExtraResult,
-} from "./entity-rest-info-map";
+} from "./entity-rest-info-map.js";
 import {
   GeneralAuthCommandMap,
   AuthCredentials,
@@ -86,7 +86,7 @@ import {
   AuthSessions,
   AuthCommandMapOf,
   AllSessions,
-} from "./auth-command-map";
+} from "./auth-command-map.js";
 import {
   GeneralCustomMap,
   CustomQueryParams,
@@ -99,8 +99,8 @@ import {
   CustomQueryExtraResult,
   CustomCommandExtraParams,
   CustomCommandExtraResult,
-} from "./custom-map";
-import { GeneralTypeMap } from "./type-map";
+} from "./custom-map.js";
+import { GeneralTypeMap } from "./type-map.js";
 
 /**
  * A common interface for client-side and server-side client to access to entities.

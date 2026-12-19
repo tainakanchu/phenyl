@@ -4,8 +4,8 @@ import {
   LocalStateOf,
   ResponseEntityOf,
 } from "@phenyl/interfaces";
-import { OperationOutcome } from "./outcome";
-import { SyncConflict } from "./sync-events";
+import { OperationOutcome } from "./outcome.js";
+import { SyncConflict } from "./sync-events.js";
 
 /** What the resolution helpers use of a client (`PhenylClient` or the Redux-backed one). */
 export interface ConflictResolutionTarget<TM extends GeneralTypeMap> {

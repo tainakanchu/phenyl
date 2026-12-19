@@ -1,4 +1,4 @@
-import WebSocket from "./websocket";
+import WebSocket from "./websocket.js";
 import { randomStringWithTimeStamp } from "@phenyl/utils";
 import {
   GeneralRequestData,

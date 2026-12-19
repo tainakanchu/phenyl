@@ -1,4 +1,4 @@
-import { entityKey } from "./keyed-queue";
+import { entityKey } from "./keyed-queue.js";
 
 /**
  * The session a push was sent in: the epoch (changed only by logout / reset)

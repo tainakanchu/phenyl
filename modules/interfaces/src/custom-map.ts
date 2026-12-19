@@ -1,6 +1,6 @@
-import { ObjectMap, Key } from "./utils";
-import { CustomResultObject, ExtraParams, ExtraResult } from "./extra";
-import { GeneralTypeMap } from "./type-map";
+import { ObjectMap, Key } from "./utils.js";
+import { CustomResultObject, ExtraParams, ExtraResult } from "./extra.js";
+import { GeneralTypeMap } from "./type-map.js";
 
 /**
  * Key-value map of custom queries/commands.

@@ -35,8 +35,8 @@ import {
   DefinitionExecutor,
   EntityDefinitionExecutor,
   UserDefinitionExecutor,
-} from "./definition-executor";
-import { createVersionDiff } from "./create-version-diff";
+} from "./definition-executor.js";
+import { createVersionDiff } from "./create-version-diff.js";
 
 /** Methods that write nothing: their failures are "notApplied". */
 const READ_ONLY_METHODS = new Set<string>([

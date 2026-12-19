@@ -1,6 +1,6 @@
-import { GeneralEntityRestInfoMap } from "./entity-rest-info-map";
-import { GeneralCustomMap } from "./custom-map";
-import { GeneralAuthCommandMap } from "./auth-command-map";
+import { GeneralEntityRestInfoMap } from "./entity-rest-info-map.js";
+import { GeneralCustomMap } from "./custom-map.js";
+import { GeneralAuthCommandMap } from "./auth-command-map.js";
 
 /**
  * This type includes all the types in API.

@@ -1,19 +1,19 @@
-import { PhenylError } from "./error";
+import { PhenylError } from "./error.js";
 
-import { Entity } from "./entity";
+import { Entity } from "./entity.js";
 import { GeneralUpdateOperation } from "sp2";
-import { Key } from "./utils";
+import { Key } from "./utils.js";
 import {
   GeneralEntityRestInfoMap,
   ResponseEntity,
   EntityRestInfoMapOf,
-} from "./entity-rest-info-map";
+} from "./entity-rest-info-map.js";
 import {
   GeneralAuthCommandMap,
   AllSessions,
   AuthCommandMapOf,
-} from "./auth-command-map";
-import { GeneralTypeMap } from "./type-map";
+} from "./auth-command-map.js";
+import { GeneralTypeMap } from "./type-map.js";
 
 export type LocalEntityInfo<E extends Entity> = {
   origin: E;

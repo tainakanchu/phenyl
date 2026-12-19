@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DependencyList } from "react";
-import { usePhenylClient } from "./context";
-import type { AnyPhenylReactClient } from "./types";
+import { usePhenylClient } from "./context.js";
+import type { AnyPhenylReactClient } from "./types.js";
 import type { OperationOutcome, OperationStatus } from "@phenyl/client";
 
 const IDLE = Object.freeze({

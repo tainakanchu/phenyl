@@ -1,30 +1,30 @@
-import { EntitiesInfo, Entity, EntityInfo } from "./entity";
+import { EntitiesInfo, Entity, EntityInfo } from "./entity.js";
 import {
   IdDeleteCommand,
   IdUpdateCommand,
   LoginCommand,
   LogoutCommand,
-} from "./command";
+} from "./command.js";
 
 import { GeneralUpdateOperation } from "sp2";
-import { IdQuery } from "./query";
-import { Session } from "./session";
-import { VersionDiff } from "./versioning";
-import { ExtraParams } from "./extra";
-import { GeneralTypeMap } from "./type-map";
+import { IdQuery } from "./query.js";
+import { Session } from "./session.js";
+import { VersionDiff } from "./versioning.js";
+import { ExtraParams } from "./extra.js";
+import { GeneralTypeMap } from "./type-map.js";
 import {
   EntityNameOf,
   EntityExtraParamsOf,
   ResponseEntityOf,
   EntityRestInfoMapOf,
-} from "./entity-rest-info-map";
+} from "./entity-rest-info-map.js";
 import {
   UserEntityNameOf,
   AuthCredentialsOf,
   AuthSessionOf,
   AuthCommandMapOf,
-} from "./auth-command-map";
-import { LocalState } from "./local-state";
+} from "./auth-command-map.js";
+import { LocalState } from "./local-state.js";
 
 /**
  *

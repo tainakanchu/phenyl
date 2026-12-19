@@ -1,11 +1,11 @@
 import powerCrypt from "power-crypt";
 import { createServerError } from "@phenyl/utils";
 
-import { encryptPasswordInRequestData } from "./encrypt-password-in-request-data";
+import { encryptPasswordInRequestData } from "./encrypt-password-in-request-data.js";
 import {
   removePasswordFromResponseData,
   removePasswordFromResponseEntity,
-} from "./remove-password-from-response-data";
+} from "./remove-password-from-response-data.js";
 
 import {
   UserDefinition,
@@ -17,7 +17,7 @@ import {
   GeneralLoginCommand,
 } from "@phenyl/interfaces";
 
-import { EncryptFunction } from "./decls";
+import { EncryptFunction } from "./decls.js";
 
 export type StandardUserDefinitionParams = {
   entityClient: GeneralEntityClient;

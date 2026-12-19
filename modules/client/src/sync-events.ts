@@ -1,4 +1,4 @@
-import { entityKey, fromEntityKey } from "./keyed-queue";
+import { entityKey, fromEntityKey } from "./keyed-queue.js";
 import { writeResultOf } from "@phenyl/utils";
 import {
   isDeleteResultUnknownError,
@@ -8,8 +8,8 @@ import {
   isRequestTimeoutError,
   isServerError,
   isUnknownServerFailure,
-} from "./settle";
-import { reportListenerError } from "./store";
+} from "./settle.js";
+import { reportListenerError } from "./store.js";
 
 /**
  * The kinds of sync conflicts (ADR-0015). Each is a notification about one

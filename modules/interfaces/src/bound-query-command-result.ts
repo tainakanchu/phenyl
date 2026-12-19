@@ -1,15 +1,15 @@
-import { GeneralTypeMap } from "./type-map";
+import { GeneralTypeMap } from "./type-map.js";
 import {
   EntityNameOf,
   ResponseEntityOf,
   EntityExtraResultOf,
-} from "./entity-rest-info-map";
+} from "./entity-rest-info-map.js";
 import {
   QueryResult,
   SingleQueryResult,
   PullQueryResult,
   CustomQueryResult,
-} from "./query-result";
+} from "./query-result.js";
 import {
   SingleInsertCommandResult,
   MultiInsertCommandResult,
@@ -22,15 +22,15 @@ import {
   CustomCommandResult,
   LoginCommandResult,
   LogoutCommandResult,
-} from "./command-result";
+} from "./command-result.js";
 import {
   CustomQueryNameOf,
   CustomQueryResultValueOf,
   CustomQueryExtraResultOf,
   CustomCommandResultValueOf,
   CustomCommandExtraResultOf,
-} from "./custom-map";
-import { UserEntityNameOf, AuthSessionOf } from "./auth-command-map";
+} from "./custom-map.js";
+import { UserEntityNameOf, AuthSessionOf } from "./auth-command-map.js";
 
 export type QueryResultOf<
   TM extends GeneralTypeMap,

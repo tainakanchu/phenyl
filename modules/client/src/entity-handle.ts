@@ -10,7 +10,7 @@ import {
   PushActionPayloadOf,
   ResponseEntityOf,
 } from "@phenyl/interfaces";
-import { LocalStateFinder } from "./local-state-finder";
+import { LocalStateFinder } from "./local-state-finder.js";
 
 /**
  * A handle on one entity of the LocalState. It holds no state: every method

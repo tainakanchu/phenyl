@@ -2,11 +2,11 @@ import {
   EveryNameOf,
   RequestDataWithTypeMapForResponse,
   ResponseDataWithTypeMap,
-} from "./bound-request-response";
+} from "./bound-request-response.js";
 
-import { ErrorResponseData, GeneralResponseData } from "./response-data";
-import { GeneralTypeMap } from "./type-map";
-import { RequestMethodName, GeneralRequestData } from "./request-data";
+import { ErrorResponseData, GeneralResponseData } from "./response-data.js";
+import { GeneralTypeMap } from "./type-map.js";
+import { RequestMethodName, GeneralRequestData } from "./request-data.js";
 
 export type HandlerResult<T> = Promise<T | ErrorResponseData>;
 

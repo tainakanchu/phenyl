@@ -19,7 +19,7 @@ import {
   UpdateAndGetRequestData,
   UpdateMultiRequestData,
   UpdateOneRequestData,
-} from "./request-data";
+} from "./request-data.js";
 import {
   DeleteResponseData,
   FindOneResponseData,
@@ -40,17 +40,17 @@ import {
   UpdateAndGetResponseData,
   UpdateMultiResponseData,
   UpdateOneResponseData,
-} from "./response-data";
+} from "./response-data.js";
 
-import { PreEntity } from "./entity";
-import { GeneralTypeMap } from "./type-map";
+import { PreEntity } from "./entity.js";
+import { GeneralTypeMap } from "./type-map.js";
 import {
   EntityNameOf,
   RequestEntityOf,
   ResponseEntityOf,
   EntityExtraParamsOf,
   EntityExtraResultOf,
-} from "./entity-rest-info-map";
+} from "./entity-rest-info-map.js";
 import {
   CustomQueryNameOf,
   CustomCommandNameOf,
@@ -62,13 +62,13 @@ import {
   CustomCommandExtraParamsOf,
   CustomQueryExtraResultOf,
   CustomCommandExtraResultOf,
-} from "./custom-map";
+} from "./custom-map.js";
 import {
   UserEntityNameOf,
   AuthCredentialsOf,
   ResponseAuthUserOf,
   AuthSessionOf,
-} from "./auth-command-map";
+} from "./auth-command-map.js";
 
 /**
  * All possible `RequestData` from the given `TypeMap`.

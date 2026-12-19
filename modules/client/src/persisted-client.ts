@@ -1,5 +1,5 @@
 import { GeneralTypeMap } from "@phenyl/interfaces";
-import { ClientOptions, createClient, PhenylClient } from "./client";
+import { ClientOptions, createClient, PhenylClient } from "./client.js";
 import {
   createPersistence,
   Persistence,
@@ -7,8 +7,8 @@ import {
   restoreLocalState,
   RestoreOptions,
   RestoreReport,
-} from "./persistence";
-import { createLocalStore, LocalStoreOptions } from "./store";
+} from "./persistence.js";
+import { createLocalStore, LocalStoreOptions } from "./store.js";
 
 export type PersistedClientOptions<TM extends GeneralTypeMap> = Omit<
   ClientOptions<TM>,

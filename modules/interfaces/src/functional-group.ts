@@ -1,10 +1,10 @@
-import { CustomCommandDefinition } from "./custom-command-definition";
-import { CustomQueryDefinition } from "./custom-query-definition";
-import { EntityDefinition } from "./entity-definition";
-import { UserDefinition } from "./user-definition";
-import { GeneralTypeMap } from "./type-map";
-import { UserEntityNameOf, NonUserEntityNameOf } from "./auth-command-map";
-import { CustomQueryNameOf, CustomCommandNameOf } from "./custom-map";
+import { CustomCommandDefinition } from "./custom-command-definition.js";
+import { CustomQueryDefinition } from "./custom-query-definition.js";
+import { EntityDefinition } from "./entity-definition.js";
+import { UserDefinition } from "./user-definition.js";
+import { GeneralTypeMap } from "./type-map.js";
+import { UserEntityNameOf, NonUserEntityNameOf } from "./auth-command-map.js";
+import { CustomQueryNameOf, CustomCommandNameOf } from "./custom-map.js";
 
 export type EntityDefinitions = {
   [EntityName: string]: EntityDefinition;

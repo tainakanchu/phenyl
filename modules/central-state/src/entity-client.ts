@@ -37,8 +37,11 @@ import {
   createServerError,
   markWriteResult,
 } from "@phenyl/utils";
-import { PhenylSessionClient, PhenylSessionEntityMap } from "./session-client";
-import { Versioning } from "./versioning";
+import {
+  PhenylSessionClient,
+  PhenylSessionEntityMap,
+} from "./session-client.js";
+import { Versioning } from "./versioning.js";
 
 export type PhenylEntityClientOptions<M extends GeneralEntityMap> = {
   validatePushCommand?: PushValidation<M>;

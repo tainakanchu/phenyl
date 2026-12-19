@@ -14,8 +14,8 @@ import {
 } from "@phenyl/interfaces";
 
 import { GeneralUpdateOperation } from "sp2";
-import PhenylStateFinder from "./phenyl-state-finder";
-import PhenylStateUpdater from "./phenyl-state-updater";
+import PhenylStateFinder from "./phenyl-state-finder.js";
+import PhenylStateUpdater from "./phenyl-state-updater.js";
 
 export type PhenylStateParams<M extends GeneralEntityMap> = {
   pool?: EntityPool<M>;

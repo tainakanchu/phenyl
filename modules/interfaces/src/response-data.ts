@@ -10,25 +10,25 @@ import {
   MultiValuesCommandResult,
   PushCommandResult,
   SingleInsertCommandResult,
-} from "./command-result";
+} from "./command-result.js";
 import {
   CustomQueryResult,
   PullQueryResult,
   QueryResult,
   SingleQueryResult,
-} from "./query-result";
+} from "./query-result.js";
 
-import { Entity } from "./entity";
-import { ServerError } from "./error";
+import { Entity } from "./entity.js";
+import { ServerError } from "./error.js";
 import {
   CustomQueryResultObject,
   CustomCommandResultObject,
   ExtraResult,
-} from "./extra";
+} from "./extra.js";
 import {
   ExtraResultMethodMap,
   EntityExtraResultByMethodMap,
-} from "./entity-rest-info-map";
+} from "./entity-rest-info-map.js";
 
 /**
  * Type of response data handled in servers and clients.

@@ -3,12 +3,12 @@ import {
   SubscriptionResult,
   VersionDiff,
   VersionDiffSubscriber,
-} from "./versioning";
+} from "./versioning.js";
 
-import { GeneralRequestData } from "./request-data";
-import { GeneralResponseData } from "./response-data";
-import { GeneralRestApiHandler } from "./rest-api-handler";
-import { ServerError } from "./error";
+import { GeneralRequestData } from "./request-data.js";
+import { GeneralResponseData } from "./response-data.js";
+import { GeneralRestApiHandler } from "./rest-api-handler.js";
+import { ServerError } from "./error.js";
 
 export type WebSocketClientMessage =
   WebSocketClientRequestDataMessage | WebSocketClientSubscriptionRequestMessage;

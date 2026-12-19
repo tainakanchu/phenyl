@@ -1,7 +1,7 @@
 import { update, createDocumentPath } from "sp2";
 import { GeneralUpdateOperation } from "sp2";
 import { createError } from "@phenyl/utils";
-import { lastIndexOfEqual, removeAt, removeOne } from "./utils";
+import { lastIndexOfEqual, removeAt, removeOne } from "./utils.js";
 import {
   IdUpdateCommand,
   PhenylError,
@@ -16,18 +16,18 @@ import {
   ResponseEntityOf,
   UserEntityNameOf,
 } from "@phenyl/interfaces";
-import { LocalStateFinder } from "./local-state-finder";
+import { LocalStateFinder } from "./local-state-finder.js";
 import {
   applyVersionDiff,
   commitIdsOf,
   LEGACY_OPERATION_ID_PREFIX,
 } from "@phenyl/sync-core";
-import { defaultCreateOperationId } from "./operation-id-generator";
+import { defaultCreateOperationId } from "./operation-id-generator.js";
 import {
   originChangeToOperation,
   toSyncState,
   toVersionDiffInput,
-} from "./sync-core-adapter";
+} from "./sync-core-adapter.js";
 
 type RevertCommand<N extends string> = {
   entityName: N;

@@ -1,6 +1,6 @@
 import { EncodedHttpResponse, GeneralResponseData } from "@phenyl/interfaces";
 
-import getStatusCode from "./get-status-code";
+import getStatusCode from "./get-status-code.js";
 
 export default function encodeResponse(
   responseData: GeneralResponseData

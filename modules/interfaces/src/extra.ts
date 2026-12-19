@@ -1,4 +1,4 @@
-import { ObjectMap } from "./utils";
+import { ObjectMap } from "./utils.js";
 
 export type ExtraParams = ObjectMap;
 export type ExtraResult = ObjectMap;

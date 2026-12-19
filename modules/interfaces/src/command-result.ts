@@ -1,7 +1,7 @@
-import { Entity } from "./entity";
+import { Entity } from "./entity.js";
 import { GeneralUpdateOperation } from "sp2";
-import { Session } from "./session";
-import { ExtraResult, CustomCommandResultObject } from "./extra";
+import { Session } from "./session.js";
+import { ExtraResult, CustomCommandResultObject } from "./extra.js";
 
 type IdMap = { [id: string]: string | null };
 

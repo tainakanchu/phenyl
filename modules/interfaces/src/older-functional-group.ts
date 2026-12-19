@@ -1,8 +1,8 @@
-import { AuthDefinition, UserDefinition } from "./user-definition";
+import { AuthDefinition, UserDefinition } from "./user-definition.js";
 
-import { CustomCommandDefinition } from "./custom-command-definition";
-import { CustomQueryDefinition } from "./custom-query-definition";
-import { EntityDefinition } from "./entity-definition";
+import { CustomCommandDefinition } from "./custom-command-definition.js";
+import { CustomQueryDefinition } from "./custom-query-definition.js";
+import { EntityDefinition } from "./entity-definition.js";
 
 export interface OlderEntityDefinition {
   authorization?: EntityDefinition["authorize"];

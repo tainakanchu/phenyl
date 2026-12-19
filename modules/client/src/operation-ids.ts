@@ -20,11 +20,11 @@ import {
   ensureCommitIds,
   EntitySyncState,
 } from "@phenyl/sync-core";
-import { commitWithoutIds } from "./local-state-updater";
-import { LocalStateFinder } from "./local-state-finder";
-import { toSyncState } from "./sync-core-adapter";
+import { commitWithoutIds } from "./local-state-updater.js";
+import { LocalStateFinder } from "./local-state-finder.js";
+import { toSyncState } from "./sync-core-adapter.js";
 
-export { defaultCreateOperationId } from "./operation-id-generator";
+export { defaultCreateOperationId } from "./operation-id-generator.js";
 
 /** An operation that sets `commitIds` of the entity info. */
 export function commitIdsOperation(

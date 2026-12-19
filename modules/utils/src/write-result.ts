@@ -12,7 +12,7 @@
  */
 export type WriteResult = "unknown" | "notApplied";
 
-import { createServerError } from "./create-error";
+import { createServerError } from "./create-error.js";
 
 /** The thrown Error kept on a payload by `markedServerErrorJSON`. */
 const ORIGINAL_ERROR = Symbol.for("@phenyl/utils/markedServerErrorJSON/error");

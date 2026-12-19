@@ -5,32 +5,32 @@ import type {
   LocalStateOf,
   ResponseEntityOf,
 } from "@phenyl/interfaces";
-import { PhenylProvider, usePhenylClient } from "./context";
+import { PhenylProvider, usePhenylClient } from "./context.js";
 import {
   useEntities,
   useEntity,
   useSelector,
   useSession,
   useSyncStatus,
-} from "./local-hooks";
-import type { SyncStatus, UseEntityResult } from "./local-hooks";
+} from "./local-hooks.js";
+import type { SyncStatus, UseEntityResult } from "./local-hooks.js";
 import {
   useCommand,
   useDelete,
   usePush,
   useQuery,
   useResolveUnknown,
-} from "./network-hooks";
+} from "./network-hooks.js";
 import type { OperationOutcome, SyncConflict } from "@phenyl/client";
-import { useConflicts } from "./conflict-hooks";
+import { useConflicts } from "./conflict-hooks.js";
 import type {
   CommandResult,
   CommandState,
   OutcomeCommandState,
   QueryResult,
   UseQueryOptions,
-} from "./network-hooks";
-import type { PhenylReactClient } from "./types";
+} from "./network-hooks.js";
+import type { PhenylReactClient } from "./types.js";
 
 /** The hooks typed for one TypeMap (and client type), see `createPhenylHooks`. */
 export interface PhenylHooks<

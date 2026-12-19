@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { SyncConflict } from "@phenyl/client";
-import { usePhenylClient } from "./context";
-import type { AnyPhenylReactClient } from "./types";
+import { usePhenylClient } from "./context.js";
+import type { AnyPhenylReactClient } from "./types.js";
 
 /** A client that may have the conflict API of ADR-0015. */
 type ConflictClient = AnyPhenylReactClient & {

@@ -1,12 +1,12 @@
 import { GeneralTypeMap } from "@phenyl/interfaces";
-import { createMiddleware, MiddlewareOptions } from "./middleware";
-import { createReducer, PhenylReducerFunction } from "./reducer";
-import { ActionCreator } from "./action-creator";
+import { createMiddleware, MiddlewareOptions } from "./middleware.js";
+import { createReducer, PhenylReducerFunction } from "./reducer.js";
+import { ActionCreator } from "./action-creator.js";
 import {
   createReduxPhenylClient,
   ReduxPhenylClient,
   ReduxStoreLike,
-} from "./redux-client";
+} from "./redux-client.js";
 
 export function createPhenylRedux<TM extends GeneralTypeMap>(
   options: MiddlewareOptions<TM>

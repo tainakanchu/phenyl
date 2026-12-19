@@ -15,10 +15,10 @@
  */
 import { update } from "sp2";
 import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
-import { createInitialState } from "./initial-state";
-import { reportListenerError, Store } from "./store";
-import { summarizeSyncError } from "./sync-events";
-import { DevtoolsPersistenceEvent } from "./devtools-events";
+import { createInitialState } from "./initial-state.js";
+import { reportListenerError, Store } from "./store.js";
+import { summarizeSyncError } from "./sync-events.js";
+import { DevtoolsPersistenceEvent } from "./devtools-events.js";
 
 /** The current snapshot format (`PersistedLocalState.format`). */
 export const PERSISTED_STATE_FORMAT = 1;

@@ -1,8 +1,11 @@
-import { EntityRequestMethodName, AuthRequestMethodName } from "./request-data";
-import { Entity } from "./entity";
-import { ExtraParams, ExtraResult } from "./extra";
-import { GeneralTypeMap } from "./type-map";
-import { Key, ObjectMap } from "./utils";
+import {
+  EntityRequestMethodName,
+  AuthRequestMethodName,
+} from "./request-data.js";
+import { Entity } from "./entity.js";
+import { ExtraParams, ExtraResult } from "./extra.js";
+import { GeneralTypeMap } from "./type-map.js";
+import { Key, ObjectMap } from "./utils.js";
 
 type MethodName = EntityRequestMethodName | AuthRequestMethodName;
 type MethodNameTypeMap = {

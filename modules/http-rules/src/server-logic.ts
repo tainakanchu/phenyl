@@ -11,9 +11,9 @@ import {
 } from "@phenyl/interfaces";
 import { createDirectClient, createServerError } from "@phenyl/utils";
 
-import decodeRequest from "./decode-request";
-import encodeResponse from "./encode-response";
-import { isApiRequest } from "./encode-request";
+import decodeRequest from "./decode-request.js";
+import encodeResponse from "./encode-response.js";
+import { isApiRequest } from "./encode-request.js";
 
 /**
  *

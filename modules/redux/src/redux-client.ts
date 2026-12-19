@@ -36,7 +36,7 @@ import type {
   SyncConflict,
   SyncEvent,
 } from "@phenyl/client";
-import { ActionCreator } from "./action-creator";
+import { ActionCreator } from "./action-creator.js";
 import {
   AMBIGUOUS_CONNECTION,
   closeConnectToken,
@@ -44,8 +44,8 @@ import {
   isPhenylReduxConnection,
   openConnectToken,
   resolveStoreKey,
-} from "./connection";
-import type { ConnectAction, PhenylReduxConnectionLike } from "./connection";
+} from "./connection.js";
+import type { ConnectAction, PhenylReduxConnectionLike } from "./connection.js";
 
 /**
  * The part of a Redux store the Redux-backed client uses (a `Store` of

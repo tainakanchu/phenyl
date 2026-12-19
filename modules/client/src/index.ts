@@ -1,4 +1,4 @@
-export { SyncEngine } from "./engine";
+export { SyncEngine } from "./engine.js";
 export { writeResultOf } from "@phenyl/utils";
 export type { WriteResult } from "@phenyl/utils";
 export type {
@@ -6,7 +6,7 @@ export type {
   SyncEngineOptions,
   SyncTransport,
   SyncWriter,
-} from "./types";
+} from "./types.js";
 export {
   DELETE_RESULT_UNKNOWN_ERROR_PREFIX,
   FOLLOW_UP_PULL_ERROR_PREFIX,
@@ -21,35 +21,35 @@ export {
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
   REQUEST_TIMEOUT_ERROR_PREFIX,
-} from "./settle";
-export { LocalStateFinder } from "./local-state-finder";
-export { LocalStateUpdater } from "./local-state-updater";
-export { createInitialState } from "./initial-state";
+} from "./settle.js";
+export { LocalStateFinder } from "./local-state-finder.js";
+export { LocalStateUpdater } from "./local-state-updater.js";
+export { createInitialState } from "./initial-state.js";
 export {
   createLocalStore,
   reportListenerError,
   reportListenerErrorToHost,
   rethrowListenerError,
-} from "./store";
-export type { Store, LocalStore, LocalStoreOptions } from "./store";
-export { createClient, PhenylClient } from "./client";
-export type { ClientOptions } from "./client";
-export { createEntityHandles } from "./entity-handle";
-export type { EntityHandle, EntityHandleTarget } from "./entity-handle";
-export type { OperationOutcome, OperationStatus } from "./outcome";
+} from "./store.js";
+export type { Store, LocalStore, LocalStoreOptions } from "./store.js";
+export { createClient, PhenylClient } from "./client.js";
+export type { ClientOptions } from "./client.js";
+export { createEntityHandles } from "./entity-handle.js";
+export type { EntityHandle, EntityHandleTarget } from "./entity-handle.js";
+export type { OperationOutcome, OperationStatus } from "./outcome.js";
 // The in-memory transport is in the entry `@phenyl/client/in-memory`.
-export { subscribeVersionDiffs } from "./version-diff-subscription";
+export { subscribeVersionDiffs } from "./version-diff-subscription.js";
 export type {
   SubscribeVersionDiffsOptions,
   VersionDiffTarget,
-} from "./version-diff-subscription";
+} from "./version-diff-subscription.js";
 export {
   createInMemoryPersistenceAdapter,
   createPersistence,
   PERSISTED_STATE_FORMAT,
   restoreLocalState,
   toPersistedState,
-} from "./persistence";
+} from "./persistence.js";
 export type {
   Persistence,
   PersistenceAdapter,
@@ -61,19 +61,19 @@ export type {
   RestoreReport,
   RestoreResult,
   ToPersistedStateOptions,
-} from "./persistence";
+} from "./persistence.js";
 export {
   createPersistedClient,
   UnreadablePersistedStateError,
   PersistedCommitsDroppedError,
-} from "./persisted-client";
-export type { PersistedClientOptions } from "./persisted-client";
-export { resumePendingPushes } from "./resume";
+} from "./persisted-client.js";
+export type { PersistedClientOptions } from "./persisted-client.js";
+export { resumePendingPushes } from "./resume.js";
 export {
   classifySyncFailure,
   resolutionsOf,
   summarizeSyncError,
-} from "./sync-events";
+} from "./sync-events.js";
 export type {
   SyncConflict,
   SyncConflictKind,
@@ -84,7 +84,7 @@ export type {
   SyncResolution,
   UnauthorizedReason,
   UnknownReason,
-} from "./sync-events";
+} from "./sync-events.js";
 export type {
   DevtoolsEvent,
   DevtoolsLineageEvent,
@@ -99,10 +99,10 @@ export type {
   DevtoolsSnapshot,
   DevtoolsSyncEvent,
   DevtoolsUnknownBlockEvent,
-} from "./devtools-events";
-export { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
+} from "./devtools-events.js";
+export { discardLocal, keepLocal, retryPush } from "./conflict-resolution.js";
 export type {
   ConflictResolutionTarget,
   RetryPushOptions,
-} from "./conflict-resolution";
-export type { ResumedPush, ResumeTarget } from "./resume";
+} from "./conflict-resolution.js";
+export type { ResumedPush, ResumeTarget } from "./resume.js";

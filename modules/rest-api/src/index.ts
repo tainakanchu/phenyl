@@ -1,2 +1,2 @@
-import { PhenylRestApi } from "./phenyl-rest-api";
+import { PhenylRestApi } from "./phenyl-rest-api.js";
 export default PhenylRestApi;

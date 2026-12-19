@@ -1,2 +1,2 @@
-export * from "./entity-sync";
-export * from "./conflict";
+export * from "./entity-sync.js";
+export * from "./conflict.js";

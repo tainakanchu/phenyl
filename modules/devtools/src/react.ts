@@ -4,7 +4,7 @@ import type {
   SyncRecorder,
   SyncRecorderExport,
   TimelineEntry,
-} from "./recorder";
+} from "./recorder.js";
 
 /** What `usePhenylDevtools` returns. */
 export type PhenylDevtoolsView = {
@@ -50,4 +50,4 @@ export type {
   SyncRecorder,
   SyncRecorderExport,
   TimelineEntry,
-} from "./recorder";
+} from "./recorder.js";

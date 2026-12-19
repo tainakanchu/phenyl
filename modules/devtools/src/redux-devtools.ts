@@ -4,7 +4,7 @@ import {
   RecordableClient,
   SyncRecorder,
   TimelineEntry,
-} from "./recorder";
+} from "./recorder.js";
 
 /**
  * The part of the Redux DevTools extension's API the bridge uses

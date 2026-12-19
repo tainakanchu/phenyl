@@ -1,10 +1,13 @@
-import { GeneralEntityRequestData, GeneralRequestData } from "./request-data";
+import {
+  GeneralEntityRequestData,
+  GeneralRequestData,
+} from "./request-data.js";
 import {
   GeneralEntityResponseData,
   GeneralResponseData,
-} from "./response-data";
+} from "./response-data.js";
 
-import { Session } from "./session";
+import { Session } from "./session.js";
 
 export interface GeneralDefinition {
   authorize?(reqData: GeneralRequestData, session?: Session): Promise<boolean>;

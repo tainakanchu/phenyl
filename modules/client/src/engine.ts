@@ -39,28 +39,28 @@ import {
   removeCommitsByIds,
   SentPush,
 } from "@phenyl/sync-core";
-import { LocalStateUpdater } from "./local-state-updater";
-import { LocalStateFinder } from "./local-state-finder";
-import { entityKey, fromEntityKey, KeyedQueue } from "./keyed-queue";
+import { LocalStateUpdater } from "./local-state-updater.js";
+import { LocalStateFinder } from "./local-state-finder.js";
+import { entityKey, fromEntityKey, KeyedQueue } from "./keyed-queue.js";
 import {
   entityInfoToOperation,
   originChangeToOperation,
   toSyncState,
   toVersionDiffInput,
-} from "./sync-core-adapter";
-import { Lineages, SessionMark } from "./lineage";
+} from "./sync-core-adapter.js";
+import { Lineages, SessionMark } from "./lineage.js";
 import {
   addUnreachedCommitIds,
   commitWithId,
   ConfirmedOperations,
   defaultCreateOperationId,
   readWithIds,
-} from "./operation-ids";
+} from "./operation-ids.js";
 import {
   FollowUpPullOutcome,
   PushTask,
   withPushedOperation,
-} from "./push-task";
+} from "./push-task.js";
 import {
   deleteLateFailureError,
   deleteTimedOutError,
@@ -87,14 +87,14 @@ import {
   settleSync,
   TIMED_OUT,
   toError,
-} from "./settle";
-import { blocksPush, UnknownPush, UnknownPushes } from "./unknown-pushes";
-import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types";
+} from "./settle.js";
+import { blocksPush, UnknownPush, UnknownPushes } from "./unknown-pushes.js";
+import { SyncEngineOptions, SyncTransport, SyncWriter } from "./types.js";
 import {
   hasStrongDefaultOperationIds,
   isWeakOperationId,
-} from "./operation-id-generator";
-import { OperationOutcome } from "./outcome";
+} from "./operation-id-generator.js";
+import { OperationOutcome } from "./outcome.js";
 import {
   failureEvent,
   rebaseEvent,
@@ -102,7 +102,7 @@ import {
   SyncConflict,
   SyncEvent,
   SyncEventHub,
-} from "./sync-events";
+} from "./sync-events.js";
 import {
   DevtoolsEvent,
   DevtoolsHub,
@@ -110,7 +110,7 @@ import {
   DevtoolsRequestEvent,
   DevtoolsSnapshot,
   summarizeResult,
-} from "./devtools-events";
+} from "./devtools-events.js";
 
 /**
  * The sync engine: performs the requests of the sync operations through a

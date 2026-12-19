@@ -1,5 +1,5 @@
-import { GeneralTypeMap } from "./type-map";
-import { Key } from "./utils";
+import { GeneralTypeMap } from "./type-map.js";
+import { Key } from "./utils.js";
 import {
   EntityNameOf,
   GeneralEntityRestInfoMap,
@@ -8,8 +8,8 @@ import {
   EntityRestInfoMapOf,
   GeneralEntityRestInfo,
   EntityRestInfo,
-} from "./entity-rest-info-map";
-import { Session } from "./session";
+} from "./entity-rest-info-map.js";
+import { Session } from "./session.js";
 
 /**
  * Key-value map of user auth settings.

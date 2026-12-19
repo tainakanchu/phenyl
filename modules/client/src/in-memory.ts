@@ -6,5 +6,5 @@
 export {
   createInMemoryTransport,
   PhenylInMemoryTransport,
-} from "./in-memory-transport";
-export type { InMemoryTransportOptions } from "./in-memory-transport";
+} from "./in-memory-transport.js";
+export type { InMemoryTransportOptions } from "./in-memory-transport.js";

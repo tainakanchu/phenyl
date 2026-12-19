@@ -5,7 +5,7 @@ import {
   GeneralIdUpdateCommand,
   GeneralMultiUpdateCommand,
   GeneralDeleteCommand,
-} from "./command";
+} from "./command.js";
 import {
   IdQuery,
   IdsQuery,
@@ -13,12 +13,12 @@ import {
   GeneralWhereQuery,
   GeneralIdQuery,
   GeneralIdsQuery,
-} from "./query";
+} from "./query.js";
 
-import { Entity } from "./entity";
-import { GeneralEntityMap } from "./entity-rest-info-map";
+import { Entity } from "./entity.js";
+import { GeneralEntityMap } from "./entity-rest-info-map.js";
 import { GeneralUpdateOperation } from "sp2";
-import { Key } from "./utils";
+import { Key } from "./utils.js";
 
 export type EntityPool<M extends GeneralEntityMap> = {
   [EN in Key<M>]: EntitiesById<M[EN]>;

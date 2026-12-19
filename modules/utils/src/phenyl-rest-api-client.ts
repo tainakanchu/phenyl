@@ -56,7 +56,7 @@ import {
   CustomQueryExtraResultOf,
 } from "@phenyl/interfaces";
 
-import { errorOfResponsePayload } from "./write-result";
+import { errorOfResponsePayload } from "./write-result.js";
 
 /**
  * @abstract

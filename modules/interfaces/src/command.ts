@@ -4,8 +4,8 @@ import {
   SimpleFindOperation,
 } from "sp2";
 
-import { ProEntity } from "./entity";
-import { ExtraParams } from "./extra";
+import { ProEntity } from "./entity.js";
+import { ExtraParams } from "./extra.js";
 
 /**
  * Type of a parameter for creating an entity.

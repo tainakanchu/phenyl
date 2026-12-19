@@ -1,6 +1,6 @@
-import { usePhenylDevtools } from "./react";
-import { actionTypeOf } from "./redux-devtools";
-import type { SyncRecorder, TimelineEntry } from "./recorder";
+import { usePhenylDevtools } from "./react.js";
+import { actionTypeOf } from "./redux-devtools.js";
+import type { SyncRecorder, TimelineEntry } from "./recorder.js";
 
 export type PhenylDevtoolsPanelProps = {
   recorder: SyncRecorder;

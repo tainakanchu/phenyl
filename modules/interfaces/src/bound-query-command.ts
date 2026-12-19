@@ -1,10 +1,16 @@
-import { GeneralTypeMap } from "./type-map";
+import { GeneralTypeMap } from "./type-map.js";
 import {
   EntityNameOf,
   EntityExtraParamsOf,
   RequestEntityOf,
-} from "./entity-rest-info-map";
-import { WhereQuery, IdQuery, IdsQuery, PullQuery, CustomQuery } from "./query";
+} from "./entity-rest-info-map.js";
+import {
+  WhereQuery,
+  IdQuery,
+  IdsQuery,
+  PullQuery,
+  CustomQuery,
+} from "./query.js";
 import {
   CustomQueryNameOf,
   CustomQueryExtraParamsOf,
@@ -12,7 +18,7 @@ import {
   CustomCommandNameOf,
   CustomCommandParamsOf,
   CustomCommandExtraParamsOf,
-} from "./custom-map";
+} from "./custom-map.js";
 import {
   SingleInsertCommand,
   MultiInsertCommand,
@@ -25,9 +31,9 @@ import {
   LogoutCommand,
   IdDeleteCommand,
   MultiDeleteCommand,
-} from "./command";
-import { PreEntity } from "./entity";
-import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map";
+} from "./command.js";
+import { PreEntity } from "./entity.js";
+import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map.js";
 
 export type WhereQueryOf<
   TM extends GeneralTypeMap,

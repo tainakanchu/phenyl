@@ -8,15 +8,21 @@ import {
   MultiUpdateCommand,
   PushCommand,
   SingleInsertCommand,
-} from "./command";
-import { CustomQuery, IdQuery, IdsQuery, PullQuery, WhereQuery } from "./query";
-import { Entity, PreEntity, ProEntity } from "./entity";
-import { ObjectMap } from "./utils";
+} from "./command.js";
+import {
+  CustomQuery,
+  IdQuery,
+  IdsQuery,
+  PullQuery,
+  WhereQuery,
+} from "./query.js";
+import { Entity, PreEntity, ProEntity } from "./entity.js";
+import { ObjectMap } from "./utils.js";
 import {
   ExtraParamsMethodMap,
   EntityExtraParamsByMethodMap,
-} from "./entity-rest-info-map";
-import { ExtraParams } from "./extra";
+} from "./entity-rest-info-map.js";
+import { ExtraParams } from "./extra.js";
 
 /**
  * Type of request data handled in servers and clients.

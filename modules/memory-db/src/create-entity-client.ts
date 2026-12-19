@@ -4,7 +4,7 @@ import {
   PhenylEntityClientOptions,
 } from "@phenyl/central-state";
 
-import { PhenylMemoryDbClient } from "./phenyl-memory-db-client";
+import { PhenylMemoryDbClient } from "./phenyl-memory-db-client.js";
 
 export type MemoryClientOptions<M extends GeneralEntityMap> = {
   entityState?: EntityState<M>;

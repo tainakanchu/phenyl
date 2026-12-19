@@ -3,7 +3,7 @@
  * (a restored LocalState) or when the network is back.
  */
 import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
-import { OperationOutcome } from "./outcome";
+import { OperationOutcome } from "./outcome.js";
 
 /**
  * What `resumePendingPushes` needs of a client: `PhenylClient` and the

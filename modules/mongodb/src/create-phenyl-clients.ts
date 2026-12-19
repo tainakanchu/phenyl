@@ -1,12 +1,12 @@
 import { PhenylEntityClientOptions } from "@phenyl/central-state";
-import { createEntityClient } from "./create-entity-client";
+import { createEntityClient } from "./create-entity-client.js";
 import {
   PhenylClients,
   ResponseEntityMapOf,
   GeneralTypeMap,
   AuthCommandMapOf,
 } from "@phenyl/interfaces";
-import { MongoDbConnection } from "./connection";
+import { MongoDbConnection } from "./connection.js";
 
 export function createPhenylClients<TM extends GeneralTypeMap>(
   conn: MongoDbConnection,

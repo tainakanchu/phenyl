@@ -10,7 +10,7 @@ import {
 } from "@phenyl/interfaces";
 import { PhenylRestApiClient } from "@phenyl/utils";
 import { decodeResponse, encodeRequest, ServerLogic } from "@phenyl/http-rules";
-import { timers } from "./settle";
+import { timers } from "./settle.js";
 
 export type InMemoryTransportOptions = {
   /**

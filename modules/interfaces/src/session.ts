@@ -1,4 +1,4 @@
-import { PreEntity } from "./entity";
+import { PreEntity } from "./entity.js";
 
 export type Session<
   EN extends string = string,

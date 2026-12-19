@@ -1,6 +1,6 @@
-import { IdQuery, IdsQuery, WhereQuery } from "./query";
+import { IdQuery, IdsQuery, WhereQuery } from "./query.js";
 
-import { Entity } from "./entity";
+import { Entity } from "./entity.js";
 
 type ForeignQuery<FN extends string, T> = T & {
   foreign?: ForeignQueryParams<FN>;

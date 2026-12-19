@@ -2,7 +2,7 @@ import { GeneralUserEntityRequestData } from "@phenyl/interfaces";
 
 import { $bind, update, DocumentPath, getNestedValue } from "sp2";
 
-import { EncryptFunction } from "./decls";
+import { EncryptFunction } from "./decls.js";
 
 export function encryptPasswordInRequestData(
   reqData: GeneralUserEntityRequestData,

@@ -9,8 +9,8 @@ import {
   GeneralIdUpdateCommand,
   GeneralMultiUpdateCommand,
   GeneralDeleteCommand,
-} from "./command";
-import { Entity, PreEntity } from "./entity";
+} from "./command.js";
+import { Entity, PreEntity } from "./entity.js";
 import {
   IdQuery,
   IdsQuery,
@@ -18,10 +18,10 @@ import {
   GeneralWhereQuery,
   GeneralIdQuery,
   GeneralIdsQuery,
-} from "./query";
+} from "./query.js";
 
-import { GeneralEntityMap } from "./entity-rest-info-map";
-import { Key } from "./utils";
+import { GeneralEntityMap } from "./entity-rest-info-map.js";
+import { Key } from "./utils.js";
 
 export type EntityOf<EM extends GeneralEntityMap, EN extends Key<EM>> = EM[EN];
 

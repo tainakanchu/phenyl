@@ -1,3 +1,3 @@
-export { PhenylEntityClient } from "./entity-client";
-export type { PhenylEntityClientOptions } from "./entity-client";
-export { PhenylSessionClient } from "./session-client";
+export { PhenylEntityClient } from "./entity-client.js";
+export type { PhenylEntityClientOptions } from "./entity-client.js";
+export { PhenylSessionClient } from "./session-client.js";

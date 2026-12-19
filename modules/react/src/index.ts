@@ -1,6 +1,6 @@
-export type { AnyPhenylReactClient, PhenylReactClient } from "./types";
-export { PhenylContext, PhenylProvider, usePhenylClient } from "./context";
-export type { PhenylProviderProps } from "./context";
+export type { AnyPhenylReactClient, PhenylReactClient } from "./types.js";
+export { PhenylContext, PhenylProvider, usePhenylClient } from "./context.js";
+export type { PhenylProviderProps } from "./context.js";
 export {
   syncErrorKind,
   useEntities,
@@ -8,15 +8,19 @@ export {
   useSelector,
   useSession,
   useSyncStatus,
-} from "./local-hooks";
-export type { SyncErrorKind, SyncStatus, UseEntityResult } from "./local-hooks";
+} from "./local-hooks.js";
+export type {
+  SyncErrorKind,
+  SyncStatus,
+  UseEntityResult,
+} from "./local-hooks.js";
 export {
   useCommand,
   useDelete,
   usePush,
   useQuery,
   useResolveUnknown,
-} from "./network-hooks";
+} from "./network-hooks.js";
 export type {
   CommandResult,
   CommandState,
@@ -26,8 +30,8 @@ export type {
   QueryResult,
   QueryStatus,
   UseQueryOptions,
-} from "./network-hooks";
-export { useConflicts } from "./conflict-hooks";
-export { shallowEqual, shallowEqualArrays } from "./use-store-selector";
-export { createPhenylHooks } from "./create-hooks";
-export type { PhenylHooks } from "./create-hooks";
+} from "./network-hooks.js";
+export { useConflicts } from "./conflict-hooks.js";
+export { shallowEqual, shallowEqualArrays } from "./use-store-selector.js";
+export { createPhenylHooks } from "./create-hooks.js";
+export type { PhenylHooks } from "./create-hooks.js";

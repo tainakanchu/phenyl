@@ -18,20 +18,20 @@ import {
   UserEntityNameOf,
 } from "@phenyl/interfaces";
 import { randomStringWithTimeStamp } from "@phenyl/utils";
-import { SyncEngine } from "./engine";
-import { createEntityHandles, EntityHandle } from "./entity-handle";
-import { createLocalStore, LocalStore, Store } from "./store";
-import { OperationIdDedup, SyncTransport } from "./types";
-import { OperationOutcome } from "./outcome";
-import { resumePendingPushes, ResumedPush } from "./resume";
-import { SyncConflict, SyncEvent } from "./sync-events";
-import { DevtoolsEvent, DevtoolsSnapshot } from "./devtools-events";
+import { SyncEngine } from "./engine.js";
+import { createEntityHandles, EntityHandle } from "./entity-handle.js";
+import { createLocalStore, LocalStore, Store } from "./store.js";
+import { OperationIdDedup, SyncTransport } from "./types.js";
+import { OperationOutcome } from "./outcome.js";
+import { resumePendingPushes, ResumedPush } from "./resume.js";
+import { SyncConflict, SyncEvent } from "./sync-events.js";
+import { DevtoolsEvent, DevtoolsSnapshot } from "./devtools-events.js";
 import {
   discardLocal,
   keepLocal,
   retryPush,
   RetryPushOptions,
-} from "./conflict-resolution";
+} from "./conflict-resolution.js";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
   /** The requests to the server, e.g. a `PhenylHttpClient<TM>`. */

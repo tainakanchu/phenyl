@@ -1,8 +1,8 @@
 import { GeneralUpdateOperation } from "sp2";
-import { Key } from "./utils";
-import { ProEntity } from "./entity";
-import { PushCommand } from "./command";
-import { GeneralEntityMap } from "./entity-rest-info-map";
+import { Key } from "./utils.js";
+import { ProEntity } from "./entity.js";
+import { PushCommand } from "./command.js";
+import { GeneralEntityMap } from "./entity-rest-info-map.js";
 
 export type EntityVersion = {
   id: string;

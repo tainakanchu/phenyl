@@ -1,8 +1,8 @@
-import { EncodedHttpRequest, EncodedHttpResponse } from "./http";
+import { EncodedHttpRequest, EncodedHttpResponse } from "./http.js";
 
-import { GeneralTypeMap } from "./type-map";
-import { RestApiClient, GeneralRestApiClient } from "./client";
-import { RestApiHandler, GeneralRestApiHandler } from "./rest-api-handler";
+import { GeneralTypeMap } from "./type-map.js";
+import { RestApiClient, GeneralRestApiClient } from "./client.js";
+import { RestApiHandler, GeneralRestApiHandler } from "./rest-api-handler.js";
 
 export interface GeneralServerParams {
   restApiHandler: GeneralRestApiHandler;

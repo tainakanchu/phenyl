@@ -16,13 +16,13 @@ import type {
   PhenylError,
   ResponseEntityOf,
 } from "@phenyl/interfaces";
-import { usePhenylClient } from "./context";
-import type { PhenylReactClient } from "./types";
+import { usePhenylClient } from "./context.js";
+import type { PhenylReactClient } from "./types.js";
 import {
   shallowEqual,
   shallowEqualArrays,
   useStoreSelector,
-} from "./use-store-selector";
+} from "./use-store-selector.js";
 
 export type UseEntityResult<
   TM extends GeneralTypeMap,

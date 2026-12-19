@@ -1,5 +1,5 @@
 import { FindOperation, SortNotation } from "sp2";
-import { ExtraParams } from "./extra";
+import { ExtraParams } from "./extra.js";
 
 export interface WhereQuery<
   EN extends string,

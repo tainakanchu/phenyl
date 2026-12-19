@@ -4,8 +4,8 @@ import {
   VersionDiff,
   VersionDiffSubscriber,
 } from "@phenyl/interfaces";
-import { LocalStateFinder } from "./local-state-finder";
-import { reportListenerError } from "./store";
+import { LocalStateFinder } from "./local-state-finder.js";
+import { reportListenerError } from "./store.js";
 
 /**
  * What `subscribeVersionDiffs` feeds: a `PhenylClient` or a `SyncEngine`

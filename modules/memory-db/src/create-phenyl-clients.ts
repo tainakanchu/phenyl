@@ -7,7 +7,7 @@ import {
 import {
   MemoryClientOptions,
   createEntityClient,
-} from "./create-entity-client";
+} from "./create-entity-client.js";
 
 export function createPhenylClients<TM extends GeneralTypeMap = GeneralTypeMap>(
   params: MemoryClientOptions<ResponseEntityMapOf<TM>> = {}

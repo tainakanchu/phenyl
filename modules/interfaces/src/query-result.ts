@@ -1,6 +1,6 @@
-import { Entity } from "./entity";
+import { Entity } from "./entity.js";
 import { GeneralUpdateOperation } from "sp2";
-import { ExtraResult, CustomQueryResultObject } from "./extra";
+import { ExtraResult, CustomQueryResultObject } from "./extra.js";
 
 export type CustomQueryResult<
   QR extends CustomQueryResultObject,

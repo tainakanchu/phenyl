@@ -8,20 +8,26 @@ import {
   MultiUpdateCommand,
   PushCommand,
   SingleInsertCommand,
-} from "./command";
-import { CustomQuery, IdQuery, IdsQuery, PullQuery, WhereQuery } from "./query";
+} from "./command.js";
+import {
+  CustomQuery,
+  IdQuery,
+  IdsQuery,
+  PullQuery,
+  WhereQuery,
+} from "./query.js";
 
-import { GeneralRequestData } from "./request-data";
-import { PreEntity } from "./entity";
-import { GeneralTypeMap } from "./type-map";
-import { EntityNameOf, RequestEntityOf } from "./entity-rest-info-map";
+import { GeneralRequestData } from "./request-data.js";
+import { PreEntity } from "./entity.js";
+import { GeneralTypeMap } from "./type-map.js";
+import { EntityNameOf, RequestEntityOf } from "./entity-rest-info-map.js";
 import {
   CustomQueryNameOf,
   CustomQueryParamsOf,
   CustomCommandNameOf,
   CustomCommandParamsOf,
-} from "./custom-map";
-import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map";
+} from "./custom-map.js";
+import { UserEntityNameOf, AuthCredentialsOf } from "./auth-command-map.js";
 
 export type RequestDataHandlers<TM extends GeneralTypeMap, T> = {
   handleDefault(reqData: GeneralRequestData): Promise<T>;

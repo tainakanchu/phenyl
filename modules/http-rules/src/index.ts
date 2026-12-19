@@ -1,10 +1,10 @@
-import decodeRequest, { decodeSessionId } from "./decode-request";
-import encodeRequest, { isApiRequest } from "./encode-request";
+import decodeRequest, { decodeSessionId } from "./decode-request.js";
+import encodeRequest, { isApiRequest } from "./encode-request.js";
 
-import ServerLogic from "./server-logic";
-import decodeResponse from "./decode-response";
-import encodeResponse from "./encode-response";
-import getStatusCode from "./get-status-code";
+import ServerLogic from "./server-logic.js";
+import decodeResponse from "./decode-response.js";
+import encodeResponse from "./encode-response.js";
+import getStatusCode from "./get-status-code.js";
 
 export {
   isApiRequest,

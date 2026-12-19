@@ -4,8 +4,8 @@ import {
 } from "@phenyl/central-state";
 
 import { GeneralEntityMap } from "@phenyl/interfaces";
-import { MongoDbConnection } from "./connection";
-import { PhenylMongoDbClient } from "./mongodb-client";
+import { MongoDbConnection } from "./connection.js";
+import { PhenylMongoDbClient } from "./mongodb-client.js";
 
 export function createEntityClient<M extends GeneralEntityMap>(
   conn: MongoDbConnection,

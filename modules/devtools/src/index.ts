@@ -1,4 +1,8 @@
-export { createSyncRecorder, sanitizeEvent, sanitizeState } from "./recorder";
+export {
+  createSyncRecorder,
+  sanitizeEvent,
+  sanitizeState,
+} from "./recorder.js";
 export type {
   DevtoolsRestoreEvent,
   EntitySyncView,
@@ -10,11 +14,11 @@ export type {
   SyncRecorderExport,
   SyncRecorderOptions,
   TimelineEntry,
-} from "./recorder";
-export { actionTypeOf, connectReduxDevtools } from "./redux-devtools";
+} from "./recorder.js";
+export { actionTypeOf, connectReduxDevtools } from "./redux-devtools.js";
 export type {
   ConnectReduxDevtoolsOptions,
   ReduxDevtoolsBridge,
   ReduxDevtoolsConnectionLike,
   ReduxDevtoolsExtensionLike,
-} from "./redux-devtools";
+} from "./redux-devtools.js";

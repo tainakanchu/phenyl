@@ -1,6 +1,6 @@
 import { GeneralUpdateOperation, update } from "sp2";
 import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
-import { createInitialState } from "./initial-state";
+import { createInitialState } from "./initial-state.js";
 
 /**
  * A readable, subscribable state container. Compatible with React's

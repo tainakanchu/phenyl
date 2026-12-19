@@ -27,7 +27,7 @@ import {
   WhereQuery,
 } from "@phenyl/interfaces";
 
-import { MongoDbConnection, PhenylMongoDocument } from "./connection";
+import { MongoDbConnection, PhenylMongoDocument } from "./connection.js";
 import { createServerError } from "@phenyl/utils";
 // ObjectId comes from the driver itself (not a separate `bson` dependency),
 // so that `instanceof ObjectId` holds for the _id values it deserializes.

@@ -1,10 +1,10 @@
-import { Entity } from "./entity";
-import { GeneralDefinition } from "./entity-definition";
-import { GeneralLoginCommand } from "./command";
-import { PreSession } from "./session";
-import { Session } from "./session";
-import { GeneralUserEntityRequestData } from "./request-data";
-import { GeneralUserEntityResponseData } from "./response-data";
+import { Entity } from "./entity.js";
+import { GeneralDefinition } from "./entity-definition.js";
+import { GeneralLoginCommand } from "./command.js";
+import { PreSession } from "./session.js";
+import { Session } from "./session.js";
+import { GeneralUserEntityRequestData } from "./request-data.js";
+import { GeneralUserEntityResponseData } from "./response-data.js";
 
 export type AuthenticationResult<
   EN extends string,

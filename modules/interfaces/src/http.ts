@@ -1,5 +1,5 @@
 /* global Headers */
-import { GeneralResponseData } from "./response-data";
+import { GeneralResponseData } from "./response-data.js";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 

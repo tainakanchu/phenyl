@@ -16,7 +16,7 @@ import {
   retargetOperation,
 } from "sp2";
 
-import PhenylStateFinder from "./phenyl-state-finder";
+import PhenylStateFinder from "./phenyl-state-finder.js";
 
 /**
  *

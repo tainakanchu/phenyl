@@ -1,8 +1,8 @@
-import { GeneralCustomQuery } from "./query";
-import { GeneralCustomQueryResult } from "./query-result";
-import { GeneralCustomQueryRequestData } from "./request-data";
-import { GeneralDefinition } from "./entity-definition";
-import { Session } from "./session";
+import { GeneralCustomQuery } from "./query.js";
+import { GeneralCustomQueryResult } from "./query-result.js";
+import { GeneralCustomQueryRequestData } from "./request-data.js";
+import { GeneralDefinition } from "./entity-definition.js";
+import { Session } from "./session.js";
 
 export interface CustomQueryDefinition extends GeneralDefinition {
   authorize?(

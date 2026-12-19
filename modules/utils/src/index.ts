@@ -1,22 +1,25 @@
-export * from "./request-assertion";
+export * from "./request-assertion.js";
 export {
   createError,
   createServerError,
   createLocalError,
-} from "./create-error";
-export { PhenylRestApiClient } from "./phenyl-rest-api-client";
-export { createDirectClient, PhenylRestApiDirectClient } from "./direct-client";
-export { switchByRequestMethod } from "./switch-by-request-method";
+} from "./create-error.js";
+export { PhenylRestApiClient } from "./phenyl-rest-api-client.js";
+export {
+  createDirectClient,
+  PhenylRestApiDirectClient,
+} from "./direct-client.js";
+export { switchByRequestMethod } from "./switch-by-request-method.js";
 export {
   randomString,
   randomStringWithTimeStamp,
   timeStampWithRandomString,
-} from "./random-string";
-export { visitEntitiesInResponseData } from "./visit-entities-in-response-data";
+} from "./random-string.js";
+export { visitEntitiesInResponseData } from "./visit-entities-in-response-data.js";
 export {
   errorOfResponsePayload,
   markWriteResult,
   markedServerErrorJSON,
   writeResultOf,
-} from "./write-result";
-export type { WriteResult } from "./write-result";
+} from "./write-result.js";
+export type { WriteResult } from "./write-result.js";
