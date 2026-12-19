@@ -98,10 +98,19 @@ import { OperationOutcome } from "./outcome";
 import {
   failureEvent,
   rebaseEvent,
+  summarizeSyncError,
   SyncConflict,
   SyncEvent,
   SyncEventHub,
 } from "./sync-events";
+import {
+  DevtoolsEvent,
+  DevtoolsHub,
+  DevtoolsOperationName,
+  DevtoolsRequestEvent,
+  DevtoolsSnapshot,
+  summarizeResult,
+} from "./devtools-events";
 
 /**
  * The sync engine: performs the requests of the sync operations through a
@@ -182,12 +191,24 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * part of the LocalState.
    */
   readonly syncEvents: SyncEventHub;
+  /**
+   * Developer-tool events (ADR-0016; `onDevtoolsEvent`). Observation
+   * only: nothing is built while nothing listens.
+   */
+  readonly devtools: DevtoolsHub;
   /** Generations and epoch (see the class comment). A renewed lineage drops the entity's conflicts. */
-  private lineages = new Lineages((entityName, id) =>
-    entityName === undefined || id === undefined
+  private lineages = new Lineages((entityName, id) => {
+    if (this.devtools.active) {
+      this.devtools.queue(
+        entityName === undefined || id === undefined
+          ? { type: "lineage" }
+          : { type: "lineage", entityName, id }
+      );
+    }
+    return entityName === undefined || id === undefined
       ? this.syncEvents.queueClearAll()
-      : this.syncEvents.queueClear(entityName, id)
-  );
+      : this.syncEvents.queueClear(entityName, id);
+  });
   /**
    * The push in flight per entity (`entityKey`), so that a VersionDiff of
    * it is not taken for a concurrent change (`ownAndUnsent`). Pushes of an
@@ -228,8 +249,19 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * a response that resolves it, a pull that verifies it
    * (`verifyAnswered`), or `resolveUnknown`.
    */
-  private unknownPushes = new UnknownPushes((key, unknown) =>
-    this.stillBlocks(key, unknown)
+  private unknownPushes = new UnknownPushes(
+    (key, unknown) => this.stillBlocks(key, unknown),
+    (change, key, unknown) => {
+      if (!this.devtools.active) return;
+      this.devtools.queue({
+        type: "unknownBlock",
+        change,
+        ...unknownBlockOf(key, unknown),
+        ...(change === "cleared" && unknown.resolvedByResend
+          ? { resolvedByResend: true }
+          : {}),
+      });
+    }
   );
 
   /**
@@ -263,9 +295,13 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   constructor(options: SyncEngineOptions<TM, W>) {
     this.getState = options.getState;
     this.transport = options.transport;
-    this.syncEvents = new SyncEventHub(options.onSyncListenerError);
-    // The queued sync events are delivered right after each write (see
-    // `SyncEventHub`), also when the writer throws.
+    this.syncEvents = new SyncEventHub(options.onSyncListenerError, (event) =>
+      this.devtools.queue({ type: "sync", event })
+    );
+    this.devtools = new DevtoolsHub(options.onSyncListenerError);
+    // The queued sync events (and developer-tool events) are delivered
+    // right after each write (see `SyncEventHub`), also when the writer
+    // throws.
     const writer = options.writer;
     this.writer = {
       apply: (ops) => {
@@ -273,6 +309,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           return writer.apply(ops);
         } finally {
           this.syncEvents.flush();
+          this.devtools.flush();
         }
       },
       reset: () => {
@@ -280,6 +317,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           return writer.reset();
         } finally {
           this.syncEvents.flush();
+          this.devtools.flush();
         }
       },
     };
@@ -457,8 +495,155 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     fields: { error?: unknown; followUpError?: unknown } = {},
     final = false
   ): void {
+    if (this.devtools.active) {
+      const error = summarizeSyncError(fields.error);
+      const followUpError = summarizeSyncError(fields.followUpError);
+      this.devtools.queue({
+        type: "outcome",
+        tag,
+        status,
+        ...(error ? { error } : {}),
+        ...(followUpError ? { followUpError } : {}),
+      });
+    }
     if (!this.outcomes.has(tag) || this.outcomes.get(tag)?.final) return;
     this.outcomes.set(tag, { outcome: { status, tag, ...fields }, final });
+  }
+
+  /**
+   * Runs a queued network operation on the entity (`entityQueue`), with
+   * its developer-tool events (ADR-0016): `start` now, `run` when the task
+   * starts, `end` when it has settled (from the queue's own `finally`: no
+   * extra tick). Without a listener, exactly `entityQueue.run`.
+   */
+  private enqueue<T>(
+    operation: DevtoolsOperationName,
+    entityName: string,
+    id: string,
+    tag: string | undefined,
+    task: () => Promise<T>
+  ): Promise<T> {
+    const key = entityKey(entityName, id);
+    const devtools = this.devtools;
+    if (!devtools.active) return this.entityQueue.run(key, task);
+    const event = {
+      type: "operation" as const,
+      operationId: devtools.operationId(),
+      operation,
+      entityName,
+      id,
+      ...(tag === undefined ? {} : { tag }),
+    };
+    devtools.queue({
+      ...event,
+      phase: "start",
+      queued: this.entityQueue.isBusy(key),
+    });
+    return this.entityQueue.run(
+      key,
+      () => {
+        devtools.queue({ ...event, phase: "run" });
+        return task();
+      },
+      (failed) => {
+        devtools.queue({ ...event, phase: "end", failed });
+        devtools.flush();
+      }
+    );
+  }
+
+  /**
+   * Calls the transport (`send`) with the developer-tool events of the
+   * request (ADR-0016): `sent` now, `settled` when its promise settles
+   * (observed on a branch of its own: the promise returned is the
+   * transport's, unchanged). Without a listener, exactly `send()`.
+   * `lastRequestId` is the id of this request once it returns.
+   */
+  private traced<T>(
+    describe: () => RequestDescription,
+    send: () => Promise<T>
+  ): Promise<T> {
+    const devtools = this.devtools;
+    if (!devtools.active) {
+      this.lastRequestId = undefined;
+      return send();
+    }
+    const request = describe();
+    const requestId = devtools.requestId();
+    this.lastRequestId = requestId;
+    const { method, entityName, id, tag } = request;
+    const base = {
+      type: "request" as const,
+      requestId,
+      method,
+      ...(entityName === undefined ? {} : { entityName, id }),
+      ...(tag === undefined ? {} : { tag }),
+    };
+    devtools.queue({ ...base, ...request, phase: "sent" });
+    const settled = (event: Partial<DevtoolsRequestEvent>) => {
+      devtools.queue({ ...base, ...event, phase: "settled" } as DevtoolsEvent);
+      devtools.flush();
+    };
+    let promise: Promise<T>;
+    try {
+      promise = send();
+    } catch (error) {
+      settled({ ok: false, error: summarizeSyncError(toError(error)) });
+      throw error;
+    }
+    const withData = method === "push" || method === "pull";
+    Promise.resolve(promise).then(
+      (result) =>
+        settled({
+          ok: true,
+          ...(withData
+            ? { result: summarizeResult(result), data: result }
+            : {}),
+        }),
+      (error) => settled({ ok: false, error: summarizeSyncError(error) })
+    );
+    return promise;
+  }
+
+  /** The id of the request `traced` sent last (none without a listener). */
+  private lastRequestId: number | undefined;
+
+  /** The developer-tool event of a request that timed out. */
+  private tracedTimeout(
+    requestId: number | undefined,
+    describe: () => RequestDescription,
+    timeoutMs: number
+  ): void {
+    if (requestId === undefined || !this.devtools.active) return;
+    const { method, entityName, id, tag } = describe();
+    this.devtools.queue({
+      type: "request",
+      phase: "timeout",
+      requestId,
+      method,
+      ...(entityName === undefined ? {} : { entityName, id }),
+      ...(tag === undefined ? {} : { tag }),
+      timeoutMs,
+    });
+  }
+
+  /** Listens to the developer-tool events (ADR-0016). */
+  onDevtoolsEvent(listener: (event: DevtoolsEvent) => void): () => void {
+    return this.devtools.subscribe(listener);
+  }
+
+  /** A read-only view of the in-memory records (ADR-0016). */
+  getDevtoolsSnapshot(): DevtoolsSnapshot {
+    return {
+      unknownBlocks: this.unknownPushes
+        .all()
+        .map(([key, unknown]) => unknownBlockOf(key, unknown)),
+      inFlight: [...this.inFlight].map(([key, { commitCount }]) => ({
+        ...fromEntityKey(key),
+        commitCount,
+      })),
+      serverDeduplicates: this.serverDeduplicates,
+    };
   }
 
   /**
@@ -466,16 +651,31 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * out rejects with a `requestTimeoutError` (its late response is
    * ignored). Without a timeout, the transport is called exactly as before.
    */
+  private tracedPull(query: {
+    id: string;
+    entityName: EntityNameOf<TM>;
+    versionId: string | null | undefined;
+  }): Promise<unknown> {
+    return this.traced(() => pullRequestOf(query), () =>
+      this.transport.pull(query as any, this.sessionId)
+    );
+  }
+
   private sendPull<EN extends EntityNameOf<TM>>(query: {
     id: string;
     entityName: EN;
     versionId: string | null | undefined;
   }): Promise<unknown> {
     const ms = this.requestTimeoutMs;
-    const send = () => this.transport.pull(query as any, this.sessionId);
+    const send = () => this.tracedPull(query);
     if (ms === undefined) return send();
-    return raceTimeout(settle(send), ms).then((raced) => {
-      if (raced === TIMED_OUT) throw requestTimeoutError("pull", ms);
+    const sent = settle(send);
+    const requestId = this.lastRequestId;
+    return raceTimeout(sent, ms).then((raced) => {
+      if (raced === TIMED_OUT) {
+        this.tracedTimeout(requestId, () => pullRequestOf(query), ms);
+        throw requestTimeoutError("pull", ms);
+      }
       if (!raced.ok) throw raced.error;
       return raced.result;
     });
@@ -785,6 +985,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       trusted.map(([, op]) => op),
       info?.commitIds ?? []
     );
+    if (this.devtools.active && trusted.length > 0) {
+      this.devtools.queue({
+        type: "registry",
+        entityName,
+        id,
+        operationIds: trusted.map(([opId]) => opId),
+      });
+    }
   }
 
   /** Whether the entity (`entityKey`) is followed and has commits. */
@@ -1131,7 +1339,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
     return this.rethrowAfter(
       held,
-      this.entityQueue.run(entityKey(entityName, id), () =>
+      this.enqueue("commitAndPush", entityName, id, tag, () =>
         this.pushCommitsNow(payload, tag)
       )
     );
@@ -1249,7 +1457,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ) {
     const { id, entityName } = payload;
     const followed = this.isFollowed(entityName, id);
-    return this.entityQueue.run(entityKey(entityName, id), () =>
+    return this.enqueue("push", entityName, id, tag, () =>
       followed && !this.isFollowed(entityName, id)
         ? // Unfollowed or reset (logout) while waiting: nothing to push.
           Promise.resolve(notPushed())
@@ -1356,7 +1564,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       for (let unreachedCommit of this.state.unreachedCommits) {
         const { entityName, id } = unreachedCommit;
         try {
-          await this.entityQueue.run(entityKey(entityName, id), () =>
+          await this.enqueue("repush", entityName, id, tag, () =>
             this.repushEntryNow(unreachedCommit, tag)
           );
         } catch (error) {
@@ -1456,7 +1664,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     tag: string
   ) {
     const { entityName, id } = payload;
-    return this.entityQueue.run(entityKey(entityName, id), () =>
+    return this.enqueue("delete", entityName, id, tag, () =>
       this.deleteNow(payload, tag)
     );
   }
@@ -1477,7 +1685,17 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       ? LocalStateFinder.getEntityInfo(this.state, { entityName, id }).versionId
       : undefined;
     const ms = this.requestTimeoutMs;
-    const send = () => this.transport.delete(payload, this.sessionId);
+    const deleteRequest = (): RequestDescription => ({
+      method: "delete",
+      entityName,
+      id,
+      tag,
+      ...(baseVersionId === undefined ? {} : { baseVersionId }),
+    });
+    const send = () =>
+      this.traced(deleteRequest, () =>
+        this.transport.delete(payload, this.sessionId)
+      );
     if (ms === undefined) {
       const response = await settle(send);
       const ops = await this.timelyDeleteOps(
@@ -1497,7 +1715,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       );
     }
     const late = settle(send);
+    const requestId = this.lastRequestId;
     const raced = await raceTimeout(late, ms);
+    if (raced === TIMED_OUT) this.tracedTimeout(requestId, deleteRequest, ms);
     if (raced !== TIMED_OUT) {
       const ops = await this.timelyDeleteOps(
         raced,
@@ -1766,8 +1986,12 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     );
     let ops: GeneralUpdateOperation[] = [];
 
+    // Neither the command (credentials) nor the result (session) is in
+    // the developer-tool events.
     const response = await settle(() =>
-      this.transport.login(command, this.sessionId)
+      this.traced(() => ({ method: "login", tag }), () =>
+        this.transport.login(command, this.sessionId)
+      )
     );
     if (!response.ok) {
       this.report(tag, "failed", { error: response.error });
@@ -1804,7 +2028,9 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   async logout<UN extends UserEntityNameOf<TM>>(
     command: LogoutActionOf<TM, UN>["payload"]
   ) {
-    await this.transport.logout(command, this.sessionId);
+    await this.traced(() => ({ method: "logout" }), () =>
+      this.transport.logout(command, this.sessionId)
+    );
     return this.resetState();
   }
 
@@ -1873,7 +2099,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ) {
     const { id, entityName } = payload;
     const followed = this.isFollowed(entityName, id);
-    return this.entityQueue.run(entityKey(entityName, id), () =>
+    return this.enqueue("pushAndCommit", entityName, id, tag, () =>
       followed && !this.isFollowed(entityName, id)
         ? // Unfollowed or reset (logout) while waiting: not pushed.
           this.assignToState()
@@ -2234,15 +2460,23 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       // Without a timeout: no timer and no race, the transport is called as
       // before (the response is handled by `handlePushResponse`).
       const response = await settle(() =>
-        this.transport.push(task.command, this.sessionId)
+        this.traced(() => pushRequestOf(task), () =>
+          this.transport.push(task.command, this.sessionId)
+        )
       );
       return this.handleTimelyPushResponse(task, session, response);
     }
     const late = settle(() =>
-      this.transport.push(task.command, this.sessionId)
+      this.traced(() => pushRequestOf(task), () =>
+        this.transport.push(task.command, this.sessionId)
+      )
     );
+    const requestId = this.lastRequestId;
     const raced = await raceTimeout(late, ms);
-    if (raced === TIMED_OUT) return this.pushTimedOut(task, session, late, ms);
+    if (raced === TIMED_OUT) {
+      this.tracedTimeout(requestId, () => pushRequestOf(task), ms);
+      return this.pushTimedOut(task, session, late, ms);
+    }
     return this.handleTimelyPushResponse(task, session, raced);
   }
 
@@ -2836,7 +3070,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       const query = { id, entityName, versionId: pullBaseVersionId };
       const pulled = await settle(() =>
         this.requestTimeoutMs === undefined
-          ? this.transport.pull(query, this.sessionId)
+          ? this.tracedPull(query)
           : this.sendPull(query)
       );
       if (!this.isSameLineage(entityName, id, generation)) {
@@ -2909,7 +3143,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
       .filter((unknown) => unknown.answered);
     const pulled = await settle(() =>
       this.requestTimeoutMs === undefined
-        ? this.transport.pull(pullQuery, this.sessionId)
+        ? this.tracedPull(pullQuery)
         : this.sendPull(pullQuery)
     );
     const { deleted } = this.settleAnsweredByPull(
@@ -3038,7 +3272,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         `resolveUnknown: mode must be "retry" or "discard", got ${String(mode)}`
       );
     }
-    return this.entityQueue.run(entityKey(entityName, id), () =>
+    return this.enqueue("resolveUnknown", entityName, id, undefined, () =>
       this.resolveUnknownNow(entityName, id, mode)
     );
   }
@@ -3117,7 +3351,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   ) {
     const { id, entityName } = payload;
     const followed = this.isFollowed(entityName, id);
-    return this.entityQueue.run(entityKey(entityName, id), () =>
+    return this.enqueue("pull", entityName, id, undefined, () =>
       followed && !this.isFollowed(entityName, id)
         ? // Unfollowed or reset (logout) while waiting: nothing to pull.
           this.assignToState()
@@ -3402,4 +3636,59 @@ function pulledOperationsOf(
   return r.pulled && Array.isArray(r.operations)
     ? (r.operations as GeneralUpdateOperation[])
     : undefined;
+}
+
+/** The developer-tool view of an unknown push (ADR-0016). */
+function unknownBlockOf(key: string, unknown: UnknownPush) {
+  return {
+    ...fromEntityKey(key),
+    kind: unknown.kind,
+    answered: unknown.answered,
+    sentCommitCount: unknown.sentCommitCount,
+    operationIds: [...unknown.ids],
+    ...(unknown.baseVersionId === undefined
+      ? {}
+      : { baseVersionId: unknown.baseVersionId }),
+  };
+}
+
+/** What `SyncEngine.traced` puts in the events of a request. */
+type RequestDescription = Omit<
+  DevtoolsRequestEvent,
+  "type" | "phase" | "requestId"
+>;
+
+/** The developer-tool description of a pull request. */
+function pullRequestOf(query: {
+  id: string;
+  entityName: string;
+  versionId: string | null | undefined;
+}): RequestDescription {
+  return {
+    method: "pull",
+    entityName: query.entityName,
+    id: query.id,
+    ...(query.versionId === undefined
+      ? {}
+      : { baseVersionId: query.versionId }),
+  };
+}
+
+/**
+ * The developer-tool description of a push request: the operations go
+ * under `data` (dropped by `@phenyl/devtools` unless `includeData`).
+ */
+function pushRequestOf(task: PushTask<any, any>): RequestDescription {
+  const { command, sent, entityName, id, tag } = task;
+  return {
+    method: "push",
+    entityName: entityName as string,
+    id,
+    tag,
+    baseVersionId: command.versionId,
+    operationCount: command.operations.length,
+    ...(sent.ids === undefined ? {} : { operationIds: [...sent.ids] }),
+    operationIdsSent: command.operationIds !== undefined,
+    data: { operations: command.operations },
+  };
 }

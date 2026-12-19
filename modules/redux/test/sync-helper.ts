@@ -86,6 +86,26 @@ export type ReduxSyncEnvOptions = SyncEnvOptions & {
   operationIdDedup?: "auto" | "on" | "off";
 };
 
+/**
+ * Called with the client of each client front-end ("client",
+ * "reduxClient", "reduxClientOwnTags") right after it is created, e.g. to
+ * attach developer tools (ADR-0016) and prove that they change nothing:
+ * the outcomes are still compared with the (uninstrumented) Redux leg.
+ */
+export type ClientInstrumentation = (
+  client: PhenylClient<any> | ReturnType<typeof createReduxPhenylClient<any>>,
+  frontEnd: FrontEnd
+) => void;
+
+let instrumentation: ClientInstrumentation | undefined;
+
+/** Sets (or, with `undefined`, removes) the `ClientInstrumentation`. */
+export function setClientInstrumentation(
+  instrument: ClientInstrumentation | undefined
+): void {
+  instrumentation = instrument;
+}
+
 /** Engine options passed to every front-end. */
 export type FrontEndOptions = { operationIdDedup?: "auto" | "on" | "off" };
 
@@ -310,6 +330,7 @@ function createClientFrontEnd(transport: any, options: FrontEndOptions = {}) {
       return tag;
     },
   });
+  instrumentation?.(client, "client");
   const store = {
     dispatch: dispatchToClient(client, slot.withTag, (type) =>
       CLIENT_TAGGED_TYPES.has(type)
@@ -391,6 +412,7 @@ function createReduxClientFrontEnd(
       return reduxStore.dispatch(action);
     },
   });
+  instrumentation?.(client, ownTags ? "reduxClientOwnTags" : "reduxClient");
   if (!ownTags) {
     const store = {
       dispatch: dispatchToClient(client, slot.withTag, () => true),

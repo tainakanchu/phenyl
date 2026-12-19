@@ -25,6 +25,8 @@ import {
   retryPush,
 } from "@phenyl/client";
 import type {
+  DevtoolsEvent,
+  DevtoolsSnapshot,
   EntityHandle,
   EntityHandleTarget,
   OperationOutcome,
@@ -364,6 +366,31 @@ export class ReduxPhenylClient<TM extends GeneralTypeMap>
    */
   onSyncEvent(listener: (event: SyncEvent) => void): () => void {
     return this.connection.syncEvents?.onSyncEvent(listener) ?? (() => {});
+  }
+
+  /**
+   * See `PhenylClient.onDevtoolsEvent` (ADR-0016): the developer-tool
+   * events of the middleware's engine (no action is dispatched for them).
+   * With a middleware of an older `@phenyl/redux`, nothing is ever called.
+   */
+  onDevtoolsEvent(listener: (event: DevtoolsEvent) => void): () => void {
+    return (
+      this.connection.syncEvents?.onDevtoolsEvent?.(listener) ?? (() => {})
+    );
+  }
+
+  /**
+   * See `PhenylClient.getDevtoolsSnapshot` (empty with an older
+   * middleware).
+   */
+  getDevtoolsSnapshot(): DevtoolsSnapshot {
+    return (
+      this.connection.syncEvents?.getDevtoolsSnapshot?.() ?? {
+        unknownBlocks: [],
+        inFlight: [],
+        serverDeduplicates: false,
+      }
+    );
   }
 
   /** See `PhenylClient.getConflicts` (empty with an older middleware). */

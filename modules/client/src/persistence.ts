@@ -16,7 +16,9 @@
 import { update } from "sp2";
 import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
 import { createInitialState } from "./initial-state";
-import { Store } from "./store";
+import { reportListenerError, Store } from "./store";
+import { summarizeSyncError } from "./sync-events";
+import { DevtoolsPersistenceEvent } from "./devtools-events";
 
 /** The current snapshot format (`PersistedLocalState.format`). */
 export const PERSISTED_STATE_FORMAT = 1;
@@ -591,6 +593,15 @@ export interface Persistence {
    * adapter its own timeout if the storage can hang.
    */
   stop(): Promise<void>;
+  /**
+   * Calls `listener` with each save / clear (ADR-0016), delivered in a
+   * microtask of its own (never inside a save). For developer tools;
+   * optional in the interface (a `Persistence` of your own may lack it).
+   * Returns the unsubscribe function.
+   */
+  onDevtoolsEvent?(
+    listener: (event: DevtoolsPersistenceEvent) => void
+  ): () => void;
 }
 
 /** The first delay (ms) before a failed save is retried (at least `throttleMs`). */
@@ -699,20 +710,25 @@ export function createPersistence<TM extends GeneralTypeMap>(
       RETRY_MAX_MS
     );
 
+  const devtools = persistenceDevtools();
+
   const run = async (
     write: () => Promise<void>,
     next: Durable,
     kind: "save" | "clear"
   ) => {
+    devtools.notify(kind, "start");
     try {
       await write();
       saved = next;
       failedSaves = 0;
       last = "ok";
+      devtools.notify(kind, "done");
       return true;
     } catch (error) {
       if (kind === "save") failedSaves++;
       last = kind === "save" ? "saveFailed" : "clearFailed";
+      devtools.notify(kind, "failed", error);
       report(error);
       return false;
     }
@@ -796,6 +812,62 @@ export function createPersistence<TM extends GeneralTypeMap>(
       cancelTimer();
       unsubscribe();
       await settled();
+    },
+    onDevtoolsEvent: devtools.subscribe,
+  };
+}
+
+/**
+ * The developer-tool events of a `Persistence` (ADR-0016): queued and
+ * delivered in a microtask, so a listener never runs inside a save (e.g.
+ * a listener calling `flush()` cannot start a concurrent adapter call).
+ * Nothing is built while nothing listens. Listener exceptions are
+ * reported (`reportListenerError`).
+ */
+function persistenceDevtools() {
+  const listeners = new Set<(event: DevtoolsPersistenceEvent) => void>();
+  let pending: DevtoolsPersistenceEvent[] = [];
+  let scheduled = false;
+  const deliver = () => {
+    scheduled = false;
+    const events = pending;
+    pending = [];
+    for (const event of events) {
+      for (const listener of [...listeners]) {
+        try {
+          listener(event);
+        } catch (error) {
+          reportListenerError(error);
+        }
+      }
+    }
+  };
+  return {
+    notify(
+      action: DevtoolsPersistenceEvent["action"],
+      phase: DevtoolsPersistenceEvent["phase"],
+      error?: unknown
+    ): void {
+      if (listeners.size === 0) return;
+      const summary = phase === "failed" ? summarizeSyncError(error) : undefined;
+      pending.push({
+        type: "persistence",
+        action,
+        phase,
+        ...(summary ? { error: summary } : {}),
+      });
+      if (scheduled) return;
+      scheduled = true;
+      void Promise.resolve().then(deliver);
+    },
+    subscribe(
+      listener: (event: DevtoolsPersistenceEvent) => void
+    ): () => void {
+      const wrapped = (event: DevtoolsPersistenceEvent) => listener(event);
+      listeners.add(wrapped);
+      return () => {
+        listeners.delete(wrapped);
+      };
     },
   };
 }

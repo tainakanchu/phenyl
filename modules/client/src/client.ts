@@ -25,6 +25,7 @@ import { OperationIdDedup, SyncTransport } from "./types";
 import { OperationOutcome } from "./outcome";
 import { resumePendingPushes, ResumedPush } from "./resume";
 import { SyncConflict, SyncEvent } from "./sync-events";
+import { DevtoolsEvent, DevtoolsSnapshot } from "./devtools-events";
 import { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
 
 export type ClientOptions<TM extends GeneralTypeMap> = {
@@ -348,6 +349,26 @@ export class PhenylClient<TM extends GeneralTypeMap> {
    */
   onSyncEvent(listener: (event: SyncEvent) => void): () => void {
     return this.engine.onSyncEvent(listener);
+  }
+
+  /**
+   * Calls `listener` with the developer-tool events of the engine
+   * (ADR-0016: queued operations, requests, lineage changes, unknown
+   * blocks, the registry of confirmed ids, outcomes, sync events). For
+   * tools such as `@phenyl/devtools`; observation only: the engine does
+   * the same with or without listeners. No session id; entity bodies and
+   * operations only under `data`. Returns the unsubscribe function.
+   */
+  onDevtoolsEvent(listener: (event: DevtoolsEvent) => void): () => void {
+    return this.engine.onDevtoolsEvent(listener);
+  }
+
+  /**
+   * A read-only view of the engine's in-memory records (ADR-0016): unknown
+   * blocks, pushes in flight, the dedup proof.
+   */
+  getDevtoolsSnapshot(): DevtoolsSnapshot {
+    return this.engine.getDevtoolsSnapshot();
   }
 
   /**

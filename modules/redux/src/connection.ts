@@ -1,5 +1,10 @@
 import { OperationOutcome } from "@phenyl/client";
-import type { SyncConflict, SyncEvent } from "@phenyl/client";
+import type {
+  DevtoolsEvent,
+  DevtoolsSnapshot,
+  SyncConflict,
+  SyncEvent,
+} from "@phenyl/client";
 
 /**
  * The sync events and conflicts of the middleware's engine (ADR-0015).
@@ -14,6 +19,12 @@ export interface PhenylReduxSyncEvents {
     payload: { entityName: string; id: string },
     kind?: SyncConflict["kind"]
   ): void;
+  /**
+   * The developer-tool events and snapshot of the engine (ADR-0016).
+   * Optional: absent from the connection of an older `@phenyl/redux`.
+   */
+  onDevtoolsEvent?(listener: (event: DevtoolsEvent) => void): () => void;
+  getDevtoolsSnapshot?(): DevtoolsSnapshot;
 }
 
 /**

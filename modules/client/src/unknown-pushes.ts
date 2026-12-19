@@ -120,7 +120,13 @@ export class UnknownPushes {
     private readonly isProtected: (
       key: string,
       unknown: UnknownPush
-    ) => boolean = () => false
+    ) => boolean = () => false,
+    /** Called after an entry is added (`set`) or removed (`cleared`). */
+    private readonly onChange?: (
+      change: "set" | "cleared",
+      key: string,
+      unknown: UnknownPush
+    ) => void
   ) {}
 
   get size(): number {
@@ -151,6 +157,7 @@ export class UnknownPushes {
     };
     this.byEntity.set(key, [...(this.byEntity.get(key) ?? []), unknown]);
     this.order.set(unknown, key);
+    this.onChange?.("set", key, unknown);
     this.evict(unknown);
     return unknown;
   }
@@ -190,6 +197,12 @@ export class UnknownPushes {
     this.order.delete(unknown);
     if (rest.length === 0) this.byEntity.delete(key);
     else this.byEntity.set(key, rest);
+    this.onChange?.("cleared", key, unknown);
+  }
+
+  /** Every entry with its key, oldest first. */
+  all(): readonly (readonly [string, UnknownPush])[] {
+    return [...this.order].map(([unknown, key]) => [key, unknown] as const);
   }
 
   /**

@@ -287,6 +287,8 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
       subscribeConflicts: (listener) => engine.subscribeConflicts(listener),
       getConflicts: (entityName, id) => engine.getConflicts(entityName, id),
       dismissConflict: (payload, kind) => engine.dismissConflict(payload, kind),
+      onDevtoolsEvent: (listener) => engine.onDevtoolsEvent(listener),
+      getDevtoolsSnapshot: () => engine.getDevtoolsSnapshot(),
     };
   }
 

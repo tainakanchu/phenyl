@@ -12,7 +12,16 @@
 export class KeyedQueue {
   private tails = new Map<string, Promise<void>>();
 
-  run<T>(key: string, task: () => Promise<T>): Promise<T> {
+  /**
+   * `done(failed)`, if given, is called when the task has settled (whether
+   * it rejected), after the key is released, before the returned promise
+   * settles (no extra tick).
+   */
+  run<T>(
+    key: string,
+    task: () => Promise<T>,
+    done?: (failed: boolean) => void
+  ): Promise<T> {
     const prev = this.tails.get(key);
     let release!: () => void;
     const tail = new Promise<void>((resolve) => {
@@ -21,11 +30,15 @@ export class KeyedQueue {
     this.tails.set(key, tail);
 
     const runTask = async (): Promise<T> => {
+      let failed = true;
       try {
-        return await task();
+        const result = await task();
+        failed = false;
+        return result;
       } finally {
         if (this.tails.get(key) === tail) this.tails.delete(key);
         release();
+        done?.(failed);
       }
     };
     return prev ? prev.then(runTask) : runTask();

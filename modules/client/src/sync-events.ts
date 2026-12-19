@@ -335,7 +335,9 @@ export class SyncEventHub {
   constructor(
     private readonly onListenerError: (
       error: unknown
-    ) => void = reportListenerError
+    ) => void = reportListenerError,
+    /** Sees each event before the listeners (the developer-tool events). */
+    private readonly tap?: (event: SyncEvent) => void
   ) {}
 
   /** Queues an event (and the conflict it is, if any). */
@@ -463,6 +465,7 @@ export class SyncEventHub {
   }
 
   private emit(event: SyncEvent): void {
+    if (this.tap !== undefined) this.call(() => this.tap!(event));
     for (const listener of [...this.listeners]) {
       this.call(() => listener(event));
     }

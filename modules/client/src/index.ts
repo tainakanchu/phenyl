@@ -85,6 +85,21 @@ export type {
   UnauthorizedReason,
   UnknownReason,
 } from "./sync-events";
+export type {
+  DevtoolsEvent,
+  DevtoolsLineageEvent,
+  DevtoolsOperationEvent,
+  DevtoolsOperationName,
+  DevtoolsOutcomeEvent,
+  DevtoolsPersistenceEvent,
+  DevtoolsRegistryEvent,
+  DevtoolsRequestEvent,
+  DevtoolsRequestMethod,
+  DevtoolsResultSummary,
+  DevtoolsSnapshot,
+  DevtoolsSyncEvent,
+  DevtoolsUnknownBlockEvent,
+} from "./devtools-events";
 export { discardLocal, keepLocal, retryPush } from "./conflict-resolution";
 export type { ConflictResolutionTarget } from "./conflict-resolution";
 export type { ResumedPush, ResumeTarget } from "./resume";
