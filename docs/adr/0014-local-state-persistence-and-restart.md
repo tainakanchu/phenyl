@@ -138,4 +138,4 @@ session を保存しないことはプライバシーの境界ではない（Ent
   adapter の実装はアプリ（例のみ）、React Native の実機・redux-persist 自体でのテストは未実施。
 - テスト: `modules/client/test/persistence.test.ts`（純粋関数・property test・`createPersistence`）、`modules/client/test/restart.test.ts`
   （実 in-memory サーバーで、送信中・結果不明・NetworkFailed の後の再起動、旧サーバーの二重適用、`pushAndCommit`、`resume`、`resumeOnOnline`、`createPersistedClient`）、
-  `modules/redux/test/spec/persistence.test.ts`（preloaded state・`phenyl/replace` での復元と `ReduxPhenylClient.resume`）。
+  `modules/redux/test/spec/persistence.test.ts`（preloaded state・`phenyl/replace` での復元と `ReduxPhenylClient.resume`）、`modules/react/test/persistence.test.tsx`（復元した状態を Hooks で。`createClient` と Redux-backed client の両方、React 18 でも）。
