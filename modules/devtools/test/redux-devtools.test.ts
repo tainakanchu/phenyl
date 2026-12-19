@@ -3,7 +3,7 @@
  * Redux DevTools extension API it uses: `connect` -> `init` / `send` /
  * `subscribe` / `unsubscribe`).
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "@phenyl/client";
 import { createSyncServer, ENTITY, flush } from "../../client/test/sync-env";
 import { connectReduxDevtools, createSyncRecorder } from "../src";
@@ -32,7 +32,7 @@ function fakeExtension() {
   return {
     extension,
     calls,
-    message: (m: any) => listener?.(m),
+    listening: () => listener !== undefined,
     sent: () => calls.filter((c) => c.method === "send").map((c) => c.args[0].type),
   };
 }
@@ -114,19 +114,49 @@ describe("connectReduxDevtools", () => {
     expect(fake.calls.map((c) => c.method)).toContain("unsubscribe");
   });
 
-  it("messages from the monitor change nothing; START re-sends the state", async () => {
+  it("read-only: no listener for messages from the monitor", async () => {
     const env = await setUp();
     const fake = fakeExtension();
     connectReduxDevtools(env.client, { extension: fake.extension });
     await follow(env);
-    const state = env.client.getState();
-    fake.message({ type: "DISPATCH", payload: { type: "JUMP_TO_STATE" }, state: "{}" });
-    fake.message({ type: "ACTION", payload: "{\"type\":\"phenyl/reset\"}" });
-    expect(env.client.getState()).toBe(state);
-    const inits = () => fake.calls.filter((c) => c.method === "init").length;
-    expect(inits()).toBe(1);
-    fake.message({ type: "START" });
-    expect(inits()).toBe(2);
+    expect(fake.listening()).toBe(false);
+    expect(fake.calls.filter((c) => c.method === "init")).toHaveLength(1);
+  });
+
+  it("an extension that throws: reported, the client goes on", async () => {
+    const env = await setUp();
+    const reported: unknown[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      reported.push(args[1]);
+    });
+    try {
+      const boom = new Error("cannot serialize");
+      const extension = {
+        connect: () => ({
+          init: () => {
+            throw boom;
+          },
+          send: () => {
+            throw boom;
+          },
+          unsubscribe: () => {
+            throw boom;
+          },
+        }),
+      };
+      const bridge = connectReduxDevtools(env.client, { extension });
+      await follow(env);
+      const pulling = env.client.pull({ entityName: ENTITY, id: env.id } as any);
+      await flush();
+      await env.take("pull").deliver();
+      await expect(pulling).resolves.toBeUndefined();
+      await flush();
+      bridge.disconnect();
+      expect(reported.length).toBeGreaterThan(2);
+      expect(reported.every((e) => e === boom)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("finds the global extension; never sends the session id or entity bodies", async () => {

@@ -14,7 +14,8 @@ const cell = { padding: "2px 6px", textAlign: "left" as const };
 /**
  * A minimal web panel (react-dom only; for React Native, build a screen
  * with `usePhenylDevtools`): the sync state of each followed entity and
- * the recent events of a recorder. Unstyled apart from a monospace font.
+ * the recent events of a recorder (with `includeData`, the origin and head
+ * of each entity too). Unstyled apart from a monospace font.
  */
 export function PhenylDevtoolsPanel({
   recorder,
@@ -37,6 +38,7 @@ export function PhenylDevtoolsPanel({
               "in flight",
               "unknown",
               "conflicts",
+              ...(recorder.includeData ? ["origin / head"] : []),
             ].map((title) => (
               <th key={title} style={cell}>
                 {title}
@@ -61,6 +63,20 @@ export function PhenylDevtoolsPanel({
                   : "-"}
               </td>
               <td style={cell}>{entity.conflicts.join(", ") || "-"}</td>
+              {recorder.includeData && (
+                <td style={cell}>
+                  <details>
+                    <summary>data</summary>
+                    <pre>
+                      {JSON.stringify(
+                        { origin: entity.origin, head: entity.head },
+                        null,
+                        2
+                      )}
+                    </pre>
+                  </details>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

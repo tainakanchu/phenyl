@@ -9,7 +9,7 @@
  */
 import { afterAll, expect } from "vitest";
 import { setClientInstrumentation } from "../../redux/test/sync-helper";
-import { createSyncRecorder } from "../src";
+import { connectReduxDevtools, createSyncRecorder } from "../src";
 
 /** What the attached tools saw, to check that they were not idle. */
 export const seen = { clients: 0, events: 0, types: new Set<string>() };
@@ -17,8 +17,10 @@ export const seen = { clients: 0, events: 0, types: new Set<string>() };
 /**
  * `recorder`: a recorder with `includeData` that reads its timeline,
  * entities and export on every change (as a debug screen would).
- * `throwing`: a raw listener that throws on every event (the engine
- * reports it and goes on), next to a recorder.
+ * `throwing`: also a raw listener, a recorder subscriber and a Redux
+ * DevTools extension that throw on every call (each is reported, never
+ * thrown into the client: a Redux store would throw a subscriber's
+ * exception out of the engine's write).
  */
 export function instrumentHarness(mode: "recorder" | "throwing"): void {
   setClientInstrumentation((client) => {
@@ -40,8 +42,16 @@ export function instrumentHarness(mode: "recorder" | "throwing"): void {
       }
     });
     if (mode === "throwing") {
-      client.onDevtoolsEvent(() => {
+      const fail = () => {
         throw new HarnessListenerError();
+      };
+      client.onDevtoolsEvent(fail);
+      recorder.subscribe(fail);
+      connectReduxDevtools(client, {
+        recorder,
+        extension: {
+          connect: () => ({ init: fail, send: fail, unsubscribe: fail }),
+        },
       });
     }
   });

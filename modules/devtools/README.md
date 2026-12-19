@@ -62,7 +62,8 @@ const recorder = createSyncRecorder(client, { persistence, restoreReport: report
 - エラーは `type` / `at` / `message` / `writeResult` だけ（stack と `detail` は含めない）。
 - Entity の本文と操作（request の `data`、Entity の origin / head、LocalState の commits）は既定で捨てる。
   `includeData: true` のときだけコピーして残す。書き出しを共有する前に中身を確かめること。
-- 復元で落とした値（`report.issues[].dropped`）は記録しない。
+- 復元で落とした値（`report.issues[].dropped`）は記録しない。`problem` の文は `includeData` のときだけ記録する（既定は `path` だけ）。
+- recorder の購読者や Redux DevTools 拡張が例外を投げても、報告（`console.error`）するだけで同期は続く。
 
 ## Redux DevTools
 

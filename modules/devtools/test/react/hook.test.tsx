@@ -14,10 +14,10 @@ import { createSyncRecorder, SyncRecorder } from "../../src";
 import { usePhenylDevtools } from "../../src/react";
 import { PhenylDevtoolsPanel } from "../../src/web";
 
-async function setUp() {
+async function setUp(includeData = false) {
   const env = await createSyncServer();
   const client = createClient<any>({ transport: env.controllable.client });
-  const recorder = createSyncRecorder(client, { now: () => 0 });
+  const recorder = createSyncRecorder(client, { now: () => 0, includeData });
   await client.useEntities([ENTITY]);
   await client.follow({
     entityName: ENTITY,
@@ -125,5 +125,30 @@ describe("PhenylDevtoolsPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "clear" }));
     });
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("with includeData: the origin and head of each entity", async () => {
+    const env = await setUp(true);
+    await act(async () => {
+      await env.client.commit({
+        entityName: ENTITY,
+        id: env.id,
+        operation: { $set: { n: 42 } },
+      } as any);
+    });
+    render(<PhenylDevtoolsPanel recorder={env.recorder} />);
+    expect(screen.getByRole("columnheader", { name: "origin / head" })).toBeTruthy();
+    const data = JSON.parse(
+      screen.getByText(/"origin"/).textContent as string
+    );
+    expect(data.origin).toMatchObject({ id: env.id, n: 0 });
+    expect(data.head).toMatchObject({ id: env.id, n: 42 });
+  });
+
+  it("without includeData: no origin / head column", async () => {
+    const env = await setUp();
+    render(<PhenylDevtoolsPanel recorder={env.recorder} />);
+    expect(screen.queryByRole("columnheader", { name: "origin / head" })).toBeNull();
+    expect(screen.queryByText(/"origin"/)).toBeNull();
   });
 });

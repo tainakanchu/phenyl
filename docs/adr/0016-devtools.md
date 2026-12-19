@@ -59,10 +59,13 @@ Redux-backed client は middleware の engine のものを読む（connection �
 - listener の例外は `onSyncListenerError`（既定は `console.error`）に報告し、操作は続く。
 
 証明はテストで行う: `@phenyl/redux` の同期シナリオ（sync-reliability、両 front-end の比較）とランダム差分テスト
-（fast-check）を、すべての client front-end に recorder を付けて（もう一つは例外を投げる listener も付けて）実行し、
-**計測していない Redux 経路**と最終 LocalState・サーバー状態・request 列・各ステップの状態が一致することを確かめる
-（`modules/devtools/test/harness-*.test.ts`、`differential-with-recorder.test.ts`）。engine に余分なマイクロタスクを
-1 つ入れる変更はこの比較で検出される（確認済み）。
+（fast-check）を、すべての client front-end に recorder を付けて（もう一つは例外を投げる listener・recorder の購読者・
+Redux DevTools 拡張も付けて）実行し、**計測していない Redux 経路**と最終 LocalState・サーバー状態・request 列
+（差分テストでは各ステップの状態）が一致することを確かめる（`modules/devtools/test/harness-*.test.ts`、
+`differential-with-recorder.test.ts`）。これらは `requestTimeoutMs` を使わないので、タイムアウトした push / pull / delete と
+遅れた応答は、recorder の有無で各ステップの結果を比べる別のテストで確かめる（`timeouts-with-recorder.test.ts`）。
+キューの操作に余分なマイクロタスクを 1 つ入れる変更は、同期シナリオの比較で検出された（確認済み。ランダム差分テストは
+この変更では失敗しなかった）。
 
 ### プライバシー
 
@@ -72,7 +75,10 @@ Redux-backed client は middleware の engine のものを読む（connection �
 - `createSyncRecorder` は既定で `data` を捨て、`includeData: true` のときだけ JSON でコピーして残す。LocalState も整形する
   （`SanitizedLocalState`: versionId・commit 数・Operation ID・unreachedCommits の件数・通信中の request 数・オンラインか・
   `state.error` の `type` / `at` / `message` / `actionTag`・セッションの有無。本文（origin / head / commits）は `includeData` のときだけ）。
-  セッション ID は `includeData` でも残さない。復元の `issues[].dropped`（本文やセッションを含みうる）は記録しない。
+  セッション ID は `includeData` でも残さない。復元の `issues[].dropped`（本文やセッションを含みうる）は記録せず、
+  `problem`（データについてのエラーメッセージを含みうる）は `includeData` のときだけ記録する（既定は `path` だけ）。
+- recorder の購読者と Redux DevTools 拡張の例外は報告（`reportListenerError`）するだけで client に投げない（Redux store は
+  購読者の例外を `dispatch` から投げ、engine の書き込みの失敗になるため）。
 - Redux DevTools への送信・Web パネル・`export()` はすべて recorder の整形済みの値を使う。
 
 ### `@phenyl/devtools`
@@ -98,7 +104,7 @@ devDependency として入れる想定の新パッケージ。アプリが呼ば
   整形した LocalState とともに送る。拡張が無ければ何もしない（`connected: false`。RN・Node・本番で安全）。
   グローバルの参照は typeof で守った一箇所だけ。
 - **読み取り専用**: time travel（jump / skip / reorder）・import・dispatch・persist は無効にし、拡張からのメッセージは
-  `START`（状態を送り直す）以外無視する。engine の状態（キュー・lineage・ブロック）は巻き戻せないため。
+  購読しない（無視する）。engine の状態（キュー・lineage・ブロック）は巻き戻せないため。
 - Redux のアプリ: store の DevTools には既に `phenyl/*` action が見える。request 単位の事象を加えたいときは、
   `createReduxPhenylClient(store)` に対して `connectReduxDevtools` を呼ぶ（別のインスタンスとして表示される）か、
   `onDevtoolsEvent` の中でアプリの action を dispatch する（phenyl は事象のための action を dispatch しない: ADR-0015 と同じ）。

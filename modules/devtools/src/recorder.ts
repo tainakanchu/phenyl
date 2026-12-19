@@ -1,3 +1,4 @@
+import { reportListenerError } from "@phenyl/client";
 import type {
   DevtoolsEvent,
   DevtoolsPersistenceEvent,
@@ -30,7 +31,11 @@ export type DevtoolsRestoreEvent = {
   status: RestoreReport["status"];
   format: RestoreReport["format"];
   commitsDropped: boolean;
-  issues: { path: string; problem: string; commitsDropped?: true }[];
+  /**
+   * Where the problems were. `problem` (its text may quote an error
+   * message about the data) only with `includeData`.
+   */
+  issues: { path: string; problem?: string; commitsDropped?: true }[];
 };
 
 /** Every kind of event a recorder keeps. */
@@ -142,7 +147,9 @@ export interface SyncRecorder {
   getState(): SanitizedLocalState;
   /**
    * Calls `listener` when the timeline, the LocalState or the conflicts
-   * change. Returns the unsubscribe function.
+   * change. Returns the unsubscribe function. An exception of the
+   * listener is reported (`reportListenerError`), never thrown to the
+   * client.
    */
   subscribe(listener: () => void): () => void;
   /** Empties the timeline (the sequence numbers go on). */
@@ -201,8 +208,16 @@ export function createSyncRecorder(
   const requestStarts = new Map<number, number>();
   const operationStarts = new Map<number, number>();
 
+  // Never throws: it runs inside the client's store subscription (a Redux
+  // store would throw a subscriber's exception out of the engine's write).
   const notify = () => {
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        reportListenerError(error);
+      }
+    }
   };
 
   const record = (event: RecordedEvent) => {
@@ -319,7 +334,7 @@ export function createSyncRecorder(
       };
     },
     recordRestore(report) {
-      record(restoreEventOf(report));
+      record(restoreEventOf(report, includeData));
     },
     dispose() {
       for (const unsubscribe of unsubscribes.splice(0)) unsubscribe();
@@ -359,7 +374,10 @@ export function sanitizeEvent(
   return copyJSON(event) as RecordedEvent;
 }
 
-function restoreEventOf(report: RestoreReport): DevtoolsRestoreEvent {
+function restoreEventOf(
+  report: RestoreReport,
+  includeData: boolean
+): DevtoolsRestoreEvent {
   // `dropped` may hold entity data and the session: never recorded.
   return {
     type: "restore",
@@ -368,7 +386,7 @@ function restoreEventOf(report: RestoreReport): DevtoolsRestoreEvent {
     commitsDropped: report.commitsDropped,
     issues: report.issues.map((issue) => ({
       path: issue.path,
-      problem: issue.problem,
+      ...(includeData ? { problem: issue.problem } : {}),
       ...(issue.commitsDropped ? { commitsDropped: true as const } : {}),
     })),
   };

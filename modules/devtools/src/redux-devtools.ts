@@ -1,3 +1,4 @@
+import { reportListenerError } from "@phenyl/client";
 import {
   createSyncRecorder,
   RecordableClient,
@@ -71,7 +72,8 @@ export function actionTypeOf(entry: TimelineEntry): string {
  *
  * Read-only: time travel, skip, import and dispatch are turned off and
  * messages from the extension are ignored (the engine's state cannot be
- * rewound). Without an extension (React Native without a debugger, Node,
+ * rewound). An exception of the extension is reported
+ * (`reportListenerError`), never thrown into the client. Without an extension (React Native without a debugger, Node,
  * production builds without it), nothing happens: `connected` is false.
  *
  * Redux apps (`createRedux` / `createReduxPhenylClient`) already see the
@@ -90,7 +92,8 @@ export function connectReduxDevtools(
     options.recorder ??
     createSyncRecorder(client, { includeData: options.includeData });
   const ownsRecorder = options.recorder === undefined;
-  const connection = extension.connect({
+  const connection = guardConnection(
+    extension.connect({
     name: options.name ?? "phenyl",
     maxAge: options.maxAge ?? 200,
     features: {
@@ -105,7 +108,8 @@ export function connectReduxDevtools(
       dispatch: false,
       test: false,
     },
-  });
+    })
+  );
   connection.init(recorder.getState());
 
   const sentEvents = new Set<TimelineEntry>();
@@ -136,11 +140,8 @@ export function connectReduxDevtools(
       connection.send({ type: "phenyl/devtools/state" }, recorder.getState());
     }
   });
-  // Messages from the monitor (jump, dispatch, import...) are ignored,
-  // except a (re)start, answered with the current state.
-  const unsubscribeMonitor = connection.subscribe?.((message) => {
-    if (message?.type === "START") connection.init(recorder.getState());
-  });
+  // Messages from the monitor (jump, dispatch, import...) are ignored: no
+  // listener is registered.
 
   let connected = true;
   return {
@@ -151,10 +152,30 @@ export function connectReduxDevtools(
       if (!connected) return;
       connected = false;
       unsubscribeRecorder();
-      if (typeof unsubscribeMonitor === "function") unsubscribeMonitor();
-      connection.unsubscribe?.();
+      connection.unsubscribe();
       if (ownsRecorder) recorder.dispose();
     },
+  };
+}
+
+/**
+ * The connection with every call guarded: an exception of the extension
+ * (e.g. a state it cannot serialize) is reported, never thrown into the
+ * client (the bridge sends from the client's store subscription).
+ */
+function guardConnection(connection: ReduxDevtoolsConnectionLike) {
+  const guarded = (call: () => void) => {
+    try {
+      call();
+    } catch (error) {
+      reportListenerError(error);
+    }
+  };
+  return {
+    init: (state: unknown) => guarded(() => connection.init(state)),
+    send: (action: { type: string; [key: string]: unknown }, state: unknown) =>
+      guarded(() => connection.send(action, state)),
+    unsubscribe: () => guarded(() => connection.unsubscribe?.()),
   };
 }
 

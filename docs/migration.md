@@ -471,7 +471,7 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 - 古い版の `@phenyl/redux` の middleware に接続した Redux-backed client では、事象が来ず snapshot は空になる（recorder はそのまま動く）。
 - 独自の `Persistence` 実装は変更不要（`onDevtoolsEvent` は任意。無ければ保存の事象を記録しないだけ）。
-- Redux DevTools へは読み取り専用で送る（time travel は使えない）。本番ビルドでは呼ばないか、拡張の無い環境では何もしない。
+- Redux DevTools へは読み取り専用で送る（time travel は使えない）。拡張の無い環境では何もしない（本番ビルドでは呼ばないことを勧める）。
 - 記録・送信する値はセッション ID を含まず、Entity の本文は `includeData: true` のときだけ含む。
 
 ## 将来の移行（構想）
