@@ -69,9 +69,14 @@ PR を `phenylene-master` にマージする。
 git switch phenylene-master && git pull
 pnpm install --frozen-lockfile
 pnpm changeset publish-plan            # 公開されるパッケージとバージョン（npm に無いものだけ）。何も変更しない
-pnpm release                           # pnpm clean → turbo build --force → changeset publish
+pnpm release                           # check:release → pnpm clean → turbo build --force → changeset publish
 ```
 
+- **npm への公開は取り消せない**（unpublish しても同じバージョンは二度と使えない）。`pnpm release` は最初に `scripts/check-release.mjs`
+  （`pnpm check:release` でも実行できる）で、未消費の changeset（`.changeset/*.md`。プレリリースモード `.changeset/pre.json` の間は検査しない）が
+  残っていないこと、`private` でない全パッケージが同じバージョンであることを確かめ、満たさなければ何もせずに止まる。
+  `pnpm version-packages` の結果をマージする前に実行すると、未公開のパッケージ（`@phenyl/client` など）が現在の 4.2.0 のまま公開されてしまうため。
+  この検査を迂回して `changeset publish` を直接実行しないこと。
 - `pnpm release` は `lib/` を消してから turbo のキャッシュを使わずにビルドする（`tsc` は削除済みソースの出力を消さないため）。
 - `changeset publish` は各パッケージで `pnpm publish` を実行し、`workspace:^` を `^<公開するバージョン>` に置き換える。npm に既にある
   バージョンは飛ばすので、途中で失敗した場合は同じコマンドをもう一度実行すればよい。

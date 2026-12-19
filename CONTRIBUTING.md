@@ -154,9 +154,10 @@ All published `@phenyl/*` packages form one `fixed` group and are always release
    ```bash
    npm whoami                        # an account in the npm organization, with 2FA
    pnpm changeset publish-plan       # what will be published (read-only)
-   pnpm release                      # pnpm clean, turbo build --force, changeset publish
+   pnpm release                      # check:release, pnpm clean, turbo build --force, changeset publish
    git push --follow-tags            # the @phenyl/<name>@<version> tags created by changeset publish
    ```
+   **Publishing cannot be undone** (an unpublished version number can never be reused). `pnpm release` therefore starts with `scripts/check-release.mjs` (also `pnpm check:release`), which stops before building or publishing anything if changesets are still pending in `.changeset/` (skipped in pre mode, `.changeset/pre.json`) or if the non-private packages do not all have the same version. Running it before the version pull request is merged would otherwise publish the never-released packages (such as `@phenyl/client`) as their current 4.2.0. Do not run `changeset publish` directly to get around the check.
    `pnpm release` removes `lib/` and rebuilds without the turbo cache, because `tsc` does not delete the output of deleted sources. `changeset publish` runs `pnpm publish` in each package, which replaces `workspace:^` with the released version range, and skips versions that are already on npm, so it can be re-run after a partial failure. Pass an OTP with `pnpm release --otp <code>`.
 
 To inspect the tarballs without publishing, run `pnpm clean && pnpm turbo run build --force` and then `pnpm changeset pack --out-dir <dir>` or `pnpm publish -r --dry-run --no-git-checks`.

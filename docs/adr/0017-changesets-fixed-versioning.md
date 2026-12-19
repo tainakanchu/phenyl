@@ -72,7 +72,7 @@
 
 - `pnpm changeset`: changeset を追加する。
 - `pnpm version-packages`: `changeset version` の後に `pnpm install --lockfile-only`（lockfile のバージョンを合わせる）。
-- `pnpm release`: `pnpm clean` → `pnpm turbo run build --force` → `changeset publish`。`tsc` は削除済みソースの出力を消さないので、
+- `pnpm release`: `scripts/check-release.mjs`（未消費の changeset が無いこと・全パッケージが同じバージョンであることの確認。公開は取り消せないため）→ `pnpm clean` → `pnpm turbo run build --force` → `changeset publish`。`tsc` は削除済みソースの出力を消さないので、
   公開前に必ず `lib/` を消してから（turbo のキャッシュも使わずに）ビルドする。
 - lerna-lite（`@lerna-lite/{cli,publish,run}`）と `lerna.json` を削除する。`lerna run watch --parallel` は `pnpm -r --parallel run watch` に、
   ルートの `publish` スクリプトは `release` に置き換える（ルートに `publish` という名前のスクリプトを置かない）。
