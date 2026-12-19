@@ -406,6 +406,31 @@ describe("createPersistedClient", () => {
     expect(stored.state.entities[ENTITY][env.id].commits).toEqual([A]);
   });
 
+  it("explicit undefined options mean the defaults (saveOnStart, restore.session)", async () => {
+    const env = await createEnv();
+    await env.client.commit({ ...env.ref, operation: A });
+    const legacy = {
+      ...JSON.parse(JSON.stringify(env.client.getState())),
+      session: { id: "secret", entityName: "user", userId: "u", expiredAt: "" },
+    };
+    const adapter = createInMemoryPersistenceAdapter(legacy);
+    const { client, persistence } = await createPersistedClient<any>({
+      transport: createControllableClient(env.backend).client,
+      persistence: {
+        adapter,
+        session: false,
+        throttleMs: 0,
+        saveOnStart: undefined,
+        restore: { session: undefined },
+      },
+    });
+    expect(client.getState()).not.toHaveProperty("session");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await persistence.flush()).toBe(true);
+    expect(JSON.parse(adapter.saved!).format).toBe(1);
+    expect(adapter.saved).not.toContain("secret");
+  });
+
   it("a snapshot of the current format, restored as saved: not rewritten at start", async () => {
     const env = await createEnv();
     await env.client.commit({ ...env.ref, operation: A });
@@ -417,6 +442,57 @@ describe("createPersistedClient", () => {
     });
     expect(await persistence.flush()).toBe(true);
     expect(env.adapter.saves).toBe(saves);
+  });
+
+  it("a commit lost by the JSON storage (a RegExp): the prefix is restored, the tail is reported, the storage is not rewritten unless rewriteRepaired", async () => {
+    const env = await createEnv();
+    const lost = { $pull: { tags: { $regex: /^a$/ } } };
+    await env.client.commit({ ...env.ref, operation: A });
+    await env.client.commit({ ...env.ref, operation: lost });
+    await env.client.commit({ ...env.ref, operation: B });
+    expect(env.client.entity(ENTITY, env.id).info()!.head).toMatchObject({
+      n: 11,
+      tags: ["b"],
+    });
+    await env.persistence.flush();
+    const stored = env.adapter.saved;
+    const saves = env.adapter.saves;
+
+    const { client, persistence, report } = await createPersistedClient<any>({
+      transport: createControllableClient(env.backend).client,
+      persistence: { adapter: env.adapter, session: false, throttleMs: 0 },
+    });
+    expect(report.status).toBe("repaired");
+    expect(report.commitsDropped).toBe(true);
+    expect(client.entity(ENTITY, env.id).info()!.commits).toEqual([A]);
+    const [issue] = report.issues;
+    expect(issue.path).toBe(`state.entities.${ENTITY}.${env.id}.commits`);
+    expect((issue.dropped as any).commits).toEqual([
+      { $pull: { tags: { $regex: {} } } },
+      B,
+    ]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await persistence.flush()).toBe(true);
+    expect(env.adapter.saves).toBe(saves);
+    expect(env.adapter.saved).toBe(stored);
+    persistence.stop();
+
+    // Opt-in: rewritten at start.
+    const opted = await createPersistedClient<any>({
+      transport: createControllableClient(env.backend).client,
+      persistence: {
+        adapter: env.adapter,
+        session: false,
+        throttleMs: 0,
+        rewriteRepaired: true,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await opted.persistence.flush()).toBe(true);
+    expect(env.adapter.saves).toBe(saves + 1);
+    expect(
+      JSON.parse(env.adapter.saved!).state.entities[ENTITY][env.id].commits
+    ).toEqual([A]);
   });
 
   it("a failing load rejects", async () => {

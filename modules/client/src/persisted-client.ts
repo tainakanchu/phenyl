@@ -30,6 +30,16 @@ export type PersistedClientOptions<TM extends GeneralTypeMap> = Omit<
      * unreadable snapshot is overwritten by the first save.
      */
     discardUnreadable?: boolean;
+    /**
+     * Whether a snapshot restored with dropped commits
+     * (`report.commitsDropped`) is rewritten at start (default `false`).
+     * By default it is left in the storage until the next change of a
+     * durable part, so that the application can salvage the dropped
+     * commits from `report` (or read the storage again) first. A session
+     * no longer persisted (`session: false`) also stays in the storage
+     * until then.
+     */
+    rewriteRepaired?: boolean;
   };
   /** Options of the `LocalStore` created over the restored state. */
   storeOptions?: LocalStoreOptions;
@@ -59,7 +69,8 @@ export class UnreadablePersistedStateError extends Error {
  * snapshot cannot be read; nothing is saved then. A snapshot that differs
  * from what would be saved now (format 0, repaired, or saved with a
  * session while `session` is `false`) is rewritten once at start
- * (`saveOnStart`, unless given). The pending commits of
+ * (`saveOnStart`, unless given), except when commits were dropped
+ * (`report.commitsDropped`, unless `rewriteRepaired`). The pending commits of
  * the restored state are not pushed: call `client.resume()` when the
  * application is ready (e.g. after login, when online). `report` tells
  * what was dropped or repaired.
@@ -76,12 +87,14 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
   const {
     restore,
     discardUnreadable,
+    rewriteRepaired,
     ...saveOptions
   } = persistenceOptions;
   const snapshot = await saveOptions.adapter.load();
   const { state, report } = restoreLocalState<TM>(snapshot, {
-    session: saveOptions.session,
     ...restore,
+    // An explicit `undefined` means the default too.
+    session: restore?.session ?? saveOptions.session,
   });
   if (report.status === "rejected" && discardUnreadable !== true) {
     throw new UnreadablePersistedStateError(report, snapshot);
@@ -91,14 +104,18 @@ export async function createPersistedClient<TM extends GeneralTypeMap>(
     store: createLocalStore<TM>(state, storeOptions),
   });
   const persistence = createPersistence<TM>({
-    // Rewrite a snapshot that differs from what would be saved now: of
-    // format 0, repaired, or possibly holding a session no longer persisted.
-    saveOnStart:
-      report.status !== "empty" &&
-      (report.format !== 1 ||
-        report.status !== "restored" ||
-        !saveOptions.session),
     ...saveOptions,
+    // Rewrite a snapshot that differs from what would be saved now: of
+    // format 0, repaired, or possibly holding a session no longer
+    // persisted; not when commits were dropped (unless `rewriteRepaired`).
+    // An explicit `undefined` means the default too.
+    saveOnStart:
+      saveOptions.saveOnStart ??
+      (report.status !== "empty" &&
+        (!report.commitsDropped || rewriteRepaired === true) &&
+        (report.format !== 1 ||
+          report.status !== "restored" ||
+          !saveOptions.session)),
     store: client.store,
   });
   return { client, persistence, report };

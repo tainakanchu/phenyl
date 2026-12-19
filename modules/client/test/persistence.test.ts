@@ -190,7 +190,7 @@ describe("restoreLocalState", () => {
     for (const input of [null, undefined]) {
       expect(restoreLocalState(input)).toEqual({
         state: createInitialState(),
-        report: { status: "empty", format: null, issues: [] },
+        report: { status: "empty", format: null, issues: [], commitsDropped: false },
       });
     }
   });
@@ -201,7 +201,12 @@ describe("restoreLocalState", () => {
         const snapshot = toPersistedState(state, { session: withSession });
         for (const input of [snapshot, JSON.parse(JSON.stringify(snapshot))]) {
           const { state: restored, report } = restoreLocalState(input);
-          expect(report).toEqual({ status: "restored", format: 1, issues: [] });
+          expect(report).toEqual({
+          status: "restored",
+          format: 1,
+          issues: [],
+          commitsDropped: false,
+        });
           expect(restored).toEqual(durable(state, withSession));
           expectWellFormed(restored);
         }
@@ -216,7 +221,12 @@ describe("restoreLocalState", () => {
         const { state: restored, report } = restoreLocalState(
           JSON.parse(JSON.stringify(state))
         );
-        expect(report).toEqual({ status: "restored", format: 0, issues: [] });
+        expect(report).toEqual({
+          status: "restored",
+          format: 0,
+          issues: [],
+          commitsDropped: false,
+        });
         expect(restored).toEqual(durable(state, true));
       }),
       params
@@ -348,17 +358,27 @@ describe("restoreLocalState", () => {
       noOrigin: { versionId: "v", commits: [] },
       wrongId: { origin: { id: "other" }, versionId: "v", commits: [] },
       badVersion: { origin: { id: "badVersion" }, versionId: 3, commits: [] },
-      badCommits: { origin: { id: "badCommits" }, versionId: "v", commits: [1] },
-      unapplicable: {
-        origin: { id: "unapplicable", n: 1 },
-        versionId: "v",
-        commits: [{ $push: { n: 1 } }],
-      },
+      badCommits: { origin: { id: "badCommits" }, versionId: "v", commits: 1 },
+    };
+    // A commit that cannot be applied drops itself and the following ones,
+    // not the entity (the appliable prefix is kept).
+    const unapplicable = {
+      origin: { id: "unapplicable", n: 1 },
+      versionId: "v",
+      commits: [{ $push: { n: 1 } }],
+    };
+    const notOperation = {
+      origin: { id: "notOperation" },
+      versionId: "v",
+      commits: [1],
     };
     const { state, report } = restoreLocalState<any>({
       format: 1,
       state: {
-        entities: { memo: { ok: good, ...bad }, broken: 42 },
+        entities: {
+          memo: { ok: good, ...bad, unapplicable, notOperation },
+          broken: 42,
+        },
         unreachedCommits: [
           { entityName: "memo", id: "ok", commitCount: 0 },
           { entityName: "memo", id: "ok", commitCount: -1 },
@@ -368,7 +388,13 @@ describe("restoreLocalState", () => {
       },
     });
     expect(report.status).toBe("repaired");
-    expect(state.entities).toEqual({ memo: { ok: { ...good, head: null } } });
+    expect(state.entities).toEqual({
+      memo: {
+        ok: { ...good, head: null },
+        unapplicable: { ...unapplicable, commits: [], head: null },
+        notOperation: { ...notOperation, commits: [], head: null },
+      },
+    });
     expect(state.unreachedCommits).toEqual([
       { entityName: "memo", id: "ok", commitCount: 0 },
     ]);
@@ -379,6 +405,12 @@ describe("restoreLocalState", () => {
     for (const [id, value] of Object.entries(bad)) {
       expect(dropped[`state.entities.memo.${id}`]).toEqual(value);
     }
+    expect(dropped["state.entities.memo.unapplicable.commits"]).toEqual({
+      commits: unapplicable.commits,
+    });
+    expect(dropped["state.entities.memo.notOperation.commits"]).toEqual({
+      commits: [1],
+    });
     expect(dropped["state.entities.broken"]).toBe(42);
     expect(dropped["state.unreachedCommits.1"]).toEqual({
       entityName: "memo",
@@ -387,6 +419,67 @@ describe("restoreLocalState", () => {
     });
     expect(dropped["state.unreachedCommits.2"]).toBe("x");
     expect(dropped["state.session"]).toEqual({ userId: "no id" });
+  });
+
+  it("a commit that cannot be applied (e.g. a RegExp lost by JSON): the entity keeps the appliable prefix, the tail is reported with its ids", () => {
+    const A = { $inc: { n: 1 } };
+    const lost = { $pull: { tags: { $regex: {} } } }; // a RegExp after JSON
+    const B = { $inc: { n: 10 } };
+    const { state, report } = restoreLocalState<any>({
+      format: 1,
+      state: {
+        entities: {
+          memo: {
+            m: {
+              origin: { id: "m", n: 0, tags: ["a"] },
+              versionId: "v",
+              commits: [A, lost, B],
+              commitIds: ["i0", "i1", "i2"],
+            },
+          },
+        },
+        unreachedCommits: [],
+      },
+    });
+    expect(report.status).toBe("repaired");
+    expect(report.commitsDropped).toBe(true);
+    expect(state.entities.memo.m).toEqual({
+      origin: { id: "m", n: 0, tags: ["a"] },
+      versionId: "v",
+      commits: [A],
+      commitIds: ["i0"],
+      head: { id: "m", n: 1, tags: ["a"] },
+    });
+    expect(report.issues).toEqual([
+      {
+        path: "state.entities.memo.m.commits",
+        problem: expect.stringContaining("commit 1"),
+        dropped: { commits: [lost, B], commitIds: ["i1", "i2"] },
+        commitsDropped: true,
+      },
+    ]);
+  });
+
+  it("commitsDropped is false when no commit was dropped", () => {
+    const { report } = restoreLocalState<any>({
+      format: 1,
+      state: {
+        entities: { memo: { m: { origin: { id: "m" }, versionId: 1, commits: [] } } },
+        unreachedCommits: ["x"],
+      },
+    });
+    expect(report.status).toBe("repaired");
+    expect(report.commitsDropped).toBe(false);
+    expect(report.issues.every((i) => i.commitsDropped !== true)).toBe(true);
+    const dropped = restoreLocalState<any>({
+      format: 1,
+      state: {
+        entities: { memo: { m: { origin: 1, versionId: "v", commits: [{ $set: { a: 1 } }] } } },
+        unreachedCommits: [],
+      },
+    }).report;
+    expect(dropped.commitsDropped).toBe(true);
+    expect(dropped.issues[0].commitsDropped).toBe(true);
   });
 
   it("rejects what is not a snapshot of a known format (initial state)", () => {
@@ -421,7 +514,12 @@ describe("restoreLocalState", () => {
         later: { x: 1 },
       },
     });
-    expect(report).toEqual({ status: "restored", format: 1, issues: [] });
+    expect(report).toEqual({
+          status: "restored",
+          format: 1,
+          issues: [],
+          commitsDropped: false,
+        });
     expect(state).toEqual({
       ...createInitialState(),
       entities: {

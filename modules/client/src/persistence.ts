@@ -110,9 +110,14 @@ export type RestoreIssue = {
   problem: string;
   /**
    * The input value that was dropped (an entity info, an unreached-commit
-   * entry, the session), so that the application can salvage it.
+   * entry, the session, or `{ commits, commitIds? }`: the commits dropped
+   * from an entity, from the first one that cannot be applied), so that the
+   * application can salvage it. May hold entity data and, for the session,
+   * its id (a credential): do not log it blindly.
    */
   dropped?: unknown;
+  /** `true` when local commits were dropped with it (they are not in `state`). */
+  commitsDropped?: true;
 };
 
 export type RestoreReport = {
@@ -133,6 +138,13 @@ export type RestoreReport = {
    */
   format: 0 | 1 | null;
   issues: RestoreIssue[];
+  /**
+   * Whether local commits were dropped (some issue has `commitsDropped`):
+   * the only copy of those changes is then in `issues[].dropped` and in the
+   * stored snapshot. `createPersistedClient` does not rewrite the snapshot
+   * at start in that case (unless `rewriteRepaired`).
+   */
+  commitsDropped: boolean;
 };
 
 export type RestoreResult<TM extends GeneralTypeMap> = {
@@ -159,15 +171,18 @@ export type RestoreOptions = {
  *   `offline()`), `error` is absent.
  * - Each entity info is validated: `origin` a plain object (with no `id`
  *   other than its key), `versionId` a string, `null` or missing (kept as
- *   `undefined`), `commits` an array
- *   of plain objects. Otherwise the info is dropped (reported with the
- *   value). Commits are kept as they are (never rewritten: a resend is
- *   compared with what the server recorded).
+ *   `undefined`), `commits` an array. Otherwise the info is dropped
+ *   (reported with the value). Commits are kept as they are (never
+ *   rewritten: a resend is compared with what the server recorded).
  * - `head` is recomputed from `origin` and `commits` (a saved `head` is not
- *   trusted). An info whose commits cannot be applied to its origin is
- *   dropped.
- * - `commitIds` are kept when they are strings, unique and as many as the
- *   commits; otherwise they are dropped (the engine then assigns legacy ids
+ *   trusted). The longest prefix of commits that are plain objects and can
+ *   be applied in order is kept: from the first one that cannot (e.g. a
+ *   RegExp turned into `{}` by a JSON storage), the commits and their
+ *   `commitIds` are dropped and reported (`dropped: { commits, commitIds? }`,
+ *   `commitsDropped`).
+ * - `commitIds` are kept (cut to the kept commits) when they are strings,
+ *   unique and as many as the saved commits; otherwise they are dropped
+ *   (the engine then assigns legacy ids
  *   when it reads the entity, and pushes of its commits carry no operation
  *   ids: a resend to a deduplicating server is not recognized, H7).
  * - `unreachedCommits` entries of the wrong shape are dropped (the commits
@@ -193,6 +208,7 @@ export function restoreLocalState<TM extends GeneralTypeMap>(
         issues: [
           { path: "", problem: `unreadable snapshot: ${describe(error)}` },
         ],
+        commitsDropped: false,
       },
     };
   }
@@ -228,7 +244,12 @@ function rejected<TM extends GeneralTypeMap>(
 ): RestoreResult<TM> {
   return {
     state: createInitialState<TM>(),
-    report: { status: "rejected", format, issues: [{ path: "", problem }] },
+    report: {
+      status: "rejected",
+      format,
+      issues: [{ path: "", problem }],
+      commitsDropped: false,
+    },
   };
 }
 
@@ -239,7 +260,7 @@ function restore<TM extends GeneralTypeMap>(
   if (snapshot === null || snapshot === undefined) {
     return {
       state: createInitialState<TM>(),
-      report: { status: "empty", format: null, issues: [] },
+      report: { status: "empty", format: null, issues: [], commitsDropped: false },
     };
   }
   if (!isPlainObject(snapshot)) {
@@ -281,7 +302,15 @@ function restore<TM extends GeneralTypeMap>(
     const byId = body.entities[entityName];
     const path = `${at("entities")}.${entityName}`;
     if (!isPlainObject(byId)) {
-      issues.push({ path, problem: "not an object: dropped", dropped: byId });
+      issues.push({
+        path,
+        problem: "not an object: dropped",
+        dropped: byId,
+        // Unreadable: may have held entity infos with commits.
+        ...(byId === null || byId === undefined
+          ? {}
+          : { commitsDropped: true as const }),
+      });
       continue;
     }
     const restored: Record<string, unknown> = {};
@@ -335,6 +364,7 @@ function restore<TM extends GeneralTypeMap>(
       status: issues.length === 0 ? "restored" : "repaired",
       format,
       issues,
+      commitsDropped: issues.some((issue) => issue.commitsDropped === true),
     },
   };
 }
@@ -346,11 +376,22 @@ function restoreEntityInfo(
   issues: RestoreIssue[]
 ): Record<string, unknown> | undefined {
   const drop = (problem: string) => {
-    issues.push({ path, problem: `${problem}: dropped`, dropped: info });
+    const commits = isPlainObject(info) ? info.commits : info;
+    const empty =
+      commits === undefined ||
+      commits === null ||
+      (Array.isArray(commits) && commits.length === 0);
+    issues.push({
+      path,
+      problem: `${problem}: dropped`,
+      dropped: info,
+      ...(empty ? {} : { commitsDropped: true as const }),
+    });
     return undefined;
   };
   if (!isPlainObject(info)) return drop("not an object");
-  const { origin, versionId, commits } = info;
+  const { origin, versionId } = info;
+  let { commits } = info;
   if (!isPlainObject(origin)) return drop("`origin` is not an object");
   if (hasOwn(origin, "id") && origin.id !== id) {
     return drop("`origin.id` differs from its key");
@@ -364,38 +405,74 @@ function restoreEntityInfo(
   ) {
     return drop("`versionId` is neither a string, null nor missing");
   }
-  if (!Array.isArray(commits) || !commits.every(isPlainObject)) {
+  if (!Array.isArray(commits)) {
     return drop("`commits` is not an array of operations");
   }
-  let head: unknown = null;
-  if (commits.length > 0) {
-    try {
-      head = update(origin as any, ...(commits as any[]));
-    } catch (error) {
-      return drop(`the commits cannot be applied (${describe(error)})`);
+  // The longest prefix of commits that are operations and can be applied
+  // in order: a commit that cannot (e.g. a RegExp turned into `{}` by a JSON
+  // storage, or not an object) drops itself and the following ones (they
+  // were made on top of it), not the entity.
+  const savedCount = commits.length;
+  let head: unknown = origin;
+  let kept = 0;
+  let failure: string | undefined;
+  for (; kept < savedCount; kept++) {
+    const commit = commits[kept];
+    if (!isPlainObject(commit)) {
+      failure = "is not an operation";
+      break;
     }
+    try {
+      head = update(head as any, commit as any);
+    } catch (error) {
+      failure = `cannot be applied (${describe(error)})`;
+      break;
+    }
+  }
+  let validIds: string[] | undefined;
+  let idsIssue: unknown;
+  if (hasOwn(info, "commitIds")) {
+    const { commitIds } = info;
+    if (
+      Array.isArray(commitIds) &&
+      commitIds.length === savedCount &&
+      commitIds.every((c) => typeof c === "string" && c.length > 0) &&
+      new Set(commitIds).size === commitIds.length
+    ) {
+      validIds = commitIds;
+    } else if (commitIds !== undefined) {
+      idsIssue = commitIds;
+    }
+  }
+  if (failure !== undefined) {
+    const tail: { commits: unknown[]; commitIds?: string[] } = {
+      commits: commits.slice(kept),
+    };
+    if (validIds !== undefined) tail.commitIds = validIds.slice(kept);
+    issues.push({
+      path: `${path}.commits`,
+      problem: `commit ${kept} ${failure}: it and the ${savedCount - kept - 1} following commit(s) dropped`,
+      dropped: tail,
+      commitsDropped: true,
+    });
+    commits = commits.slice(0, kept);
+    if (validIds !== undefined) validIds = validIds.slice(0, kept);
   }
   const restored: Record<string, unknown> = {
     origin,
     versionId,
     commits,
-    head,
+    head: kept > 0 ? head : null,
   };
   if (hasOwn(info, "commitIds")) {
-    const { commitIds } = info;
-    if (
-      Array.isArray(commitIds) &&
-      commitIds.length === commits.length &&
-      commitIds.every((c) => typeof c === "string" && c.length > 0) &&
-      new Set(commitIds).size === commitIds.length
-    ) {
-      restored.commitIds = commitIds;
-    } else if (commitIds !== undefined) {
+    if (validIds !== undefined) {
+      restored.commitIds = validIds;
+    } else if (idsIssue !== undefined) {
       issues.push({
         path: `${path}.commitIds`,
         problem:
           "not unique strings aligned with `commits`: dropped (legacy ids are assigned, no operation ids are sent)",
-        dropped: commitIds,
+        dropped: idsIssue,
       });
     }
   }
