@@ -8,7 +8,6 @@ import {
   IdUpdateCommand,
   IdsQuery,
   Key,
-  MultiDeleteCommand,
   MultiInsertCommand,
   MultiUpdateCommand,
   PreEntity,
@@ -19,7 +18,7 @@ import {
 import { PhenylStateFinder, PhenylStateUpdater } from "@phenyl/state";
 import { createServerError, timeStampWithRandomString } from "@phenyl/utils";
 
-import { update, retrieve } from "sp2";
+import { getNestedValue, update, retrieve } from "sp2";
 
 type MemoryClientParams<M extends GeneralEntityMap> = {
   entityState?: EntityState<M>;
@@ -275,26 +274,35 @@ export class PhenylMemoryDbClient<M extends GeneralEntityMap>
    */
 
   async delete<N extends Key<M>>(command: DeleteCommand<N>): Promise<number> {
-    const { entityName } = command; // TODO Performance issue: find() runs twice for just getting N
-
-    const n = isMultiDeleteCommand(command)
-      ? PhenylStateFinder.find(this.entityState, {
-          where: command.where,
-          entityName,
-        }).length
-      : PhenylStateFinder.has(this.entityState, { entityName, id: command.id })
-      ? 1
-      : 0;
+    const { entityName } = command;
+    let operation;
+    let n;
+    if ("id" in command) {
+      // A command with an `id` key is a delete by id, whatever its `where`
+      // (D44, as in @phenyl/mongodb). Without an id value, nothing matches.
+      if (command.id == null) return 0;
+      // The entity is looked up at the document path insertOne stores it
+      // at (an id with "." or "[n]" is nested), and only an entity of this
+      // very id counts: "a.name" is the field `name` of "a", not an entity.
+      const docPath = ["pool", entityName, command.id].join(".");
+      const stored = getNestedValue(this.entityState, docPath);
+      n = stored != null && stored.id === command.id ? 1 : 0;
+      operation = PhenylStateUpdater.deleteById(this.entityState, command);
+    } else {
+      if (!("where" in command)) return 0;
+      // TODO Performance issue: find() runs twice for just getting N
+      n = PhenylStateFinder.find(this.entityState, {
+        where: command.where,
+        entityName,
+      }).length;
+      operation = PhenylStateUpdater.deleteByFindOperation(
+        this.entityState,
+        command
+      );
+    }
     // Nothing to delete (as @phenyl/mongodb, which returns its deletedCount).
     if (n === 0) return 0;
-    const operation = PhenylStateUpdater.delete(this.entityState, command);
     this.entityState = update(this.entityState, operation) as EntityState<M>;
     return n;
   }
-}
-
-function isMultiDeleteCommand<EN extends string>(
-  command: DeleteCommand<EN>
-): command is MultiDeleteCommand<EN> {
-  return command.hasOwnProperty("where");
 }
