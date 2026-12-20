@@ -6,6 +6,7 @@
 ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
 配布物の形も変わる（ES modules 版の追加と全パッケージの `exports`。deep import の範囲と、Node.js の ESM からの default import が変わる。下記「ES modules と CommonJS の両方の出力」）。
 `@phenyl/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenyl/mongodb`: MongoDB ドライバの更新」）。
+`@phenyl/standards` のセキュリティ修正で、`.` を含む（入れ子の）`passwordPropName` のパスワードの保存位置が変わる。該当する場合は既存データの確認と修復が要る（下記「入れ子の `passwordPropName` の暗号化」）。
 
 ## 方針
 
@@ -537,6 +538,48 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 - `@phenyl/http-rules`: `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined`（文字列でない値で BadRequest の `ServerError` を投げる）と `UncheckedHttpRequest`（`qsParams: unknown` の `EncodedHttpRequest`）を追加。`ServerLogic#handleRequest` の引数は `UncheckedHttpRequest`（`EncodedHttpRequest` はそのまま渡せる）。**コンパイルエラーになりうる例**: `Parameters<ServerLogic["handleRequest"]>[0]` 型の値を `EncodedHttpRequest` に代入するコードは、`qsParams` が `unknown` になったため TS2322 になる。`handleRequest` は受け取った request object を書き換えなくなった（以前は API リクエストの `path` を `modifyPath` 後の値で上書きしていた）。`customRequestHandler` は受け取った request の浅い複製（`qsParams` は検査済み、`headers` などは同じ object）を受け取る。
 - `@phenyl/lambda-adapter`: `LambdaEvent.queryStringParameters` が `QueryStringParams | null`（API Gateway はクエリが無いと `null` を送る）、`multiValueQueryStringParameters?: { [key: string]: string[] } | null` を追加。**コンパイルエラーになりうる例**: `event.queryStringParameters.d` を null 検査なしで読むコードは TS18047 になる。
+
+## 入れ子の `passwordPropName` の暗号化（D46。セキュリティ修正）
+
+`StandardUserDefinition`（`@phenyl/standards`）の `passwordPropName` はドキュメントパスとして読まれるが、暗号化した値は `.` をエスケープした 1 つのキーに書かれていた。
+`.` や `[n]` を含む `passwordPropName`（例: `"auth.password"`）では、**平文のパスワードがそのパスに残ったまま保存**され、ハッシュは別のキーに追加されていた。
+既定の `"password"` など `.` を含まない名前では、下表の最後の行を除き挙動は変わらない。
+
+| ケース | 旧挙動 | 新挙動 |
+|---|---|---|
+| insert（`insertOne` / `insertAndGet` / `insertMulti` / `insertAndGetMulti`）の `{auth: {password: "..."}}` | 平文が `auth.password` に残り、ハッシュが `"auth.password"` という名前のトップレベルのキーに保存される | `auth.password` の値がハッシュに置き換わる。新しいキーは作らない |
+| update の `$set: {"auth.password": "..."}` | 暗号化されず平文で保存 | 暗号化して保存 |
+| update の `$set: {auth: {password: "..."}}`（親の object。`$append` なども同じ） | operation に `"auth.password"` キーが追加される（memory-db では結果的にハッシュが保存されるが、MongoDB では `auth` と `auth.password` の衝突になりうる） | `auth` の値の中の `password` を暗号化 |
+| エスケープした名前（`"auth\\.password"`、名前に `.` を含むプロパティ） | 平文が `"auth.password"` プロパティに残り、ハッシュは `"auth."` というキーの下に保存される | `"auth.password"` プロパティの値がハッシュに置き換わる |
+| 配列を含むパス（`"accounts[0].password"`） | 配列 `accounts` が object に変わり、平文も残る | 配列のまま、その要素の値を置き換える |
+| ログイン | パスの値（平文）とハッシュを比較するため失敗する | パスの値（ハッシュ）と比較する。`credentials` は従来どおり `passwordPropName` の文字列をキーにする（`{email, "auth.password": "..."}`） |
+| 応答からの除去 | パスの値（平文）は除去されるが、追加されたキーのハッシュは応答に含まれる | パスの値（ハッシュ）を除去する |
+| 演算子の無い update operation（`{password: "..."}`。sp2 は `$set` の operand として適用する。**既定の `"password"` を含む**） | 暗号化されず平文で保存 | `$set` と同じく暗号化 |
+
+### 既存データの確認と修復
+
+`.` や `[n]` を含む `passwordPropName` を使っていた場合、修正前に書き込まれた Entity には次のものが残っている可能性がある。
+
+- パスの位置（例: `auth.password`）にある**平文のパスワード**。
+- パスの文字列をそのまま名前にしたトップレベルのキー（例: `"auth.password"`）にあるハッシュ。エスケープした名前では `"auth."` のような別のキーの下にある。
+- 配列を含むパスでは、配列から object に変わったフィールド。
+
+修正後のコードはパスの位置だけを読み書きするため、これらは自動では直らない（ログインは平文との比較になり失敗し、追加されたキーのハッシュは応答に含まれ続ける）。修復の例:
+
+1. 該当する Entity を探す（パスの値が存在し、パスの文字列を名前にしたキーも存在するもの）。
+2. 追加されたキーの値（ハッシュ。同じ暗号化関数で平文から計算された値）をパスの位置に書き、追加されたキーを削除する。
+   MongoDB では `.` を含むフィールド名は `$set` / `$unset` のドット記法で指定できないため、集約パイプラインによる更新（`$getField` / `$unsetField`、MongoDB 5.0 以降）を使う。
+   ハッシュが無い、または整合しない Entity は、パスの値を削除してパスワードの再設定を求める。
+3. 修正前の update（`$set: {"auth.password": ...}` や演算子の無い operation）で平文だけが保存された Entity もありうる。暗号化関数の出力と形式が異なる値など、平文と判別できる値はハッシュに置き換えるか、パスワードの再設定を求める。
+4. バックアップ、ログ、レプリカ、変更履歴（`_PhenylMeta.versions` の operation）にも平文が残っている可能性があるため、運用上の方針に従って扱う。
+
+利用者に影響を説明する必要があるかどうかは、各運用者の判断による。
+
+### 変わらないもの・制限
+
+- `push`（`PushCommand.operations`）の operation はこれまでどおり暗号化されない（D47。既定の `"password"` も同じ）。`passwordPropName` を push で変更させない（`authorize` / `validate` で拒否するなど）ことを推奨する。
+- エスケープした `.` を含む名前は MongoDB では使えない（sp2 の `convertToDotNotationString` がエスケープを戻さないため、`$set` や `where` で別のパスになる）。
+- insert の値に、パスの文字列を名前にしたキー（`{"auth.password": "..."}`）を送った場合、それはパスワードの位置ではないため暗号化も除去もされない（通常のフィールドとして保存される）。
 
 ## 将来の移行（構想）
 
