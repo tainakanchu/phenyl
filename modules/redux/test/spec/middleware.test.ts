@@ -641,7 +641,10 @@ describe("middlewareHandler", () => {
                 name: "Shingo Suzuki",
                 email: "shinout@example.com",
                 id: insertedPatient.entity.id,
-                password: "5S/eKy9JFkAgOfJUjmLfZmhQBLAPQtxuJX4Oc2urTdM=",
+                // No password: the operations the push returns (the
+                // afterEach's $set of plainPatient) come without it, as
+                // entities do (@phenyl/standards, D47). They used to carry
+                // its hash.
               },
               versionId: originPatient.versionId,
               commits: [],
@@ -841,7 +844,10 @@ describe("middlewareHandler", () => {
                 name: "Shingo Suzuki",
                 email: "shinout@example.com",
                 id: insertedPatient.entity.id,
-                password: "5S/eKy9JFkAgOfJUjmLfZmhQBLAPQtxuJX4Oc2urTdM=",
+                // No password: the operations the push returns (the
+                // afterEach's $set of plainPatient) come without it, as
+                // entities do (@phenyl/standards, D47). They used to carry
+                // its hash.
               },
               versionId: originPatient.versionId,
               commits: [],
