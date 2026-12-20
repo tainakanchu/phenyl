@@ -1,8 +1,9 @@
 # 移行ガイド
 
 現行 Phenyl（v4.x, `@phenyl/redux` 利用）から段階的に移行するための方針。
-**API・データ形式の破壊的変更は、HTTP の 2 点だけ**: Phase 5 の HTTP ステータスコード（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」）と、
-クエリ文字列の値が文字列でないリクエスト（同じキーの繰り返しなど）の 400 での拒否（D45。下記「クエリ文字列の非文字列値の拒否」）。メジャーバージョン（5.0.0）でリリースする。
+**API・データ形式の破壊的変更は、HTTP の 3 点**: Phase 5 の HTTP ステータスコード（insertOne / insertMulti の成功が 200 → 201、D35。下記「Phase 5」）、
+クエリ文字列の値が文字列でないリクエスト（同じキーの繰り返しなど）の 400 での拒否（D45。下記「クエリ文字列の非文字列値の拒否」）、
+`StandardUserDefinition` のユーザー Entity で、パスワードを `$set` 以外の方法で書く update / push の 400 での拒否（D48。下記「パスワードの暗号化の修正」）。メジャーバージョン（5.0.0）でリリースする。
 ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
 配布物の形も変わる（ES modules 版の追加と全パッケージの `exports`。deep import の範囲と、Node.js の ESM からの default import が変わる。下記「ES modules と CommonJS の両方の出力」）。
 `@phenyl/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenyl/mongodb`: MongoDB ドライバの更新」）。
@@ -567,17 +568,19 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 | ユーザー Entity の `updateMulti` の VersionDiff（`versionDiffPublisher`） | リクエストの operation（暗号化前の平文）を含めて配信 | operation を含めずに配信（push / updateById の VersionDiff と同じ。購読側は必要なら pull する） |
 | memory-db と MongoDB で解釈が異なるキー（`".password"`、`".auth.password"`、`"auth..password"`、`"password."`、位置指定の `"accounts.$[].password"`、`$append: {a: {"b.c": ...}}`（`"a.b.c"` に対して）など） | memory-db ではパスワードでない位置、MongoDB ではパスワードの位置に平文で保存されうる | 400 `BadRequest` |
 | パスワードの位置（またはその親）への `$set` 以外の書き込み: `$inc` / `$min` / `$max` / `$mul` / `$bit` / `$currentDate` / `$push` / `$addToSet`、object でない値の `$append`、パスワードの下への `$set`（`"password.x"`） | 値を暗号化して演算子に渡していた（`$inc` は `"Henc(1)"` のような値を保存）、またはそのまま適用 | 400 `BadRequest` |
+| パスワードの親の配列への `$pull` / `$pullAll` / `$pop`（`accounts[0].password` に対する `$pop: {accounts: -1}` など） | 適用され、別の要素（暗号化されていない値）がパスワードの位置にずれる | 400 `BadRequest` |
 | パスワードの位置（またはその親）からの・への `$rename` | 新しい名前を暗号化していた（`{$rename: {password: "x"}}` はハッシュを `x` のハッシュという名前のフィールドに移す）。`{$rename: {tmp: "password"}}` は暗号化していない値をパスワードの位置に移す | 400 `BadRequest`（名前は暗号化しない） |
 
-`$unset` / `$pull` / `$pullAll` / `$pop` は従来どおり（パスワードを書かないため、そのまま適用する。`$pull` の値も暗号化しない）。
+`$unset` は従来どおり（パスワードを書かないため、そのまま適用する）。パスワード自身への `$pull` / `$pullAll` / `$pop` もそのまま適用する（値は暗号化しない）。
 
 **拒否されるリクエストの扱い**: 400 `BadRequest`（`writeResult: "notApplied"`）。メッセージは、パスワードは `$set` でパスかその親のパスをキーにして設定するよう案内する。パスワードの変更は、パスワードだけを `$set` する update（または push）として送る。
-`@phenyl/redux` / `@phenyl/client` で拒否される operation を commit すると、その push は失敗し続ける（`notApplied` のエラー）。パスワードの変更には、上記の形の operation を使う。
+`@phenyl/redux` で拒否される operation を `commitAndPush` すると、commit はローカルに残り、その Entity の以後の push は毎回その commit から送られて失敗し続ける（`state.error` に BadRequest）。Entity を（サーバーの値で）`follow` し直すと commit は破棄される。`pushAndCommit` は push が成功したときだけ commit するため、拒否された operation は残らない（`redux/test/integration/password-push.test.ts`）。パスワードの変更には、上記の形の operation を使う。
 
 **同期への影響**（push の暗号化と応答の operation からの除去）:
 
 - push の暗号化はサーバー側で、適用・変更履歴への記録の前に行う。クライアントは自分が commit した operation（平文）をローカルの Entity に適用したまま持つ（サーバーからは返らない）。これは updateById で平文を送る場合と同じ。versionId・`appliedOperationIds` / `duplicateOperationIds`・`writeResult` は変わらない。
 - `operationIds` 付きの push の再送は、同じ operation に暗号化されるため重複として扱われる（暗号化関数は決定的である必要がある。ログインが暗号化した値の一致で照合するため、これは従来からの前提）。
+- 更新の前後をまたぐ再送: 更新前のサーバーが平文のまま記録した push を、更新後のサーバーに再送すると、記録された operation（平文）と再送された operation（暗号化後）が一致しない。`planDeduplicatedPush` は「the operation id ... was applied with another operation」で拒否する（BadRequest、`writeResult: "unknown"`。二重には適用しない。コードの読解による）。
 - 他のクライアントの push・pull で受け取る operation にはパスワードが含まれないため、そのクライアントの Entity にはパスワードが無い（Entity の応答と同じ）。`modules/redux/test/integration/password-push.test.ts` で、2 つのクライアントが versionId とパスワード以外の全フィールドで一致し続けることを確認している。
 
 ### 既存データの確認と修復
