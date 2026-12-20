@@ -1,6 +1,12 @@
 import { GeneralUserEntityRequestData } from "@phenyl/interfaces";
 
-import { $bind, update, DocumentPath, getNestedValue } from "sp2";
+import {
+  $bind,
+  createDocumentPath,
+  update,
+  DocumentPath,
+  getNestedValue,
+} from "sp2";
 
 import { EncryptFunction } from "./decls.js";
 
@@ -17,11 +23,13 @@ export function encryptPasswordInRequestData(
       const password = getNestedValue(value, passwordPropName);
 
       if (password) {
-        const { $set, $docPath } = $bind<typeof value>();
-        const valueWithEncryptedPass = update(
-          value,
-          $set($docPath(passwordPropName), encrypt(password))
-        );
+        // `passwordPropName` is a runtime DocumentPath, so `$docPath()` returns
+        // a plain `string`, which the bound `$set()` of sp2 >= 1.6.4 rejects (it
+        // takes template literal paths of the type). This builds the same
+        // operation.
+        const valueWithEncryptedPass = update(value, {
+          $set: { [createDocumentPath(passwordPropName)]: encrypt(password) },
+        });
         const { $set: $OtherSet, $docPath: $otherDocPath } =
           $bind<typeof reqData>();
         return update(
@@ -41,11 +49,9 @@ export function encryptPasswordInRequestData(
         const password = getNestedValue(value, passwordPropName);
 
         if (password) {
-          const { $set, $docPath } = $bind<typeof value>();
-          return update(
-            value,
-            $set($docPath(passwordPropName), encrypt(password))
-          );
+          return update(value, {
+            $set: { [createDocumentPath(passwordPropName)]: encrypt(password) },
+          });
         } else {
           return value;
         }
