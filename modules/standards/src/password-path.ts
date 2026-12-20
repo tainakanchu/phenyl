@@ -74,7 +74,7 @@ const samePath = (a: Path, b: Path) =>
 
 function rejection(message: string) {
   return createServerError(
-    `${message} The password can be set only with $set (or $append of an object) at its path or a parent of it, and only with keys that memory-db and MongoDB read the same way. See "passwordPropName" in the @phenyl/standards documentation.`,
+    `${message} The password can be set only with $set (or $append of an object) at its path or a parent of it, and only with keys that memory-db and MongoDB read the same way. See "passwordPropName" in the README of @phenyl/standards.`,
     "BadRequest"
   );
 }
@@ -120,8 +120,13 @@ function withKey(obj: Container, key: string, value: unknown): Container {
   return copied;
 }
 
-/** Operators that remove values or only take names: no password to encrypt. */
-const REMOVING_OPERATORS = new Set(["$unset", "$pull", "$pullAll", "$pop"]);
+/**
+ * Operators that remove array elements: no password to encrypt, but on a
+ * parent of the password path they shift the elements of an array on it
+ * (`$pop: {accounts: -1}` moves `accounts[1].password` to the password path
+ * `accounts[0].password`).
+ */
+const ARRAY_REMOVING_OPERATORS = new Set(["$pull", "$pullAll", "$pop"]);
 
 export class PasswordPath {
   private readonly sp2: Path;
@@ -199,7 +204,7 @@ export class PasswordPath {
       reject: (message) => {
         throw rejection(message);
       },
-      renames: true,
+      requestSide: true,
     });
   }
 
@@ -213,9 +218,9 @@ export class PasswordPath {
     return this.rewriteOperation(operation, {
       leaf: () => undefined,
       reject: () => undefined,
-      // A rename carries no value: applied to an entity without the
-      // password, it gives the entity of a response.
-      renames: false,
+      // Renames and removals carry no password: applied to an entity
+      // without the password, they give the entity of a response.
+      requestSide: false,
     });
   }
 
@@ -238,10 +243,25 @@ export class PasswordPath {
         newOperand = this.rewriteSetOperand(operand, handler);
       } else if (operator === "$append") {
         newOperand = this.rewriteAppendOperand(operand, handler);
-      } else if (REMOVING_OPERATORS.has(operator)) {
+      } else if (operator === "$unset") {
         continue;
+      } else if (ARRAY_REMOVING_OPERATORS.has(operator)) {
+        if (!handler.requestSide) continue;
+        newOperand = operand;
+        for (const key of Object.keys(operand)) {
+          const relation = this.relateKey(key);
+          if (
+            relation.kind === "none" ||
+            (relation.kind === "prefix" && relation.rest.length === 0)
+          ) {
+            continue;
+          }
+          handler.reject(
+            `"${operator}" on "${key}" would move other values to the password path "${this.docPath}".`
+          );
+        }
       } else if (operator === "$rename") {
-        if (!handler.renames) continue;
+        if (!handler.requestSide) continue;
         newOperand = this.rewriteRenameOperand(operand, handler);
       } else {
         newOperand = operand;
@@ -362,8 +382,12 @@ type Handler = {
   leaf: (leaf: unknown) => unknown;
   /** Called for an operand key that cannot be handled (may throw). */
   reject: (message: string) => void;
-  /** Whether `$rename` operands are checked. */
-  renames: boolean;
+  /**
+   * Whether the operation is a request's (rejected when it would move a
+   * value to the password path: `$rename`, `$pull` / `$pullAll` / `$pop` on
+   * a parent) rather than a response's.
+   */
+  requestSide: boolean;
 };
 
 function encryptLeaf(leaf: unknown, encrypt: EncryptFunction): unknown {

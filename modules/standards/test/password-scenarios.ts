@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import PhenylRestApi from "@phenyl/rest-api";
 import { GeneralEntityClient } from "@phenyl/interfaces";
+import { writeResultOf } from "@phenyl/utils";
 import { StandardUserDefinition } from "../src";
 
 export type ScenarioDb = {
@@ -133,7 +134,10 @@ export function describePasswordScenarios(
         const res: any = await restApi.handleRequestData(reqData as any);
         if (res.type === "error") {
           const error = new Error(res.payload.message);
-          Object.assign(error, { type: res.payload.type });
+          Object.assign(error, {
+            type: res.payload.type,
+            writeResult: writeResultOf(res.payload),
+          });
           throw error;
         }
         return res.payload;
@@ -266,7 +270,10 @@ export function describePasswordScenarios(
               ],
             },
           })
-        ).rejects.toMatchObject({ type: "BadRequest" });
+        ).rejects.toMatchObject({
+          type: "BadRequest",
+          writeResult: "notApplied",
+        });
         const stored = await raw("plain", id);
         expect(stored.n).toBeUndefined();
         expect(stored._PhenylMeta.versions).toHaveLength(1);
@@ -301,6 +308,34 @@ export function describePasswordScenarios(
           ["_PhenylMeta", "email", "id", "password", "x"].sort()
         );
       });
+
+      it.each([
+        ["$pop", { $pop: { accounts: -1 } }],
+        ["$pull", { $pull: { accounts: { password: "enc(INIT)" } } }],
+        ["$pullAll", { $pullAll: { accounts: [{ password: "enc(INIT)" }] } }],
+      ])(
+        "rejects %s on an array on the password path (it would shift another value to it)",
+        async (_, operation) => {
+          const { entity } = await handle({
+            method: "insertAndGet",
+            payload: {
+              entityName: "listed",
+              value: {
+                email: "a@example.com",
+                accounts: [{ password: "INIT" }, { password: "PLAIN" }],
+              },
+            },
+          });
+          await expect(
+            handle({
+              method: "updateById",
+              payload: { entityName: "listed", id: entity.id, operation },
+            })
+          ).rejects.toMatchObject({ type: "BadRequest" });
+          const stored = await raw("listed", entity.id);
+          expect(stored.accounts[0]).toEqual({ password: "enc(INIT)" });
+        }
+      );
 
       it("allows $unset of the password and $rename of other fields", async () => {
         const { id } = await insert("nested");
