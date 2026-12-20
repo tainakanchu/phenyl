@@ -27,6 +27,20 @@
         "PHENYL_EXPECTED_MONGODB_VERSION"
       ]
     },
+    "@phenyl/mongodb#test": {
+      "dependsOn": [
+        "build"
+      ],
+      "env": [
+        "MONGODB_URL",
+        "PHENYL_EXPECTED_MONGODB_VERSION"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/modules/standards/src/**",
+        "$TURBO_ROOT$/modules/standards/test/password-scenarios.ts"
+      ]
+    },
     "lint": {},
     "clean": {
       "cache": false

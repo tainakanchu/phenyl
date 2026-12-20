@@ -161,11 +161,11 @@ describe("encryptPasswordInRequestData", () => {
       );
     });
 
-    it("encrypts under the path itself and under a parent, in every operator", () => {
+    it("encrypts under the path itself and under a parent, in $set and $append", () => {
       const result = encryptPasswordInRequestData(
         updateOf({
           $set: { a: { b: "p1", c: 1 } },
-          $append: { "a.b": "p2" },
+          $append: { a: { b: "p2" } },
           $inc: { n: 1 },
         }),
         "a.b",
@@ -175,7 +175,7 @@ describe("encryptPasswordInRequestData", () => {
         result,
         updateOf({
           $set: { a: { b: "enc(p1)", c: 1 } },
-          $append: { "a.b": "enc(p2)" },
+          $append: { a: { b: "enc(p2)" } },
           $inc: { n: 1 },
         })
       );
@@ -247,15 +247,63 @@ describe("encryptPasswordInRequestData", () => {
       ]);
     });
 
-    it("does not touch paths below or beside the password", () => {
+    it("does not touch paths beside the password", () => {
       const reqData = updateOf({
-        $set: { "a.b.c": "x", "a.bc": "y", ab: "z" },
+        $set: { "a.bc": "y", ab: "z", "b.a": "x" },
         $unset: { a: "" },
       });
       assert.deepStrictEqual(
         encryptPasswordInRequestData(reqData, "a.b", enc),
         reqData
       );
+    });
+
+    it("walks own properties of objects only (no string, no prototype)", () => {
+      const inherited = Object.create({ b: "inherited" });
+      for (const [value, path] of [
+        [{ a: "xyz" }, "a.0"],
+        [{ a: inherited }, "a.b"],
+      ] as const) {
+        const reqData = insert(value);
+        const result: any = encryptPasswordInRequestData(reqData, path, enc);
+        assert.strictEqual(
+          result.payload.value,
+          (reqData as any).payload.value
+        );
+      }
+    });
+
+    it("rejects keys that memory-db and MongoDB read differently", () => {
+      for (const [operation, path] of [
+        [{ $set: { ".password": "p" } }, "password"],
+        [{ $set: { ".auth.password": "p" } }, "auth.password"],
+        [{ $set: { "auth..password": "p" } }, "auth.password"],
+        [{ $append: { a: { "b.c": "p" } } }, "a.b.c"],
+        [{ $set: { "a.$[].b": "p" } }, "a[0].b"],
+      ] as const) {
+        assert.throws(
+          () => encryptPasswordInRequestData(updateOf(operation), path, enc),
+          (e: any) => e.type === "BadRequest",
+          JSON.stringify(operation)
+        );
+      }
+    });
+
+    it("rejects other operators on the password path, and never encrypts names", () => {
+      for (const operation of [
+        { $rename: { password: "x" } },
+        { $rename: { x: "password" } },
+        { $inc: { password: 1 } },
+        { $currentDate: { password: true } },
+        { $push: { password: "p" } },
+      ]) {
+        assert.throws(
+          () =>
+            encryptPasswordInRequestData(updateOf(operation), "password", enc),
+          (e: any) => e.type === "BadRequest",
+          JSON.stringify(operation)
+        );
+      }
     });
   });
 });
