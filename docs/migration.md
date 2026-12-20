@@ -569,9 +569,11 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 | memory-db と MongoDB で解釈が異なるキー（`".password"`、`".auth.password"`、`"auth..password"`、`"password."`、位置指定の `"accounts.$[].password"`、`$append: {a: {"b.c": ...}}`（`"a.b.c"` に対して）など） | memory-db ではパスワードでない位置、MongoDB ではパスワードの位置に平文で保存されうる | 400 `BadRequest` |
 | パスワードの位置（またはその親）への `$set` 以外の書き込み: `$inc` / `$min` / `$max` / `$mul` / `$bit` / `$currentDate` / `$push` / `$addToSet`、object でない値の `$append`、パスワードの下への `$set`（`"password.x"`） | 値を暗号化して演算子に渡していた（`$inc` は `"Henc(1)"` のような値を保存）、またはそのまま適用 | 400 `BadRequest` |
 | パスワードの親の配列への `$pull` / `$pullAll` / `$pop`（`accounts[0].password` に対する `$pop: {accounts: -1}` など） | 適用され、別の要素（暗号化されていない値）がパスワードの位置にずれる | 400 `BadRequest` |
+| MongoDB で添字に読まれる先頭に 0 の付いた名前（`accounts[0].password` に対する `$set: {"accounts.00.password": ...}`、`$set: {"accounts.00": {password: ...}}`） | MongoDB では要素 0 に平文で保存される | 400 `BadRequest`（memory-db では添字でないため、解釈が食い違う） |
+| パスワードの下を指す `$unset`（`"password."`、`"password[0]"`、`"accounts.0.password."`） | memory-db ではハッシュが文字ごとの object に、配列が object に変わる | 400 `BadRequest` |
 | パスワードの位置（またはその親）からの・への `$rename` | 新しい名前を暗号化していた（`{$rename: {password: "x"}}` はハッシュを `x` のハッシュという名前のフィールドに移す）。`{$rename: {tmp: "password"}}` は暗号化していない値をパスワードの位置に移す | 400 `BadRequest`（名前は暗号化しない） |
 
-`$unset` は従来どおり（パスワードを書かないため、そのまま適用する）。パスワード自身への `$pull` / `$pullAll` / `$pop` もそのまま適用する（値は暗号化しない）。
+`$unset` はパスワードかその親を指す場合は従来どおり適用する（パスワードの下を指すものは上表のとおり拒否）。パスワード自身への `$pull` / `$pullAll` / `$pop` もそのまま適用する（値は暗号化しない）。
 
 **拒否されるリクエストの扱い**: 400 `BadRequest`（`writeResult: "notApplied"`）。メッセージは、パスワードは `$set` でパスかその親のパスをキーにして設定するよう案内する。パスワードの変更は、パスワードだけを `$set` する update（または push）として送る。
 `@phenyl/redux` で拒否される operation を `commitAndPush` すると、commit はローカルに残り、その Entity の以後の push は毎回その commit から送られて失敗し続ける（`state.error` に BadRequest）。Entity を（サーバーの値で）`follow` し直すと commit は破棄される。`pushAndCommit` は push が成功したときだけ commit するため、拒否された operation は残らない（`redux/test/integration/password-push.test.ts`）。パスワードの変更には、上記の形の operation を使う。
@@ -636,6 +638,7 @@ for await (const doc of collection.find(withFlatKey)) {
 - エスケープした `.` を含む名前は MongoDB では使えない（sp2 の `convertToDotNotationString` がエスケープを戻さないため、ログインの `where` は insert した位置と一致しない）。
 - insert の値に、パスの文字列を名前にしたキー（`{"auth.password": "..."}`）を送った場合、それはパスワードの位置ではないため暗号化も除去もされない（通常のフィールドとして保存される）。
 - 暗号化関数は決定的でなければならない（ログインと push の重複排除の前提）。
+- パスワードの値の型は検査しない。文字列でない truthy な値（数値・配列・object）は従来どおり `encrypt` に渡す（既定の power-crypt はハッシュ化する）。空文字・`0`・`null` などの falsy な値は暗号化せずにそのまま保存する。文字列だけを受け付けたい場合は、Definition の `validate` で検査する。
 
 ## 将来の移行（構想）
 
