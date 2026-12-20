@@ -90,4 +90,68 @@ describe("push of a password (StandardUserDefinition)", () => {
     await push(0, { $set: { email: "c@example.com" } });
     await expectInSync(0);
   });
+
+  describe("an operation the server rejects (BadRequest)", () => {
+    const rejected = { $rename: { name: "password" } };
+
+    it("commitAndPush: the commit stays and blocks the entity's pushes until it is followed again", async () => {
+      const { store, actions } = clients[0];
+      await store.dispatch(
+        actions.commitAndPush({
+          entityName: "patient",
+          id,
+          operation: rejected,
+        })
+      );
+      const error = store.getState().phenyl.error as any;
+      expect(error.type).toBe("BadRequest");
+      expect(infoOf(0).commits).toEqual([rejected]);
+      await store.dispatch(
+        actions.commitAndPush({
+          entityName: "patient",
+          id,
+          operation: { $set: { name: "D" } },
+        })
+      );
+      // The push resends the rejected commit first: still rejected.
+      expect(infoOf(0).commits).toHaveLength(2);
+      expect((await stored()).name).not.toBe("D");
+
+      // Following the entity again (from the server) drops the commits.
+      const raw = await stored();
+      const versions = raw._PhenylMeta.versions;
+      const { _PhenylMeta, password, ...entity } = raw;
+      store.dispatch(
+        actions.follow("patient", entity, versions[versions.length - 1].id)
+      );
+      store.dispatch(actions.resolveError());
+      await push(0, { $set: { name: "D" } });
+      expect((await stored()).name).toBe("D");
+      await expectInSync(0);
+    });
+
+    it("pushAndCommit: the operation is not committed", async () => {
+      const { store, actions } = clients[1];
+      // Bring client 1 up to date first.
+      const raw = await stored();
+      const versions = raw._PhenylMeta.versions;
+      const { _PhenylMeta, password, ...entity } = raw;
+      store.dispatch(
+        actions.follow("patient", entity, versions[versions.length - 1].id)
+      );
+      await store.dispatch(
+        actions.pushAndCommit({
+          entityName: "patient",
+          id,
+          operation: rejected,
+        })
+      );
+      expect((store.getState().phenyl.error as any).type).toBe("BadRequest");
+      expect(infoOf(1).commits).toEqual([]);
+      store.dispatch(actions.resolveError());
+      await push(1, { $set: { name: "E" } });
+      expect((await stored()).name).toBe("E");
+      await expectInSync(1);
+    });
+  });
 });
