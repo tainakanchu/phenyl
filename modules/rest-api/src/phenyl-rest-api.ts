@@ -12,6 +12,7 @@ import {
   ResponseDataWithTypeMap,
   RestApiHandler,
   SessionClient,
+  VersionDiff,
   VersionDiffPublisher,
   ResponseEntityMapOf,
   ErrorResponseData,
@@ -379,7 +380,26 @@ export class PhenylRestApi<TM extends GeneralTypeMap = GeneralTypeMap>
       console.error("PhenylRestApi: publishing a VersionDiff failed.", e);
     };
     try {
-      const versionDiffs = createVersionDiff(reqData, resData);
+      const name = this.extractName(reqData);
+      // The operation of a user entity's request may set the password, which
+      // the user definition handles in `wrapExecution` (after this operation
+      // was taken): its VersionDiffs are published without it, and
+      // subscribers pull the operations instead.
+      const isUserEntity =
+        this.definitionExecutors.entity[name] == null &&
+        this.definitionExecutors.user[name] != null;
+      const versionDiffs = createVersionDiff(reqData, resData).map(
+        (versionDiff) => {
+          if (!isUserEntity || !("operation" in versionDiff)) {
+            return versionDiff;
+          }
+          const withoutOperation = { ...versionDiff } as VersionDiff & {
+            operation?: unknown;
+          };
+          delete withoutOperation.operation;
+          return withoutOperation;
+        }
+      );
 
       for (const versionDiff of versionDiffs) {
         const published: unknown =
