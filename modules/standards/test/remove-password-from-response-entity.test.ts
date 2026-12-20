@@ -23,4 +23,26 @@ describe("removePasswordFromResponseEntity", () => {
     const result = removePasswordFromResponseEntity(entity, "password");
     assert.deepStrictEqual(result, { name: "Foo Bar", id: "foobar" });
   });
+
+  it("removes a nested passwordPropName at its path only", () => {
+    const entity = {
+      id: "foobar",
+      auth: { password: "hash", mfa: true },
+      "auth.password": "not at the path",
+    };
+
+    const result = removePasswordFromResponseEntity(entity, "auth.password");
+    assert.deepStrictEqual(result, {
+      id: "foobar",
+      auth: { mfa: true },
+      "auth.password": "not at the path",
+    });
+  });
+
+  it("removes a property whose name contains an escaped dot", () => {
+    const entity = { id: "foobar", "auth.password": "hash", auth: { a: 1 } };
+
+    const result = removePasswordFromResponseEntity(entity, "auth\\.password");
+    assert.deepStrictEqual(result, { id: "foobar", auth: { a: 1 } });
+  });
 });

@@ -1,7 +1,10 @@
 import { describe, it } from "vitest";
 import powerCrypt from "power-crypt";
 import assert from "assert";
-import { GeneralRequestData } from "@phenyl/interfaces";
+import {
+  GeneralRequestData,
+  GeneralUserEntityRequestData,
+} from "@phenyl/interfaces";
 import { encryptPasswordInRequestData } from "../src/encrypt-password-in-request-data";
 
 describe("encryptPasswordInRequestData", () => {
@@ -109,5 +112,150 @@ describe("encryptPasswordInRequestData", () => {
     };
 
     assert.deepStrictEqual(encryptedRequestData, expectedRequestData);
+  });
+
+  describe("a nested passwordPropName", () => {
+    const enc = (p: string) => `enc(${p})`;
+    const insert = (value: object): GeneralUserEntityRequestData => ({
+      method: "insertOne",
+      payload: { entityName: "user", value },
+    });
+    const updateOf = (operation: object): GeneralUserEntityRequestData => ({
+      method: "updateById",
+      payload: { entityName: "user", id: "u1", operation },
+    });
+
+    it("replaces the value at the path and adds no flat key", () => {
+      const result = encryptPasswordInRequestData(
+        insert({ email: "a@x", a: { b: "plain" } }),
+        "a.b",
+        enc
+      );
+      assert.deepStrictEqual(
+        result,
+        insert({ email: "a@x", a: { b: "enc(plain)" } })
+      );
+    });
+
+    it("keeps arrays on the path", () => {
+      const result = encryptPasswordInRequestData(
+        insert({ a: [{ b: "plain" }, { b: "other" }] }),
+        "a[0].b",
+        enc
+      );
+      assert.deepStrictEqual(
+        result,
+        insert({ a: [{ b: "enc(plain)" }, { b: "other" }] })
+      );
+    });
+
+    it("encrypts a property whose name contains an escaped dot", () => {
+      const result = encryptPasswordInRequestData(
+        insert({ "a.b": "plain", a: { b: "not the password" } }),
+        "a\\.b",
+        enc
+      );
+      assert.deepStrictEqual(
+        result,
+        insert({ "a.b": "enc(plain)", a: { b: "not the password" } })
+      );
+    });
+
+    it("encrypts under the path itself and under a parent, in every operator", () => {
+      const result = encryptPasswordInRequestData(
+        updateOf({
+          $set: { a: { b: "p1", c: 1 } },
+          $append: { "a.b": "p2" },
+          $inc: { n: 1 },
+        }),
+        "a.b",
+        enc
+      );
+      assert.deepStrictEqual(
+        result,
+        updateOf({
+          $set: { a: { b: "enc(p1)", c: 1 } },
+          $append: { "a.b": "enc(p2)" },
+          $inc: { n: 1 },
+        })
+      );
+    });
+
+    it("matches a.0.b and a[0].b", () => {
+      const result = encryptPasswordInRequestData(
+        updateOf({ $set: { "a.0.b": "p1", "a[0]": { b: "p2" } } }),
+        "a[0].b",
+        enc
+      );
+      assert.deepStrictEqual(
+        result,
+        updateOf({ $set: { "a.0.b": "enc(p1)", "a[0]": { b: "enc(p2)" } } })
+      );
+    });
+
+    it("encrypts an operation without operators (a $set operand)", () => {
+      const result = encryptPasswordInRequestData(
+        updateOf({ a: { b: "p1" }, "a.b": "p2", c: { a: { b: "x" } } }),
+        "a.b",
+        enc
+      );
+      assert.deepStrictEqual(
+        result,
+        updateOf({
+          a: { b: "enc(p1)" },
+          "a.b": "enc(p2)",
+          c: { a: { b: "x" } },
+        })
+      );
+    });
+
+    it("encrypts in every update method and in insertMulti", () => {
+      for (const method of [
+        "updateById",
+        "updateMulti",
+        "updateAndGet",
+        "updateAndFetch",
+      ] as const) {
+        const reqData = {
+          method,
+          payload: {
+            entityName: "user",
+            id: "u1",
+            where: {},
+            operation: { $set: { "a.b": "plain" } },
+          },
+        } as GeneralUserEntityRequestData;
+        const result: any = encryptPasswordInRequestData(reqData, "a.b", enc);
+        assert.deepStrictEqual(result.payload.operation, {
+          $set: { "a.b": "enc(plain)" },
+        });
+      }
+      const result: any = encryptPasswordInRequestData(
+        {
+          method: "insertMulti",
+          payload: {
+            entityName: "user",
+            values: [{ a: { b: "p1" } }, { a: {} }],
+          },
+        },
+        "a.b",
+        enc
+      );
+      assert.deepStrictEqual(result.payload.values, [
+        { a: { b: "enc(p1)" } },
+        { a: {} },
+      ]);
+    });
+
+    it("does not touch paths below or beside the password", () => {
+      const reqData = updateOf({
+        $set: { "a.b.c": "x", "a.bc": "y", ab: "z" },
+        $unset: { a: "" },
+      });
+      assert.deepStrictEqual(
+        encryptPasswordInRequestData(reqData, "a.b", enc),
+        reqData
+      );
+    });
   });
 });

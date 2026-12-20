@@ -1,98 +1,140 @@
 import { GeneralUserEntityRequestData } from "@phenyl/interfaces";
 
-import {
-  $bind,
-  createDocumentPath,
-  update,
-  DocumentPath,
-  getNestedValue,
-} from "sp2";
+import { DocumentPath, getNestedValue, parseDocumentPath } from "sp2";
 
 import { EncryptFunction } from "./decls.js";
 
+type Attribute = string | number;
+
+/**
+ * Returns a copy of `obj` with the value at `attributes` replaced by
+ * `value`. `attributes` are the parsed DocumentPath of a value read with
+ * `getNestedValue`, so every object on the way exists; arrays stay arrays.
+ */
+function setAt(obj: any, attributes: Attribute[], value: unknown): any {
+  if (attributes.length === 0) return value;
+  const [head, ...rest] = attributes;
+  const child = setAt(obj[head], rest, value);
+  if (Array.isArray(obj)) {
+    const copied = obj.slice();
+    copied[head as number] = child;
+    return copied;
+  }
+  return { ...obj, [head]: child };
+}
+
+/**
+ * Encrypts the password at `attributes` in `value`, writing the encrypted
+ * value to the same path it was read from (never to a new key).
+ */
+function encryptAt(
+  value: any,
+  attributes: Attribute[],
+  encrypt: EncryptFunction
+): any {
+  let password: any = value;
+  for (const attribute of attributes) {
+    if (password == null) return value;
+    password = password[attribute];
+  }
+  return password ? setAt(value, attributes, encrypt(password)) : value;
+}
+
+/**
+ * Encrypts the password in an update operand: under a key that is the
+ * password path itself (`{"a.b": "..."}`) or a path to one of its parents
+ * (`{a: {b: "..."}}`), as sp2 and the DB clients apply it. Attributes are
+ * compared as strings, so `a.0.b` and `a[0].b` are the same path.
+ */
+function encryptInOperand(
+  operand: any,
+  passwordAttributes: Attribute[],
+  encrypt: EncryptFunction
+): any {
+  if (operand == null || typeof operand !== "object") return operand;
+  let encrypted = operand;
+  for (const key of Object.keys(operand)) {
+    const keyAttributes = parseDocumentPath(key);
+    if (keyAttributes.length > passwordAttributes.length) continue;
+    const isPrefix = keyAttributes.every(
+      (attribute, i) => String(attribute) === String(passwordAttributes[i])
+    );
+    if (!isPrefix) continue;
+    const value = encryptAt(
+      operand[key],
+      passwordAttributes.slice(keyAttributes.length),
+      encrypt
+    );
+    if (value !== operand[key]) {
+      encrypted = { ...encrypted, [key]: value };
+    }
+  }
+  return encrypted;
+}
+
+/**
+ * Encrypts the password in the values to insert and in the update
+ * operations of a request to a user entity.
+ *
+ * `passwordPropName` is a DocumentPath (`"a.b"` is `b` in the object at
+ * `a`; `"a\\.b"` is the property named `a.b`). The encrypted value replaces
+ * the value at that path, the path `getNestedValue` reads it from.
+ */
 export function encryptPasswordInRequestData(
   reqData: GeneralUserEntityRequestData,
   passwordPropName: DocumentPath,
   encrypt: EncryptFunction
 ): GeneralUserEntityRequestData {
+  const passwordAttributes = parseDocumentPath(passwordPropName);
   switch (reqData.method) {
     case "insertOne":
     case "insertAndGet": {
       const { payload } = reqData;
       const { value } = payload;
-      const password = getNestedValue(value, passwordPropName);
-
-      if (password) {
-        // `passwordPropName` is a runtime DocumentPath, so `$docPath()` returns
-        // a plain `string`, which the bound `$set()` of sp2 >= 1.6.4 rejects (it
-        // takes template literal paths of the type). This builds the same
-        // operation.
-        const valueWithEncryptedPass = update(value, {
-          $set: { [createDocumentPath(passwordPropName)]: encrypt(password) },
-        });
-        const { $set: $OtherSet, $docPath: $otherDocPath } =
-          $bind<typeof reqData>();
-        return update(
-          reqData,
-          $OtherSet($otherDocPath("payload", "value"), valueWithEncryptedPass)
-        );
-      } else {
-        return reqData;
-      }
+      if (!getNestedValue(value, passwordPropName)) return reqData;
+      return {
+        ...reqData,
+        payload: {
+          ...payload,
+          value: encryptAt(value, passwordAttributes, encrypt),
+        },
+      };
     }
     case "insertMulti":
     case "insertAndGetMulti": {
       const { payload } = reqData;
-      const { values } = payload;
-
-      const valuesWithEncryptedPass = values.map((value) => {
-        const password = getNestedValue(value, passwordPropName);
-
-        if (password) {
-          return update(value, {
-            $set: { [createDocumentPath(passwordPropName)]: encrypt(password) },
-          });
-        } else {
-          return value;
-        }
-      });
-      const { $set, $docPath } = $bind<typeof reqData>();
-      return update(
-        reqData,
-        $set($docPath("payload", "values"), valuesWithEncryptedPass)
+      const values = payload.values.map((value) =>
+        encryptAt(value, passwordAttributes, encrypt)
       );
+      return { ...reqData, payload: { ...payload, values } };
     }
     case "updateById":
     case "updateMulti":
     case "updateAndGet":
     case "updateAndFetch": {
-      const { operation } = reqData.payload;
-
-      let operationWithEncryptedPass = operation;
-
-      Object.keys(operation).forEach((key: any) => {
-        // `key` is an own key of `operation`, so its operand is present.
-        const password = getNestedValue(
-          (operation as Required<typeof operation>)[
-            key as keyof typeof operation
-          ],
-          passwordPropName
-        );
-
-        if (password) {
-          const { $set, $docPath } = $bind<typeof operationWithEncryptedPass>();
-          operationWithEncryptedPass = update(
-            operationWithEncryptedPass,
-            $set($docPath(key, passwordPropName), encrypt(password))
-          );
-        }
-      });
-
-      const { $set, $docPath } = $bind<typeof reqData>();
-      return update(
-        reqData,
-        $set($docPath("payload", "operation"), operationWithEncryptedPass)
-      );
+      const { payload } = reqData;
+      const { operation } = payload;
+      const keys = Object.keys(operation);
+      // An operation whose first key is not an operator is a $set operand
+      // (sp2's `toUpdateOperation`).
+      const isSetOperand = keys.length > 0 && !keys[0].startsWith("$");
+      const operationWithEncryptedPass = isSetOperand
+        ? encryptInOperand(operation, passwordAttributes, encrypt)
+        : keys.reduce((op: any, operator) => {
+            const operand = op[operator];
+            const encrypted = encryptInOperand(
+              operand,
+              passwordAttributes,
+              encrypt
+            );
+            return encrypted === operand
+              ? op
+              : { ...op, [operator]: encrypted };
+          }, operation);
+      return {
+        ...reqData,
+        payload: { ...payload, operation: operationWithEncryptedPass },
+      } as GeneralUserEntityRequestData;
     }
     case "push":
       // TODO Implement to encrypt password in push command
