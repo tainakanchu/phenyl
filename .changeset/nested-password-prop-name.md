@@ -2,10 +2,13 @@
 "@phenyl/standards": patch
 ---
 
-**Security fix:** a nested `passwordPropName` (a DocumentPath such as `"auth.password"`) is now encrypted in place. Before, `encryptPasswordInRequestData` read the password at the path but wrote the hash to a new flat key named after the path (`"auth.password"`), so the plaintext password was stored at the path, login failed and responses returned the hash.
+**Security fix:** `StandardUserDefinition` could store a plaintext password, or return or publish it.
 
-- Inserts replace the value at the path (escaped names such as `"auth\\.password"` and array indices included); no new key is created.
+- A nested `passwordPropName` (a DocumentPath such as `"auth.password"`) is encrypted in place. Before, `encryptPasswordInRequestData` read the password at the path but wrote the hash to a new flat key named after the path, so the plaintext password stayed at the path, login failed and responses returned the hash. Escaped names (`"auth\\.password"`) and array indices are handled the same way.
 - Update operations are encrypted when an operand key is the password path (`$set: {"auth.password": ...}`, previously stored in plaintext) or a parent of it (`$set: {auth: {password: ...}}`).
-- An update operation without operators (`{password: "..."}`, which sp2 applies as a `$set` operand) was stored in plaintext even with the default `"password"`; it is now encrypted.
+- `push` operations are now encrypted before they are applied and recorded in the entity's versions (they were stored in plaintext, even with the default `"password"`). A resent push with `operationIds` is still deduplicated (`encrypt` must be deterministic, as login already requires).
+- The password is removed from the `operations` of pull and push results, as from entities.
+- An update operation without operators (`{password: "..."}`, which sp2 applies as a `$set` operand) is now encrypted (it was stored in plaintext). A value below another key in such an operation (`{x: {password: "..."}}`, stored at `x.password`) is no longer encrypted: it is not the password.
+- Update and push operations that would write the password in another way are rejected with **400 `BadRequest`** and nothing is written: keys that memory-db and MongoDB read differently (`".password"`, `"auth..password"`, positional `$[]`, a dotted name in an `$append` object), `$inc` / `$min` / `$max` / `$mul` / `$bit` / `$currentDate` / `$push` / `$addToSet` on the password or a parent of it, `$append` of a non-object, `$set` below the password, and `$rename` from or to the password path (names are no longer encrypted). `encryptPasswordInRequestData` throws that error.
 
-Other top-level names behave as before. `push` operations are still not encrypted. Existing records written with a nested `passwordPropName` may hold the plaintext at the path and the hash under a flat key; see "入れ子の `passwordPropName` の暗号化" in the migration guide (`docs/migration.md` in the repository) for how to find and repair them.
+Existing records may hold a plaintext password; see "パスワードの暗号化の修正" in the migration guide (`docs/migration.md` in the repository) for how to find and repair them.
