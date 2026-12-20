@@ -5,39 +5,42 @@ import { DocumentPath, getNestedValue, parseDocumentPath } from "sp2";
 import { EncryptFunction } from "./decls.js";
 
 type Attribute = string | number;
+type Container = { [attribute: Attribute]: unknown };
 
 /**
  * Returns a copy of `obj` with the value at `attributes` replaced by
  * `value`. `attributes` are the parsed DocumentPath of a value read with
  * `getNestedValue`, so every object on the way exists; arrays stay arrays.
  */
-function setAt(obj: any, attributes: Attribute[], value: unknown): any {
+function setAt(obj: unknown, attributes: Attribute[], value: unknown): unknown {
   if (attributes.length === 0) return value;
   const [head, ...rest] = attributes;
-  const child = setAt(obj[head], rest, value);
+  const child = setAt((obj as Container)[head], rest, value);
   if (Array.isArray(obj)) {
     const copied = obj.slice();
     copied[head as number] = child;
     return copied;
   }
-  return { ...obj, [head]: child };
+  return { ...(obj as Container), [head]: child };
 }
 
 /**
  * Encrypts the password at `attributes` in `value`, writing the encrypted
  * value to the same path it was read from (never to a new key).
  */
-function encryptAt(
-  value: any,
+function encryptAt<T>(
+  value: T,
   attributes: Attribute[],
   encrypt: EncryptFunction
-): any {
-  let password: any = value;
+): T {
+  let password: unknown = value;
   for (const attribute of attributes) {
     if (password == null) return value;
-    password = password[attribute];
+    password = (password as Container)[attribute];
   }
-  return password ? setAt(value, attributes, encrypt(password)) : value;
+  return password
+    ? (setAt(value, attributes, encrypt(password as string)) as T)
+    : value;
 }
 
 /**
@@ -46,14 +49,15 @@ function encryptAt(
  * (`{a: {b: "..."}}`), as sp2 and the DB clients apply it. Attributes are
  * compared as strings, so `a.0.b` and `a[0].b` are the same path.
  */
-function encryptInOperand(
-  operand: any,
+function encryptInOperand<T>(
+  operand: T,
   passwordAttributes: Attribute[],
   encrypt: EncryptFunction
-): any {
+): T {
   if (operand == null || typeof operand !== "object") return operand;
-  let encrypted = operand;
-  for (const key of Object.keys(operand)) {
+  const entries = operand as Container;
+  let encrypted = entries;
+  for (const key of Object.keys(entries)) {
     const keyAttributes = parseDocumentPath(key);
     if (keyAttributes.length > passwordAttributes.length) continue;
     const isPrefix = keyAttributes.every(
@@ -61,15 +65,15 @@ function encryptInOperand(
     );
     if (!isPrefix) continue;
     const value = encryptAt(
-      operand[key],
+      entries[key],
       passwordAttributes.slice(keyAttributes.length),
       encrypt
     );
-    if (value !== operand[key]) {
+    if (value !== entries[key]) {
       encrypted = { ...encrypted, [key]: value };
     }
   }
-  return encrypted;
+  return encrypted as T;
 }
 
 /**
@@ -120,7 +124,7 @@ export function encryptPasswordInRequestData(
       const isSetOperand = keys.length > 0 && !keys[0].startsWith("$");
       const operationWithEncryptedPass = isSetOperand
         ? encryptInOperand(operation, passwordAttributes, encrypt)
-        : keys.reduce((op: any, operator) => {
+        : keys.reduce((op: Container, operator) => {
             const operand = op[operator];
             const encrypted = encryptInOperand(
               operand,
@@ -130,7 +134,7 @@ export function encryptPasswordInRequestData(
             return encrypted === operand
               ? op
               : { ...op, [operator]: encrypted };
-          }, operation);
+          }, operation as Container);
       return {
         ...reqData,
         payload: { ...payload, operation: operationWithEncryptedPass },
