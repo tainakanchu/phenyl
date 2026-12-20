@@ -280,6 +280,12 @@ describe("encryptPasswordInRequestData", () => {
         [{ $set: { "auth..password": "p" } }, "auth.password"],
         [{ $append: { a: { "b.c": "p" } } }, "a.b.c"],
         [{ $set: { "a.$[].b": "p" } }, "a[0].b"],
+        [{ $set: { "a.00": { b: "p" } } }, "a[0].b"],
+        [{ $set: { "a.00.b": "p" } }, "a[0].b"],
+        [{ $currentDate: { "a.00.b": true } }, "a[0].b"],
+        [{ $unset: { "password.": "" } }, "password"],
+        [{ $unset: { "password[0]": "" } }, "password"],
+        [{ $unset: { "a.0.b.": "" } }, "a[0].b"],
       ] as const) {
         assert.throws(
           () => encryptPasswordInRequestData(updateOf(operation), path, enc),

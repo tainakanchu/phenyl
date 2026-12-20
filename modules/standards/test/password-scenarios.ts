@@ -77,6 +77,9 @@ function keyVariants(segments: string[]): Array<[string, unknown]> {
       `..${joined}`,
       head.map((s) => (/^\d+$/.test(s) ? "$[]" : s)).join("."),
       head.map((s) => (/^\d+$/.test(s) ? "$" : s)).join("."),
+      // MongoDB reads "00" on an array as index 0.
+      head.map((s) => (/^\d+$/.test(s) ? `00${s}` : s)).join("."),
+      `${joined}[0]`,
     ]);
     const values: unknown[] = [nest(rest, "PLAIN")];
     if (rest.length > 1) values.push({ [rest.join(".")]: "PLAIN" });
@@ -92,6 +95,8 @@ function operationVariants(segments: string[]): object[] {
   const operations: object[] = [];
   for (const [key, value] of keyVariants(segments)) {
     operations.push({ $set: { [key]: value } });
+    operations.push({ $currentDate: { [key]: true } });
+    operations.push({ $unset: { [key]: "" } });
     if (!key.startsWith("$")) operations.push({ [key]: value });
     if (typeof value === "object" && value !== null) {
       operations.push({ $append: { [key]: value } });

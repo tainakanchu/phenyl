@@ -80,7 +80,15 @@ Any other operation that would write the password is rejected with a
 - `$rename` from or to the password or a parent of it;
 - `$pull`, `$pullAll`, `$pop` on an array that is a parent of the password
   (they would shift another element to the password path).
+- `$unset` below the password (`"password."`, `"password[0]"`).
 
-`$unset` is always allowed. A name containing an escaped dot (`"auth\\.password"`)
+On an array, MongoDB reads a name of digits with leading zeros as an index
+(`"accounts.00"` is `accounts[0]`); such keys are compared as that index.
+
+The type of the password is not checked: a non-string value is passed to
+`encrypt` as before, and a falsy one (`""`, `0`, `null`) is stored as it is.
+Check the type in `validate` to accept strings only.
+
+`$unset` of the password or a parent of it is allowed. A name containing an escaped dot (`"auth\\.password"`)
 works with memory-db only. See "パスワードの暗号化の修正" in `docs/migration.md`
 of the repository for the history of these rules.

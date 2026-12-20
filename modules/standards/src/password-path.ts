@@ -53,8 +53,21 @@ const isPlainObject = (value: unknown): value is Container =>
 function paths(docPath: string): { sp2: Path; mongo: Path } {
   return {
     sp2: parseDocumentPath(docPath).map(String),
-    mongo: convertToDotNotationString(docPath).split("."),
+    mongo: mongoNames(convertToDotNotationString(docPath)),
   };
+}
+
+/**
+ * The names of a dot notation as MongoDB reads them. On an array, MongoDB
+ * takes a name of ASCII digits as an index, leading zeros included
+ * (`"00"` and `"01"` are elements 0 and 1; `"+0"`, `"-0"`, `" 0"` or
+ * `"1e0"` are not indexes): such names are compared as the index they
+ * denote.
+ */
+function mongoNames(dotNotation: string): Path {
+  return dotNotation
+    .split(".")
+    .map((name) => (/^\d+$/.test(name) ? name.replace(/^0+(?=\d)/, "") : name));
 }
 
 function relateOne(path: Path, password: Path, positional: boolean) {
@@ -244,7 +257,18 @@ export class PasswordPath {
       } else if (operator === "$append") {
         newOperand = this.rewriteAppendOperand(operand, handler);
       } else if (operator === "$unset") {
-        continue;
+        if (!handler.requestSide) continue;
+        newOperand = operand;
+        for (const key of Object.keys(operand)) {
+          // Unsetting the password or a parent of it is fine; a key below
+          // it ("password.", "password[0]") would turn the stored hash into
+          // an object (memory-db), and a key read differently is refused
+          // as for the other operators.
+          if (this.relateKey(key).kind !== "conflict") continue;
+          handler.reject(
+            `"$unset" of "${key}" is below the password path "${this.docPath}" or read differently by memory-db and MongoDB.`
+          );
+        }
       } else if (ARRAY_REMOVING_OPERATORS.has(operator)) {
         if (!handler.requestSide) continue;
         newOperand = operand;
@@ -324,7 +348,7 @@ export class PasswordPath {
       for (const name of Object.keys(value)) {
         const relation = this.relate({
           sp2: [...keyPaths.sp2, name],
-          mongo: [...keyPaths.mongo, ...name.split(".")],
+          mongo: [...keyPaths.mongo, ...mongoNames(name)],
         });
         if (relation.kind === "none") continue;
         if (relation.kind === "conflict") {
@@ -360,7 +384,7 @@ export class PasswordPath {
       const name = String(operand[key]);
       const target = {
         sp2: [...source.sp2.slice(0, -1), name],
-        mongo: [...source.mongo.slice(0, -1), ...name.split(".")],
+        mongo: [...source.mongo.slice(0, -1), ...mongoNames(name)],
       };
       if (
         this.relate(source).kind === "none" &&
@@ -385,7 +409,7 @@ type Handler = {
   /**
    * Whether the operation is a request's (rejected when it would move a
    * value to the password path: `$rename`, `$pull` / `$pullAll` / `$pop` on
-   * a parent) rather than a response's.
+   * a parent; or `$unset` below it) rather than a response's.
    */
   requestSide: boolean;
 };
