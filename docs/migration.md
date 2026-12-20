@@ -549,7 +549,7 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 |---|---|---|
 | insert（`insertOne` / `insertAndGet` / `insertMulti` / `insertAndGetMulti`）の `{auth: {password: "..."}}` | 平文が `auth.password` に残り、ハッシュが `"auth.password"` という名前のトップレベルのキーに保存される | `auth.password` の値がハッシュに置き換わる。新しいキーは作らない |
 | update の `$set: {"auth.password": "..."}` | 暗号化されず平文で保存 | 暗号化して保存 |
-| update の `$set: {auth: {password: "..."}}`（親の object。`$append` なども同じ） | operation に `"auth.password"` キーが追加される（memory-db では結果的にハッシュが保存されるが、MongoDB では `auth` と `auth.password` の衝突になりうる） | `auth` の値の中の `password` を暗号化 |
+| update の `$set: {auth: {password: "..."}}`（親の object。`$append` なども同じ） | operation に `"auth.password"` キーが追加される（memory-db では結果的にハッシュが保存されるが、MongoDB では `Updating the path 'auth.password' would create a conflict at 'auth'` で失敗する） | `auth` の値の中の `password` を暗号化 |
 | エスケープした名前（`"auth\\.password"`、名前に `.` を含むプロパティ） | 平文が `"auth.password"` プロパティに残り、ハッシュは `"auth."` というキーの下に保存される | `"auth.password"` プロパティの値がハッシュに置き換わる |
 | 配列を含むパス（`"accounts[0].password"`） | 配列 `accounts` が object に変わり、平文も残る | 配列のまま、その要素の値を置き換える |
 | ログイン | パスの値（平文）とハッシュを比較するため失敗する | パスの値（ハッシュ）と比較する。`credentials` は従来どおり `passwordPropName` の文字列をキーにする（`{email, "auth.password": "..."}`） |
@@ -569,6 +569,19 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 1. 該当する Entity を探す（パスの値が存在し、パスの文字列を名前にしたキーも存在するもの）。
 2. 追加されたキーの値（ハッシュ。同じ暗号化関数で平文から計算された値）をパスの位置に書き、追加されたキーを削除する。
    MongoDB では `.` を含むフィールド名は `$set` / `$unset` のドット記法で指定できないため、集約パイプラインによる更新（`$getField` / `$unsetField`、MongoDB 5.0 以降）を使う。
+   例（`passwordPropName` が `"auth.password"` の場合。実行前にバックアップを取り、対象を確認する）:
+
+   ```js
+   db.getCollection("<entityName>").updateMany(
+     { $expr: { $ne: [{ $type: { $getField: "auth.password" } }, "missing"] } },
+     [
+       { $set: { "auth.password": { $getField: "auth.password" } } },
+       { $replaceWith: { $unsetField: { field: "auth.password", input: "$$ROOT" } } },
+     ]
+   );
+   ```
+
+   パイプラインの `$set` の `"auth.password"` は入れ子のパス（`auth` の中の `password`）、`$getField` / `$unsetField` の `"auth.password"` は名前に `.` を含むトップレベルのフィールドを指す。
    ハッシュが無い、または整合しない Entity は、パスの値を削除してパスワードの再設定を求める。
 3. 修正前の update（`$set: {"auth.password": ...}` や演算子の無い operation）で平文だけが保存された Entity もありうる。暗号化関数の出力と形式が異なる値など、平文と判別できる値はハッシュに置き換えるか、パスワードの再設定を求める。
 4. バックアップ、ログ、レプリカ、変更履歴（`_PhenylMeta.versions` の operation）にも平文が残っている可能性があるため、運用上の方針に従って扱う。
@@ -577,7 +590,7 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 ### 変わらないもの・制限
 
-- `push`（`PushCommand.operations`）の operation はこれまでどおり暗号化されない（D47。既定の `"password"` も同じ）。`passwordPropName` を push で変更させない（`authorize` / `validate` で拒否するなど）ことを推奨する。
+- `push`（`PushCommand.operations`）の operation はこれまでどおり暗号化されない（D47。既定の `"password"` も同じ）。`passwordPropName` を push で変更させない（`authorize` / `validate` で拒否するなど）ことを推奨する。`pull` の応答の `operations` には、パスワードを設定した update の operation がハッシュを含んだまま返る。`$rename` でパスワードの位置へ移した値も暗号化されない。
 - エスケープした `.` を含む名前は MongoDB では使えない（sp2 の `convertToDotNotationString` がエスケープを戻さないため、`$set` や `where` で別のパスになる）。
 - insert の値に、パスの文字列を名前にしたキー（`{"auth.password": "..."}`）を送った場合、それはパスワードの位置ではないため暗号化も除去もされない（通常のフィールドとして保存される）。
 
