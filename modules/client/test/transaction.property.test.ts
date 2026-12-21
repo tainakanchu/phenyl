@@ -23,7 +23,7 @@
  */
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import { GeneralUpdateOperation } from "sp2";
+import { GeneralUpdateOperation, update } from "sp2";
 import {
   createClient,
   createLocalStore,
@@ -35,7 +35,7 @@ import { createSyncServer, ENTITY, flush, PendingCall } from "./sync-env";
 type Op = { target: 0 | 1; operation: GeneralUpdateOperation };
 
 type Command =
-  | { kind: "tx"; ops: Op[]; async: boolean }
+  | { kind: "tx"; ops: Op[]; async: boolean; allBeforeAwait: boolean }
   | { kind: "release" }
   | { kind: "commit"; op: Op }
   | { kind: "push"; target: 0 | 1 }
@@ -54,12 +54,35 @@ const op: fc.Arbitrary<Op> = fc.record({
     fc.constantFrom("a", "b", "c").map((t) => ({ $push: { tags: t } }))
   ),
 });
-const network: fc.Arbitrary<Command>[] = [
+/**
+ * `flag` is switched between a number and an array by plain commits
+ * (`toggle`), and a transaction may `$push` to it: valid when committed,
+ * the push can become invalid by the time the transaction settles (sp2
+ * throws on `$push` to a number). Only in runs without lineage changes,
+ * where the local and server states cannot diverge.
+ */
+const flagPush: fc.Arbitrary<Op> = fc.record({
+  target,
+  operation: fc.constant({ $push: { flag: "p" } }),
+});
+const toggle: fc.Arbitrary<Command> = fc.record({
+  kind: fc.constant("commit" as const),
+  op: fc.record({
+    target,
+    operation: fc.constantFrom({ $set: { flag: 0 } }, { $set: { flag: [] } }),
+  }),
+});
+const tx = (ops: fc.Arbitrary<Op>) =>
   fc.record({
     kind: fc.constant("tx" as const),
-    ops: fc.array(op, { minLength: 1, maxLength: 4 }),
+    ops: fc.array(ops, { minLength: 1, maxLength: 4 }),
     async: fc.boolean(),
-  }),
+    // Every commit before the await: a lineage change while it is open is
+    // then caught by the engine's guard at settle, not by `tx`.
+    allBeforeAwait: fc.boolean(),
+  });
+const network: fc.Arbitrary<Command>[] = [
+  tx(op),
   fc.constant({ kind: "release" as const }),
   fc.record({ kind: fc.constant("commit" as const), op }),
   fc.record({ kind: fc.constant("push" as const), target }),
@@ -76,21 +99,37 @@ const weighted = (arbitraries: fc.Arbitrary<Command>[], weights: number[]) =>
   fc.oneof(
     ...arbitraries.map((arbitrary, i) => ({ weight: weights[i], arbitrary }))
   );
-/** Every command (lineage changes are rarer). */
+/**
+ * Every command. Biased towards transactions held open, pushes and
+ * lineage changes, so that many transactions settle while a request is in
+ * flight and many aborts reach the engine's guard.
+ */
 const anyCommand = weighted(
   [...network, ...lineageChanges],
-  [4, 3, 1, 3, 1, 4, 1, 1, 1, 1]
+  [6, 2, 1, 4, 1, 3, 1, 1, 2, 2]
 );
-/** No command that drops local commits (for the arithmetic oracle). */
-const networkCommand = weighted(network, [4, 3, 1, 3, 1, 4]);
+/** No command that drops local commits (arithmetic oracle), with `flag`. */
+const networkCommand = weighted(
+  [...network, tx(fc.oneof(op, flagPush)), toggle],
+  [2, 4, 1, 3, 1, 3, 6, 5]
+);
 
 type Write = {
   before: unknown;
   ops: GeneralUpdateOperation[];
   notifications: number;
+  /** Whether a request was in flight (sent, not answered) at the write. */
+  inFlight: boolean;
 };
 
-const stats = { applied: 0, aborted: 0, arithmetic: 0 };
+const stats = {
+  applied: 0,
+  appliedInFlight: 0,
+  abortedByEngine: 0,
+  abortedByTx: 0,
+  invalid: 0,
+  arithmetic: 0,
+};
 
 async function run(commands: Command[]) {
   const env = await createSyncServer();
@@ -119,7 +158,12 @@ async function run(commands: Command[]) {
       const before = inner.getState();
       const n = notifications;
       const after = inner.apply(ops);
-      writes.push({ before, ops, notifications: notifications - n });
+      writes.push({
+        before,
+        ops,
+        notifications: notifications - n,
+        inFlight: env.controllable.pending.length > 0,
+      });
       return after;
     },
     reset: () => {
@@ -168,16 +212,31 @@ async function run(commands: Command[]) {
     const gate = c.async
       ? new Promise<void>((r) => (release = r))
       : Promise.resolve();
-    const half = Math.ceil(c.ops.length / 2);
+    const half = c.allBeforeAwait ? c.ops.length : Math.ceil(c.ops.length / 2);
+    const opIds: string[] = [];
     const commitAll = (tx: any, list: Op[]) => {
       for (const o of list) {
-        tx.commit({
-          entityName: ENTITY,
-          id: ids[o.target],
-          operation: o.operation,
-        });
+        opIds.push(
+          tx.commit({
+            entityName: ENTITY,
+            id: ids[o.target],
+            operation: o.operation,
+          })
+        );
       }
     };
+    /** tx.get: the current head with this transaction's commits applied. */
+    const checkView = (tx: any) => {
+      for (const t of touched) {
+        const info = client.getState().entities[ENTITY][ids[t]];
+        let expected = info.head ?? info.origin;
+        for (const o of c.ops) {
+          if (o.target === t) expected = update(expected, o.operation);
+        }
+        views.push([tx.get(ENTITY, ids[t]), expected]);
+      }
+    };
+    const views: [unknown, unknown][] = [];
     const startedFollowed = [...touched].every((t) => followed[t]);
     const outcome = client
       .transaction(
@@ -185,12 +244,19 @@ async function run(commands: Command[]) {
           ? async (tx: any) => {
               for (const t of touched) tx.get(ENTITY, ids[t]);
               commitAll(tx, c.ops.slice(0, half));
+              // With every commit before the await, nothing touches tx
+              // after it (the engine's guard decides alone).
+              if (c.allBeforeAwait) checkView(tx);
               await gate;
-              commitAll(tx, c.ops.slice(half));
+              if (!c.allBeforeAwait) {
+                commitAll(tx, c.ops.slice(half));
+                checkView(tx);
+              }
             }
           : (tx: any) => {
               for (const t of touched) tx.get(ENTITY, ids[t]);
               commitAll(tx, c.ops);
+              checkView(tx);
             }
       )
       .then(
@@ -209,32 +275,61 @@ async function run(commands: Command[]) {
           return;
         }
         if (!o.ok) {
-          stats.aborted++;
-          expect(changed).toBe(true);
-          expect(isTransactionAbortedError(o.error)).toBe(true);
-          expect(o.error.reason).toBe("lineage");
+          // Nothing of it was written.
+          for (const opId of opIds) {
+            expect(
+              writes.some((w) =>
+                JSON.stringify(w.ops).includes(JSON.stringify(opId))
+              )
+            ).toBe(false);
+          }
+          const pushesFlag = c.ops.some(
+            (x) => (x.operation as any).$push?.flag !== undefined
+          );
+          if (changed) {
+            expect(isTransactionAbortedError(o.error)).toBe(true);
+            expect(o.error.reason).toBe("lineage");
+            if (String(o.error.message).startsWith("commitBatch:")) {
+              stats.abortedByEngine++;
+            } else stats.abortedByTx++;
+            return;
+          }
+          // Not a lineage change: only a `$push` to `flag` can fail, when
+          // committed (sp2 throws in tx.commit / tx.get) or at settle.
+          expect(pushesFlag).toBe(true);
+          if (isTransactionAbortedError(o.error)) {
+            expect(o.error.reason).toBe("invalid");
+            stats.invalid++;
+          } else {
+            expect(String(o.error)).toMatch(/\$push/);
+          }
           return;
         }
         stats.applied++;
         expect(changed).toBe(false);
-        const opIds = o.result.commits.map((x) => x.operationId);
+        for (const [actual, expected] of views) {
+          expect(actual).toEqual(expected);
+        }
+        const resultIds = o.result.commits.map((x) => x.operationId);
+        expect(resultIds).toEqual(opIds);
         // The ids are new: the first write that carries one is the
         // transaction's, and it carries all of them.
         const write = writes.find((w) =>
-          JSON.stringify(w.ops).includes(JSON.stringify(opIds[0]))
+          JSON.stringify(w.ops).includes(JSON.stringify(resultIds[0]))
         )!;
         expect(write).toBeDefined();
-        for (const opId of opIds) {
+        for (const opId of resultIds) {
           expect(JSON.stringify(write.ops)).toContain(JSON.stringify(opId));
         }
         expect(write.notifications).toBe(1);
+        if (write.inFlight) stats.appliedInFlight++;
         // The oracle: the same commits, one by one, on the state before.
         const reference = createLocalStore<any>(write.before as any);
         let i = 0;
         const ref = createClient<any>({
           transport: env.controllable.client,
           store: reference,
-          createOperationId: () => opIds[i++],
+          createOperationId: () => resultIds[i++],
         });
         for (const o2 of c.ops) {
           void ref.commit({
@@ -375,7 +470,7 @@ async function run(commands: Command[]) {
 
 describe("transactions interleaved with push / pull / follow / logout (property)", () => {
   it("are applied in one write equal to the same commits, or not at all", async () => {
-    stats.applied = stats.aborted = stats.arithmetic = 0;
+    for (const key of Object.keys(stats)) stats[key as keyof typeof stats] = 0;
     await fc.assert(
       fc.asyncProperty(
         fc.array(anyCommand, { minLength: 1, maxLength: 25 }),
@@ -387,11 +482,13 @@ describe("transactions interleaved with push / pull / follow / logout (property)
     );
     // The properties were exercised, not vacuous.
     expect(stats.applied).toBeGreaterThan(0);
-    expect(stats.aborted).toBeGreaterThan(0);
+    expect(stats.appliedInFlight).toBeGreaterThan(0);
+    expect(stats.abortedByEngine).toBeGreaterThan(0);
+    expect(stats.abortedByTx).toBeGreaterThan(0);
   }, 120_000);
 
   it("lose no commit and apply none twice when nothing drops local commits", async () => {
-    stats.arithmetic = 0;
+    for (const key of Object.keys(stats)) stats[key as keyof typeof stats] = 0;
     await fc.assert(
       fc.asyncProperty(
         fc.array(networkCommand, { minLength: 1, maxLength: 25 }),
@@ -404,6 +501,26 @@ describe("transactions interleaved with push / pull / follow / logout (property)
     expect(stats.arithmetic).toBeGreaterThan(0);
   }, 120_000);
 
+  it("a commit that becomes invalid before the transaction settles: nothing is written", async () => {
+    for (const key of Object.keys(stats)) stats[key as keyof typeof stats] = 0;
+    await run([
+      { kind: "commit", op: { target: 0, operation: { $set: { flag: [] } } } },
+      {
+        kind: "tx",
+        async: true,
+        allBeforeAwait: true,
+        ops: [
+          { target: 1, operation: { $inc: { n: 1 } } },
+          { target: 0, operation: { $push: { flag: "p" } } },
+        ],
+      },
+      { kind: "commit", op: { target: 0, operation: { $set: { flag: 0 } } } },
+      { kind: "push", target: 0 },
+      { kind: "release" },
+    ]);
+    expect(stats.invalid).toBe(1);
+  });
+
   it("a transaction held open across a push in flight, its response, a pull response and a logout", async () => {
     await run([
       { kind: "commit", op: { target: 0, operation: { $inc: { n: 1 } } } },
@@ -411,6 +528,7 @@ describe("transactions interleaved with push / pull / follow / logout (property)
       {
         kind: "tx",
         async: true,
+        allBeforeAwait: false,
         ops: [
           { target: 0, operation: { $inc: { n: 2 } } },
           { target: 1, operation: { $push: { tags: "a" } } },
@@ -423,6 +541,7 @@ describe("transactions interleaved with push / pull / follow / logout (property)
       {
         kind: "tx",
         async: true,
+        allBeforeAwait: false,
         ops: [{ target: 1, operation: { $inc: { n: 3 } } }],
       },
       { kind: "logout" },
