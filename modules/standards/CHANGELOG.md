@@ -10,7 +10,7 @@
   - Environments that cannot run ES2022 (old browsers, some React Native / Hermes setups) need to transpile `node_modules/@phenylene/*`.
   - The declaration files no longer contain `/// <reference types="node" />`; install `@types/node` when you use the Node.js-specific types (for example of `@phenylene/http-server`).
 
-  See "ツールチェーン刷新で変わる配布物" in the migration guide (`docs/migration.md` in the repository).
+  See "Distributed artifacts changed by the toolchain overhaul" in the migration guide (`docs/migration.md` in the repository).
 
 - d6edb58: Publish ES modules next to CommonJS. `require` keeps loading the CommonJS build in `lib/` (`main` and `types` are unchanged); `import` (Node.js and bundlers) loads the ES module build in `lib/esm/`, with its own declarations, through new `exports` conditions.
 
@@ -22,7 +22,7 @@
   - `@phenylene/websocket-client`: `types` named a file that was never built, and the `browser` map named sources that were not published. Both now name the published files (the browser build uses the global `WebSocket`).
   - `@phenylene/http-client`: the nonexistent `global-fetch.js` is no longer listed in `files`.
 
-  See "ES modules と CommonJS の両方の出力" in the migration guide (`docs/migration.md` in the repository).
+  See "Both ES modules and CommonJS output" in the migration guide (`docs/migration.md` in the repository).
 
 - e5df5c3: Breaking: the packages are published under the `@phenylene` npm scope. Every `@phenyl/<name>` package is now `@phenylene/<name>` with the same suffix (for example `@phenyl/redux` → `@phenylene/redux`, `@phenyl/mongodb` → `@phenylene/mongodb`). The `@phenyl/*` packages on npm are not updated by this release; the last version there stays 4.x.
 
@@ -43,7 +43,7 @@
   - An update operation without operators (`{password: "..."}`, which sp2 applies as a `$set` operand) is now encrypted (it was stored in plaintext). A value below another key in such an operation (`{x: {password: "..."}}`, stored at `x.password`) is no longer encrypted: it is not the password.
   - Update and push operations that would write the password in another way are rejected with **400 `BadRequest`** and nothing is written: keys that memory-db and MongoDB read differently (`".password"`, `"auth..password"`, positional `$[]`, a dotted name in an `$append` object), `$inc` / `$min` / `$max` / `$mul` / `$bit` / `$currentDate` / `$push` / `$addToSet` on the password or a parent of it, `$append` of a non-object, `$set` below the password, `$pull` / `$pullAll` / `$pop` on an array that is a parent of the password (they shift another element to it), `$rename` from or to the password path (names are no longer encrypted), `$unset` below the password (`"password."`), and, for an indexed path such as `"accounts[0].password"`, names that MongoDB reads as the same index (`"accounts.00.password"`). The rules are in the README. `encryptPasswordInRequestData` throws that error.
 
-  Existing records may hold a plaintext password; see "パスワードの暗号化の修正" in the migration guide (`docs/migration.md` in the repository) for how to find and repair them.
+  Existing records may hold a plaintext password; see "Password encryption fixes" in the migration guide (`docs/migration.md` in the repository) for how to find and repair them.
 
 - Updated dependencies [d14274f]
 - Updated dependencies [d6edb58]

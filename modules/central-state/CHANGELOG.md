@@ -10,7 +10,7 @@
   - Environments that cannot run ES2022 (old browsers, some React Native / Hermes setups) need to transpile `node_modules/@phenylene/*`.
   - The declaration files no longer contain `/// <reference types="node" />`; install `@types/node` when you use the Node.js-specific types (for example of `@phenylene/http-server`).
 
-  See "ツールチェーン刷新で変わる配布物" in the migration guide (`docs/migration.md` in the repository).
+  See "Distributed artifacts changed by the toolchain overhaul" in the migration guide (`docs/migration.md` in the repository).
 
 - d6edb58: Publish ES modules next to CommonJS. `require` keeps loading the CommonJS build in `lib/` (`main` and `types` are unchanged); `import` (Node.js and bundlers) loads the ES module build in `lib/esm/`, with its own declarations, through new `exports` conditions.
 
@@ -22,7 +22,7 @@
   - `@phenylene/websocket-client`: `types` named a file that was never built, and the `browser` map named sources that were not published. Both now name the published files (the browser build uses the global `WebSocket`).
   - `@phenylene/http-client`: the nonexistent `global-fetch.js` is no longer listed in `files`.
 
-  See "ES modules と CommonJS の両方の出力" in the migration guide (`docs/migration.md` in the repository).
+  See "Both ES modules and CommonJS output" in the migration guide (`docs/migration.md` in the repository).
 
 - d14274f: Server response changes (wire protocol):
 
@@ -49,7 +49,7 @@
   - The stored version entries gain an optional `opId` in `_PhenylMeta.versions`; older servers ignore it.
   - `PhenylRestApi` option `respondWithOperationIds` (default `true`). When rolling out to several server nodes, first deploy every node with `false`, then switch to `true`; roll back in the reverse order. Restart clients (or use `operationIdDedup: "off"`) when rolling the server back to a version without deduplication.
 
-  See "Phase 6: Operation ID の wire 対応とサーバー側重複排除" in the migration guide (`docs/migration.md` in the repository) and ADR-0012.
+  See "Phase 6: operation IDs on the wire and server-side deduplication" in the migration guide (`docs/migration.md` in the repository) and ADR-0012.
 
 ### Patch Changes
 

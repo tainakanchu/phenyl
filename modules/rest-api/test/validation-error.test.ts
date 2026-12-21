@@ -91,7 +91,7 @@ describe("validation error", () => {
 
   // Like an error thrown from authorize or execute, the direct client throws
   // an error of the thrown class with its own properties (migration.md,
-  // "error 応答の payload").
+  // "payload of an error response" row).
   class ValidationError extends Error {
     code = "E_TITLE";
     constructor(message: string) {

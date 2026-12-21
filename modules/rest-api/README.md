@@ -40,9 +40,9 @@ const restApiHandler = new PhenylRestApi(functionalGroup, {
   sessionClient,
 });
 ```
-## `respondWithOperationIds`（Phase 6、ADR-0012）
+## `respondWithOperationIds` (Phase 6, ADR-0012)
 
-`new PhenylRestApi(fg, { entityClient, respondWithOperationIds })`。既定 `true`: `operationIds` 付きの push の応答に
-`appliedOperationIds` / `duplicateOperationIds` を載せる（クライアントはこれでサーバーが重複排除することを確かめ、結果不明の push を再送する）。
-`false`（記録モード）でも ID の記録と重複排除は同じに行うが、応答から ID を取り除く。ADR-0012 以前の版のノードが応答し得る間
-（ローリングデプロイ中・ロールバック中）は `false` にし、全ノードが新しい版になってから `true` に切り替える（`docs/migration.md` の Phase 6）。
+`new PhenylRestApi(fg, { entityClient, respondWithOperationIds })`. Default `true`: the response to a push with `operationIds` carries
+`appliedOperationIds` / `duplicateOperationIds` (the client uses them to confirm that the server deduplicates, and resends pushes whose result is unknown).
+With `false` (recording mode), the IDs are still recorded and deduplicated in the same way, but they are removed from the response. While a node running a version older than ADR-0012 may respond
+(during a rolling deployment or a rollback), set it to `false`, and switch to `true` once all nodes are on the new version (Phase 6 in `docs/migration.md`).

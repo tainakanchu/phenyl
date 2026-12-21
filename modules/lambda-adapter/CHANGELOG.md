@@ -10,7 +10,7 @@
   - Environments that cannot run ES2022 (old browsers, some React Native / Hermes setups) need to transpile `node_modules/@phenylene/*`.
   - The declaration files no longer contain `/// <reference types="node" />`; install `@types/node` when you use the Node.js-specific types (for example of `@phenylene/http-server`).
 
-  See "ツールチェーン刷新で変わる配布物" in the migration guide (`docs/migration.md` in the repository).
+  See "Distributed artifacts changed by the toolchain overhaul" in the migration guide (`docs/migration.md` in the repository).
 
 - d6edb58: Publish ES modules next to CommonJS. `require` keeps loading the CommonJS build in `lib/` (`main` and `types` are unchanged); `import` (Node.js and bundlers) loads the ES module build in `lib/esm/`, with its own declarations, through new `exports` conditions.
 
@@ -22,7 +22,7 @@
   - `@phenylene/websocket-client`: `types` named a file that was never built, and the `browser` map named sources that were not published. Both now name the published files (the browser build uses the global `WebSocket`).
   - `@phenylene/http-client`: the nonexistent `global-fetch.js` is no longer listed in `files`.
 
-  See "ES modules と CommonJS の両方の出力" in the migration guide (`docs/migration.md` in the repository).
+  See "Both ES modules and CommonJS output" in the migration guide (`docs/migration.md` in the repository).
 
 - d14274f: Server response changes (wire protocol):
 
@@ -54,7 +54,7 @@
   - `@phenylene/http-rules`: new `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined` (throws a BadRequest `ServerError`) and type `UncheckedHttpRequest` (`EncodedHttpRequest` with `qsParams: unknown`). `ServerLogic#handleRequest` takes an `UncheckedHttpRequest` (an `EncodedHttpRequest` still fits), so `Parameters<ServerLogic["handleRequest"]>[0]` is no longer assignable to `EncodedHttpRequest`: a possible compile break. It no longer modifies the request it receives (it used to overwrite the `path` of an API request); `customRequestHandler` receives a shallow copy.
   - `@phenylene/lambda-adapter`: `LambdaEvent.queryStringParameters` is `QueryStringParams | null` (a possible compile break for code that reads it without a null check), and `multiValueQueryStringParameters` is declared; a key takes its values from it when it has some there, otherwise from `queryStringParameters`. The adapter reads payload format 1.0 events (REST APIs, or HTTP APIs with `payloadFormatVersion` 1.0); format 2.0 has no `httpMethod` / `path` and joins repeated values with commas.
 
-  See "クエリ文字列の非文字列値の拒否" in the migration guide (`docs/migration.md` in the repository).
+  See "Rejecting non-string query string values" in the migration guide (`docs/migration.md` in the repository).
 
 ### Patch Changes
 

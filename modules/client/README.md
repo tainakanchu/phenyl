@@ -1,208 +1,208 @@
 # @phenylene/sync-client
 
-Phenyl サーバーとローカル状態（`LocalState`）を同期する、フレームワーク非依存のクライアント。
-純粋な状態遷移は `@phenylene/sync-core` が持ち、このパッケージは通信・per-entity キュー・
-lineage（世代）管理などの副作用側（`SyncEngine`）と、単体で使える Store / client API を持つ。
-`@phenylene/redux` の middleware も同じ `SyncEngine` の薄いアダプターで、同期ロジックは一つしかない。
+A framework-independent client that synchronizes a local state (`LocalState`) with a Phenyl server.
+The pure state transitions live in `@phenylene/sync-core`; this package contains the side-effecting part (`SyncEngine`), which handles communication, per-entity queues,
+lineage (generation) management, etc., plus a Store / client API that can be used on its own.
+The middleware of `@phenylene/redux` is also a thin adapter over the same `SyncEngine`, so there is only one synchronization logic.
 
-## 使い方
+## Usage
 
 ```ts
 import { createClient, createLocalStore } from "@phenylene/sync-client";
 import PhenylHttpClient from "@phenylene/http-client";
 
 const client = createClient<TypeMap>({
-  transport: new PhenylHttpClient<TypeMap>({ url }), // push / pull / login / logout / delete を使う
-  store: createLocalStore<TypeMap>(), // 省略時は新しい createLocalStore()
+  transport: new PhenylHttpClient<TypeMap>({ url }), // uses push / pull / login / logout / delete
+  store: createLocalStore<TypeMap>(), // defaults to a new createLocalStore()
 });
 
 await client.useEntities(["user"]);
 
 const user = client.entity("user", userId);
-await user.follow(entity, versionId); // サーバーから取得済みの Entity を登録
-user.commit({ $set: { name: "Alice" } }); // ローカルへは同期的に反映される
-user.get(); // => { id, name: "Alice", ... }（head ?? origin。未 follow なら undefined）
+await user.follow(entity, versionId); // registers an entity already fetched from the server
+user.commit({ $set: { name: "Alice" } }); // reflected locally and synchronously
+user.get(); // => { id, name: "Alice", ... } (head ?? origin; undefined if not followed)
 await user.push();
 await user.pull();
 
 const unsubscribe = user.subscribe(() => {
-  // この Entity の info（origin / commits / head / versionId）の参照が変わったときだけ呼ばれる
+  // called only when the reference of this entity's info (origin / commits / head / versionId) changes
 });
 
 // React: useSyncExternalStore(client.subscribe, client.getState)
 ```
 
-### client のメソッド
+### Client methods
 
 `follow` / `followAll` / `unfollow` / `commit` / `push` / `pull` / `commitAndPush` / `pushAndCommit` /
 `repush` / `delete` / `login` / `logout` / `setSession` / `unsetSession` / `patch` / `resolveError` /
-`online` / `offline` / `useEntities` は `@phenylene/redux` の同名 action の payload をそのまま引数に取る
-（network request の tag は内部で生成する）。加えて `reset()`（同期）、`getState()`、`subscribe()`、`entity()`、`resume()`（下記「永続化と再起動後の復帰」）。
+`online` / `offline` / `useEntities` take as their argument the payload of the `@phenylene/redux` action of the same name, as it is
+(the network request tag is generated internally). In addition there are `reset()` (synchronous), `getState()`, `subscribe()`, `entity()` and `resume()` (see "Persistence and recovery after restart" below).
 
-- 戻り値はすべて操作の完了（通信・追従 pull を含む）で resolve する `Promise<void>`。ローカルへの書き込みはメソッドが戻る前に同期的に終わっている。
-- 失敗の扱いは Redux と同じ: push 系・delete・login の失敗は `state.error` に記録して resolve、pull と logout は reject。
-  一度も follow していない Entity への `commit` / `push` / `pull` / `commitAndPush` / `pushAndCommit` は reject、`patch` は何もしない（no-op）。
-- listener（`subscribe`）の例外で操作が reject することはない（Store の項を参照）。
-  独自の `SyncWriter`（Redux など）が書き込みを適用した後に例外を投げた場合は、操作は続行し、`state.error` に記録せず、
-  操作の終了後にその例外で reject する。適用前に投げた場合は操作が失敗する（docs/synchronization.md §7）。
-  **この reject は「適用されなかった」を意味せず、push の結果について何も示さない**: `commitAndPush` / `push` / `pushAndCommit` がその例外で reject しても、
-  commit は適用済みで push はサーバーに適用・確定済みのことがある（未送信・送信して失敗、もあり得る）。`.catch(() => 再試行)` で同じ operation を commit / push し直すと二重適用になる。
-  push 自体の失敗は reject せず `state.error`（`actionTag` がその操作の tag）に記録される。reject の値が自分の writer / subscriber の例外と
-  同一（`===`）かで区別し、再試行の要否は LocalState（未確定の commit は `commits` に残る。再 commit ではなく `push` を使う）で判断する。
-- `client.entity(name, id)` は同じ Entity に対して同じ handle を返す（`handle.subscribe` などは参照として安定し、`useSyncExternalStore` にそのまま渡せる）。
-  `handle.follow(entity, versionId)` は `entity.id` が handle の id と違えば reject する（同期的には throw しない。何も書き込まない）。
-  handle は client の寿命の間キャッシュされ、unfollow / delete / reset 後も破棄しない（問い合わせた Entity の種類数だけ増える。
-  handle は状態を持たない小さなオブジェクト。Entity の種類数が際限なく増える用途ではセッションごとに client を作る）。
-- `client.store` は読み取り専用（`Store<LocalStateOf<TM>>`）。実行時も `getState` / `subscribe` だけを持つ freeze されたビューで、
-  渡した `LocalStore` そのものではない。書き込みはすべて client 経由で、LocalState のリセットは `client.reset()`。
-  `store` オプションで渡した `LocalStore` にも client 以外から書き込まないこと（engine の lineage 管理を迂回するため）。
+- Every return value is a `Promise<void>` that resolves when the operation completes (including communication and the follow-up pull). The local write is finished synchronously before the method returns.
+- Failures are handled as in Redux: failures of the push family, delete and login are recorded in `state.error` and the promise resolves; pull and logout reject.
+  `commit` / `push` / `pull` / `commitAndPush` / `pushAndCommit` on an entity that has never been followed reject; `patch` does nothing (no-op).
+- An exception from a listener (`subscribe`) never makes an operation reject (see the Store section).
+  If a custom `SyncWriter` (such as Redux) throws after applying a write, the operation continues, nothing is recorded in `state.error`, and
+  the operation rejects with that exception after it finishes. If it throws before applying, the operation fails (docs/synchronization.md §7).
+  **This rejection does not mean "not applied", and says nothing about the result of the push**: even if `commitAndPush` / `push` / `pushAndCommit` rejects with that exception,
+  the commit may already be applied and the push may already be applied and confirmed on the server (it may also be unsent, or sent and failed). Committing / pushing the same operation again in `.catch(() => retry)` applies it twice.
+  A failure of the push itself does not reject; it is recorded in `state.error` (with `actionTag` set to the tag of that operation). Distinguish the cases by whether the rejection value is
+  identical (`===`) to the exception of your own writer / subscriber, and decide whether to retry from the LocalState (unconfirmed commits remain in `commits`; use `push` rather than committing again).
+- `client.entity(name, id)` returns the same handle for the same entity (`handle.subscribe` etc. are referentially stable and can be passed directly to `useSyncExternalStore`).
+  `handle.follow(entity, versionId)` rejects if `entity.id` differs from the handle's id (it does not throw synchronously and writes nothing).
+  Handles are cached for the lifetime of the client and are not discarded after unfollow / delete / reset (they grow with the number of distinct entities queried.
+  A handle is a small stateless object. For uses where the number of distinct entities grows without bound, create a client per session).
+- `client.store` is read-only (`Store<LocalStateOf<TM>>`). At runtime too, it is a frozen view with only `getState` / `subscribe`, and
+  not the `LocalStore` you passed. All writes go through the client; to reset the LocalState, use `client.reset()`.
+  Do not write to the `LocalStore` passed with the `store` option from anywhere other than the client either (it would bypass the engine's lineage management).
 
-### 操作の結果（`pushWithOutcome` など）
+### Operation results (`pushWithOutcome`, etc.)
 
-`pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome` は、
-同名の操作と同じことをし（LocalState への書き込み・`state.error` への記録も同じ）、`Promise<void>` の代わりに結果 `OperationOutcome` で resolve する
-（追加の API。`push()` などの戻り値と、`@phenylene/redux` の dispatch の戻り値は変わらない）。reject する条件は同名の操作と同じ。
+`pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome`
+do the same as the operation of the same name (including the writes to the LocalState and the recording in `state.error`), and resolve with the result, an `OperationOutcome`, instead of `Promise<void>`
+(an additional API; the return values of `push()` etc. and of `@phenylene/redux`'s dispatch do not change). They reject under the same conditions as the operation of the same name.
 
 ```ts
 const { status, error, followUpError, tag } = await client.pushWithOutcome({ entityName: "memo", id })
 ```
 
-| `status` | 意味 | アプリの扱い |
+| `status` | Meaning | How the app should handle it |
 |---|---|---|
-| `"confirmed"` | サーバーが適用した（delete: 削除した、login: ログインした）。送信後に follow し直す・reset して応答を破棄した場合と、サーバーが適用済みと分かっている commit を除いただけで送るものが無かった場合も含む | 済み。`followUpError` があれば、適用後の処理が失敗した（stale な応答の後の追従 pull・破棄した応答の追いつき pull の失敗、結果の書き込みが観測できない）。`state.error` にも記録される。再 commit しない（pull すればよい） |
-| `"failed"` | 「適用していない」として扱う失敗。`error` は request の error。`isNotAppliedError(error)` が true（サーバーが `detail.writeResult: "notApplied"` と印を付けた error、または印の無い `InternalServer` 以外のサーバーの error）なら適用していない。結果不明の push / delete を pull で確かめて、適用されていないと分かった場合もこれ。`NetworkFailed` などクライアント側の失敗は従来どおり送信失敗として扱うが、サーバーが適用した可能性は残る（H7） | commits は残る。`push` し直す（再 commit しない。クライアント側の失敗では二重適用の可能性がある） |
-| `"unknown"` | 適用されたか分からない（タイムアウト、`"unknown"` の印または印の無い `InternalServer` で、pull でも確かめられなかった、形の不正な応答）。または、先行する push / delete の結果が不明なため送らずに拒否した。`error` は結果不明の error（`isPushResultUnknownError` / `isDeleteResultUnknownError`） | **再 commit しない**（ADR-0009）。ブロックが解けるまで push は拒否される（解き方は下記「タイムアウト」） |
-| `"nothing"` | 何も送らず、何も記録しなかった（push する commit が無い、先に並んだ push が送信済み、待っている間に unfollow / reset された） | 何もしない |
+| `"confirmed"` | The server applied it (delete: deleted; login: logged in). Also includes the cases where the entity was followed again or reset after sending and the response was discarded, and where nothing was left to send after removing only commits known to have been applied by the server | Done. If `followUpError` is present, processing after the apply failed (a failed follow-up pull after a stale response, a failed catch-up pull for a discarded response, or a write of the result that could not be observed). It is also recorded in `state.error`. Do not commit again (pulling is enough) |
+| `"failed"` | A failure treated as "not applied". `error` is the request's error. If `isNotAppliedError(error)` is true (an error the server marked with `detail.writeResult: "notApplied"`, or a server error other than an unmarked `InternalServer`), it was not applied. This is also the result when a push / delete with an unknown result is checked by a pull and found not to have been applied. Client-side failures such as `NetworkFailed` are treated as send failures as before, but the server may still have applied them (H7) | The commits remain. `push` again (do not commit again; on a client-side failure, double application is possible) |
+| `"unknown"` | It is unknown whether it was applied (a timeout; an `"unknown"` mark or an unmarked `InternalServer` that a pull could not confirm either; a malformed response). Or it was refused without sending because the result of a preceding push / delete is unknown. `error` is the "unknown" result error (`isPushResultUnknownError` / `isDeleteResultUnknownError`) | **Do not commit again** (ADR-0009). Pushes are refused until the block is lifted (for how to lift it, see "Timeouts" below) |
+| `"nothing"` | Nothing was sent and nothing was recorded (no commits to push, a push queued earlier already sent them, or the entity was unfollowed / reset while waiting) | Do nothing |
 
-- 結果を決めるのはその操作自身の request だけ。タイムアウトの後に届いた遅れた応答は、返した結果（`unknown`）を変えない（LocalState には従来どおり反映される）。
-- engine は、操作が分岐した場所で結果を記録する（`SyncEngine.trackOutcome(tag)` / `takeOutcome(tag)`）。`state.error` を後から読む方式ではないので、
-  並行する操作の error を取り違えない。tag を追跡しない操作（`@phenylene/redux` の action など）は何も記録しない。
-- `repush` には無い（一つの tag で複数のエントリを送るため）。
-- 独自の `SyncWriter` の例外で操作が reject した場合は結果を返さない（`reject` の扱いは上記のとおり）。
+- Only the operation's own request determines the result. A late response that arrives after a timeout does not change the returned result (`unknown`) (it is still reflected in the LocalState as before).
+- The engine records the result at the point where the operation branches (`SyncEngine.trackOutcome(tag)` / `takeOutcome(tag)`). Since it does not read `state.error` afterwards,
+  it does not mix up the errors of concurrent operations. Operations whose tag is not tracked (such as `@phenylene/redux` actions) record nothing.
+- There is none for `repush` (because it sends multiple entries with one tag).
+- If the operation rejects because of an exception from a custom `SyncWriter`, no result is returned (rejection is handled as described above).
 
-### 開発用の観測（ADR-0016）
+### Observation for development (ADR-0016)
 
-`client.onDevtoolsEvent(listener)` は engine の事象（キューで待った操作、request の送信・結果・タイムアウト、lineage の更新、
-結果不明のブロック、確定した Operation ID、outcome、競合の事象）を、`client.getDevtoolsSnapshot()` は engine のメモリ上の記録の
-写しを返す。観測だけで、同期の挙動は変わらない。セッション ID・資格情報は含まず、Entity の本文と操作は `data` の下に参照で入る。
-通常は `@phenylene/devtools` の `createSyncRecorder` / `connectReduxDevtools` / `usePhenylDevtools` から使う（整形とコピーをする）。
+`client.onDevtoolsEvent(listener)` delivers the engine's events (operations that waited in the queue, request sends, results and timeouts, lineage updates,
+"unknown" result blocks, confirmed operation IDs, outcomes, conflict events), and `client.getDevtoolsSnapshot()` returns a copy of the engine's
+in-memory records. They only observe; the synchronization behavior does not change. Session IDs and credentials are not included; entity bodies and operations are included by reference under `data`.
+Normally you use them through `createSyncRecorder` / `connectReduxDevtools` / `usePhenylDevtools` of `@phenylene/devtools` (which sanitize and copy).
 
-### 競合の分類と通知（ADR-0015）
+### Conflict classification and notification (ADR-0015)
 
-サーバーは push を最新版の上に適用する（受信順。`versionId` による競合検出はしない）。client は勝者を決めず（LWW にしない）、
-観測した事象を Entity ごとに分類して通知する。LocalState・action・request は増えない（メモリのみ。再起動で消える）。
+The server applies a push on top of the latest version (in the order received; there is no conflict detection by `versionId`). The client does not decide a winner (no LWW);
+it classifies the observed events per entity and notifies them. Nothing is added to the LocalState, actions or requests (memory only; lost on restart).
 
 ```ts
 const off = client.onSyncEvent((e) => log(e.kind, e.entityName, e.id, e.paths))
-const conflicts = client.getConflicts("memo", id) // 変わるまで同じ凍結した配列
+const conflicts = client.getConflicts("memo", id) // the same frozen array until it changes
 const unsubscribe = client.subscribeConflicts(() => render())
 ```
 
-| `kind` | 意味 | `resolutions`（推奨する解決） |
+| `kind` | Meaning | `resolutions` (recommended resolutions) |
 |---|---|---|
-| `rebased`（通知のみ） | サーバーに他者の操作があったが、ローカルの操作と変更パスが重ならなかった | — |
-| `samePath`（`paths`） | 他者の操作とローカルの操作（送った操作と残っている commits）の変更パスが重なった（`a.b` と `a.b.c` も）。送った操作はサーバーが他者の後に適用済み、まだ push していない commits は push すると他者の後に適用される | まだ push していない commits が関わる: `keepLocal` / `discardLocal` / `dismiss`。送った操作だけ: `dismiss` |
-| `deleted` | 追従中の Entity にサーバーが NotFound（サーバーで削除された） | `unfollow` |
-| `unauthorized`（`reason`） | Unauthorized（`unauthenticated`: セッション無し・失効、`authorize` が false）/ Forbidden（`forbidden`: 定義が投げた） | `reauthenticate` → `retryPush`、`discardLocal`（pull の失敗: `reauthenticate` → `pull`、forbidden は `unfollow`） |
-| `invalid` | 検証で拒否された（`"Validation Failed."`、その他の BadRequest）。同じ commits はまた拒否される | `discardLocal`（pull の失敗: `pull`） |
-| `unknown`（`reason`） | 結果不明の push / delete、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト | `resolveUnknown` / `pull` |
+| `rebased` (notification only) | The server had operations by others, but their changed paths did not overlap with the local operations | — |
+| `samePath` (`paths`) | The changed paths of others' operations and the local operations (the sent operations and the remaining commits) overlapped (including `a.b` and `a.b.c`). The sent operations have already been applied by the server after the others'; commits not yet pushed will be applied after the others' when pushed | If commits not yet pushed are involved: `keepLocal` / `discardLocal` / `dismiss`. If only the sent operations: `dismiss` |
+| `deleted` | The server returned NotFound for a followed entity (it was deleted on the server) | `unfollow` |
+| `unauthorized` (`reason`) | Unauthorized (`unauthenticated`: no session or an expired one, `authorize` returned false) / Forbidden (`forbidden`: the definition threw) | `reauthenticate` → `retryPush`, `discardLocal` (pull failure: `reauthenticate` → `pull`; for forbidden, `unfollow`) |
+| `invalid` | Rejected by validation (`"Validation Failed."`, other BadRequest). The same commits will be rejected again | `discardLocal` (pull failure: `pull`) |
+| `unknown` (`reason`) | A push / delete with an unknown result, an unknown write of a push result, a failed pull after a push, a pull timeout | `resolveUnknown` / `pull` |
 
-- 事象には `source`（`push` / `pull` / `patch` / `delete`）、`tag`（あれば）、整形したエラー（`type` / `at` / `message` / `writeResult` だけ。
-  stack と `detail` は含めない）が付く。事象は対応する LocalState の書き込みの直後に配られる。listener の例外は `onSyncListenerError`
-  （既定は `console.error`）に報告され、操作は続く。
-- 自分の操作のエコー（送信中の push の VersionDiff、古くなった push の後の pull に含まれる自分の push）は他者の操作として扱わない。
-  push 応答の他者の操作（push の base から push までのもの）は、適用済みかもしれない操作を再送した push のときだけエコーを除く。
-  それ以外では、送った操作と同じ他者の操作（両方が `$inc {n: 1}`）も `samePath` として報告する。
-- 失敗の競合は追従中の Entity についてだけ保持する。
-  全体の Entity を返す応答（`hasEntity: 1` など）では `samePath` / `rebased` を判定しない。
-- NetworkFailed は競合ではない（`unreachedCommits` に入り、再送の対象）。
-- 競合は、成り立たなくなったとき（push の確定で失敗の競合と `keepLocal` を勧める `samePath`、pull の成功で `deleted` と pull で解ける `unknown`、ブロックの解除）、
-  Entity の follow し直し・unfollow・delete・`resolveUnknown`・logout・reset、`dismissConflict(entity, kind?)` で消える。
-- `state.error` は従来どおり記録される。`classifySyncFailure(error)` は outcome の `error` にも使える。
+- Events carry `source` (`push` / `pull` / `patch` / `delete`), `tag` (if any) and a formatted error (only `type` / `at` / `message` / `writeResult`;
+  no stack and no `detail`). Events are delivered right after the corresponding LocalState write. Exceptions from a listener are reported to `onSyncListenerError`
+  (default `console.error`), and the operation continues.
+- Echoes of your own operations (the VersionDiff of an in-flight push, your own push included in the pull after a stale push) are not treated as others' operations.
+  For others' operations in a push response (those from the push's base up to the push), echoes are removed only for a push that resent operations that may have already been applied.
+  Otherwise, an operation by others that is identical to a sent operation (both `$inc {n: 1}`) is also reported as `samePath`.
+- Failure conflicts are kept only for followed entities.
+  `samePath` / `rebased` are not determined for responses that return the whole entity (`hasEntity: 1`, etc.).
+- NetworkFailed is not a conflict (it goes into `unreachedCommits` and is subject to resending).
+- A conflict disappears when it no longer holds (a confirmed push clears failure conflicts and a `samePath` that recommends `keepLocal`; a successful pull clears `deleted` and an `unknown` that a pull can resolve; the block is lifted),
+  when the entity is followed again, unfollowed or deleted, on `resolveUnknown`, logout or reset, and with `dismissConflict(entity, kind?)`.
+- `state.error` is recorded as before. `classifySyncFailure(error)` can also be used on the `error` of an outcome.
 
-解決の補助（アプリが明示的に呼ぶ。既存の操作の組み合わせで、Redux-backed client でも同じ）:
+Resolution helpers (the app calls them explicitly; they are combinations of existing operations, and the same on the Redux-backed client):
 
-| メソッド | すること |
+| Method | What it does |
 |---|---|
-| `keepLocal(entity)` | commits をそのまま push する（サーバーは他者の後に適用する。何もマージしない）。`samePath` は push の確定で消える（失敗・拒否なら残る）。push の outcome で resolve |
-| `discardLocal(entity)` | commits を捨ててサーバーの状態を取る: 確定済みの origin / versionId で follow し直し、pull する。結果不明の push はサーバーで適用されているかもしれない。`deleted` には使わない（unfollow する） |
-| `retryPush(entity, { acceptDoubleApply? })` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明の push / delete があるときは、既定ではサーバーが重複排除を証明済みのときだけ送り、そうでなければ拒否される（outcome `unknown`、競合は残る）。`acceptDoubleApply: true` のときだけ先に `resolveUnknown(entity, "retry")`（二重適用の可能性を受け入れる）。push の outcome で resolve |
+| `keepLocal(entity)` | Pushes the commits as they are (the server applies them after the others'; nothing is merged). `samePath` disappears when the push is confirmed (it remains on failure or rejection). Resolves with the push outcome |
+| `discardLocal(entity)` | Discards the commits and takes the server's state: follows again with the confirmed origin / versionId, then pulls. A push with an unknown result may have been applied on the server. Do not use it for `deleted` (unfollow instead) |
+| `retryPush(entity, { acceptDoubleApply? })` | Clears failure conflicts and pushes again (e.g. after logging in again). If there is a push / delete with an unknown result, by default it sends only when the server has proven deduplication, and is refused otherwise (outcome `unknown`; the conflict remains). Only with `acceptDoubleApply: true` does it first call `resolveUnknown(entity, "retry")` (accepting possible double application). Resolves with the push outcome |
 
-### Operation ID（ADR-0007）
+### Operation ID (ADR-0007)
 
-commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持つ。Phase 6 からは push の `operationIds` としてサーバーにも送る（下記「サーバー側重複排除」）。
+An ID internal to the client is generated for each commit and held in `LocalEntityInfo.commitIds` (same length and order as `commits`). From Phase 6, it is also sent to the server as the push's `operationIds` (see "Server-side deduplication" below).
 
-- push 応答で確定した commit は ID で照合する（同一内容の別の commit を確定済みと誤認しない）。ID の無い状態（旧バージョンが永続化した状態）には
-  `"legacy-"` で始まる ID を補完し、その場合は従来どおり deep equal で照合する。
-- engine はサーバーが適用した push の ID と操作を Entity ごとにメモリに覚えており（Entity ごとに直近 1000 件。ただし追加中の push の ID と commits に残っている ID は忘れない。
-  Entity は 1000 個までで、記録の古い Entity から忘れる（commits のある Entity は忘れない）。
-  logout / reset でも消さない。アプリの再起動で空になる）、その ID を持ち同じ操作の commit が LocalState に戻ってきても（`phenyl/replace` での復元、
-  push 応答の書き込みが着地しなかった等）送らずに除去して pull する。公開の `pull` も応答の適用時にそれらの commit を除く。
-- 公開 `LocalStateUpdater.commit` / `revert` は、揃った `commitIds` の整列を保つ（`commit` は legacy ID を加え、`revert` は除いた commit の ID を除く。legacy ID の commit は deep equal で照合）。揃っていない `commitIds` は `$unset` する。
-- 同じ ID が別の操作に付いている（アプリが LocalState を直接書き換えて整列が崩れた）場合、その state の ID は信用せず deep equal で照合する。
-  JSON コピー（永続化・復元）で `undefined` の値や Date が変わった操作は、同じ操作として扱う。
-- push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない（二重適用・消失があり得る）。
-- `phenyl/replace` 等で tag が消えた後の push 応答の書き込みで writer が例外を投げると、`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` で始まる error を
-  push の tag で記録する。push はサーバーで適用済みなので、この error で再 commit しないこと。
-- push 応答の形が正しくない場合は、適用されたか不明として error（`InvalidData`）を記録し commits を残す。`transport.push` の resolve は「サーバーが適用した」ことを意味する。
-- `unreachedCommits` のエントリは届かなかった commit の ID（`commitIds`）を持ち、repush はその commit だけを送る。再 follow でその Entity のエントリは消える。
-- ID の生成は `createClient({ createOperationId })` / `new SyncEngine({ createOperationId })`（Redux では `createRedux({ client, createOperationId })`）で差し替えられる
-  （省略時 `crypto.randomUUID()`、無ければ `crypto.getRandomValues()`、それも無ければ時刻 + カウンタ + `Math.random()`。一意であること）。
+- Commits confirmed by a push response are matched by ID (a different commit with identical content is not mistaken for confirmed). For a state without IDs (a state persisted by an older version),
+  IDs starting with `"legacy-"` are filled in, and in that case matching uses deep equality as before.
+- The engine remembers in memory, per entity, the IDs and operations of pushes the server has applied (the latest 1000 per entity, but it never forgets the IDs of a push being added or IDs remaining in commits.
+  Up to 1000 entities; the entities with the oldest records are forgotten first (entities with commits are not forgotten).
+  They are not cleared on logout / reset; they are emptied when the app restarts). If a commit with such an ID and the same operation comes back into the LocalState (restored with `phenyl/replace`,
+  a push response write that did not land, etc.), it removes it without sending and pulls. The public `pull` also removes those commits when applying the response.
+- The public `LocalStateUpdater.commit` / `revert` keep aligned `commitIds` aligned (`commit` adds a legacy ID; `revert` removes the IDs of the removed commits; commits with legacy IDs are matched by deep equality). Misaligned `commitIds` are `$unset`.
+- If the same ID is attached to a different operation (the app rewrote the LocalState directly and broke the alignment), the IDs of that state are not trusted and matching uses deep equality.
+  An operation whose `undefined` values or Dates changed through a JSON copy (persistence / restore) is treated as the same operation.
+- Rewriting or reverting the commits of an entity while its push is in flight is not supported (double application or loss may occur).
+- If the writer throws while writing a push response after the tag has disappeared through `phenyl/replace` etc., an error starting with `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` is
+  recorded with the push's tag. The push has been applied on the server, so do not commit again because of this error.
+- If a push response is malformed, an error (`InvalidData`) is recorded as "unknown whether applied" and the commits are kept. A resolve of `transport.push` means "the server applied it".
+- Entries of `unreachedCommits` hold the IDs (`commitIds`) of the commits that did not reach the server, and repush sends only those commits. Following again removes that entity's entries.
+- ID generation can be replaced with `createClient({ createOperationId })` / `new SyncEngine({ createOperationId })` (in Redux, `createRedux({ client, createOperationId })`)
+  (default `crypto.randomUUID()`; if unavailable, `crypto.getRandomValues()`; if that is also unavailable, time + counter + `Math.random()`. IDs must be unique).
 
-詳細は `docs/synchronization.md` §3・§7、移行時の注意は `docs/migration.md`。
+For details, see `docs/synchronization.md` §3 and §7; for migration notes, see `docs/migration.md`.
 
-### サーバー側重複排除（`operationIdDedup`、ADR-0012）
+### Server-side deduplication (`operationIdDedup`, ADR-0012)
 
-push は、送るすべての commit が信頼できる ID（legacy ID でない）を持つとき、その ID を `PushCommand.operationIds` として送る（全部か無し）。
-重複排除するサーバー（Phase 6 の `@phenylene/central-state`）は、既に適用した ID の操作を飛ばす。
+When every commit being sent has a trusted ID (not a legacy ID), a push sends those IDs as `PushCommand.operationIds` (all or nothing).
+A deduplicating server (`@phenylene/central-state` from Phase 6) skips operations whose IDs it has already applied.
 
-- 応答が失われた push の repush（H7）、アプリ再起動後の再送（ID は LocalState に永続化される）、`resolveUnknown(..., "retry")` の後の push は、1 回だけ適用される。
-- 応答の `appliedOperationIds` でサーバーが重複排除することを確かめた後は、結果不明の push で Entity を止めず、次の push が同じ ID で再送して確定する
-  （再送の error では確定しない。pushAndCommit・delete の結果不明は従来どおりブロック）。旧サーバー（`operationIds` を無視する）・記録モードのサーバー
-  （`respondWithOperationIds: false`）では従来どおり。再送するのは証明を得た後に送った push だけで、Entity の versionId が動いた（pull した）後は再送しない
-  （`resolveUnknown` で抜ける）。
-- `operationIdDedup`（`createClient` / `new SyncEngine` / `createRedux`）: `"auto"`（既定。既定の ID 生成器が Web Crypto を使えるときだけ送る。
-  `createOperationId` を指定した場合と、Web Crypto の無い環境の fallback が作った `weak-` で始まる ID は送らない）、
-  `"on"`（独自の生成器・`weak-` の ID でも送る。ID がクライアント間で衝突しないことはアプリが保証する）、`"off"`（送らない）。
-- `"on"` で弱い生成器（`Math.random` の fallback など）を使うと、別のクライアントの ID と衝突し得る。衝突した ID の操作が同じなら、サーバーはそれを
-  適用済みとして飛ばし、**黙って消失する**。別の操作なら push は拒否され続け（`"unknown"`）、Entity を follow し直す（commits を捨てる）か `"off"` のクライアントで送るまで、その commits は送れない。
+- A repush of a push whose response was lost (H7), a resend after an app restart (IDs are persisted in the LocalState), and a push after `resolveUnknown(..., "retry")` are applied only once.
+- After confirming from the response's `appliedOperationIds` that the server deduplicates, a push with an unknown result no longer blocks the entity; the next push resends it with the same IDs to confirm it
+  (an error on the resend does not confirm it; an unknown result of pushAndCommit or delete still blocks as before). With an old server (which ignores `operationIds`) or a server in recording mode
+  (`respondWithOperationIds: false`), behavior is as before. Only pushes sent after obtaining the proof are resent, and nothing is resent after the entity's versionId has moved (after a pull)
+  (get out with `resolveUnknown`).
+- `operationIdDedup` (`createClient` / `new SyncEngine` / `createRedux`): `"auto"` (default; sends only when the default ID generator can use Web Crypto.
+  It does not send when `createOperationId` is specified, nor IDs starting with `weak-` created by the fallback in environments without Web Crypto),
+  `"on"` (sends even with a custom generator or `weak-` IDs; the app guarantees that IDs do not collide between clients), `"off"` (does not send).
+- With `"on"` and a weak generator (such as the `Math.random` fallback), IDs may collide with another client's IDs. If the operation of the colliding ID is the same, the server skips it
+  as already applied, and it is **silently lost**. If it is a different operation, the push keeps being rejected (`"unknown"`), and those commits cannot be sent until the entity is followed again (discarding the commits) or they are sent from an `"off"` client.
 
 ### Store
 
 ```ts
 interface Store<S> {
   getState(): S;
-  subscribe(listener: () => void): () => void; // useSyncExternalStore 互換
+  subscribe(listener: () => void): () => void; // compatible with useSyncExternalStore
 }
 interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
-  apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM>; // sp2 update（ADR-0008）
+  apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM>; // sp2 update (ADR-0008)
   reset(): LocalStateOf<TM>;
 }
 ```
 
-`createLocalStore(initial?, { onListenerError? })` の性質:
+Properties of `createLocalStore(initial?, { onListenerError? })`:
 
-- 書き込みは同期的。listener は状態を設定した後に呼ばれる。
-- `reset()` は `createInitialState()`（空の LocalState）に戻す（`initial` ではない）。
-- 変化のない書き込み（operation なし、または結果が deep equal）は同一参照のままで通知しない。
-- 書き込まれなかった部分は参照を保つ（structural sharing）。
-- listener の中から書き込んでよい（再入）。通知は再帰せず、現在の通知が終わってから全 listener をもう一巡する。
-  すべての listener が最終状態を見る。通知中の unsubscribe も安全。
-  ただし毎回変化を書き込む listener は通知を終わらせない（無限ループ）。条件が満たされたら書き込まないこと。
-- listener の例外は書き込み側に伝えない。例外を投げた listener があっても残りの listener と後続の巡回は続き、`apply` / `reset` は正常に戻る。
-  例外は通知が終わってから投げられた順に `onListenerError` に渡す。既定は `reportListenerError`（`console.error`。どの実行環境でも致命的でない）。
-  ブラウザの `error` イベント（`window.onerror` やエラー監視）に流したい場合は `onListenerError: reportListenerErrorToHost` を渡す
-  （`globalThis.reportError` を使い、無ければ `console.error`。vitest 上の jsdom / happy-dom などでは `reportError` がテスト失敗になることがある）。
-  非同期に再 throw してホストの未処理例外として扱わせたい場合は `onListenerError: rethrowListenerError` を渡す
-  （`queueMicrotask`、無ければ `setTimeout` で再 throw。Node では `uncaughtException` でプロセスが終了し、React Native の release build でも致命的）。
-  `onListenerError` 自体が投げた例外も書き込み側には伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。
-  Redux store（subscriber の例外が `dispatch` に伝わる）とは異なる。engine の書き込みは操作の途中で起きるので、
-  書き込みが適用済みの操作が listener の例外で reject しないようにするため。
+- Writes are synchronous. Listeners are called after the state is set.
+- `reset()` returns to `createInitialState()` (an empty LocalState), not to `initial`.
+- A write with no change (no operations, or a deep-equal result) keeps the same reference and does not notify.
+- Parts that were not written keep their references (structural sharing).
+- Listeners may write (re-entrancy). Notification does not recurse; after the current notification finishes, all listeners are run through once more.
+  Every listener sees the final state. Unsubscribing during notification is also safe.
+  However, a listener that writes a change every time never lets notification end (infinite loop). Stop writing once the condition is met.
+- Listener exceptions are not propagated to the writer. Even if a listener throws, the remaining listeners and subsequent rounds continue, and `apply` / `reset` return normally.
+  After notification ends, the exceptions are passed to `onListenerError` in the order they were thrown. The default is `reportListenerError` (`console.error`; not fatal in any runtime).
+  To send them to the browser's `error` event (`window.onerror` or error monitoring), pass `onListenerError: reportListenerErrorToHost`
+  (uses `globalThis.reportError`, or `console.error` if unavailable; on jsdom / happy-dom under vitest, `reportError` may cause a test failure).
+  To rethrow asynchronously so that the host treats it as an unhandled exception, pass `onListenerError: rethrowListenerError`
+  (rethrows with `queueMicrotask`, or `setTimeout` if unavailable; on Node the process exits via `uncaughtException`, and it is also fatal in React Native release builds).
+  Exceptions thrown by `onListenerError` itself are not propagated to the writer either; they are reported with `reportListenerError` together with the original listener exception, and processing of the remaining exceptions continues.
+  This differs from a Redux store (where subscriber exceptions propagate to `dispatch`). The engine's writes happen in the middle of an operation,
+  so this prevents an operation whose write has already been applied from rejecting because of a listener exception.
 
-## 永続化と再起動後の復帰（ADR-0014）
+## Persistence and recovery after restart (ADR-0014)
 
-LocalState のうち永続化するのは `entities`（`origin` / `versionId` / `commits` / `commitIds`。`head` は復元時に再計算）、`unreachedCommits`、
-選んだ場合の `session` だけ。`network.requests`（送信中の tag）・`network.isOnline`・`error`・engine のメモリ上の記録は次のプロセスに引き継がない。
+Of the LocalState, only `entities` (`origin` / `versionId` / `commits` / `commitIds`; `head` is recomputed on restore), `unreachedCommits` and,
+if chosen, `session` are persisted. `network.requests` (in-flight tags), `network.isOnline`, `error` and the engine's in-memory records are not carried over to the next process.
 
 ```ts
 import { createPersistedClient } from "@phenylene/sync-client";
@@ -210,41 +210,41 @@ import { createPersistedClient } from "@phenylene/sync-client";
 const { client, persistence, report } = await createPersistedClient<TypeMap>({
   transport,
   persistence: {
-    adapter,          // 下の例
-    session: true,    // session id（bearer credential）を保存するか。必須
-    throttleMs: 1000, // 変化から保存までの最小の間隔（既定 1000）
-    onError: (e) => log(e), // adapter の error（既定 console.error）。store・engine には投げない
+    adapter,          // see the examples below
+    session: true,    // whether to save the session id (a bearer credential). Required
+    throttleMs: 1000, // minimum interval from a change to a save (default 1000)
+    onError: (e) => log(e), // adapter errors (default console.error). Not thrown to the store or engine
   },
 });
 if (report.status === "repaired") {
-  // 捨てた・直した部分。issues[].dropped は Entity の内容や session id を含み得るので、そのままログに出さない
-  handleRestoreIssues(report); // report.commitsDropped なら、ローカルの変更（commits）が失われている
+  // Parts that were discarded or fixed. issues[].dropped may contain entity contents or the session id, so do not log it as it is
+  handleRestoreIssues(report); // if report.commitsDropped, local changes (commits) have been lost
 }
-await client.resume(); // commits のある Entity をすべて push（ログイン・オンラインになってから）
+await client.resume(); // pushes every entity that has commits (after logging in and going online)
 
-// アプリがバックグラウンドに入る・終了する時
+// When the app goes to the background or exits
 await persistence.flush();
-// logout 後に保存済みのデータを消す（以後の変化はまた保存される）
+// Delete the saved data after logout (later changes are saved again)
 await persistence.clear();
-// 保存もやめる場合（clear の後に stop。stop は保存中の書き込みが終わるまで待つ）
+// To also stop saving (stop after clear; stop waits until the in-progress write finishes)
 await persistence.clear();
 await persistence.stop();
 ```
 
-- `createPersistedClient` は、読めないスナップショット（新しい版が書いた形式など）なら `UnreadablePersistedStateError` で reject する。
-  この error の `snapshot` と `report` も Entity の内容・session id を含み得る。`discardUnreadable: true` にすると初期状態から始め、
-  **新しい版が書いたスナップショットを最初の保存で上書きする**（版を戻すと、その版で保存した変更は失われる）。
-- commit を適用できない Entity は、適用できる先頭部分の commits（と `commitIds`）だけを残し、残りを `dropped: { commits, commitIds? }` で報告する
-  （`report.commitsDropped`）。その場合 `createPersistedClient` は既定で `PersistedCommitsDroppedError`（`report` と元の値を持つ）で reject し、
-  何も作らない（唯一の写しであるスナップショットを上書きしない）。救出してから `acceptDroppedCommits: true` で開始する。
-  開始後も既定ではスナップショットを開始時には書き直さない（`rewriteRepaired: true` で書き直す）が、durable な部分が次に変わると上書きされる。`session: false` なのに残っていた session も、それまでストレージに残る。
+- `createPersistedClient` rejects with `UnreadablePersistedStateError` for an unreadable snapshot (e.g. a format written by a newer version).
+  The `snapshot` and `report` of this error may also contain entity contents or the session id. With `discardUnreadable: true`, it starts from the initial state and
+  **overwrites the snapshot written by the newer version on the first save** (if you go back to an older version, changes saved by the newer version are lost).
+- For an entity whose commits cannot be applied, only the leading commits (and `commitIds`) that can be applied are kept, and the rest are reported in `dropped: { commits, commitIds? }`
+  (`report.commitsDropped`). In that case, `createPersistedClient` by default rejects with `PersistedCommitsDroppedError` (which holds `report` and the original value) and
+  creates nothing (it does not overwrite the snapshot, which is the only copy). Rescue the data, then start with `acceptDroppedCommits: true`.
+  Even after starting, by default the snapshot is not rewritten at startup (`rewriteRepaired: true` rewrites it), but it is overwritten the next time the durable part changes. A session left over despite `session: false` also stays in storage until then.
 
-個別に使う場合:
+Using the pieces individually:
 
 ```ts
-const { state, report } = restoreLocalState<TypeMap>(await adapter.load(), { session: false }); // 例外を投げない
+const { state, report } = restoreLocalState<TypeMap>(await adapter.load(), { session: false }); // does not throw
 if (report.status === "rejected") {
-  // 初期状態が返る。このまま createPersistence すると、読めなかった（新しい版が書いたかもしれない）スナップショットを上書きする
+  // The initial state is returned. Calling createPersistence as is would overwrite the unreadable snapshot (which may have been written by a newer version)
   throw new Error("unreadable persisted state");
 }
 if (report.status === "repaired") handleRestoreIssues(report);
@@ -252,39 +252,39 @@ const client = createClient<TypeMap>({ transport, store: createLocalStore<TypeMa
 const persistence = createPersistence<TypeMap>({ adapter, store: client, session: false });
 ```
 
-- `restoreLocalState` は `toPersistedState` の形式（`{ format: 1, state }`）と、封筒の無い LocalState 全体（以前に丸ごと保存していたもの）を読む。
-  壊れた Entity・エントリは捨てて `report.issues` に記録し、読めない入力（未知・新しい `format` など）は初期状態と `status: "rejected"`。
-  `createPersistedClient` は読めないスナップショットを上書きしないよう `UnreadablePersistedStateError` で reject する（`discardUnreadable: true` で初期状態から始める）。
-- `createPersistence` は書き込みを止めない（スナップショットは保存の開始時に取る）。保存は一度に一つで、最新の状態が最後に保存される。
-  durable な部分が変わらない変化（通信の tag・オンライン状態・error）は保存しない。throttle の窓の中の変化はクラッシュで失われるので、`flush()` を呼ぶ。
-  失敗した保存は、未保存の変化がある間タイマーで再試行する（`max(throttleMs, 1 秒)` から失敗ごとに倍、最大 60 秒）。失敗した `clear()` は再試行しない。
-  `flush()` / `clear()` は成功で `true`、失敗（error は `onError`）・`stop()` の後で `false` に resolve する。
-- **commits は adapter の直列化を経ても同じでなければならない**。JSON は `RegExp`（`{}` になる）・`Date`（文字列になる）・`undefined`（キーが消える）を
-  そのまま保存できない。例: `$pull` の `$regex` に `RegExp` を使った commit は、JSON の adapter では復元時に適用できなくなり、その commit 以降が捨てられる。
-  そうした値を commit に使う場合は、reviver / replacer で型を保つ adapter（または structured clone で保存する IndexedDB）を使うか、文字列で表す。
-- **session**: 保存すると再起動後もログインしたまま（ストレージを読める者が使える credential が残る）。保存しなければ、再ログインまで request はセッション無しで送られ、
-  commits は残る。再ログイン（`login` / `setSession` に user を渡す）も user の Entity の commits を捨てない（新しい user の上に載せ直すか、
-  その Entity の request が送信中などのときは info をそのまま残す。ADR-0014）。保存しないことはプライバシーの境界ではない（Entity は保存される）。必要なら暗号化されたストレージの adapter を使う。
+- `restoreLocalState` reads the `toPersistedState` format (`{ format: 1, state }`) and a whole LocalState without an envelope (what was previously saved as a whole).
+  Broken entities and entries are discarded and recorded in `report.issues`; unreadable input (an unknown or newer `format`, etc.) gives the initial state and `status: "rejected"`.
+  `createPersistedClient` rejects with `UnreadablePersistedStateError` so as not to overwrite an unreadable snapshot (`discardUnreadable: true` starts from the initial state).
+- `createPersistence` does not block writes (the snapshot is taken when a save starts). One save runs at a time, and the latest state is saved last.
+  Changes that do not alter the durable part (communication tags, online state, error) are not saved. Changes within the throttle window are lost on a crash, so call `flush()`.
+  A failed save is retried on a timer while there are unsaved changes (starting from `max(throttleMs, 1 second)`, doubling on each failure, up to 60 seconds). A failed `clear()` is not retried.
+  `flush()` / `clear()` resolve to `true` on success, and to `false` on failure (the error goes to `onError`) or after `stop()`.
+- **Commits must remain the same after the adapter's serialization**. JSON cannot store `RegExp` (becomes `{}`), `Date` (becomes a string) or `undefined` (the key disappears)
+  as they are. Example: a commit that uses a `RegExp` for `$regex` in `$pull` can no longer be applied on restore with a JSON adapter, and that commit and everything after it are discarded.
+  If you use such values in commits, use an adapter that preserves types with a reviver / replacer (or IndexedDB, which saves with structured clone), or represent them as strings.
+- **session**: if saved, the user stays logged in after a restart (a credential usable by anyone who can read the storage remains). If not saved, requests are sent without a session until the user logs in again, and
+  the commits remain. Logging in again (passing a user to `login` / `setSession`) does not discard the commits of the user entity either (they are rebased onto the new user, or,
+  when a request for that entity is in flight etc., the info is kept as it is; ADR-0014). Not saving it is not a privacy boundary (entities are saved). Use an adapter for encrypted storage if needed.
 
 ### `resume()`
 
-`client.resume()` は commits のある Entity ごとに通常の push を送り、Entity ごとの結果（`{ entityName, id, outcome | error }[]`）で resolve する（reject しない）。
-`repush` と違い、送信中にプロセスが終わった commit（`unreachedCommits` に無い）も送る。`createClient({ resumeOnOnline: true })` なら `online()` が続けて呼ぶ。
+`client.resume()` sends a normal push for each entity that has commits, and resolves with the per-entity results (`{ entityName, id, outcome | error }[]`) (it does not reject).
+Unlike `repush`, it also sends commits whose process ended while they were in flight (not in `unreachedCommits`). With `createClient({ resumeOnOnline: true })`, `online()` calls it next.
 
-- 信頼できる Operation ID がある commits は ID 付きで送る。**重複排除するサーバー**（ADR-0012）では、送信中にクラッシュした push は 1 回だけ適用される。
-  ただしサーバーが ID を確かめられるのは、その Entity の直近 100 version の窓（ADR-0012）の中だけ。再送の base（復元した `versionId`）が窓から外れていると
-  （再起動までの間に他のクライアントが 100 回以上更新した等）、再送は何も適用されずに拒否される（既定では "Too many diffs" で `failed`、commits は残る）。
-  そこから pull して push し直すと、送信中に適用済みだった commit はもう一度適用される（ID が窓から消えているため）。再送すべきかはアプリが判断する。
-- **旧サーバー**（`operationIds` を無視する）では、送信中にサーバーが適用していた push は二重に適用し得る（H7）。legacy ID・`weak-` ID の commits も同じ。
-- 前のプロセスでの結果不明（ADR-0009）のブロックは引き継がれない（メモリのみ）。`resume` はその commits も送る。
-- 送信中の `pushAndCommit` の操作は commits に入っていないので、クラッシュするとローカルからは消える（サーバーが適用していれば pull で現れる）。
+- Commits with trusted operation IDs are sent with their IDs. On a **deduplicating server** (ADR-0012), a push that crashed while in flight is applied only once.
+  However, the server can check IDs only within the window of the entity's latest 100 versions (ADR-0012). If the base of the resend (the restored `versionId`) is outside the window
+  (e.g. other clients updated it 100 times or more before the restart), the resend is rejected without applying anything (by default `failed` with "Too many diffs"; the commits remain).
+  If you then pull and push again, commits that had been applied while in flight are applied once more (because their IDs have left the window). The app decides whether to resend.
+- On an **old server** (which ignores `operationIds`), a push that the server had applied while it was in flight may be applied twice (H7). The same goes for commits with legacy IDs or `weak-` IDs.
+- "Unknown" result blocks (ADR-0009) from the previous process are not carried over (memory only). `resume` also sends those commits.
+- The operation of an in-flight `pushAndCommit` is not in the commits, so it disappears locally on a crash (if the server applied it, it appears on a pull).
 
-### adapter の例（依存ではない。アプリに書く）
+### Adapter examples (not dependencies; write them in your app)
 
 ```ts
 import type { PersistenceAdapter } from "@phenylene/sync-client";
 
-// 壊れた JSON は例外にせず、オブジェクトでない値を返す（復元は "rejected" と報告し、createPersistedClient は上書きせずに reject する）
+// Do not throw on broken JSON; return a non-object value (restore reports "rejected", and createPersistedClient rejects without overwriting)
 const parse = (json: string): unknown => {
   try {
     return JSON.parse(json);
@@ -303,7 +303,7 @@ const asyncStorageAdapter = (key: string): PersistenceAdapter => ({
   clear: () => AsyncStorage.removeItem(key),
 });
 
-// React Native: react-native-mmkv（同期 API）
+// React Native: react-native-mmkv (synchronous API)
 const mmkvAdapter = (storage: MMKV, key: string): PersistenceAdapter => ({
   async load() {
     const json = storage.getString(key);
@@ -317,7 +317,7 @@ const mmkvAdapter = (storage: MMKV, key: string): PersistenceAdapter => ({
   },
 });
 
-// ブラウザ: localStorage（容量は小さい。大きな状態は IndexedDB）
+// Browser: localStorage (small capacity; use IndexedDB for large state)
 const localStorageAdapter = (key: string): PersistenceAdapter => ({
   async load() {
     const json = localStorage.getItem(key);
@@ -331,7 +331,7 @@ const localStorageAdapter = (key: string): PersistenceAdapter => ({
   },
 });
 
-// ブラウザ: IndexedDB（structured clone で保存。idb-keyval などの小さなラッパーで）
+// Browser: IndexedDB (saves with structured clone; via a small wrapper such as idb-keyval)
 const indexedDbAdapter = (key: string): PersistenceAdapter => ({
   load: async () => (await get(key)) ?? null,
   save: (snapshot) => set(key, snapshot),
@@ -339,16 +339,16 @@ const indexedDbAdapter = (key: string): PersistenceAdapter => ({
 });
 ```
 
-### 通信状態とバックグラウンド（アプリの仕事）
+### Connectivity and background (the app's job)
 
 ```ts
-// React Native: @react-native-community/netinfo と AppState
+// React Native: @react-native-community/netinfo and AppState
 NetInfo.addEventListener((s) => (s.isConnected ? client.online() : client.offline()));
 AppState.addEventListener("change", (s) => {
   if (s !== "active") void persistence.flush();
 });
 
-// ブラウザ
+// Browser
 window.addEventListener("online", () => client.online());
 window.addEventListener("offline", () => client.offline());
 document.addEventListener("visibilitychange", () => {
@@ -356,23 +356,23 @@ document.addEventListener("visibilitychange", () => {
 });
 ```
 
-`isOnline` は push を止めない（記録だけ）。`resumeOnOnline: true` なら `online()` が `resume()` まで行う。
+`isOnline` does not stop pushes (it is only recorded). With `resumeOnOnline: true`, `online()` goes on to `resume()`.
 
 ### Redux
 
-`@phenylene/redux` は redux-persist に依存しない。preloaded state に `{ phenyl: restoreLocalState(raw, { session }).state }` を渡し
-（`report` も上と同じに確かめる）、`createPersistence({ store: createReduxPhenylClient(store), adapter, session })` で保存して、`reduxClient.resume()` を呼ぶ。
-`ReduxPhenylClient` には `resumeOnOnline` が無いので、オンラインになったら `online()` を dispatch した後に `reduxClient.resume()` を呼ぶ。
-redux-persist を使う場合はルートの reducer を `persistReducer` で包み、`phenyl` キーに transform を付ける
-（session は保存する場合だけ両方を `true` にする。`restoreLocalState` の `session` の既定は `true` なので、保存しない設定では `false` を渡す）:
+`@phenylene/redux` does not depend on redux-persist. Pass `{ phenyl: restoreLocalState(raw, { session }).state }` as the preloaded state
+(check `report` as above too), save with `createPersistence({ store: createReduxPhenylClient(store), adapter, session })`, and call `reduxClient.resume()`.
+`ReduxPhenylClient` has no `resumeOnOnline`, so when going online, dispatch `online()` and then call `reduxClient.resume()`.
+When using redux-persist, wrap the root reducer with `persistReducer` and attach a transform to the `phenyl` key
+(set both to `true` only if you save the session; the default of `session` in `restoreLocalState` is `true`, so pass `false` when not saving it):
 
 ```ts
-const session = false; // session id を保存するか（ADR-0014「session」）
+const session = false; // whether to save the session id (ADR-0014 "session")
 createTransform(
   (state) => toPersistedState(state, { session }),
   (raw) => {
     const { state, report } = restoreLocalState(raw, { session });
-    // "rejected" なら初期状態になり、redux-persist が読めなかった値を上書きする
+    // If "rejected", it becomes the initial state, and redux-persist overwrites the value it could not read
     if (report.status !== "restored" && report.status !== "empty") handleRestoreIssues(report);
     return state;
   },
@@ -380,21 +380,21 @@ createTransform(
 );
 ```
 
-`phenyl/replace` は既存の状態とマージする（復元した状態に無い `error` / `session` は消えない）ので、起動直後以外は `phenyl/reset` の後に使う。
+`phenyl/replace` merges with the existing state (`error` / `session` absent from the restored state are not removed), so except right after startup, use it after `phenyl/reset`.
 
 ## Transport
 
-`transport` は `SyncTransport<TM>`（既存 `RestApiClient<TM>` の `push` / `pull` / `login` / `logout` / `delete`）。
-`push` の resolve は「サーバーが適用した」、reject は「適用していない」を意味する。
-ただし、クライアント側で作られた reject（`NetworkFailed` など）は、応答だけが失われた場合もある（H7）。タイムアウト後の遅れた応答では、
-サーバーが返した error（`isServerError`）だけを「適用していない」とみなす（下記）。
+`transport` is a `SyncTransport<TM>` (`push` / `pull` / `login` / `logout` / `delete` of the existing `RestApiClient<TM>`).
+A resolve of `push` means "the server applied it"; a reject means "not applied".
+However, a rejection created on the client side (`NetworkFailed`, etc.) may also occur when only the response was lost (H7). For a late response after a timeout,
+only an error returned by the server (`isServerError`) is regarded as "not applied" (see below).
 
-- `new PhenylHttpClient<TM>({ url })`（`@phenylene/http-client`）はそのまま `SyncTransport` を満たす。
-- `createInMemoryTransport<TM>(restApi, { latencyMs })`（**`@phenylene/sync-client/in-memory`** から import する）は同じプロセスの `PhenylRestApi`（`handleRequestData` を持つもの）に届く
-  `RestApiClient` で、テストとオフラインデモ用。request / response は HTTP と同じ符号化（`@phenylene/http-rules`）で JSON を往復するので、
-  Date や `undefined` を含む操作、サーバーエラー（同じ error オブジェクトで reject）は `PhenylHttpClient` と同じ形になる。
-  クライアントとサーバーがオブジェクトを参照で共有することもない。`NetworkFailed` にはならない。`latencyMs` は request と response をそれぞれ遅らせる。
-  別エントリにしているのは、`@phenylene/sync-client` 本体が `@phenylene/http-rules` を読み込まないようにするため（本体だけを使うアプリのバンドルに入らない）。
+- `new PhenylHttpClient<TM>({ url })` (`@phenylene/http-client`) satisfies `SyncTransport` as it is.
+- `createInMemoryTransport<TM>(restApi, { latencyMs })` (import it from **`@phenylene/sync-client/in-memory`**) is a `RestApiClient` that reaches a `PhenylRestApi` (one with `handleRequestData`) in the same process,
+  for tests and offline demos. Requests / responses make a JSON round trip with the same encoding as HTTP (`@phenylene/http-rules`), so
+  operations containing Dates or `undefined`, and server errors (rejected with the same error object), take the same shape as with `PhenylHttpClient`.
+  The client and server never share objects by reference either. It never produces `NetworkFailed`. `latencyMs` delays the request and the response each.
+  It is a separate entry point so that the main `@phenylene/sync-client` entry does not load `@phenylene/http-rules` (it does not end up in the bundle of apps that use only the main entry).
 
 ```ts
 import { createInMemoryTransport } from "@phenylene/sync-client/in-memory";
@@ -404,79 +404,79 @@ const client = createClient<TypeMap>({
 });
 ```
 
-### タイムアウト（`requestTimeoutMs`、ADR-0009）
+### Timeouts (`requestTimeoutMs`, ADR-0009)
 
-`createClient({ requestTimeoutMs })`（`new SyncEngine({ requestTimeoutMs })`、`createRedux({ client, requestTimeoutMs })`）で、
-Entity ごとのキューに入る request（push 系・pull・delete・push 後の追従 pull）にタイムアウトを付ける。既定はタイムアウト無し。
-付けない場合、応答の返らない request はその Entity の後続の通信をすべて止める。login / logout は対象外。
+`createClient({ requestTimeoutMs })` (`new SyncEngine({ requestTimeoutMs })`, `createRedux({ client, requestTimeoutMs })`) sets a timeout
+on requests that go into the per-entity queue (the push family, pull, delete, and the follow-up pull after a push). The default is no timeout.
+Without one, a request that never gets a response stops all subsequent communication for that entity. login / logout are not covered.
 
-- **push のタイムアウトは「結果不明」**。サーバーは適用したかもしれない。操作は終わる（tag は消え、promise は resolve する）。
-  `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`type: "InvalidData"`、`isPushResultUnknownError(error)` で判定）を記録し、commits は残す。`unreachedCommits` には入れない。
-  **この error で再 commit しないこと**（二重適用になる）。
-- 結果が分かるまで、その Entity の push / commitAndPush / pushAndCommit / repush は送信せず、同じ prefix の error を記録する。
-  結果が分かるのは、遅れた応答が **正しい形の成功応答**（適用された）か **適用していないことを示すサーバーの error**（`isNotAppliedError`）の場合。
-  これらは時間内の応答と同じに処理する（成功なら commits が確定して除かれる。サーバーの error なら commits を再び push できる）。
-  結果が分かり、その Entity をブロックしているものが無くなると、その Entity について記録した結果不明の error（タイムアウト・拒否した push のもの）が
-  `state.error` に残っていれば消える（時間内に処理した push の応答の後も同じ）。
-- 遅れた応答が **クライアント側で作られた失敗**（`NetworkFailed`、502 / 504 の HTML を JSON として読めなかった `SyntaxError` など）、
-  結果を示さないサーバーの error、形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
-- **サーバーの印**: サーバー（`@phenylene/rest-api` / `@phenylene/central-state`）は、失敗した request の error の `detail.writeResult` に
-  `"notApplied"`（書き込む前の失敗・ロールバックできた失敗）か `"unknown"`（書き込んだ後の失敗）を付ける（`writeResultOf(error)` で読める）。
-  `"notApplied"` は型が `InternalServer` でも失敗（再び push できる）。
-- **`"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な応答は `requestTimeoutMs` が無くても結果不明**。結果不明の error を記録して
-  その Entity の push を拒否し、**すぐに pull で確かめる**。サーバーは適用した操作ごとに version を進めるので、送信時の versionId が返れば適用していない:
-  ブロックを外し、失敗（`failed`）として扱う（再び push できる。outcome の error には `"notApplied"` の印が付き、`isNotAppliedError` が true）。
-  別の versionId（他のクライアントの書き込みでも動く）や pull の失敗なら結果不明のまま。この確認はクライアントが送信時にサーバーの最新にいたことを前提にし、
-  遅れていた（他のクライアントが先に書き込んでいた）場合は `resolveUnknown` か follow し直しでしか解けない。
-  その後にアプリが呼んだその Entity の pull でも同じ確認をする（応答がまだ来ていないタイムアウトした request は、まだ適用され得るので pull では解除しない）。
-  delete の確認では、`NotFound` なら削除済みとして unfollow し、Entity があれば versionId によらず削除されていない（失敗）。
-- Transport 自身のタイムアウト（`NetworkFailed` で reject）は通常の送信失敗として repush の対象になるため、タイムアウトは `requestTimeoutMs` で設定する。
-- 結果が分からないままの場合は、`client.resolveUnknown({ entityName, id }, mode)` で明示的に解く（Redux: `actions.resolveUnknown(...)`、React: `useResolveUnknown`）。
-  `"retry"` はブロックと結果不明の error を消す（commits は残り、再び push できる。二重適用の危険を受け入れる）。`"discard"` は加えて、その push が送った commits を除いてから pull する
-  （適用されなかった可能性を受け入れる）。結果不明の記録があれば、どちらも系譜を新しくするので（記録が無ければ error を消すだけ）、まだ届いていない遅れた成功応答はその commits を確定済みとして記録する（再送しない）。
-  または、Entity をサーバーから取り直して follow し直す（新しい系譜になり、push できるようになる。結果不明の error も消える）。
-- ブロックの記録はプロセス内のメモリだけにある。アプリを再起動すると失われ、ブロックも外れる。
-- pull はできるが、サーバーが適用済みだった場合、結果が分かるまでその操作は head に二重に見える。
-- pull のタイムアウトは reject（`type: "NetworkFailed"`、`REQUEST_TIMEOUT_ERROR_PREFIX`、`isRequestTimeoutError`）。遅れた応答は無視する。
-- delete のタイムアウトは `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error（`isDeleteResultUnknownError`）を記録する。結果が分かるまで（push と同じ条件）、
-  その系譜の push は送信せず同じ prefix の error を記録する。delete の成功（時間内でも遅れても）は、送信時と同じ系譜の場合だけ unfollow する
-  （途中で follow し直した Entity は、その後の commits を失わないよう残す）。
-- `requestTimeoutMs` はサーバーの push ロック待ち（最悪およそ 3.0〜3.8 秒、ADR-0009）より長くすること。短いと、ロック待ちの push が結果不明になる。
+- **A push timeout means "unknown result"**. The server may have applied it. The operation ends (the tag is removed and the promise resolves).
+  An error starting with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` (`type: "InvalidData"`, detected with `isPushResultUnknownError(error)`) is recorded and the commits are kept. They are not put into `unreachedCommits`.
+  **Do not commit again because of this error** (it would apply twice).
+- Until the result is known, push / commitAndPush / pushAndCommit / repush for that entity are not sent, and an error with the same prefix is recorded.
+  The result becomes known when the late response is a **well-formed success response** (applied) or a **server error indicating it was not applied** (`isNotAppliedError`).
+  These are processed the same way as an in-time response (on success, the commits are confirmed and removed; on a server error, the commits can be pushed again).
+  When the result becomes known and nothing is blocking the entity any more, the "unknown" result errors recorded for that entity (from the timeout and refused pushes), if
+  still in `state.error`, are cleared (the same happens after the response of a push processed in time).
+- If the late response is a **failure created on the client side** (`NetworkFailed`, a `SyntaxError` from failing to read a 502 / 504 HTML page as JSON, etc.),
+  a server error that does not indicate the result, or a malformed response, the result remains unknown. The block continues, and nothing is put into `unreachedCommits` (an "unknown" result error is recorded).
+- **Server marks**: the server (`@phenylene/rest-api` / `@phenylene/central-state`) attaches to `detail.writeResult` of the error of a failed request either
+  `"notApplied"` (a failure before writing, or a failure that could be rolled back) or `"unknown"` (a failure after writing) (readable with `writeResultOf(error)`).
+  `"notApplied"` is a failure (can be pushed again) even if the type is `InternalServer`.
+- **An `"unknown"` mark, an unmarked `InternalServer` (old server) and a malformed response are "unknown" results even without `requestTimeoutMs`**. An "unknown" result error is recorded,
+  pushes for that entity are refused, and **it is checked immediately with a pull**. The server advances the version for each operation it applies, so if the versionId at the time of sending is returned, it was not applied:
+  the block is lifted and it is treated as a failure (`failed`) (it can be pushed again; the outcome's error carries the `"notApplied"` mark, and `isNotAppliedError` is true).
+  A different versionId (which also moves with other clients' writes) or a failed pull leaves the result unknown. This check assumes the client was at the server's latest version when sending;
+  if it was behind (another client had written first), it can be resolved only with `resolveUnknown` or by following again.
+  The same check is also done on a later pull of that entity called by the app (a timed-out request whose response has not arrived yet may still be applied, so a pull does not lift it).
+  For a delete check, `NotFound` means it was deleted and the entity is unfollowed; if the entity exists, it was not deleted (a failure) regardless of versionId.
+- The transport's own timeout (rejecting with `NetworkFailed`) is a normal send failure and subject to repush, so set the timeout with `requestTimeoutMs`.
+- If the result stays unknown, resolve it explicitly with `client.resolveUnknown({ entityName, id }, mode)` (Redux: `actions.resolveUnknown(...)`; React: `useResolveUnknown`).
+  `"retry"` clears the block and the "unknown" result error (the commits remain and can be pushed again; this accepts the risk of double application). `"discard"` additionally removes the commits that push sent, then pulls
+  (accepting the possibility that they were not applied). If there is an "unknown" result record, both start a new lineage (if there is no record, they only clear the error), so a late success response that has not arrived yet records those commits as confirmed (they are not resent).
+  Alternatively, fetch the entity from the server again and follow it again (this starts a new lineage and allows pushing; the "unknown" result error is also cleared).
+- The block record exists only in in-process memory. It is lost when the app restarts, and the block is lifted too.
+- Pulling is possible, but if the server had already applied the operation, it appears twice in head until the result is known.
+- A pull timeout rejects (`type: "NetworkFailed"`, `REQUEST_TIMEOUT_ERROR_PREFIX`, `isRequestTimeoutError`). The late response is ignored.
+- A delete timeout records an error with `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` (`isDeleteResultUnknownError`). Until the result is known (under the same conditions as push),
+  pushes of that lineage are not sent, and an error with the same prefix is recorded. A successful delete (in time or late) unfollows the entity only if it is in the same lineage as at the time of sending
+  (an entity followed again in the meantime is kept so that its later commits are not lost).
+- Make `requestTimeoutMs` longer than the server's push lock wait (about 3.0–3.8 seconds in the worst case, ADR-0009). If it is shorter, pushes waiting for the lock become "unknown" results.
 
-error の判定には prefix の代わりに `isPushResultUnknownError` / `isDeleteResultUnknownError` / `isFollowUpPullError` /
-`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` を使える（`state.error` のような plain object も受け付ける）。
-`isNotAppliedError` / `writeResultOf` は outcome の error（や reject の値）に使う。`state.error` には `detail` が入らないので印は読めない
-（`state.error` に記録されたサーバーの error は、push / delete については常に「適用していない」。結果不明なら結果不明の error が記録される）。
+Instead of the prefixes, you can use `isPushResultUnknownError` / `isDeleteResultUnknownError` / `isFollowUpPullError` /
+`isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` to classify errors (they also accept plain objects such as `state.error`).
+Use `isNotAppliedError` / `writeResultOf` on the outcome's error (or the rejection value). `state.error` does not contain `detail`, so the marks cannot be read from it
+(a server error recorded in `state.error` for push / delete always means "not applied"; for an unknown result, an "unknown" result error is recorded).
 
-### VersionDiff の購読
+### Subscribing to VersionDiffs
 
 ```ts
 const stop = subscribeVersionDiffs(webSocketClient, client, { pullOnNeedsPull: true });
 ```
 
-`VersionDiffSubscriber`（`PhenylWebSocketClient` など）が受け取る diff を `client.patch`（または `SyncEngine.patch`）に流す。
-サーバーが push / updateById で発行する diff は `operation` を持たないので、そのままでは何も変わらない。
-`pullOnNeedsPull: true` を指定すると、適用できず versionId が遅れたままの Entity を pull する。opt-in で、自分の push の diff が応答より先に届いた場合も 1 回 pull する。
-pull 中に届いた diff は、終了後に高々 1 回の pull にまとめる。pull の失敗は `onError`（省略時は `console.error`）に渡す。
-`VersionDiffSubscriber` には listener を外す口が無いので、戻り値の `stop()` は listener を無効にする
-（`PhenylWebSocketClient` は listener を 1 つしか持たず、後から `subscribeVersionDiff` すると置き換わる）。
+Feeds the diffs received by a `VersionDiffSubscriber` (`PhenylWebSocketClient`, etc.) into `client.patch` (or `SyncEngine.patch`).
+Diffs issued by the server on push / updateById have no `operation`, so on their own they change nothing.
+With `pullOnNeedsPull: true`, entities whose diffs could not be applied and whose versionId stays behind are pulled. This is opt-in, and it also pulls once when the diff of your own push arrives before the response.
+Diffs that arrive during a pull are coalesced into at most one pull after it finishes. Pull failures are passed to `onError` (default `console.error`).
+`VersionDiffSubscriber` has no way to remove a listener, so the returned `stop()` disables the listener
+(`PhenylWebSocketClient` holds only one listener, and a later `subscribeVersionDiff` replaces it).
 
-## SyncEngine を直接使う
+## Using SyncEngine directly
 
 ```ts
 import { SyncEngine } from "@phenylene/sync-client";
 
 const engine = new SyncEngine<TypeMap, W>({
-  transport, // RestApiClient<TM> の push / pull / login / logout / delete
+  transport, // push / pull / login / logout / delete of RestApiClient<TM>
   getState, // () => LocalStateOf<TM>
-  writer, // { apply(ops): W; reset(): W } — 同期的に状態を更新する
-  // createOperationId, // 省略可: commit の Operation ID の生成（ADR-0007）
-  // requestTimeoutMs, // 省略可: リクエストのタイムアウト（ADR-0009）
-  // operationIdDedup, // 省略可: "auto"（既定）/ "on" / "off"（ADR-0012）
+  writer, // { apply(ops): W; reset(): W } — updates the state synchronously
+  // createOperationId, // optional: generation of commit operation IDs (ADR-0007)
+  // requestTimeoutMs, // optional: request timeout (ADR-0009)
+  // operationIdDedup, // optional: "auto" (default) / "on" / "off" (ADR-0012)
 });
 
 await engine.follow({ entityName: "user", entity, versionId });
 await engine.commitAndPush({ entityName: "user", id, operation }, tag);
 ```
 
-同期の規則は `docs/architecture.md` §3 と `docs/synchronization.md` を参照。
+For the synchronization rules, see `docs/architecture.md` §3 and `docs/synchronization.md`.

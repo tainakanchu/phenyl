@@ -90,5 +90,5 @@ The type of the password is not checked: a non-string value is passed to
 Check the type in `validate` to accept strings only.
 
 `$unset` of the password or a parent of it is allowed. A name containing an escaped dot (`"auth\\.password"`)
-works with memory-db only. See "パスワードの暗号化の修正" in `docs/migration.md`
+works with memory-db only. See "Password encryption fixes" in `docs/migration.md`
 of the repository for the history of these rules.

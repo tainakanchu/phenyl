@@ -74,17 +74,17 @@ adapter should pull from the current `versionId`.
 
 `head` is recomputed after every change to `origin` or `commits`.
 
-## 競合の検出（ADR-0015）
+## Conflict detection (ADR-0015)
 
-通知のための純関数です。どちらを勝たせるかは決めません（サーバーは受け取った順に適用し、push は最新版の上に適用されます）。
+Pure functions for notification. They do not decide which side wins (the server applies operations in the order it receives them, and a push is applied on top of the latest version).
 
 | Function | Description |
 | --- | --- |
-| `changedPaths(op)` | 更新操作が変更するパス（ドット記法、`a[0].b` は `a.0.b`）。演算子なしは `$set`、`$rename` は元と改名先の両方。不正な入力は無視し、例外を投げない |
-| `pathsOverlap(a, b)` | 同じパスか、セグメント単位の接頭辞（`a.b` と `a.b.c` は重なる、`a.bc` とは重ならない） |
-| `overlappingPaths(local, remote)` | 互いに重なる両側のパス（ソート済み・重複なし）。空なら両者は可換 |
-| `removeOwnOperations(incoming, own)` | サーバー由来の操作から自分の操作（エコー）を順序つき部分列として取り除く。正規化・JSON 経由で比較し、自分の操作をまとめた 1 操作（VersionDiff）も取り除く |
-| `classifyRebase({ local, incoming, own? })` | `samePath`（重なったパス）/ `rebased`（重なりなし）/ `undefined`（ローカル操作か他者の操作がない） |
+| `changedPaths(op)` | Paths changed by an update operation (dot notation; `a[0].b` becomes `a.0.b`). An operation without an operator is treated as `$set`; `$rename` yields both the source and the new name. Invalid input is ignored and no exception is thrown |
+| `pathsOverlap(a, b)` | Same path, or a prefix by segment (`a.b` overlaps `a.b.c` but not `a.bc`) |
+| `overlappingPaths(local, remote)` | Paths on both sides that overlap each other (sorted, no duplicates). If empty, the two sides commute |
+| `removeOwnOperations(incoming, own)` | Removes your own operations (echoes) from the server-originated operations as an ordered subsequence. Compares after normalization and through JSON, and also removes a single operation that combines your own operations (VersionDiff) |
+| `classifyRebase({ local, incoming, own? })` | `samePath` (overlapping paths) / `rebased` (no overlap) / `undefined` (no local operations or no operations from others) |
 
 ## Caveats
 

@@ -11,7 +11,7 @@
   - `@phenylene/memory-db`: deleting by an id containing `.` or `[n]` no longer removes whatever value sits at that path (`"a.name"` used to delete the `name` field of entity `a`). It deletes only when the object at the position where `insertOne` stores that id has the same `id`; a nested object of another entity with that `id` (for example `child` in `{ id: "a", child: { id: "a.child" } }`) is still deleted. How such ids are stored is unchanged.
   - `@phenylene/mongodb`: an empty-string id deletes by id (0 when nothing matches); a `null` / `undefined` id deletes nothing and returns 0, instead of throwing or deleting by `where`.
 
-  See "小さなバグ修正と公開型の厳格化" in the migration guide (`docs/migration.md` in the repository).
+  See "Small bug fixes and stricter public types" in the migration guide (`docs/migration.md` in the repository).
 
 - d14274f: Compile to ES2022 (still CommonJS) instead of ES5, and require Node.js 20 or later (`engines.node: ">=20"`).
 
@@ -19,7 +19,7 @@
   - Environments that cannot run ES2022 (old browsers, some React Native / Hermes setups) need to transpile `node_modules/@phenylene/*`.
   - The declaration files no longer contain `/// <reference types="node" />`; install `@types/node` when you use the Node.js-specific types (for example of `@phenylene/http-server`).
 
-  See "ツールチェーン刷新で変わる配布物" in the migration guide (`docs/migration.md` in the repository).
+  See "Distributed artifacts changed by the toolchain overhaul" in the migration guide (`docs/migration.md` in the repository).
 
 - d6edb58: Publish ES modules next to CommonJS. `require` keeps loading the CommonJS build in `lib/` (`main` and `types` are unchanged); `import` (Node.js and bundlers) loads the ES module build in `lib/esm/`, with its own declarations, through new `exports` conditions.
 
@@ -31,7 +31,7 @@
   - `@phenylene/websocket-client`: `types` named a file that was never built, and the `browser` map named sources that were not published. Both now name the published files (the browser build uses the global `WebSocket`).
   - `@phenylene/http-client`: the nonexistent `global-fetch.js` is no longer listed in `files`.
 
-  See "ES modules と CommonJS の両方の出力" in the migration guide (`docs/migration.md` in the repository).
+  See "Both ES modules and CommonJS output" in the migration guide (`docs/migration.md` in the repository).
 
 - d14274f: Upgrade the MongoDB Node.js driver from 4.x to `^7.10.1` and require Node.js `>=20.19.0`.
 
@@ -41,7 +41,7 @@
   - MONGODB-AWS authentication needs `@aws-sdk/credential-providers`.
   - Fixed: `sort` by `id` now sorts by `_id`, and bracket paths in `sort` (`items[0].n`) are converted to dot notation; both used to leave the results unsorted.
 
-  Deploy this version before upgrading an Atlas cluster to MongoDB 8.0. See "`@phenylene/mongodb`: MongoDB ドライバの更新" in the migration guide (`docs/migration.md` in the repository) and ADR-0013.
+  Deploy this version before upgrading an Atlas cluster to MongoDB 8.0. See "`@phenylene/mongodb`: MongoDB driver update" in the migration guide (`docs/migration.md` in the repository) and ADR-0013.
 
 - e5df5c3: Breaking: the packages are published under the `@phenylene` npm scope. Every `@phenyl/<name>` package is now `@phenylene/<name>` with the same suffix (for example `@phenyl/redux` → `@phenylene/redux`, `@phenyl/mongodb` → `@phenylene/mongodb`). The `@phenyl/*` packages on npm are not updated by this release; the last version there stays 4.x.
 

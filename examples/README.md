@@ -6,7 +6,7 @@ Examples of authentication, express and redux.
 You can execute each examples.
 See src/index.ts of each examples for details
 
-> 注意: examples は旧ツールチェーン（yarn / ts-node）のまま更新されておらず、現在の pnpm workspace からは動作確認していない。
+> Note: the examples have not been updated from the old toolchain (yarn / ts-node) and have not been verified against the current pnpm workspace.
 
 ```sh
 cd ./authentication # or express, redux

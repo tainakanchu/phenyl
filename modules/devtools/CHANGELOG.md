@@ -14,7 +14,7 @@
   - `@phenylene/websocket-client`: `types` named a file that was never built, and the `browser` map named sources that were not published. Both now name the published files (the browser build uses the global `WebSocket`).
   - `@phenylene/http-client`: the nonexistent `global-fetch.js` is no longer listed in `files`.
 
-  See "ES modules と CommonJS の両方の出力" in the migration guide (`docs/migration.md` in the repository).
+  See "Both ES modules and CommonJS output" in the migration guide (`docs/migration.md` in the repository).
 
 - e5df5c3: Breaking: the packages are published under the `@phenylene` npm scope. Every `@phenyl/<name>` package is now `@phenylene/<name>` with the same suffix (for example `@phenyl/redux` → `@phenylene/redux`, `@phenyl/mongodb` → `@phenylene/mongodb`). The `@phenyl/*` packages on npm are not updated by this release; the last version there stays 4.x.
 
