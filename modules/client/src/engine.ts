@@ -1655,6 +1655,18 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         )
       );
     }
+    const reportApplied = () => {
+      if (!this.devtools.active) return;
+      this.instrument(() => {
+        this.devtools.queue({
+          type: "transaction",
+          phase: "applied",
+          commits: planned,
+          data: commits.map((c) => c.operation),
+        });
+        this.devtools.flush();
+      });
+    };
     let written: W;
     try {
       written = this.writer.apply(ops);
@@ -1668,19 +1680,11 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
               ?.commitIds ?? []
           ).includes(operationId)
         );
+      // The batch landed: it is reported as applied like any other.
+      if (applied) reportApplied();
       throw new TransactionWriteError(applied, error, planned);
     }
-    if (this.devtools.active) {
-      this.instrument(() => {
-        this.devtools.queue({
-          type: "transaction",
-          phase: "applied",
-          commits: planned,
-          data: commits.map((c) => c.operation),
-        });
-        this.devtools.flush();
-      });
-    }
+    reportApplied();
     return written;
   }
 
