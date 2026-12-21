@@ -1,0 +1,31 @@
+---
+"@phenylene/api-explorer": major
+"@phenylene/central-state": major
+"@phenylene/sync-client": major
+"@phenylene/devtools": major
+"@phenylene/express": major
+"@phenylene/http-client": major
+"@phenylene/http-rules": major
+"@phenylene/http-server": major
+"@phenylene/interfaces": major
+"@phenylene/lambda-adapter": major
+"@phenylene/memory-db": major
+"@phenylene/mongodb": major
+"@phenylene/react": major
+"@phenylene/redux": major
+"@phenylene/rest-api": major
+"@phenylene/standards": major
+"@phenylene/state": major
+"@phenylene/sync-core": major
+"@phenylene/utils": major
+"@phenylene/websocket-client": major
+"@phenylene/websocket-server": major
+---
+
+Breaking: the packages are published under the `@phenylene` npm scope. Every `@phenyl/<name>` package is now `@phenylene/<name>` with the same suffix (for example `@phenyl/redux` → `@phenylene/redux`, `@phenyl/mongodb` → `@phenylene/mongodb`). The `@phenyl/*` packages on npm are not updated by this release; the last version there stays 4.x.
+
+The framework-independent sync engine, which had not been published as `@phenyl/client`, is released as `@phenylene/sync-client` (subpath `@phenylene/sync-client/in-memory` for the in-memory transport).
+
+To migrate, replace the package names in `package.json` and in imports, and install all of the packages at the same version. The version continues from 4.x (this release is 5.0.0). Runtime identifiers are unchanged, so data, wire messages and Redux actions are compatible: the `_PhenylMeta` fields, the action types (`phenyl/...`), the error types and the `Symbol.for` keys. `@phenylene/api-explorer` still uses the published `@phenyl/api-explorer-client` 4.2.0.
+
+The full name mapping is in the migration guide (`docs/migration.md` in the repository).
