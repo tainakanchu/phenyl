@@ -1,36 +1,36 @@
-# ADR-0004: 操作の同一性と冪等性は現行プロトコルでは保証できないことを明示する
+# ADR-0004: State explicitly that operation identity and idempotency cannot be guaranteed by the current protocol
 
-- Status: Superseded by ADR-0012（Phase 6 で実装）
+- Status: Superseded by ADR-0012 (implemented in Phase 6)
 - Date: 2026-12-17
 
 ## Context
 
-現行プロトコル（`PushCommand = { entityName, id, versionId, operations }`）には操作 ID がない。
-サーバー（`central-state` の `PhenylEntityClient.push`）は versionId による競合検出も重複排除も行わず、
-受け取った operations をそのままサーバー上の最新 Entity に適用する。
+The current protocol (`PushCommand = { entityName, id, versionId, operations }`) has no operation ID.
+The server (`PhenylEntityClient.push` in `central-state`) does neither conflict detection by versionId nor deduplication;
+it applies the received operations as they are to the latest Entity on the server.
 
-このため次のケースはクライアント単独では確実に判定できない（`docs/synchronization.md` 参照）。
+Therefore the client alone cannot reliably determine the following cases (see `docs/synchronization.md`).
 
-- サーバー保存成功後に応答が失われた（タイムアウト・切断）push の再送
-- 同一 Entity への並行 push
+- Re-sending a push whose response was lost (timeout / disconnect) after the server saved it successfully
+- Concurrent pushes to the same Entity
 
 ## Decision
 
-- Phase 1 では、クライアント側で回避できるもの（同一 Entity の push 直列化、古い応答の破棄）を実装・設計する。
-- 「結果不明」の push は自動再送してよいものではない、という制約をドキュメントと API で明示する（現行 `repush` は二重適用し得る）。
-- 確実な冪等性は Phase 6 のプロトコル拡張とする。案:
-  - クライアントが operation ごとに ID（UUID）を生成し、`PushCommand.operationIds?: string[]` として送る（追加フィールドのため旧サーバーは無視できる）。
-  - サーバーは `_PhenylMeta.versions[].opId` に記録し、既知の opId を含む push を「適用済み」として扱う。
-  - `PushCommandResult` に `appliedOperationIds` を追加する。
-- sp2 の `UpdateOperation` 自体の形式は変えない（ID は operation の外側に持つ）。
+- In Phase 1, implement and design what can be avoided on the client side (serializing pushes to the same Entity, discarding old responses).
+- Make explicit, in the documentation and the API, the constraint that an "unknown" push is not something that may be re-sent automatically (the current `repush` can apply twice).
+- Reliable idempotency is left to a protocol extension in Phase 6. Proposal:
+  - The client generates an ID (UUID) per operation and sends them as `PushCommand.operationIds?: string[]` (an added field, so old servers can ignore it).
+  - The server records them in `_PhenylMeta.versions[].opId` and treats a push containing a known opId as "already applied".
+  - Add `appliedOperationIds` to `PushCommandResult`.
+- The format of sp2's `UpdateOperation` itself does not change (the ID is kept outside the operation).
 
-## 実装（Phase 6）
+## Implementation (Phase 6)
 
-案は ADR-0012 で実装した。案との違い: `opId` は `_PhenylMeta.versions[]` に記録し、既知の ID が**コマンドの先頭部分**の場合だけ飛ばして残りを適用する
-（それ以外のパターン・窓の外の base は何も適用せず `"unknown"` で拒否）。応答には `appliedOperationIds` に加えて `duplicateOperationIds` を付け、
-何かを飛ばした場合は Entity 全体を返す。クライアントは信頼できる ID（ADR-0007）だけを送り、サーバーが重複排除することを応答で確かめてから結果不明の push を再送する。
+The proposal was implemented in ADR-0012. Differences from the proposal: `opId` is recorded in `_PhenylMeta.versions[]`, and known IDs are skipped, with the rest applied, only when they form **a leading part of the command**
+(any other pattern, or a base outside the window, applies nothing and is rejected with `"unknown"`). In addition to `appliedOperationIds`, the response carries `duplicateOperationIds`,
+and if anything was skipped, the whole Entity is returned. The client sends only trustworthy IDs (ADR-0007), and re-sends an unknown push only after confirming from a response that the server deduplicates.
 
 ## Consequences
 
-- Phase 1〜5 の間、非冪等操作の「結果不明」状態はアプリケーションに通知する必要がある。
-- サーバー・クライアント双方の段階的アップデートが可能（新フィールドは optional）。
+- Throughout Phases 1–5, the "unknown" state of non-idempotent operations must be reported to the application.
+- Both server and client can be updated in stages (the new fields are optional).

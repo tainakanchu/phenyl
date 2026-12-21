@@ -1,167 +1,167 @@
-# ADR-0015: 競合の分類と通知
+# ADR-0015: Classifying and notifying conflicts
 
-- Status: Implemented（Phase 6）
+- Status: Implemented (Phase 6)
 - Date: 2026-12-19
-- Related: ADR-0002（純粋な sync-core）、ADR-0003（古い応答の扱い）、ADR-0009（結果不明の push / delete）、ADR-0011（Redux-backed client）、
-  ADR-0012（Operation ID による重複排除）、ADR-0014（永続化）
+- Related: ADR-0002 (pure sync-core), ADR-0003 (handling stale responses), ADR-0009 (unknown push / delete results), ADR-0011 (Redux-backed client),
+  ADR-0012 (deduplication by operation ID), ADR-0014 (persistence)
 
 ## Context
 
-当初の要求（§5.4）は、同期で起きる事象を次のように区別し、すべてを Last Write Wins で片付けないことである:
+The original requirement (§5.4) is to distinguish the events that occur during synchronization as follows, and not to settle all of them with Last Write Wins:
 
-- (a) 自動で rebase できる変更
-- (b) 同じプロパティへの競合
-- (c) 削除済み Entity への変更
-- (d) Authorization による拒否
-- (e) Validation による拒否
-- (f) 結果不明の操作
+- (a) Changes that can be rebased automatically
+- (b) Conflicts on the same property
+- (c) Changes to a deleted Entity
+- (d) Rejection by authorization
+- (e) Rejection by validation
+- (f) Operations with an unknown result
 
-現行のプロトコルでは、サーバーは push された操作を**最新版の上に適用する**（サーバー側 rebase。`versionId` による競合検出はしない）。
-push 応答の `operations`（masterOps）は、push の base から最新版までの他者の操作である。クライアントは pull / push の結果の上に
-未送信の commits を載せ直す（sync-core）。つまり (a) と (b) は現状すでに「サーバーの受信順」で解決されていて、区別されていないのは
-**それをアプリに伝える手段**だった。(c)〜(f) は `state.error`（一つの枠）、`*WithOutcome` の outcome、`isFollowUpPullError` などの
-述語で個別に読めたが、Entity ごとの構造化された分類はなかった。
+In the current protocol, the server **applies pushed operations on top of the latest version** (server-side rebase; no conflict detection by `versionId`).
+The `operations` of a push response (masterOps) are other clients' operations from the push's base up to the latest version. The client rebases
+its unsent commits onto the result of a pull / push (sync-core). In other words, (a) and (b) are already resolved today "in the order the server receives them"; what was missing was
+**a way to tell the app about it**. (c)–(f) could be read individually via `state.error` (a single slot), the outcome of `*WithOutcome`, and predicates such as `isFollowUpPullError`,
+but there was no structured per-Entity classification.
 
 ## Decision
 
-### 通知であって解決ではない
+### Notification, not resolution
 
-ライブラリは勝者を決めない。サーバーの受信順（push は他者の操作の後に適用される）がそのまま結果であり、ライブラリは
-「自分の操作が他者の並行な操作と同じパスに触れた」ことを**通知**するだけである。どう扱うか（そのままにする・ローカルを捨てる・
-修正の commit をする）はアプリが選ぶ。LWW のような自動解決を入れない理由:
+The library does not pick a winner. The order in which the server receives operations (a push is applied after other clients' operations) is the result as is, and the library only
+**notifies** that "our operation touched the same path as a concurrent operation by someone else". How to handle it (leave it, discard the local changes,
+make a corrective commit) is chosen by the app. Reasons for not adding automatic resolution such as LWW:
 
-- サーバー側 rebase の意味（受信順）を変えずに済む。ワイヤプロトコル・Redux の action・LocalState の形は変えない。
-- 「同じパス」は意味上の競合の必要条件でしかない（`$inc` 同士は可換、別パスでも意味上は衝突しうる）。ライブラリが判定できるのは
-  パスの重なりまでで、解決方針はドメインに依存する。
-- 自動解決は失われた変更を見えなくする。通知なら、アプリは差分を見せて利用者に選ばせられる。
+- The meaning of server-side rebase (order of receipt) does not need to change. The wire protocol, the Redux actions and the shape of LocalState do not change.
+- "The same path" is only a necessary condition for a semantic conflict (`$inc`s commute with each other, and different paths can still conflict semantically). What the library can determine is
+  path overlap; the resolution policy depends on the domain.
+- Automatic resolution hides lost changes. With a notification, the app can show the difference and let the user choose.
 
-### 分類（`SyncConflictKind` と `rebased`）
+### Classification (`SyncConflictKind` and `rebased`)
 
-| §5.4 | 種類 | 検出 |
+| §5.4 | Kind | Detection |
 |---|---|---|
-| (a) | `rebased`（通知のみ。競合として保持しない） | 他者の操作とローカルの操作が重ならない |
-| (b) | `samePath`（`paths`） | 他者の操作とローカルの操作の変更パスが重なる（下記） |
-| (c) | `deleted` | 追従中の Entity の push / pull / delete に、サーバーが NotFound を返した |
-| (d) | `unauthorized`（`reason`） | Unauthorized → `"unauthenticated"`、Forbidden → `"forbidden"` |
-| (e) | `invalid` | メッセージが `"Validation Failed."` で始まるサーバーエラー（型を問わない）、またはその他の BadRequest |
-| (f) | `unknown`（`reason`） | 結果不明の push / delete（ADR-0009）、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト |
+| (a) | `rebased` (notification only; not kept as a conflict) | Other clients' operations and local operations do not overlap |
+| (b) | `samePath` (`paths`) | The changed paths of other clients' operations and local operations overlap (below) |
+| (c) | `deleted` | The server returned NotFound to a push / pull / delete of a followed Entity |
+| (d) | `unauthorized` (`reason`) | Unauthorized → `"unauthenticated"`, Forbidden → `"forbidden"` |
+| (e) | `invalid` | A server error whose message starts with `"Validation Failed."` (whatever its type), or any other BadRequest |
+| (f) | `unknown` (`reason`) | An unknown push / delete result (ADR-0009), an unknown write of the push result, a failed pull after a push, a pull timeout |
 
-エラーの分類（`classifySyncFailure`）は既存の述語とエラーの型だけを使い、この順で判定する: 結果不明 → Validation → NotFound →
-Unauthorized / Forbidden → その他の BadRequest → それ以外は競合ではない（NetworkFailed は再送の対象で、競合ではない）。
-`at: "server"` でないエラーは型で分類しない（クライアントが作ったエラーはサーバーについて何も示さない）。
-`authorize` が false を返したときサーバーは Unauthorized（"Authorization Required."）を返すので、セッション切れと権限不足は
-ワイヤ上で区別できない。権限不足を区別したいアプリは、定義から Forbidden を投げる。
+Error classification (`classifySyncFailure`) uses only the existing predicates and error types, and decides in this order: unknown result → Validation → NotFound →
+Unauthorized / Forbidden → other BadRequest → anything else is not a conflict (NetworkFailed is subject to re-sending, not a conflict).
+Errors not `at: "server"` are not classified by type (an error created by the client shows nothing about the server).
+When `authorize` returns false, the server returns Unauthorized ("Authorization Required."), so an expired session and insufficient permissions
+cannot be distinguished on the wire. Apps that want to distinguish insufficient permissions throw Forbidden from their definitions.
 
-### 変更パスと重なり（sync-core、純関数）
+### Changed paths and overlap (sync-core, pure functions)
 
-- `changedPaths(op)`: sp2 の全 16 演算子（`allUpdateOperators`。それ以外の `$` キー、例えばクエリの `$and` は何も変えない。
-  配列の operand も無視）。演算子なしは `$set`。`$rename` は元のパスと改名先の両方。sp2 の改名先は同じ親の下の**文字どおりのキー**
-  （パスではない）なので、`{ "a.b": "x.y" }` の改名先は `a` のキー `"x.y"`。
-  パスは `parseDocumentPath` でセグメントに分けて正規化する（`a[0].b` と `a.0.b` は同じ。数字でない添字 `a[x]` は何も変えない）。
-  出力はドット記法で、セグメント中の `.`・`\`・`[`・`]` はバックスラッシュでエスケープする（`a\.b` は一つのキー `"a.b"`。`a.x\.y`。
-  改名先 `"c[0]"` は添字ではなくキーなので `a.c\[0\]` で、`a.c` とは重ならない）。`a[` のような壊れた括弧（`a[0`・`a[0]b`・`a]` も）や、
-  読むと例外を投げる operand（getter・Proxy）は何も変えない（他の operand のパスは残る。例外は投げない）。
-- `pathsOverlap`: 同じパスか、セグメント単位の接頭辞（`a.b` と `a.b.c` は重なる、`a.bc` とは重ならない）。
-- `overlappingPaths(local, remote)`: 両側の重なったパス。空なら両者は可換（property test: どちらの順で適用しても同じ文書）。
+- `changedPaths(op)`: all 16 sp2 operators (`allUpdateOperators`; other `$` keys, such as the query `$and`, change nothing.
+  Array operands are also ignored). No operator means `$set`. `$rename` gives both the original path and the new name. In sp2, the new name is a **literal key** under the same parent
+  (not a path), so the new name of `{ "a.b": "x.y" }` is the key `"x.y"` of `a`.
+  Paths are split into segments with `parseDocumentPath` and normalized (`a[0].b` and `a.0.b` are the same; a non-numeric index `a[x]` changes nothing).
+  Output is in dot notation, with `.`, `\`, `[` and `]` inside a segment escaped with a backslash (`a\.b` is the single key `"a.b"`; `a.x\.y`.
+  The new name `"c[0]"` is a key, not an index, so it is `a.c\[0\]` and does not overlap `a.c`). Broken brackets such as `a[` (also `a[0`, `a[0]b`, `a]`) and
+  operands that throw when read (getters, Proxies) change nothing (the paths of other operands remain; no exception is thrown).
+- `pathsOverlap`: the same path, or a segment-wise prefix (`a.b` and `a.b.c` overlap; `a.bc` does not).
+- `overlappingPaths(local, remote)`: the overlapping paths on both sides. If empty, the two commute (property test: applying them in either order gives the same document).
 
-### 自分の操作のエコーを除く
+### Excluding echoes of our own operations
 
-サーバーから来る「他者の操作」には、自分の操作が混ざることがある: 古くなった push の後の pull（自分の push を含む）、送信中の
-push の VersionDiff、結果不明の push の後の pull、適用済みかもしれない操作を再送した push の masterOps。同じフィールドを
-二度編集しただけで競合と報告しないよう、`removeOwnOperations` で自分の操作を除く。自分の操作は、サーバーが一つのクライアントの
-操作を送信順に適用することを使って順序つき部分列として除き、VersionDiff の 1 操作が自分の操作をまとめたもの
-（`mergeUpdateOperations`）ならそれも除く。比較は正規化した JSON コピーで行う。
+The "other clients' operations" coming from the server can include our own operations: a pull after a stale push (containing our push), the VersionDiff of a push
+being sent, a pull after an unknown push, and the masterOps of a push that re-sent operations that may already have been applied. So that merely editing the same field
+twice is not reported as a conflict, `removeOwnOperations` removes our own operations. Our own operations are removed as an ordered subsequence, using the fact that the server applies one client's
+operations in the order sent; if one operation of a VersionDiff is a merge of our own operations
+(`mergeUpdateOperations`), it is removed as well. Comparison is done on normalized JSON copies.
 
-比較は値によるので、他者の操作が自分の操作と同じ（両方が同じフィールドに `$inc {n: 1}`）と自分のものとして除かれ、報告されない。
-そのため除去は、応答が自分の操作を本当に含みうる経路だけで行う:
+The comparison is by value, so if someone else's operation is the same as ours (both `$inc {n: 1}` on the same field), it is removed as ours and not reported.
+Therefore the removal is done only on paths where the response can really contain our own operations:
 
-- push 応答の masterOps は「push の base から push の直前まで」の操作である（`Versioning.createPushCommandResult`）。base は
-  クライアントが最後に追いついた版で、適用済みと分かっている自分の操作はすべて含むので、通常の push では masterOps に自分の操作は
-  無い。**通常経路では除去しない**（同じ `$inc` 同士も `samePath` として報告される）。
-- 例外は、base より後に適用済みかもしれない操作を再送する push だけ: 結果不明の push がある Entity の push（重複排除する
-  サーバーでは重複があれば応答は Entity 全体で判定しないが、重複排除しないノードは二度適用する）、`resolveUnknown(entity, "retry")`
-  の後の push（確定するまで）、確定済み commit を除いた後の追いつき pull が失敗した push（除いた確定済みの操作）。このときだけ
-  送った操作（後者は確定済みの操作）を除く。
-- pull・VersionDiff・古くなった push の後の pull は送った操作を含みうるので、送信中・結果不明・確定済みで commits に残る（F1）
-  自分の操作を除く。この範囲では、自分の操作と同じ他者の操作は報告されない。
-- 重複排除しないサーバーで、失敗と見なした（NetworkFailed など）が実は適用されていた push を再送すると、エコーは他者の操作として
-  `samePath` と報告される（その操作は二度適用されている、H7）。
+- The masterOps of a push response are the operations "from the push's base up to just before the push" (`Versioning.createPushCommandResult`). The base is
+  the version the client last caught up to, and includes all of our operations known to be applied, so in an ordinary push the masterOps contain none of our operations.
+  **No removal on the ordinary path** (identical `$inc`s are also reported as `samePath`).
+- The only exception is a push that re-sends operations that may have been applied after the base: a push for an Entity with an unknown push (on a deduplicating
+  server, if there are duplicates the response is the whole Entity and is not checked, but a node that does not deduplicate applies them twice), a push after `resolveUnknown(entity, "retry")`
+  (until confirmed), and a push whose catch-up pull after removing confirmed commits failed (the removed, confirmed operations). Only then are
+  the sent operations (in the last case, the confirmed operations) removed.
+- A pull, a VersionDiff, and a pull after a stale push can contain sent operations, so our own operations that are being sent, unknown, or confirmed but still in commits (F1)
+  are removed. Within this scope, someone else's operation identical to ours is not reported.
+- With a server that does not deduplicate, if a push that was considered failed (NetworkFailed etc.) but was actually applied is re-sent, the echo is reported as someone else's operation,
+  `samePath` (that operation has been applied twice, H7).
 
-engine が「自分の操作」とするもの: 送信中の push、結果不明の push、確定済みだが commits に残っているもの（F1）。push は
-先頭の commit から送り、送信中・ブロック中はその lineage で commit が取り除かれないので、送った commits は先頭部分である。
-古い lineage のもの（再 follow で残った commits）は信頼できる ID で見つける。
+What the engine considers "our own operations": pushes being sent, unknown pushes, and those confirmed but still in commits (F1). A push
+sends from the first commit, and while sending / blocked, commits are not removed in that lineage, so the sent commits are a leading part.
+Those of an old lineage (commits left after a re-follow) are found by trustworthy ID.
 
-### どこで検出するか（engine）
+### Where detection happens (engine)
 
-| 経路 | ローカル | サーバーの操作 | source |
+| Path | Local | Server operations | source |
 |---|---|---|---|
-| push 応答（通常経路） | 送った操作 + 送信中に積まれた commits | 応答の `operations`（masterOps） | `push` |
-| push 応答（古い応答の後の pull） | 送った操作 + 残っている commits | pull の `operations` | `push` |
-| pull | すべての commits（送信済みで結果不明のものを含む） | pull の `operations` | `pull` |
-| VersionDiff（`patch`） | すべての commits（送信中の push のものを含む）と送信中の `pushAndCommit` の操作 | diff の `operation` | `patch` |
+| push response (ordinary path) | The sent operations + commits added while sending | The response's `operations` (masterOps) | `push` |
+| push response (pull after a stale response) | The sent operations + remaining commits | The pull's `operations` | `push` |
+| pull | All commits (including sent ones with an unknown result) | The pull's `operations` | `pull` |
+| VersionDiff (`patch`) | All commits (including those of the push being sent) and the operation of a `pushAndCommit` being sent | The diff's `operation` | `patch` |
 
-送った操作は、サーバーが他者の操作の後に適用した（または適用する）ので比較に含める。重なりに**まだ push していない commits** が
-関わるときは `keepLocal` / `discardLocal` を勧め、送った操作だけのとき（サーバーが既に他者の後に適用した）は `dismiss` だけを勧める。
+The sent operations are included in the comparison, because the server applied (or will apply) them after the other clients' operations. When the overlap involves **commits not yet pushed**,
+`keepLocal` / `discardLocal` are recommended; when it involves only sent operations (the server has already applied them after the others), only `dismiss` is recommended.
 
-全体の Entity を返す応答（`hasEntity: 1`、`pulled` の無い pull）には操作が無いので判定しない（origin の差分から推測しない）。
-engine は既に観測している結果を分類するだけで、同期のロジックは増やさない。通知のために request・書き込み・action を増やさない。
+Responses that return the whole Entity (`hasEntity: 1`, a pull without `pulled`) have no operations, so nothing is decided (no inference from the diff of origin).
+The engine only classifies results it already observes, and adds no synchronization logic. It adds no requests, writes or actions for notification.
 
-### 通知 API と保持
+### Notification API and retention
 
-- `client.onSyncEvent(listener)`: すべての事象（競合と `rebased`）。種類・Entity・tag・`paths`・`reason`・整形したエラー
-  （`type` / `at` / `message` / `writeResult` だけ。stack と `detail` は含めない）・推奨する解決（`resolutions`）。
-  pull の失敗には pull 側の解決を勧める（`unauthorized`: `reauthenticate` → `pull`、forbidden なら `unfollow`。`invalid`: `pull`）。
-  pull の失敗の `unauthorized` / `invalid` は、その Entity の pull が成功すると消える。
-- 失敗の競合は追従中の Entity についてだけ保持する（追従していない Entity の delete の失敗などは、消す契機が無いので保持しない。
-  `state.error` には従来どおり記録する）。
-- `client.getConflicts(entityName?, id?)` / `subscribeConflicts(listener)`: 現在の競合。Entity と種類ごとに最新の一つ。
-  ただし `unauthorized` / `invalid` / `unknown` は側ごと（pull の側と、push / delete の側）に一つ: 拒否された pull が拒否された
-  push の競合（とその解決の候補）を上書きせず、その後に pull が成功しても、拒否された commits が残る間は push の側の競合は消えない。
-  変わるまで同じ凍結した配列を返す（`useSyncExternalStore` 用）。`dismissConflict(entity, kind?)` で消す。
-- 事象は、それに対応する LocalState の書き込みの**直後**に配る（engine が書き込みを計算する間はキューに積み、書き込みの後に
-  flush）。listener が読む LocalState は事象と一致し、listener が始めた操作が engine の読み取りと書き込みの間に入らない。
-  listener の例外は報告され（既定は `console.error`、`onSyncListenerError` で変更）、操作は続く。
-- `state.error` の一つの枠の意味は変えない（同じエラーは従来どおり記録される）。
+- `client.onSyncEvent(listener)`: all events (conflicts and `rebased`). Kind, Entity, tag, `paths`, `reason`, a formatted error
+  (only `type` / `at` / `message` / `writeResult`; no stack or `detail`), and recommended resolutions (`resolutions`).
+  For pull failures, pull-side resolutions are recommended (`unauthorized`: `reauthenticate` → `pull`, or `unfollow` if forbidden; `invalid`: `pull`).
+  `unauthorized` / `invalid` from a pull failure disappear when a pull of that Entity succeeds.
+- Failure conflicts are kept only for followed Entities (e.g. a failed delete of a non-followed Entity is not kept, because nothing would ever clear it;
+  it is recorded in `state.error` as before).
+- `client.getConflicts(entityName?, id?)` / `subscribeConflicts(listener)`: the current conflicts. The latest one per Entity and kind.
+  However, `unauthorized` / `invalid` / `unknown` are kept one per side (the pull side, and the push / delete side): a rejected pull does not overwrite the conflict of a rejected
+  push (and its candidate resolutions), and even if a pull then succeeds, the push-side conflict does not disappear while the rejected commits remain.
+  The same frozen array is returned until it changes (for `useSyncExternalStore`). Cleared with `dismissConflict(entity, kind?)`.
+- Events are delivered **right after** the corresponding LocalState write (while the engine computes the write, they are queued, and they are flushed after
+  the write). The LocalState a listener reads matches the event, and an operation started by a listener does not get between the engine's read and write.
+  Exceptions in listeners are reported (default `console.error`; changed with `onSyncListenerError`), and the operation continues.
+- The meaning of the single `state.error` slot does not change (the same errors are recorded as before).
 
-**保持はメモリだけで、LocalState には入れない。** 理由:
+**Retention is in memory only, not in LocalState.** Reasons:
 
-- 競合は観測した応答から導いた通知で、再起動後に同じ事象は再現できない（`unknown` のブロック自体がメモリ上の記録、ADR-0009）。
-  永続化すると、再起動後の実際の状態と合わない通知が残る。
-- LocalState・Redux の action を変えないので、互換性テスト（golden・3 経路の差分テスト）がそのまま成り立つ。
-  `phenyl/conflict` のような action は作らない（Redux DevTools に事象を流したいアプリは `onSyncEvent` で dispatch すればよい）。
-- 再起動後に必要な情報（未送信の commits、`unreachedCommits`）は既に永続化されている（ADR-0014）。
+- A conflict is a notification derived from observed responses, and the same event cannot be reproduced after a restart (the `unknown` block itself is an in-memory record, ADR-0009).
+  If persisted, notifications that do not match the actual state after the restart would remain.
+- LocalState and the Redux actions do not change, so the compatibility tests (golden, the 3-path differential test) hold as they are.
+  No action such as `phenyl/conflict` is created (apps that want to feed events to Redux DevTools can dispatch them from `onSyncEvent`).
+- The information needed after a restart (unsent commits, `unreachedCommits`) is already persisted (ADR-0014).
 
-競合が消える時: 種類ごとに「もう成り立たない」と engine が分かった時（push が確定 → 失敗の競合と、まだ push していない commits についての
-`samePath`（`keepLocal` を勧めるもの。その push が送った）、pull が成功 → `deleted` と
-pull で解消する `unknown`、ブロックが解けた → 結果不明の `unknown`）、Entity の lineage が更新された時（follow・unfollow・
-delete・`resolveUnknown`・logout・reset）、`dismissConflict`。サーバーが既に適用した push についての `samePath` は通知なので、確定した push では消えない。
-listener の例外の報告先は `onSyncListenerError`（`createClient` / `createRedux` / `SyncEngine` のオプション）。
+When conflicts disappear: when the engine knows, per kind, that it "no longer holds" (a push is confirmed → failure conflicts, and `samePath` about commits not yet pushed
+(the ones recommending `keepLocal`; that push sent them); a pull succeeds → `deleted`, and `unknown` that a pull resolves;
+a block is lifted → the unknown-result `unknown`), when the Entity's lineage is renewed (follow, unfollow,
+delete, `resolveUnknown`, logout, reset), and on `dismissConflict`. `samePath` about a push the server has already applied is a notification, so it does not disappear when the push is confirmed.
+Listener exceptions are reported to `onSyncListenerError` (an option of `createClient` / `createRedux` / `SyncEngine`).
 
-### 解決の補助（アプリが明示的に呼ぶ）
+### Resolution helpers (called explicitly by the app)
 
-既存の操作の組み合わせで、新しい action は作らない（両 front-end で同じ）:
+Combinations of existing operations; no new actions are created (the same for both front-ends):
 
-| 補助 | 意味 |
+| Helper | Meaning |
 |---|---|
-| `keepLocal(entity)` | commits をそのまま push する。サーバーは他者の操作の後に適用する（何もマージしない）。`samePath` は push が確定した時に消える（失敗・拒否なら残る） |
-| `discardLocal(entity)` | ローカルの commits を捨てて、サーバーの状態を取る: 確定済みの origin / versionId で follow し直し（lineage を更新するので、競合・結果不明のブロック・`unreachedCommits` の項目も消える。送信中の応答は古い lineage のものとして扱われる）、pull する。結果不明の push はサーバーで適用されているかもしれない。`deleted` には使わない（pull が NotFound）: unfollow する |
-| `retryPush(entity, { acceptDoubleApply? })` | 失敗の競合を消して push し直す（再ログイン後など）。結果不明の push / delete があるときは、既定では暗黙に諦めない: サーバーが重複排除を証明済みなら安全な再送として送り（ADR-0012）、そうでなければ push は拒否され（outcome `unknown`）、`unknown` の競合は残る。`acceptDoubleApply: true` のときだけ先に `resolveUnknown(entity, "retry")` を呼ぶ（重複排除しないサーバーでは二重適用されうる、ADR-0009） |
-| `resolveUnknown` / `pull` / `unfollow` / `dismissConflict` | 既存 |
+| `keepLocal(entity)` | Pushes the commits as they are. The server applies them after the other clients' operations (nothing is merged). `samePath` disappears when the push is confirmed (remains on failure / rejection) |
+| `discardLocal(entity)` | Discards the local commits and takes the server's state: re-follows with the confirmed origin / versionId (this renews the lineage, so conflicts, unknown-result blocks and `unreachedCommits` entries also disappear; responses in flight are treated as belonging to the old lineage), then pulls. An unknown push may have been applied on the server. Not for `deleted` (the pull gives NotFound): unfollow instead |
+| `retryPush(entity, { acceptDoubleApply? })` | Clears the failure conflict and pushes again (after re-login, etc.). If there is an unknown push / delete, by default it does not give up implicitly: if the server has proven deduplication, it sends as a safe re-send (ADR-0012); otherwise the push is refused (outcome `unknown`) and the `unknown` conflict remains. Only with `acceptDoubleApply: true` does it first call `resolveUnknown(entity, "retry")` (with a server that does not deduplicate, this may apply twice, ADR-0009) |
+| `resolveUnknown` / `pull` / `unfollow` / `dismissConflict` | Existing |
 
-React では `useConflicts(entityName?, id?)`。
+In React, `useConflicts(entityName?, id?)`.
 
 ## Consequences
 
-- 追加のみ: ワイヤプロトコル・Redux の action・LocalState の形・`state.error`・outcome は変わらない。
-- 通知はプロセスをまたがない。再起動直後の未送信 commits については、次の push / pull で改めて検出される。
-- `samePath` はパスの重なりであって意味上の競合ではない（`$inc` 同士（同じ値の `$inc` 同士も）、配列への `$push` 同士も報告される）。
-  ただし pull・VersionDiff では、送信済みの自分の操作と同じ他者の操作はエコーとして除かれ報告されない。
-  逆に、全体の Entity を返す応答では検出しない。
-- 古い push 応答の後の pull で他者の操作が見えるのは、その pull が持ってきた範囲だけ。その間に VersionDiff で適用された他者の
-  操作は `patch` の時点で（送信中の push の commits とも）比較される。
-- 確定した push は、まだ push していない commits についての `samePath` を消す。`push({ until })` で一部だけ送った場合、残りの commits に
-  ついての通知も消える（次の push・pull で改めて検出される）。
-- `catchUpAfterDiscardedPush`（再 follow で破棄した成功応答の追いつき pull）と、確定済み commit を除いた後の pull は分類しない（lineage が
-  変わった後・自分の確定済みの操作だけを扱うため）。push 後の処理の想定外の例外（`state.error` に記録されるもの）も分類しない。
-- 自分の操作の除去は同一の操作の比較による。サーバーが操作を書き換える（定義の normalize など）と、エコーが他者の操作に
-  見え、`samePath` が過剰に報告されうる（解決は通知を消すだけで、データは変わらない）。
+- Additive only: the wire protocol, the Redux actions, the shape of LocalState, `state.error` and outcomes do not change.
+- Notifications do not cross processes. Unsent commits right after a restart are detected again on the next push / pull.
+- `samePath` is path overlap, not a semantic conflict (`$inc` vs `$inc` (even with the same value), and `$push` vs `$push` on an array, are also reported).
+  However, in pulls and VersionDiffs, someone else's operation identical to our sent operation is removed as an echo and not reported.
+  Conversely, nothing is detected for responses that return the whole Entity.
+- Other clients' operations visible in the pull after a stale push response are only those within the range that pull brought. Other clients' operations applied via VersionDiff in the meantime
+  are compared at `patch` time (including against the commits of the push being sent).
+- A confirmed push clears `samePath` about commits not yet pushed. If only part was sent with `push({ until })`, notifications about the remaining commits
+  also disappear (they are detected again on the next push / pull).
+- `catchUpAfterDiscardedPush` (the catch-up pull for a success response discarded by a re-follow) and the pull after removing confirmed commits are not classified (because they deal only with
+  the state after the lineage changed / our own confirmed operations). Unexpected exceptions in post-push processing (those recorded in `state.error`) are not classified either.
+- Removal of our own operations relies on comparing identical operations. If the server rewrites operations (a definition's normalize, etc.), echoes look like
+  other clients' operations, and `samePath` may be over-reported (resolving only clears the notification; the data does not change).

@@ -1,94 +1,93 @@
-# ADR-0007: クライアント内部の Operation ID を LocalState に持たせる
+# ADR-0007: Keep the client's internal operation IDs in LocalState
 
-- Status: Implemented（Phase 2）
+- Status: Implemented (Phase 2)
 - Date: 2026-12-18
 - Related: ADR-0002, ADR-0003, ADR-0004
 
 ## Context
 
-commit の同一性は現在「参照一致 → deep equal」で判定し、系譜（generation / epoch）で誤認を防いでいる。
-それでも次の問題が残る（`synchronization.md` §8, §9）。
+Commit identity is currently determined by "reference equality → deep equal", and misidentification is prevented by lineage (generation / epoch).
+Even so, the following problems remain (`synchronization.md` §8, §9).
 
-- N3: `phenyl/reset` 直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される。
-- H8 / N4: `unreachedCommits` が件数（`commitCount`）で管理されており、再 follow 後に古いエントリが残る、別の commit を指す、などが起きる。
-- redux-persist 等で永続化・復元すると参照が失われ、判定が deep equal のみに頼る。
-- Phase 6 のプロトコル拡張（サーバー側重複排除、ADR-0004）には、クライアントが操作ごとに安定した ID を持っている必要がある。
+- N3: if `phenyl/replace(saved state)` is done right after `phenyl/reset`, commits that were being sent are restored and re-sent, and applied twice on the server.
+- H8 / N4: `unreachedCommits` is managed by count (`commitCount`), so after a re-follow old entries remain, or point to different commits, and so on.
+- When state is persisted and restored with redux-persist etc., references are lost and the check relies on deep equal alone.
+- The Phase 6 protocol extension (server-side deduplication, ADR-0004) requires the client to have a stable ID for each operation.
 
-選択肢:
+Options:
 
-1. LocalState の `LocalEntityInfo` に optional な `commitIds?: string[]` を追加する。
-2. ID をエンジン内部のメモリ（WeakMap 等）のみに持つ（復元後は失われる）。
-3. Phase 6 まで導入しない。
+1. Add an optional `commitIds?: string[]` to `LocalEntityInfo` in LocalState.
+2. Keep IDs only in the engine's internal memory (a WeakMap etc.; lost after a restore).
+3. Do not introduce them until Phase 6.
 
 ## Decision
 
-選択肢 1 を採用する。
+Adopt option 1.
 
-- `LocalEntityInfo` に `commitIds?: string[]` を追加する。`commits` と同じ長さ・同じ順序で、各 commit のクライアント生成 ID を持つ。
-- sp2 の `UpdateOperation`（`commits` の要素）自体の形式は変えない。
-- ID の無い既存データ（旧バージョンで永続化された状態）は読み込み時・最初の遷移時に補完する。補完した ID は「同一性が確認できない」ものとして扱い、従来どおり deep equal + 系譜で判定する。
-- ID は wire には出さない（Phase 6 まで）。`PushCommand` は変えない。（Phase 6 で `PushCommand.operationIds` として送るようになった。ADR-0012）
-- ID の生成は副作用なので sync-core（純粋関数）には入れず、エンジン側で生成して sync-core には引数として渡す。
-- `unreachedCommits` は将来 ID ベースに置き換える（件数は互換性のため併存）。
+- Add `commitIds?: string[]` to `LocalEntityInfo`. It has the same length and order as `commits`, and holds the client-generated ID of each commit.
+- The format of sp2's `UpdateOperation` (the elements of `commits`) itself does not change.
+- Existing data without IDs (state persisted by an old version) is filled in on load / on the first transition. Filled-in IDs are treated as "identity cannot be confirmed", and are checked, as before, by deep equal + lineage.
+- IDs do not go on the wire (until Phase 6). `PushCommand` does not change. (From Phase 6 they are sent as `PushCommand.operationIds`; ADR-0012.)
+- Generating an ID is a side effect, so it is not put in sync-core (pure functions); the engine generates IDs and passes them to sync-core as arguments.
+- `unreachedCommits` will be replaced with an ID-based scheme in the future (the count stays alongside for compatibility).
 
 ## Consequences
 
-- LocalState の形式は「追加のみ」の変更で、旧形式の状態はそのまま読める。新形式を旧バージョンで読んだ場合 `commitIds` は無視される（ただし旧バージョンが commits を変更すると長さがずれるため、補完処理は長さ不一致も扱う）。
-- N3、H8 / N4 を ID 判定で解消できる見込み。
-- Phase 6 で同じ ID を `PushCommand` の optional フィールドとして送れば、サーバー側重複排除（H7 の解決）に接続できる。✅ ADR-0012 で実装。
+- The LocalState format change is "additive only", and state in the old format can be read as is. If the new format is read by an old version, `commitIds` is ignored (but if the old version changes commits, the lengths diverge, so the fill-in process also handles length mismatches).
+- N3 and H8 / N4 are expected to be solved by ID checks.
+- If the same IDs are sent in Phase 6 as an optional field of `PushCommand`, this connects to server-side deduplication (the solution to H7). ✅ Implemented in ADR-0012.
 
-## Implementation notes（Phase 2 で実装）
+## Implementation notes (implemented in Phase 2)
 
-- **データ**: `LocalEntityInfo.commitIds?: string[]`、`UnreachedCommit.commitIds?: string[]`（いずれも optional・追加のみ）。
-  `PushCommand`（wire）は変えない。
-- **sync-core（純粋）**: `commit(s, op, id)`、`planPush` は `ids` も返す、`applyPushResult(s, { baseVersionId, operations, ids }, result)`。
-  state と送信の両方に ID があれば ID で照合する（先頭一致を ID で判定。stale 経路では、送信した信頼できる ID を持つ commit を位置によらず除く）。
-  どちらかに ID が無い場合は従来どおり参照一致 → deep equal。ID の無い state からは ID の無い state が返る（differential test の分類は不変）。
-- **legacy ID**: `ensureCommitIds(s, makeId)` は、`commitIds` が無い・長さが `commits` と違う場合に `"legacy-"` で始まる ID を振る。
-  legacy ID は一意だが「同じ commit を二度補完すると別の ID になる」ため、**別物と判定する根拠にはしない**（legacy が絡む比較は deep equal に戻る）。
-  公開 `LocalStateUpdater.commit` / `revert` は、その Entity の `commitIds` が揃っていれば整列を保ち（`commit` は新しい legacy ID を `$push`、
-  `revert` は除いた commit と同じ位置の ID を除く。ID-F1: 他の commit の ID、特に確定済み ID レジストリにある ID を保つ）、揃っていなければ `$unset` する
-  （検証レビュー N1(a)。以前は `revert` → `commit` で長さだけが戻り、整列の崩れた ID が残った）。`commit` の ID を信頼できる ID にしないのは、
-  出力（値）が 2 回 dispatch されると同じ ID の commit が 2 つでき、1 回の確定で両方が除かれ得るため。
-  それでも、長さを保ったまま整列が崩れる変更（旧バージョンが `revert` してから `commit` する、アプリが LocalState を自分で書き換える等）は長さでは検出できない。多重防御として、
-  **既知の (ID, 操作) と矛盾する ID**（送信した ID・確定済み ID と同じ ID が、その操作と参照一致・deep equal・JSON コピー同士の deep equal のいずれでも等しくない commit に付いている）を見つけた時点で、
-  その state の ID を一切信用しない（ID では何も確定せず deep equal に戻り、遷移結果からは `commitIds` を外す → 次の読み込みで legacy ID が振り直される）。
-  矛盾が観測されない整列崩れ（ID が別の commit に付いていても、その commit が送信・確定済みの操作と deep equal）は従来の deep equal と同じ扱いになる。
-  JSON コピー同士の比較を入れたのは、JSON の往復で値が変わる操作（`Date`、`undefined` を含む等）が、永続化から復元した後に自分の ID と「矛盾」して
-  全 ID が信用されなくなり、確定済みの commit を deep equal で照合できずに再送していたため（検証レビュー N1。以前この注記は「deep equal に戻るだけ」としていたが、
-  それは二重適用を意味した）。JSON 化できない操作（BigInt・循環参照）では deep equal の判定（矛盾）を残す: 誤った「矛盾」は ID 導入前の deep equal の挙動に戻るだけだが、
-  誤った「一致」は ID だけで送っていない commit を除き得る（消失）ため。
-- **生成**: `SyncEngine` / `createClient` / `createRedux`・`createMiddleware` の `createOperationId` オプション
-  （既定は `crypto.randomUUID()`、無ければ `crypto.getRandomValues()` の 22 文字、それも無ければ時刻 + プロセス内カウンタ + `Math.random()`。
-  `randomStringWithTimeStamp()` は時刻を計算しながら `Math.random()` の文字だけを返すため使わない。action の tag 生成に使われているので変更はしない）。
-  Redux の tag は `ActionCreator` が生成するため、`createTag` 相当のオプションは Redux には設けない。
-  ID は engine が生成し、Redux の action payload は変えない。`LocalStateUpdater` の公開 API のシグネチャは変えない（engine は内部の builder を使う）。
-  出力は `commit` / `revert` に `entities.<name>.<id>.commitIds` のキー（`$push` / `$set` / `$unset` のいずれか）が加わるだけ（追加のみ。上記、docs/migration.md）。
-  push / repush は network request の書き込みと同じ assign で legacy ID を永続化する。
-- **確定済み ID レジストリ**: engine はサーバーが適用したことが分かっている push の信頼できる ID を、送った操作と組にして Entity ごと（`entityName` + `id`）にメモリに保持する。
-  上限は Entity ごとに直近 1000 件だが、**追加中の push の ID と、その Entity の commits に残っている ID は追い出さない**（上限を超えて持つことがある）。
-  Entity の数は既定 1000 に制限し、超えたら記録が最も古い Entity から忘れるが、追加中の Entity と LocalState に commits のある Entity は忘れない（検証レビュー N4）。
-  別の Entity にコピーされた commit（`phenyl/replace` 等）はその Entity では確定済みとみなさない。
-  commit が確定済みとみなされるのは、ID が一致し**かつ操作が記録した操作と等しい**（参照一致・deep equal・JSON コピー同士の deep equal）場合だけ。ID が一致して操作が違う commit があれば、その state の ID は信用しない（何も除かない）。
-  記録するのは、形の正しい成功応答（`hasEntity` に応じて `entity` / `operations` があり、`versionId` が文字列か null）を受けた時点（書き込みの前。書き込みが着地しなくても残る: F1）と、
-  系譜規則で破棄した成功応答（reset をまたいだ N3 など）。形の正しくない応答は「適用されたか不明」として何も記録せず、commits を残して error を記録する（破棄した系譜の応答なら記録しない）。
-  push / commitAndPush / pushAndCommit / repush は送信内容を決める前に、レジストリにある ID の commit を除き、その Entity を pull する
-  （stale 応答後と同じ `pullUntilApplied` で、1 回の assign。pull が失敗しても除去し、「push 成功・後続 pull 失敗」の error を tag で記録）。
-  除去の書き込みが着地しなかった場合は送信しない。公開の pull も、応答を適用するときにレジストリにある commit を除く（head が二重に数えない）。
-  除去後の push の `until` は、除去後に残っている commits の先頭から数える（送るのは高々 `until` 件）。
-  除去の pull が失敗して記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）で同じ Entity の push が適用されたときに消す（その error で tag も一致する場合のみ。repush の別 Entity のエントリでは消さない）。
-  その対応（tag → Entity）は、その操作がその Entity について終わった時点（repush は全エントリの終了時）と logout / reset で忘れる（検証レビュー N4）。
-  - push 応答の書き込みの効果が観測できない（`phenyl/replace` で tag が既に無い）まま writer が例外を投げた場合、error の message に
-    `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` を付ける（検証レビュー N3）。push はサーバーで適用済みなので、アプリはこの error で再 commit してはならない。
-  - push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない（検証レビュー N2。二重適用・消失があり得る。ID 導入前と同じ。
-    docs/synchronization.md §7）。
-  - レジストリはメモリのみ: アプリの再起動で空になる。再起動をまたぐ「応答消失後の再送」（H7）は Phase 6 のプロトコル拡張（ID を wire に載せたサーバー側重複排除）で扱う。
-  - logout / reset をまたいでも消さない: ID は commit ごとに一意なので、どこから戻ってきた commit（reset 後の `phenyl/replace` 等）でも、
-    その ID を持つ commit はサーバーが適用した当の commit であり、再送してはならない。サーバーの事実であってセッションの状態ではない。
-- **unreachedCommits**: NetworkFailed で失敗した push は送信した commit の ID を記録する（既存エントリに無い ID のみ。`commitCount` はその数）。
-  repush は ID で残っている commit を送り（先頭からその最後の commit までの prefix）、ID が全て無くなったエントリは送信せずに除く。
-  ただし除くのは state の ID が揃っていて信用できる（この読み込みで legacy に振り直しておらず、legacy ID も含まない）場合だけで、
-  そうでなければ（公開 `LocalStateUpdater.commit` で legacy ID が加わった・`commitIds` が外れた、旧バージョンが書いた等）エントリの `commitCount` 件を先頭から送る（従来の件数ベース）。
-  `commitIds` の無いエントリ（旧バージョンが書いたもの、永続化されていない legacy ID）は従来どおり件数で扱う。
-  follow / followAll / setSession・login（user あり）はその Entity のエントリを除く（N4。Phase 6 から、setSession・login は user の Entity に commits があれば除かない: ADR-0014）。
-
+- **Data**: `LocalEntityInfo.commitIds?: string[]`, `UnreachedCommit.commitIds?: string[]` (both optional, additive only).
+  `PushCommand` (wire) does not change.
+- **sync-core (pure)**: `commit(s, op, id)`, `planPush` also returns `ids`, `applyPushResult(s, { baseVersionId, operations, ids }, result)`.
+  If both the state and the sent data have IDs, matching is done by ID (the leading match is determined by ID; on the stale path, commits that carry a trustworthy ID that was sent are removed regardless of position).
+  If either lacks IDs, it is reference equality → deep equal as before. A state without IDs yields a state without IDs (the classification in the differential test is unchanged).
+- **Legacy IDs**: `ensureCommitIds(s, makeId)` assigns IDs starting with `"legacy-"` when `commitIds` is missing or its length differs from `commits`.
+  Legacy IDs are unique, but "filling in the same commit twice gives different IDs", so they are **never used as grounds for judging two commits to be different** (comparisons involving legacy IDs fall back to deep equal).
+  The public `LocalStateUpdater.commit` / `revert` keep the alignment if that Entity's `commitIds` is complete (`commit` does `$push` of a new legacy ID;
+  `revert` removes the ID at the same position as the removed commit. ID-F1: the IDs of other commits, especially IDs in the confirmed-ID registry, are kept), and do `$unset` if it is not complete
+  (verification review N1(a). Previously, `revert` → `commit` restored only the length, leaving misaligned IDs). The reason the ID from `commit` is not made a trustworthy ID is that
+  if the output (a value) is dispatched twice, two commits with the same ID are created, and a single confirmation could remove both.
+  Even so, changes that break alignment while keeping the length (an old version doing `revert` and then `commit`, the app rewriting LocalState itself, etc.) cannot be detected by length. As defence in depth,
+  as soon as **an ID that contradicts a known (ID, operation) pair** is found (an ID equal to a sent ID or a confirmed ID is attached to a commit that is not equal to that operation by reference equality, deep equal, or deep equal between JSON copies),
+  none of the IDs in that state are trusted (nothing is confirmed by ID, it falls back to deep equal, and `commitIds` is removed from the transition result → legacy IDs are reassigned on the next load).
+  Misalignment where no contradiction is observed (an ID is attached to a different commit, but that commit is deep equal to the sent / confirmed operation) is treated the same as the previous deep equal behaviour.
+  The comparison between JSON copies was added because operations whose values change in a JSON round trip (containing `Date`, `undefined`, etc.) "contradicted" their own IDs after being restored from persistence,
+  so that none of the IDs were trusted, and confirmed commits could not be matched by deep equal and were re-sent (verification review N1. This note previously said "it just falls back to deep equal",
+  but that meant double application). For operations that cannot be converted to JSON (BigInt, circular references), the deep-equal verdict (contradiction) is kept: a false "contradiction" only returns to the deep equal behaviour from before IDs were introduced,
+  whereas a false "match" could remove, by ID alone, a commit that was not sent (loss).
+- **Generation**: the `createOperationId` option of `SyncEngine` / `createClient` / `createRedux` and `createMiddleware`
+  (by default `crypto.randomUUID()`; if unavailable, 22 characters from `crypto.getRandomValues()`; if that is also unavailable, time + an in-process counter + `Math.random()`.
+  `randomStringWithTimeStamp()` is not used, because it computes the time but returns only the `Math.random()` characters. It is used to generate action tags, so it is not changed).
+  In Redux, tags are generated by `ActionCreator`, so Redux does not get an option equivalent to `createTag`.
+  The engine generates IDs, and the Redux action payload does not change. The signatures of the public `LocalStateUpdater` API do not change (the engine uses an internal builder).
+  The only change in output is that `commit` / `revert` gain an `entities.<name>.<id>.commitIds` key (one of `$push` / `$set` / `$unset`) (additive only; see above and docs/migration.md).
+  push / repush persist the legacy IDs in the same assign as the write of the network request.
+- **Confirmed-ID registry**: the engine keeps in memory, per Entity (`entityName` + `id`), the trustworthy IDs of pushes known to have been applied by the server, paired with the operations sent.
+  The limit is the most recent 1000 per Entity, but **the IDs of a push being recorded and the IDs still in that Entity's commits are not evicted** (so it may hold more than the limit).
+  The number of Entities is limited to 1000 by default; when exceeded, the Entity with the oldest record is forgotten first, but the Entity being recorded and Entities with commits in LocalState are not forgotten (verification review N4).
+  A commit copied to a different Entity (by `phenyl/replace` etc.) is not considered confirmed for that Entity.
+  A commit is considered confirmed only if the ID matches **and the operation is equal to the recorded operation** (reference equality, deep equal, or deep equal between JSON copies). If there is a commit whose ID matches but whose operation differs, the IDs of that state are not trusted (nothing is removed).
+  IDs are recorded when a well-formed success response is received (`entity` / `operations` present according to `hasEntity`, and `versionId` a string or null) (before the write; kept even if the write does not land: F1),
+  and for success responses discarded by the lineage rule (N3 across a reset, etc.). A malformed response is treated as "unknown whether applied": nothing is recorded, the commits are kept and an error is recorded (not recorded if the response belongs to a discarded lineage).
+  Before deciding what to send, push / commitAndPush / pushAndCommit / repush remove commits whose IDs are in the registry and pull that Entity
+  (with the same `pullUntilApplied` as after a stale response, in a single assign. Even if the pull fails, the removal is done, and a "push succeeded, follow-up pull failed" error is recorded under the tag).
+  If the write of the removal does not land, nothing is sent. The public pull also removes commits in the registry when applying its response (so head does not count them twice).
+  The `until` of a push after removal is counted from the head of the commits remaining after removal (at most `until` commits are sent).
+  The "push succeeded, follow-up pull failed" error recorded when the removal pull fails is cleared when a push of the same Entity by the same operation (same tag) is applied (only if the tag of that error also matches; an entry for a different Entity in repush does not clear it).
+  That mapping (tag → Entity) is forgotten when the operation finishes for that Entity (for repush, when all entries finish) and on logout / reset (verification review N4).
+  - If the writer throws while the effect of writing the push response cannot be observed (the tag is already gone due to `phenyl/replace`), the error message is prefixed with
+    `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` (verification review N3). The push has been applied on the server, so the app must not re-commit on this error.
+  - Rewriting or reverting that Entity's commits while its push is being sent is not supported (verification review N2. Double application and loss are possible, as before IDs were introduced.
+    docs/synchronization.md §7).
+  - The registry is in memory only: it is emptied when the app restarts. "Re-sending after a lost response" across a restart (H7) is handled by the Phase 6 protocol extension (server-side deduplication with IDs on the wire).
+  - It is not cleared across logout / reset: IDs are unique per commit, so wherever a commit comes back from (`phenyl/replace` after a reset, etc.),
+    a commit with that ID is the very commit the server applied, and must not be re-sent. This is a fact about the server, not session state.
+- **unreachedCommits**: a push that failed with NetworkFailed records the IDs of the commits sent (only IDs not already in an existing entry; `commitCount` is their number).
+  repush sends the commits that remain, by ID (the prefix from the head up to the last of them), and removes, without sending, entries all of whose IDs are gone.
+  However, it removes them only if the state's IDs are complete and trustworthy (not reassigned as legacy on this load, and containing no legacy IDs);
+  otherwise (legacy IDs added by the public `LocalStateUpdater.commit`, `commitIds` removed, written by an old version, etc.) it sends the entry's `commitCount` commits from the head (the previous count-based behaviour).
+  Entries without `commitIds` (written by an old version, or legacy IDs that were not persisted) are handled by count as before.
+  follow / followAll / setSession and login (with a user) remove that Entity's entries (N4. From Phase 6, setSession and login do not remove them if the user's Entity has commits: ADR-0014).

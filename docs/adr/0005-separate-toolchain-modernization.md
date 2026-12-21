@@ -1,29 +1,29 @@
-# ADR-0005: ツールチェーン刷新と同期アルゴリズム変更を分離する
+# ADR-0005: Separate toolchain modernization from synchronization algorithm changes
 
 - Status: Accepted
 - Date: 2026-12-17
 
 ## Context
 
-現状: yarn v1 workspace + turbo + lerna-lite、TypeScript 4.3、Jest 27 + ts-jest、ESLint 7、Prettier 2、CommonJS 出力、`.tool-versions` は Node 16。
-刷新候補: pnpm workspace、最新 TypeScript、Vitest、ESLint 9 (flat config)、Changesets、ESM。
+Current state: yarn v1 workspace + turbo + lerna-lite, TypeScript 4.3, Jest 27 + ts-jest, ESLint 7, Prettier 2, CommonJS output, Node 16 in `.tool-versions`.
+Modernization candidates: pnpm workspace, latest TypeScript, Vitest, ESLint 9 (flat config), Changesets, ESM.
 
-同期アルゴリズムの修正と同時にツールチェーンを入れ替えると、テスト結果の差分が「アルゴリズムの変化」なのか「ランナー・コンパイラの変化」なのか判別できなくなる。
+If the toolchain is replaced at the same time as the synchronization algorithm is fixed, it becomes impossible to tell whether a difference in test results is "a change in the algorithm" or "a change in the runner / compiler".
 
 ## Decision
 
-- Phase 1 の同期コア抽出は **既存ツールチェーン（Jest 27 / TS 4.3 / yarn v1）上で** 行う。新パッケージも同じ構成にする。
-- Property-based testing の `fast-check` のみ、目的が明確なため dev dependency として追加する。
-- ツールチェーン刷新は独立した PR 群として、次の順序で行う（各 PR で全テスト件数・結果が変わらないことを確認）:
-  1. Node 20+ / TypeScript 5.x（型エラーの修正のみ）
-  2. pnpm workspace（lockfile 移行のみ）
-  3. Vitest（Jest API 互換の範囲で機械的置換）
+- The Phase 1 extraction of the sync core is done **on the existing toolchain (Jest 27 / TS 4.3 / yarn v1)**. New packages use the same setup.
+- Only `fast-check`, for property-based testing, is added as a dev dependency, because its purpose is clear.
+- Toolchain modernization is done as a set of independent PRs, in the following order (each PR confirms that the total test count and results do not change):
+  1. Node 20+ / TypeScript 5.x (type error fixes only)
+  2. pnpm workspace (lockfile migration only)
+  3. Vitest (mechanical replacement within the range of Jest API compatibility)
   4. ESLint 9 / Prettier 3
-  5. Changesets（lerna-lite publish の置き換え）
-  6. ESM + CJS デュアル出力（公開パッケージの exports 設計を伴うため最後）
-- `@phenyl/api-explorer-client` は Node 22 でビルドできない（postcss の exports 問題）。刷新の対象外として隔離し、扱いは別途判断する。
+  5. Changesets (replacing lerna-lite publish)
+  6. ESM + CJS dual output (last, because it involves designing the exports of the published packages)
+- `@phenyl/api-explorer-client` cannot be built on Node 22 (a postcss exports problem). It is isolated and excluded from the modernization; how to handle it will be decided separately.
 
 ## Consequences
 
-- 当面、新規コードでは TS 4.3 の範囲の機能しか使えない（`satisfies` 等は不可）。
-- 変更前後のテスト比較が常に可能。
+- For the time being, new code can only use features within TS 4.3 (`satisfies` etc. are not available).
+- Test results before and after a change can always be compared.

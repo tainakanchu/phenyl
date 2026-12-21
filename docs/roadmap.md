@@ -1,142 +1,142 @@
-# ロードマップ
+# Roadmap
 
-状態: ✅ 完了 / 🟡 着手中 / ⬜ 未着手
+Status: ✅ done / 🟡 in progress / ⬜ not started
 
-初期案（プロジェクト依頼書 §10）からの変更点は「変更理由」に記す。
+Changes from the initial plan (project brief §10) are recorded under "Reason for change".
 
-## Phase 0 — 現状分析 ✅
+## Phase 0 — Analysis of the current state ✅
 
-- ✅ モジュールの責務・依存関係の把握（`current-architecture.md`）
-- ✅ 既存テストの実行（mongodb は `mongod` 不在のため未実行。api-explorer-client は Node 22 でビルド不可）
-- ✅ 公開 API の棚卸し（`compatibility.md`）
-- ✅ 同期アルゴリズムの分析と不具合の再現テスト（`synchronization.md`, `modules/redux/test/spec/sync-reliability*.test.ts`）
+- ✅ Understand module responsibilities and dependencies (`current-architecture.md`)
+- ✅ Run the existing tests (mongodb not run because `mongod` is absent; api-explorer-client cannot be built on Node 22)
+- ✅ Inventory of the public API (`compatibility.md`)
+- ✅ Analysis of the synchronization algorithm and tests reproducing its defects (`synchronization.md`, `modules/redux/test/spec/sync-reliability*.test.ts`)
 
-## Phase 1 — Core 抽出 🟡
+## Phase 1 — Core extraction 🟡
 
-- ✅ `@phenylene/sync-core` パッケージ（純粋関数。依存は `sp2` と `fast-deep-equal` のみ）
-- ✅ ユニットテスト・Property-based テスト・型テスト
-- ✅ Redux middleware の計算を `sync-core` に置き換え（action / LocalState 形式は維持）
-- ✅ 旧実装との差分テスト（differential test）
-- ✅ 同一 Entity の通信直列化（middleware 内の KeyedQueue）
-- ✅ 遅延応答の破棄: middleware 内の Entity ごとの generation（follow / followAll / setSession・login / unfollow / delete 成功 / logout / reset で更新）。世代が変わった後の push / pull の応答・失敗、delete の失敗は何も確定・記録しない（`phenyl/replace` は対象外）
-- ✅ stale push の後続 pull を先に行い、commit 除去と pull 結果を 1 回の assign で反映（中間状態の巻き戻り表示なし）
-- ✅ repush: Entity 不在のエントリは破棄、送るものが無いエントリは送信せず除去。unfollow / delete 成功で該当エントリを除去
+- ✅ `@phenylene/sync-core` package (pure functions; depends only on `sp2` and `fast-deep-equal`)
+- ✅ Unit tests, property-based tests, type tests
+- ✅ Replace the computations in the Redux middleware with `sync-core` (action / LocalState formats kept)
+- ✅ Tests comparing against the old implementation (differential test)
+- ✅ Serialization of requests for the same Entity (KeyedQueue in the middleware)
+- ✅ Discarding late responses: a generation per Entity in the middleware (updated by follow / followAll / setSession and login / unfollow / successful delete / logout / reset). After the generation changes, responses to and failures of push / pull, and failures of delete, confirm or record nothing (`phenyl/replace` is not covered)
+- ✅ For a stale push, do the follow-up pull first, and reflect the removal of commits and the pull result in a single assign (no intermediate state showing a rollback)
+- ✅ repush: discard entries whose Entity does not exist, and remove entries with nothing to send without sending them. Remove the matching entries on unfollow / successful delete
 
-## Phase 1.5 — ツールチェーン刷新（独立 PR 群）🟡
+## Phase 1.5 — Toolchain overhaul (independent PRs) 🟡
 
-変更理由: 同期アルゴリズムの変更と分離するため（ADR-0005）。Phase 1 の回帰テストが揃った後に行う。
-バージョンと順序は ADR-0006 で確定（Node 26 / TS 7 / pnpm / Vitest / oxlint）。各ステップでテスト名・結果の集合をベースラインと比較済み。
+Reason for change: to keep it separate from the changes to the synchronization algorithm (ADR-0005). Done after the Phase 1 regression tests are in place.
+Versions and order are fixed in ADR-0006 (Node 26 / TS 7 / pnpm / Vitest / oxlint). At each step, the set of test names and results was compared against the baseline.
 
-1. ✅ テストサーバーのポート固定（8080）解消（`listen(0)`。redux の `--runInBand` 不要に）
-2. ✅ pnpm workspace（pnpm 12、`workspace:^`、`pnpm import` で解決バージョン維持、api-explorer-client は除外・凍結）
-3. ✅ Vitest 5.1（`isolatedModules` 有効化、`"vitest"` から明示 import）
-4. ✅ Node 26（開発）/ 公開パッケージは `engines.node >=20`
-5. ✅ TypeScript 6.0（target ES2022、node16、CJS 出力維持、型のみの修正）→ ✅ TypeScript 7.0
-6. ✅ ESLint → oxlint（`lint` は検査のみ、`lint:fix` を追加）。✅ Prettier 3（一括整形は設定変更と別のコミット。`.git-blame-ignore-revs` に登録）
-7. ✅ CI（GitHub Actions）: pnpm + `.node-version`、lint / type-check / test（Node 26 + 22）、mongodb は Nix flake の dev shell（mongodb-ce 8.3.17、Nix store キャッシュ）。Actions 上で全ジョブ成功を確認（キャッシュなし / ありの 2 回）
-8. ✅ Changesets（lerna-lite を置き換え。全パッケージを一つの `fixed` グループで公開、公開は手動。ADR-0017、`docs/release.md`）
-9. ✅ ESM + CJS デュアル出力（`tsc` 2 回、`lib/` = CommonJS・`lib/esm/` = ES modules、状態を持つ client / react / redux は ESM から CommonJS を再 export。ADR-0018）
-10. ⬜ api-explorer-client の扱い（Vite 移行するか、凍結のままか）
+1. ✅ Removed the fixed test server port (8080) (`listen(0)`; redux no longer needs `--runInBand`)
+2. ✅ pnpm workspace (pnpm 12, `workspace:^`, resolved versions kept with `pnpm import`, api-explorer-client excluded and frozen)
+3. ✅ Vitest 5.1 (`isolatedModules` enabled, explicit imports from `"vitest"`)
+4. ✅ Node 26 (development) / `engines.node >=20` for published packages
+5. ✅ TypeScript 6.0 (target ES2022, node16, CJS output kept, type-only fixes) → ✅ TypeScript 7.0
+6. ✅ ESLint → oxlint (`lint` only checks; `lint:fix` added). ✅ Prettier 3 (the bulk reformat is in a separate commit from the configuration change; registered in `.git-blame-ignore-revs`)
+7. ✅ CI (GitHub Actions): pnpm + `.node-version`, lint / type-check / test (Node 26 + 22), mongodb in the Nix flake's dev shell (mongodb-ce 8.3.17, Nix store cache). Confirmed all jobs succeed on Actions (twice: without and with the cache)
+8. ✅ Changesets (replaces lerna-lite. All packages are published as one `fixed` group; publishing is manual. ADR-0017, `docs/release.md`)
+9. ✅ Dual ESM + CJS output (`tsc` twice, `lib/` = CommonJS and `lib/esm/` = ES modules; the stateful client / react / redux re-export CommonJS from ESM. ADR-0018)
+10. ⬜ What to do with api-explorer-client (migrate to Vite, or keep it frozen)
 
-## Phase 2 — Client 刷新 ✅
+## Phase 2 — Client overhaul ✅
 
-変更理由: Phase 1 の結果、sync engine に当たる機能（通信直列化、系譜、stale 応答、N1/N2 の追従 pull）は Redux middleware 内に完成していた。
-新しいエンジンを別に書くと「Redux と新 API で同期ロジックを重複させない」要件に反するため、middleware から**抽出**する。
-これにより当初 Phase 3 の中心だった「middleware を engine 上の薄い層へ」が前倒しで完了する。
+Reason for change: Phase 1 showed that the functionality of a sync engine (serialization of requests, lineage, stale responses, the follow-up pull for N1/N2) was already complete inside the Redux middleware.
+Writing a separate new engine would violate the requirement "do not duplicate synchronization logic between Redux and the new API", so it is **extracted** from the middleware.
+As a result, "turn the middleware into a thin layer on top of the engine", which was originally the core of Phase 3, is completed ahead of schedule.
 
-- ✅ `@phenylene/sync-client` に `SyncEngine` を抽出（既存テスト無変更で全件 pass、テスト名・結果集合も一致）。Redux middleware は薄いアダプター
-- ✅ Store インターフェース（`getState` / `subscribe`）と単体 Store `createLocalStore`（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）。書き込み口は `apply(ops)`（ADR-0008）
+- ✅ Extracted `SyncEngine` into `@phenylene/sync-client` (all existing tests pass unchanged, and the set of test names and results is identical). The Redux middleware is a thin adapter
+- ✅ Store interface (`getState` / `subscribe`) and the standalone Store `createLocalStore` (updates LocalState with sp2, notifies synchronously, reentrant, same reference if nothing changed). The write entry point is `apply(ops)` (ADR-0008)
 - ✅ `createClient` / `client.entity()`
-- ✅ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）。118 件中 116 件が両経路、2 件は Redux 固有（`phenyl/replace` と `next(action)` の同一性）（Phase 2 完了時点。現在は 169 件中 129 件が全経路、40 件が Redux 固有。Phase 3 で Redux-backed client を 3 経路目に追加）
-- ✅ クライアント内部の Operation ID（`commitIds`、ADR-0007）。commit の同一性を ID で判定し、確定済み ID レジストリで N3・F1（push 応答の書き込みが着地しない場合）の再送を防ぎ、unreachedCommits を ID ベースにして H8/N4 を解消。レジストリはメモリのみ（アプリ再起動をまたぐ再送は H7 と同じく Phase 6）
-- ✅ Transport: 既存 `RestApiClient` の部分集合 `SyncTransport`（`PhenylHttpClient` はそのまま満たす。型テスト）。`createInMemoryTransport`（テスト・オフラインデモ用。HTTP と同じ符号化と JSON 往復、`PhenylHttpClient` + 実 HTTP サーバーとの一致を検証）。opt-in の `requestTimeoutMs` で head-of-line blocking を解消し、タイムアウトした push は「結果不明」として再送しない（ADR-0009）。`subscribeVersionDiffs`（VersionDiff を `patch` に流し、opt-in で pull）
+- ✅ Run the same scenarios through Redux and through `createClient` and verify the results match (confirming there is no duplicated implementation). Of 118 scenarios, 116 run on both paths and 2 are Redux-specific (`phenyl/replace` and identity of `next(action)`) (as of the end of Phase 2. Currently 129 of 169 run on all paths and 40 are Redux-specific. Phase 3 added the Redux-backed client as a third path)
+- ✅ Client-internal operation IDs (`commitIds`, ADR-0007). The identity of a commit is determined by ID; a registry of confirmed IDs prevents resends in N3 and F1 (when the write of a push response does not land); unreachedCommits is made ID-based, which resolves H8/N4. The registry is in memory only (resends across app restarts are in Phase 6, like H7)
+- ✅ Transport: `SyncTransport`, a subset of the existing `RestApiClient` (`PhenylHttpClient` satisfies it as is; type test). `createInMemoryTransport` (for tests and offline demos; the same encoding and JSON round trip as HTTP, verified to match `PhenylHttpClient` + a real HTTP server). The opt-in `requestTimeoutMs` removes head-of-line blocking, and a push that timed out is treated as "unknown" (result unknown) and not resent (ADR-0009). `subscribeVersionDiffs` (feeds VersionDiffs into `patch`, and pulls if opted in)
 
-## Phase 3 — Redux 互換 ✅
+## Phase 3 — Redux compatibility ✅
 
-- ✅ Redux store を状態保持先とする client `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）。
-  `PhenylClient` と同じ公開 API（`PhenylReactClient` を満たし、`*WithOutcome` / `resolveUnknown` も持つ）で、Hooks をそのまま使える
-  - 同期ロジックは middleware の engine 一つ。操作は従来の action を `store.dispatch` する（phenyl middleware より前の middleware は `phenyl/commit` / `phenyl/push` を、後ろの middleware・reducer は `phenyl/assign` を見る。どちらの action 列も直接 dispatch と同じことをテスト）
-  - engine へは probe action（`phenyl/@@connect`）で到達し、outcome は dispatch した action の tag で engine から読む
-  - `getState` は phenyl の slice、`subscribe` は slice の参照が変わったときだけ通知（他の reducer の action で通知しない。slice の参照が保たれるので再 render もしない）
-- ✅ `@phenylene/react` のテストを `createClient` と Redux-backed client の両方で実行（React 18 でも）。`usePush` の confirmed / failed / unknown、`useResolveUnknown`、in-memory サーバーとの通しの流れを含む
-- ✅ 既存の action 形式・dispatch 戻り値・LocalState は変更なし（API は追加のみ）
-- ✅ 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納。`compatibility-golden.test.ts`）
-- ✅ 同期シナリオを 3 経路目（Redux-backed client 経由）でも実行し、Redux 経由の結果（最終 LocalState・サーバー状態・リクエスト列）と一致を検証。
-  Redux 固有でないシナリオ 129 件すべてが全経路で一致（Redux 固有の `itReduxOnly` 40 件は Redux 経由のみ）。
-  Redux-backed client は 2 通りで流す: action の tag をシナリオの tag に置き換える経路と、client 自身の tag のまま流し、tag の対応表で
-  LocalState・リクエスト列を読み替えて比較する経路（request や `state.error.actionTag` が別の action の tag になる不具合を検出できる）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
-- ✅ 接続の頑健化: phenyl より前の middleware が `next` の戻り値を捨てる・async でも接続できる（`next` を遅らせる場合は原因を示して throw）、
-  reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenylene/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし。
-  dispatch の戻り値の connection を登録簿より優先（probe を別の store に転送する middleware があっても自分の engine に繋がる）、
-  戻り値がなく登録が食い違えば「ambiguous connection」で throw、`globalThis` に書けない環境では戻り値だけで接続
-- ✅ 新旧 differential test の拡充（シナリオ・ランダム操作列。`redux/test/differential/random-operation-sequences.test.ts`）
-  - fast-check で、実 in-memory サーバー上の 2 Entity に対する commit / push / commitAndPush / pushAndCommit / pull / repush / 再 follow（サーバーが持っていたスナップショット）/
-    unfollow / patch（サーバーが作った VersionDiff）/ サーバー側の他者更新 / 応答の配送・保留（任意順）・NetworkFailed のランダム操作列を生成
-  - (a) Redux・`createClient`・Redux-backed client（client 自身の tag）の 3 経路で、各ステップの LocalState・各操作の settle・サーバー状態・リクエスト列が一致
-  - (b) 各ステップで不変条件（origin = versionId のサーバースナップショット、head = update(origin, ...commits)、トークンの二重適用なし、commit の消失なし）、
-    最後に通信を出し切って収束（commits なし、origin / versionId がサーバーと一致、全トークンがサーバーにちょうど 1 回）
-  - (c) 凍結した v4.2.0 middleware と同じ操作列を並走させ、最初に食い違ったステップまでに既知のバグ分類（H2・H3/H4/H11・H6・H8・H9）の前提が
-    成立していることを検査（成立していない食い違いは失敗）。約 3 分の 2 の操作列はどの前提も成立せず、全ステップで一致する。
-    分類は前提であって診断ではない（H3/H4/H11 は同一 Entity の通信の重なり全般で、§7 の「待機した push は開始時点の commits を読む」も含む。H6 は generation 規則 [A] を含む。H8（unreachedCommits の件数管理）も既知の不具合として含める）。
-    H1'・H5 はこの生成器が全体応答を引き起こさないため未到達（pure レベルは `legacy-vs-core.test.ts`）
-  - 既定 100 回（数秒）。`PHENYL_PROPERTY_RUNS` / `PHENYL_PROPERTY_SEED` で回数・seed を指定（seed はログに出る）
+- ✅ A client that uses the Redux store as its state holder: `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)` (ADR-0011).
+  Same public API as `PhenylClient` (satisfies `PhenylReactClient`, and also has `*WithOutcome` / `resolveUnknown`), so Hooks can be used as is
+  - The synchronization logic is the single engine in the middleware. Operations `store.dispatch` the existing actions (middleware before the phenyl middleware sees `phenyl/commit` / `phenyl/push`; middleware after it and the reducer see `phenyl/assign`. Tests check that both action sequences are the same as with a direct dispatch)
+  - The engine is reached via a probe action (`phenyl/@@connect`), and outcomes are read from the engine by the tag of the dispatched action
+  - `getState` is the phenyl slice, and `subscribe` notifies only when the slice reference changes (no notification for actions of other reducers. The slice reference is preserved, so there is no re-render either)
+- ✅ Run the `@phenylene/react` tests with both `createClient` and the Redux-backed client (also on React 18). Includes `usePush` confirmed / failed / unknown, `useResolveUnknown`, and the end-to-end flow with the in-memory server
+- ✅ No changes to the existing action format, dispatch return values or LocalState (the API is additive only)
+- ✅ Expanded compatibility tests (action format, dispatch return values, LocalState structure, error storage; `compatibility-golden.test.ts`)
+- ✅ Also run the synchronization scenarios through a third path (via the Redux-backed client) and verify they match the results through Redux (final LocalState, server state, request sequence).
+  All 129 scenarios that are not Redux-specific match on all paths (the 40 Redux-specific `itReduxOnly` ones run through Redux only).
+  The Redux-backed client is run in 2 ways: a path that replaces the actions' tags with the scenario's tags, and a path that keeps the client's own tags and compares
+  LocalState and the request sequence after translating them with a tag mapping (which can detect defects where a request or `state.error.actionTag` gets the tag of a different action). This found and fixed a defect where `setSession` dropped `versionId` (added `versionId` to `ActionCreator.setSession`)
+- ✅ More robust connection: connects even if middleware before phenyl discards `next`'s return value or is async (if it delays `next`, throws with an explanation of the cause),
+  throws at creation if the reducer is not in place, identifies the connection by a `Symbol.for` brand (works even if `@phenylene/redux` is loaded twice), no warnings with Redux Toolkit's default middleware.
+  The connection in the dispatch return value takes priority over the registry (connects to its own engine even if some middleware forwards the probe to a different store),
+  throws "ambiguous connection" if there is no return value and the registrations disagree, and connects using the return value alone in environments where `globalThis` cannot be written
+- ✅ Expanded old-vs-new differential tests (scenarios and random operation sequences; `redux/test/differential/random-operation-sequences.test.ts`)
+  - With fast-check, generates random operation sequences on 2 Entities on a real in-memory server: commit / push / commitAndPush / pushAndCommit / pull / repush / re-follow (with a snapshot the server had) /
+    unfollow / patch (with a VersionDiff the server created) / updates by others on the server side / delivering or holding responses (in any order) / NetworkFailed
+  - (a) On the 3 paths, Redux, `createClient` and the Redux-backed client (with the client's own tags), the LocalState at each step, the settlement of each operation, the server state and the request sequence match
+  - (b) At each step, invariants hold (origin = the server snapshot at versionId, head = update(origin, ...commits), no token applied twice, no commit lost),
+    and at the end, after all communication is flushed, the state converges (no commits, origin / versionId match the server, every token is on the server exactly once)
+  - (c) Runs the frozen v4.2.0 middleware in parallel on the same operation sequence, and checks that by the first step where they diverge, the preconditions of a known bug category (H2, H3/H4/H11, H6, H8, H9)
+    hold (a divergence where none holds is a failure). About two thirds of the operation sequences satisfy none of the preconditions and match at every step.
+    The categories are preconditions, not diagnoses (H3/H4/H11 cover overlapping requests for the same Entity in general, including "a push that waited reads the commits at the time it starts" from §7. H6 includes generation rule [A]. H8 (counting of unreachedCommits) is also included as a known defect).
+    H1' and H5 are not reached because this generator does not trigger whole-entity responses (at the pure level, see `legacy-vs-core.test.ts`)
+  - 100 runs by default (a few seconds). The number of runs and the seed can be set with `PHENYL_PROPERTY_RUNS` / `PHENYL_PROPERTY_SEED` (the seed is logged)
 
-## Phase 4 — React Integration 🟡
+## Phase 4 — React integration 🟡
 
-- ✅ `@phenylene/react`: `PhenylProvider` / `usePhenylClient` / `createPhenylHooks<TM, C>()`（型付き。未知の Entity 名は型エラー）
-- ✅ `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`（購読のみ、`useSyncExternalStore`、キャッシュ済み snapshot と等価比較で余分な再 render なし）
-- ✅ `useQuery` / `useCommand`（通信は明示的。effect 内で実行、古い結果は捨てる）
-- ✅ Hooks は最小の client インターフェース `PhenylReactClient` に依存（ADR-0010）。Redux-backed client（Phase 3、ADR-0011）もこれを満たす
-- ✅ テスト: 再 render 回数、StrictMode、console.error で失敗、in-memory サーバーとの follow → commit → push → pull、型テスト
-- 🟡 React Native: DOM 非依存を build・lint・テストで検査。実機 / RN renderer での動作確認は未実施
-- ✅ Redux からの段階的移行ガイド（`migration.md`。Redux-backed client で Hooks を併用し、最後に `createClient` へ差し替える）
+- ✅ `@phenylene/react`: `PhenylProvider` / `usePhenylClient` / `createPhenylHooks<TM, C>()` (typed; unknown Entity names are type errors)
+- ✅ `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus` (subscribe only, `useSyncExternalStore`, cached snapshots and equality comparison so there are no extra re-renders)
+- ✅ `useQuery` / `useCommand` (communication is explicit; run in an effect, stale results are discarded)
+- ✅ Hooks depend on a minimal client interface, `PhenylReactClient` (ADR-0010). The Redux-backed client (Phase 3, ADR-0011) also satisfies it
+- ✅ Tests: re-render counts, StrictMode, failing on console.error, follow → commit → push → pull with the in-memory server, type tests
+- 🟡 React Native: independence from the DOM is checked by build, lint and tests. Behaviour on real devices / the RN renderer has not been verified
+- ✅ Guide for gradual migration from Redux (`migration.md`; use Hooks together with the Redux-backed client, and switch to `createClient` at the end)
 
-## Phase 5 — Server 刷新 🟡
+## Phase 5 — Server overhaul 🟡
 
-- ✅ 旧プロトコル互換性テスト（HTTP の request / response のゴールデンテスト。`modules/express/test/wire-protocol.golden.test.ts`）
-  - http-rules の全メソッド（find / findOne / get / getByIds / pull / insertOne / insertMulti / insertAndGet / insertAndGetMulti /
-    updateById / updateMulti / updateAndGet / updateAndFetch / push / delete（単一・複数）/ runCustomQuery / runCustomCommand / login / logout）と、
-    代表的なエラー（BadRequest / Unauthorized / Forbidden / NotFound / InternalServer、`detail.writeResult` の notApplied / unknown、デコード失敗・不正 JSON 本文、`sessionId` の無い logout）を 43 ケース
-  - 3 つのフロント（express の `createPhenylApiMiddleware` / `createPhenylMiddleware`、`@phenylene/http-server`）+ memory-db で実 HTTP サーバーを立て、
-    ステータスと JSON 本文が全フロントで一致し、固定した期待値（`wire-protocol/expected.ts`）と一致することを検査。サーバーが生成する id と stack のみ正規化
-  - `PhenylHttpClient` が送る request（method・URL・クエリ・全ヘッダ（fetch 実装の既定を除く）・本文）が期待値と一致することを記録サーバーで検査
-  - 応答ヘッダ名（server / express 自身のものを除く）を POST・PUT・エラーで、いくつかの応答の本文を生のバイト列で固定。不正 JSON 本文・`/api` 以外のパスも固定
-  - 既存の奇妙な挙動は現状のまま固定し `ODDITY` と注記（DELETE 単一に Content-Type、updateMulti の全 Entity が同じ versionId、
-    複数 op push の中間 prevVersionId（D12）、不正 JSON 本文が 500、フロントごとの content-type の charset 差）
-- ✅ wire 応答が変わるバグ修正（`migration.md`「Phase 5」）: 検証エラーのメッセージ（D7。投げた error のクラス・プロパティ・`toJSON` を保つ）、
-  `hasEntity: 1` の `_PhenylMeta` 漏れ（D9）、insertOne / insertMulti を 201 に（D35。**ステータスが変わる破壊的変更: メジャーバージョンでリリース**）、
-  単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
-- 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
-- ✅ MongoDB adapter のテストを CI で実行（ローカルと同じ Nix flake の dev shell で mongod を起動。`CONTRIBUTING.md`）
-- ✅ MongoDB Node.js ドライバ 4.17 → 7.10.1 を 1 メジャーずつ更新（ADR-0013。Atlas の 8.0 移行に必要な 6.9 以上を満たす。`@phenylene/mongodb` は `engines.node >=20.19.0`）。テストと CI を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix に（flake の `.#mongodb-<系列>`）
-- ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で改めて検討し、現状維持と決定）、
-  未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
+- ✅ Compatibility tests for the old protocol (golden tests of HTTP requests / responses; `modules/express/test/wire-protocol.golden.test.ts`)
+  - 43 cases: every http-rules method (find / findOne / get / getByIds / pull / insertOne / insertMulti / insertAndGet / insertAndGetMulti /
+    updateById / updateMulti / updateAndGet / updateAndFetch / push / delete (single and multiple) / runCustomQuery / runCustomCommand / login / logout) and
+    representative errors (BadRequest / Unauthorized / Forbidden / NotFound / InternalServer, `detail.writeResult` notApplied / unknown, decode failures and invalid JSON bodies, logout without a `sessionId`)
+  - Starts real HTTP servers with 3 front ends (express's `createPhenylApiMiddleware` / `createPhenylMiddleware`, `@phenylene/http-server`) + memory-db,
+    and checks that the status and JSON body match across all front ends and match the pinned expected values (`wire-protocol/expected.ts`). Only server-generated ids and stacks are normalized
+  - Checks with a recording server that the requests `PhenylHttpClient` sends (method, URL, query, all headers (except the fetch implementation's defaults), body) match the expected values
+  - Pins the response header names (except those of the server / express itself) for POST, PUT and errors, and the bodies of some responses as raw bytes. Invalid JSON bodies and paths other than `/api` are also pinned
+  - Existing odd behaviours are pinned as they are and annotated `ODDITY` (Content-Type on single DELETE, the same versionId for all Entities in updateMulti,
+    the intermediate prevVersionId of a multi-op push (D12), 500 for an invalid JSON body, differences in the charset of content-type between front ends)
+- ✅ Bug fixes that change wire responses (`migration.md` "Phase 5"): the validation error message (D7; keeps the class, properties and `toJSON` of the thrown error),
+  the `_PhenylMeta` leak with `hasEntity: 1` (D9), 201 for insertOne / insertMulti (D35. **A breaking change that changes the status: released in a major version**),
+  the lock release `$unset` of a single-op push going into the version's op and being returned by pull / push (D36; it is also removed on read from versions stored by old servers)
+- 🟡 Internal cleanup of the server (definition-executor / central-state): sharing Executor creation, extracting push's rollback (no behaviour change). No large restructuring
+- ✅ Run the MongoDB adapter tests in CI (starts mongod in the same Nix flake dev shell as locally; `CONTRIBUTING.md`)
+- ✅ Updated the MongoDB Node.js driver from 4.17 → 7.10.1 one major version at a time (ADR-0013. Meets 6.9 or later, which Atlas's migration to 8.0 requires. `@phenylene/mongodb` has `engines.node >=20.19.0`). Tests and CI run on a matrix of MongoDB 6.0 / 7.0 / 8.0 / 8.3 (the flake's `.#mongodb-<series>`)
+- ✅ Decided (not changed; `migration.md` "Decided not to change in Phase 5"): the intermediate `prevVersionId` of a multi-op push (D12; because of old clients' D4. Reconsidered in Phase 6 and decided to keep as is),
+  logout of an unknown session returns 200 (treated as intended idempotent behaviour, and the documentation was corrected)
 
-## Phase 6 — 次世代同期プロトコル ✅
+## Phase 6 — Next-generation synchronization protocol ✅
 
-- ✅ Operation ID の wire 対応とサーバー側重複排除（ADR-0012。ADR-0004 を実装）: `PushCommand.operationIds`（追加のみ）、`_PhenylMeta.versions[].opId`、
-  既知の ID が先頭部分なら飛ばして残りを適用（それ以外・窓の外は `"unknown"` で拒否）、応答の `appliedOperationIds` / `duplicateOperationIds`。memory-db / mongodb でテスト、golden に追加
-- ✅ 冪等な再送、結果不明 push の確定: クライアントは信頼できる ID だけを全部か無しで送り（`operationIdDedup`）、重複排除を応答で確かめた後は結果不明の push を次の push で同じ ID で再送して確定する。
-  H7（応答消失後の repush）とアプリ再起動後の再送は新サーバーで 1 回だけ適用（ランダム差分テストの重複排除モードで H7 の例外を外し、1000 回 × 3 seed で確認）
-  レビュー後の修正: 再送は証明を得た後に同じ base から送った push だけ、ID の無い再送応答でも解消、ローリングデプロイ用の記録モード
-  （`PhenylRestApi` の `respondWithOperationIds: false`）、`weak-` の fallback ID は `"auto"` で送らない
-- ✅ 永続化（オフライン）と再起動復帰（ADR-0014。追加のみ）: durable（`entities`・`unreachedCommits`・opt-in の `session`）と per-process
-  （`network.requests`・`isOnline`・`error`・engine のメモリ上の記録）を区別。`toPersistedState` / `restoreLocalState`（版つき形式、検証・修復し例外を投げない、
-  `head` を再計算、封筒の無い旧来の LocalState も読む。property test）、`createPersistence`（adapter、throttle、一度に一つの保存、`flush`）、
-  `createPersistedClient`、`client.resume()` / `resumeOnOnline`（Redux-backed client にも `resume`）。
-  実 in-memory サーバーでの再起動テスト: 送信中・結果不明・NetworkFailed の後でも重複排除するサーバーでは 1 回だけ適用、旧サーバーの二重適用（H7）は既知の制限として固定
-- ✅ 競合の分類と通知（同一プロパティ / 削除済み / 認可拒否 / 検証拒否 / 結果不明。ADR-0015。追加のみ）: 勝者を決めず（LWW にしない）、サーバーの受信順をそのまま結果として、
-  観測した事象を Entity ごとに `samePath`（変更パスの重なり、`paths`）/ `rebased` / `deleted` / `unauthorized`（`unauthenticated` / `forbidden`）/ `invalid` / `unknown` に分類して通知する。
-  sync-core の純関数（全 sp2 演算子の変更パス、セグメント単位の重なり、自分の操作のエコーの除去。property test: 重ならない操作は可換）、
-  `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`（メモリのみ。LocalState・action・request は増えない）、
-  解決の補助 `keepLocal` / `discardLocal` / `retryPush`、`useConflicts`。実 in-memory サーバーで `createClient` と Redux-backed client の両方、React 18 でもテスト
-- ✅ DevTools（ADR-0016。追加のみ）: engine の観測チャネル `onDevtoolsEvent` / `getDevtoolsSnapshot`（キューで待った操作、request の送信・結果・タイムアウト、
-  lineage の更新、結果不明のブロック、確定 ID のレジストリ、outcome、競合の事象。永続化の保存は `Persistence.onDevtoolsEvent`）。
-  listener が無ければ何も作らず、engine の流れに await・書き込みを足さない（事象は書き込みの直後・操作の終わり・自身のマイクロタスクで配る）。
-  新パッケージ `@phenylene/devtools`: `createSyncRecorder`（リングバッファ、Entity ごとの同期状態、`export()` の `format: 1`、
-  セッション ID なし・本文は `includeData` のときだけ）、`connectReduxDevtools`（`createClient` のアプリ用、読み取り専用、拡張が無ければ何もしない）、
-  `usePhenylDevtools`（RN 可）、`PhenylDevtoolsPanel`（`@phenylene/devtools/web`）。
-  同期シナリオとランダム差分テストを全 client front-end に recorder（と例外を投げる listener・購読者・拡張）を付けて流し、計測しない Redux 経路と一致することを確認
-  （タイムアウトの経路は recorder の有無で各ステップを比較する別テスト）。React 18 でもテスト
-- ✅ 現状維持（決定済み）: 複数 op の push の中間 `prevVersionId`（D12。Phase 5 で Phase 6 に送ったもの: `compatibility.md` §5-10、`migration.md`「Phase 5 で変えないと決めたもの」）。
-  変えない理由: v4.2.0 のクライアントの patch のバグ（D4）が中間の版を前提にしており、push の VersionDiff は操作を運ばないので直しても新しいクライアントに得が無い
+- ✅ Wire support for operation IDs and server-side deduplication (ADR-0012; implements ADR-0004): `PushCommand.operationIds` (additive only), `_PhenylMeta.versions[].opId`;
+  if the known IDs are a prefix, skip them and apply the rest (otherwise, or outside the window, reject with `"unknown"`); `appliedOperationIds` / `duplicateOperationIds` in the response. Tested on memory-db / mongodb, added to the golden tests
+- ✅ Idempotent resends and settling pushes with an unknown result: the client sends only trustworthy IDs, all or nothing (`operationIdDedup`), and once it has confirmed deduplication from a response, it settles a push with an unknown result by resending it with the same IDs in the next push.
+  H7 (repush after a lost response) and resends after an app restart are applied only once on new servers (checked with the deduplication mode of the random differential test with the H7 exception removed, 1000 runs × 3 seeds)
+  Fixes after review: resend only pushes that were sent from the same base after proof was obtained, resolve even with a resend response without IDs, a recording mode for rolling deploys
+  (`respondWithOperationIds: false` in `PhenylRestApi`), do not send `weak-` fallback IDs with `"auto"`
+- ✅ Persistence (offline) and recovery after restart (ADR-0014; additive only): distinguishes durable state (`entities`, `unreachedCommits`, opt-in `session`) from per-process state
+  (`network.requests`, `isOnline`, `error`, the engine's in-memory records). `toPersistedState` / `restoreLocalState` (versioned format, validates and repairs without throwing,
+  recomputes `head`, also reads old LocalState without an envelope; property test), `createPersistence` (adapter, throttle, one save at a time, `flush`),
+  `createPersistedClient`, `client.resume()` / `resumeOnOnline` (the Redux-backed client also has `resume`).
+  Restart tests with a real in-memory server: even after in-flight, unknown-result and NetworkFailed pushes, a server that deduplicates applies them only once; double application on old servers (H7) is pinned as a known limitation
+- ✅ Conflict classification and notification (same property / deleted / authorization rejected / validation rejected / unknown result; ADR-0015; additive only): picks no winner (no LWW), takes the server's order of receipt as the result as is,
+  and classifies and notifies observed events per Entity as `samePath` (overlapping changed paths, `paths`) / `rebased` / `deleted` / `unauthorized` (`unauthenticated` / `forbidden`) / `invalid` / `unknown`.
+  Pure functions in sync-core (changed paths for all sp2 operators, per-segment overlap, removal of echoes of one's own operations; property test: non-overlapping operations commute),
+  `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict` (in memory only; no additions to LocalState, actions or requests),
+  resolution helpers `keepLocal` / `discardLocal` / `retryPush`, `useConflicts`. Tested with a real in-memory server on both `createClient` and the Redux-backed client, also on React 18
+- ✅ DevTools (ADR-0016; additive only): the engine's observation channel `onDevtoolsEvent` / `getDevtoolsSnapshot` (operations that waited in the queue, request send / result / timeout,
+  lineage updates, blocking by unknown results, the registry of confirmed IDs, outcomes, conflict events; persistence saves via `Persistence.onDevtoolsEvent`).
+  With no listener it creates nothing and adds no awaits or writes to the engine's flow (events are delivered right after a write, at the end of an operation, or in its own microtask).
+  New package `@phenylene/devtools`: `createSyncRecorder` (ring buffer, sync state per Entity, `format: 1` of `export()`,
+  no session IDs, bodies only with `includeData`), `connectReduxDevtools` (for `createClient` apps, read-only, does nothing if the extension is absent),
+  `usePhenylDevtools` (works with RN), `PhenylDevtoolsPanel` (`@phenylene/devtools/web`).
+  Ran the synchronization scenarios and the random differential tests on all client front ends with a recorder attached (and listeners, subscribers and an extension that throw), and confirmed they match the uninstrumented Redux path
+  (the timeout paths are covered by a separate test that compares each step with and without the recorder). Also tested on React 18
+- ✅ Kept as is (decided): the intermediate `prevVersionId` of a multi-op push (D12; deferred from Phase 5 to Phase 6: `compatibility.md` §5-10, `migration.md` "Decided not to change in Phase 5").
+  Reason for not changing it: the bug in v4.2.0 clients' patch (D4) assumes the intermediate version, and the push VersionDiff does not carry operations, so fixing it would bring no benefit to new clients

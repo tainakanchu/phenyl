@@ -1,17 +1,17 @@
-# ADR-0001: 設計判断を ADR として記録する
+# ADR-0001: Record design decisions as ADRs
 
 - Status: Accepted
 - Date: 2026-12-17
 
 ## Context
 
-Phenyl の同期アルゴリズムや互換性に関する判断は、これまでコードと一部の開発者の記憶にしか残っていなかった。属人化の解消が本プロジェクトの主要目的の一つである。
+Until now, decisions about Phenyl's synchronization algorithm and compatibility have survived only in the code and in the memory of a few developers. Removing this dependence on particular individuals is one of the main goals of this project.
 
 ## Decision
 
-重要な設計判断は `docs/adr/NNNN-title.md` に記録する。各 ADR は Status / Context / Decision / Consequences を持つ。判断を覆す場合は既存 ADR を編集せず、新しい ADR で Supersede する。
+Important design decisions are recorded in `docs/adr/NNNN-title.md`. Each ADR has Status / Context / Decision / Consequences. To reverse a decision, do not edit the existing ADR; supersede it with a new ADR.
 
 ## Consequences
 
-- 新しいメンテナーは「なぜそうなっているか」を ADR から辿れる。
-- 判断の変更履歴が残る。
+- New maintainers can trace "why it is the way it is" through the ADRs.
+- The history of changes to decisions is preserved.

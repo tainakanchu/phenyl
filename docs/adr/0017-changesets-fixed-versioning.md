@@ -1,96 +1,96 @@
-# ADR-0017: バージョン管理と公開を lerna-lite から Changesets に移し、全パッケージを固定バージョンにする
+# ADR-0017: Move versioning and publishing from lerna-lite to Changesets, and give all packages a fixed version
 
 - Status: Accepted
 - Date: 2026-12-19
-- Related: ADR-0005（ツールチェーン刷新の分離。項目 5「Changesets」）、ADR-0006（pnpm workspace）
+- Related: ADR-0005 (separating toolchain modernization; item 5, "Changesets"), ADR-0006 (pnpm workspace)
 
-> 注記（2026-12-21）: パッケージは 5.0.0 から `@phenylene` スコープで公開する（ADR-0019）。本文の `@phenyl/*` は当時の名前で、現在の `fixed` グループは `["@phenylene/*"]`、`@phenyl/client` は `@phenylene/sync-client`。公開の権限は npm の org `phenylene`（`docs/release.md`）。
+> Note (2026-12-21): from 5.0.0 the packages are published under the `@phenylene` scope (ADR-0019). The `@phenyl/*` names in the text are the names at the time; the current `fixed` group is `["@phenylene/*"]`, and `@phenyl/client` is `@phenylene/sync-client`. Publishing rights are held by the npm org `phenylene` (`docs/release.md`).
 
 ## Context
 
-- バージョン付けと公開は lerna-lite（`lerna publish`）で行っていた。`lerna.json` は fixed mode（`"version": "4.2.0"`）で、
-  公開するときは変更のあったパッケージだけが共通のバージョンに上がる。そのため現在の各パッケージのバージョンは
-  4.2.0（18 個）と 4.1.0（`interfaces` / `utils` / `rest-api`）に分かれている。
-- 次のリリースはメジャー（`migration.md`: ES2022 出力と native class、`engines.node >=20`、insertOne / insertMulti の 201（D35）、
-  `@phenyl/mongodb` のドライバ 7 など）。変更点は `migration.md` にまとまっているが、パッケージごとのリリースノート（CHANGELOG）は無い。
-- `@phenyl/client` / `@phenyl/sync-core` / `@phenyl/react` / `@phenyl/devtools` は未公開（npm に存在しない）。`package.json` の
-  バージョンはリポジトリ内で 4.2.0 に揃えてあり、`private` ではなく `publishConfig.access: public` を持つ。`@phenyl/redux` は公開済み（4.2.0）。
-  `@phenyl/redux` は `@phenyl/client` に依存し、`@phenyl/react` / `@phenyl/devtools` は `@phenyl/client` を経由して同じ同期 engine を使う。
-- 内部依存はすべて `workspace:^`。公開時に実際のバージョン範囲に置き換える必要がある（`pnpm publish` が置き換える）。
-- 内部パッケージ間の `peerDependencies` は無い（`react` などの外部パッケージのみ）。
-- lerna-lite は `@npmcli/arborist` / `pacote` / `node-gyp` を通じて脆弱な `tar` / `glob` / `minimatch` を持ち込み、
-  `pnpm-workspace.yaml` の `overrides` で抑えていた。また、ルートの `publish` スクリプトが `lerna publish` だったため、
-  lerna がルートの `publish` lifecycle を実行すると再帰する構成だった。
+- Versioning and publishing were done with lerna-lite (`lerna publish`). `lerna.json` is in fixed mode (`"version": "4.2.0"`), and
+  on publish only the packages that changed are raised to the shared version. As a result, the current package versions are split between
+  4.2.0 (18 packages) and 4.1.0 (`interfaces` / `utils` / `rest-api`).
+- The next release is a major (`migration.md`: ES2022 output and native classes, `engines.node >=20`, 201 for insertOne / insertMulti (D35),
+  driver 7 for `@phenyl/mongodb`, etc.). The changes are collected in `migration.md`, but there are no per-package release notes (CHANGELOGs).
+- `@phenyl/client` / `@phenyl/sync-core` / `@phenyl/react` / `@phenyl/devtools` are unpublished (they do not exist on npm). Their `package.json`
+  versions are aligned to 4.2.0 within the repository, and they are not `private` but have `publishConfig.access: public`. `@phenyl/redux` is published (4.2.0).
+  `@phenyl/redux` depends on `@phenyl/client`, and `@phenyl/react` / `@phenyl/devtools` use the same sync engine via `@phenyl/client`.
+- All internal dependencies are `workspace:^`. They must be replaced with real version ranges on publish (`pnpm publish` replaces them).
+- There are no `peerDependencies` between internal packages (only on external packages such as `react`).
+- lerna-lite brought in vulnerable `tar` / `glob` / `minimatch` via `@npmcli/arborist` / `pacote` / `node-gyp`,
+  which were held down with `overrides` in `pnpm-workspace.yaml`. Also, the root `publish` script was `lerna publish`, so
+  the setup recursed when lerna ran the root `publish` lifecycle.
 
 ## Decision
 
-### Changesets を使う
+### Use Changesets
 
-`@changesets/cli` 3 系を使う。変更を入れる PR が `.changeset/*.md`（対象パッケージ・bump の種類・利用者向けの説明）を加え、
-リリース時に `changeset version` が `package.json` のバージョンと各パッケージの `CHANGELOG.md` を更新し、`changeset publish` が
-未公開のバージョンを公開する。リリースノートが変更と同じ PR でレビューされ、パッケージごとの CHANGELOG が残る。
+Use `@changesets/cli` 3.x. A PR that makes a change adds `.changeset/*.md` (target packages, kind of bump, user-facing description);
+at release time `changeset version` updates the `package.json` versions and each package's `CHANGELOG.md`, and `changeset publish`
+publishes the unpublished versions. Release notes are reviewed in the same PR as the change, and per-package CHANGELOGs are kept.
 
-### 全パッケージを一つの `fixed` グループにする
+### Put all packages in one `fixed` group
 
-`.changeset/config.json` の `fixed: [["@phenyl/*"]]`。グループ内のどれか一つでも bump されると、グループの全パッケージが同じ
-バージョンで公開される（変更の無いパッケージも上がる）。
+`fixed: [["@phenyl/*"]]` in `.changeset/config.json`. If any one package in the group is bumped, all packages in the group are published with the same
+version (packages without changes are raised too).
 
-- **既存のパッケージ**: lerna の fixed mode と同じ「全パッケージで一つのバージョン」を保つ。利用者は `@phenyl/*` を同じバージョンで
-  揃えればよい、という従来の前提を変えない。lerna と違い、変更の無いパッケージも上がるので、4.1.0 / 4.2.0 のずれは次のリリースで解消する。
-- **新しいパッケージ**（`client` / `sync-core` / `react` / `devtools`）も同じグループに入れる。`@phenyl/redux` と `@phenyl/react` が
-  同じ `@phenyl/client` の engine を共有し、`migration.md` も「同じリリースで公開する」ことを前提にしている。別のバージョン系列にすると、
-  どの `@phenyl/client` とどの `@phenyl/redux` が組み合わせ可能かを利用者が表で調べる必要が出る。最初の公開は、既存パッケージと同じ
-  **5.0.0**（4.2.0 からのメジャー）になる。0.x や 1.0.0 から始める案は、上の組み合わせの問題があるので採らない。
-- **独立バージョン（independent）を採らない理由**: パッケージ間の依存が密（`interfaces` / `utils` にほぼ全パッケージが依存）で、
-  一つの修正が複数パッケージにまたがることが多い。independent にすると `updateInternalDependencies` による連鎖 bump で
-  パッケージごとのバージョンがばらばらになり、組み合わせの確認がかえって難しくなる。
-- **`linked` を採らない理由**: `linked` は変更のあったパッケージだけを上げる（lerna の fixed mode に近い）が、上げなかったパッケージは
-  古いバージョンのまま残るため、「同じバージョンで揃える」ことを保証しない。
+- **Existing packages**: keep "one version for all packages", the same as lerna's fixed mode. The existing assumption that users just need to align `@phenyl/*`
+  on the same version does not change. Unlike lerna, packages without changes are raised too, so the 4.1.0 / 4.2.0 split is resolved in the next release.
+- **New packages** (`client` / `sync-core` / `react` / `devtools`) also go into the same group. `@phenyl/redux` and `@phenyl/react`
+  share the same `@phenyl/client` engine, and `migration.md` also assumes they are "published in the same release". With a separate version line,
+  users would need to look up in a table which `@phenyl/client` can be combined with which `@phenyl/redux`. The first publication will be
+  **5.0.0** (a major from 4.2.0), the same as the existing packages. Starting from 0.x or 1.0.0 is not adopted because of the combination problem above.
+- **Why not independent versions**: dependencies between packages are dense (almost all packages depend on `interfaces` / `utils`), and
+  a single fix often spans several packages. With independent versions, cascading bumps via `updateInternalDependencies` would scatter
+  per-package versions, making it harder, not easier, to check combinations.
+- **Why not `linked`**: `linked` raises only the packages that changed (close to lerna's fixed mode), but packages that were not raised
+  stay at old versions, so it does not guarantee "aligned on the same version".
 
-固定グループの代償: 一つのパッケージの patch でも全パッケージが公開される（npm 上のバージョン数が増え、利用者の更新通知も全パッケージに出る）。
-また、どれか一つに major を付けると全パッケージが major になる。現状のリリース頻度では問題にならないと判断した。
+The cost of a fixed group: even a patch to one package publishes all packages (more versions on npm, and users get update notifications for all packages).
+Also, a major on any one of them makes all packages major. At the current release frequency, this was judged not to be a problem.
 
-### そのほかの設定
+### Other settings
 
-| 設定 | 値 | 理由 |
+| Setting | Value | Reason |
 |---|---|---|
-| `baseBranch` | `phenylene-master` | 開発ブランチ。`changeset status` / `changeset add` が変更を検出する基準 |
-| `changedFilePatterns` | `src/**`, `*.js`, `*.d.ts` | 「変更のあったパッケージ」をパッケージの公開されるソース（`src/` と直下の shim）の変更に限る。テスト・README・`package.json` だけの変更では changeset を求めない（Renovate の devDependencies 更新など。利用者に影響する依存の変更は手で changeset を書く） |
-| `access` | `public` | スコープ付きパッケージの既定は restricted。各 `package.json` の `publishConfig.access: public` とも一致 |
-| `updateInternalDependencies` | `patch` | 依存先が patch で上がっても依存元の範囲を更新する（既定値。fixed グループ内では常に全体が同じバージョンになる） |
-| `privatePackages` | `{ version: false, tag: false }` | `@phenyl/react-react18-tests`（`private`、テスト専用）は `@phenyl/*` に一致するが、バージョンを付けず tag も作らない |
-| `changelog` | `@changesets/cli/changelog` | 組み込みの生成器。GitHub API・トークンが不要 |
-| `commit` | `false` | `changeset version` の結果は人が確認してからコミットする |
+| `baseBranch` | `phenylene-master` | The development branch. The base against which `changeset status` / `changeset add` detect changes |
+| `changedFilePatterns` | `src/**`, `*.js`, `*.d.ts` | Limit "packages that changed" to changes in the package's published sources (`src/` and the shims directly under it). Changes only to tests, READMEs or `package.json` do not require a changeset (e.g. Renovate devDependencies updates. For dependency changes that affect users, write a changeset by hand) |
+| `access` | `public` | Scoped packages default to restricted. Also consistent with `publishConfig.access: public` in each `package.json` |
+| `updateInternalDependencies` | `patch` | Update the dependent's range even when the dependency is raised by a patch (the default. Within a fixed group, everything always has the same version) |
+| `privatePackages` | `{ version: false, tag: false }` | `@phenyl/react-react18-tests` (`private`, test-only) matches `@phenyl/*`, but gets no version and no tag |
+| `changelog` | `@changesets/cli/changelog` | The built-in generator. No GitHub API or token needed |
+| `commit` | `false` | The result of `changeset version` is committed after a human checks it |
 
-`modules/api-explorer-client` は `pnpm-workspace.yaml` で workspace から除外しているので、Changesets の対象にもならない
-（公開済みの 4.2.0 のまま。`@phenyl/api-explorer` はそれに依存し続ける）。
+`modules/api-explorer-client` is excluded from the workspace in `pnpm-workspace.yaml`, so it is not covered by Changesets either
+(it stays at the published 4.2.0; `@phenyl/api-explorer` keeps depending on it).
 
-### `workspace:^` の置き換え
+### Replacing `workspace:^`
 
-`changeset publish` は package manager を検出し、pnpm では各パッケージで `pnpm publish` を実行する。`pnpm publish`（と `pnpm pack`）は
-`workspace:^` を公開するバージョンの `^x.y.z` に置き換える。`changeset version` は `workspace:^` をそのまま残す。
+`changeset publish` detects the package manager, and with pnpm runs `pnpm publish` in each package. `pnpm publish` (and `pnpm pack`)
+replace `workspace:^` with `^x.y.z` of the version being published. `changeset version` leaves `workspace:^` as is.
 
-### スクリプト
+### Scripts
 
-- `pnpm changeset`: changeset を追加する。
-- `pnpm version-packages`: `changeset version` の後に `pnpm install --lockfile-only`（lockfile のバージョンを合わせる）。
-- `pnpm release`: `scripts/check-release.mjs`（未消費の changeset が無いこと・全パッケージが同じバージョンであることの確認。公開は取り消せないため）→ `pnpm clean` → `pnpm turbo run build --force` → `changeset publish`。`tsc` は削除済みソースの出力を消さないので、
-  公開前に必ず `lib/` を消してから（turbo のキャッシュも使わずに）ビルドする。
-- lerna-lite（`@lerna-lite/{cli,publish,run}`）と `lerna.json` を削除する。`lerna run watch --parallel` は `pnpm -r --parallel run watch` に、
-  ルートの `publish` スクリプトは `release` に置き換える（ルートに `publish` という名前のスクリプトを置かない）。
-- lerna-lite のためだけにあった `pnpm-workspace.yaml` の `overrides` を削除する。
+- `pnpm changeset`: adds a changeset.
+- `pnpm version-packages`: `changeset version` followed by `pnpm install --lockfile-only` (to align the versions in the lockfile).
+- `pnpm release`: `scripts/check-release.mjs` (checks that there are no unconsumed changesets and that all packages have the same version, because publishing cannot be undone) → `pnpm clean` → `pnpm turbo run build --force` → `changeset publish`. `tsc` does not remove the output of deleted sources, so
+  before publishing, always delete `lib/` and then build (without using turbo's cache).
+- Remove lerna-lite (`@lerna-lite/{cli,publish,run}`) and `lerna.json`. `lerna run watch --parallel` is replaced with `pnpm -r --parallel run watch`, and
+  the root `publish` script with `release` (no script named `publish` at the root).
+- Remove the `overrides` in `pnpm-workspace.yaml` that existed only for lerna-lite.
 
-### 公開は手動で行う
+### Publish manually
 
-GitHub Actions による自動公開（changesets/action のリリース PR と publish）は導入しない。CI は pull request で `changeset status --since=origin/<base>` を実行し、
-公開されるソースを変えたのに changeset の無い PR を失敗させるだけにする。公開は npm org の権限を持つメンテナーが
-手元で `pnpm release` を実行する（手順は `docs/release.md`）。npm provenance は GitHub Actions などの OIDC を持つ CI からの公開でしか
-付けられないため、手動公開では付かない。CI からの公開に移るときに検討する。
+Automatic publishing by GitHub Actions (changesets/action's release PR and publish) is not introduced. CI only runs `changeset status --since=origin/<base>` on pull requests,
+failing PRs that change published sources without a changeset. Publishing is done by a maintainer with permissions on the npm org,
+who runs `pnpm release` locally (the procedure is in `docs/release.md`). npm provenance can only be attached when publishing from a CI with OIDC, such as GitHub Actions,
+so manual publishing does not get it. This will be considered when moving to publishing from CI.
 
 ## Consequences
 
-- 変更を入れる PR に、利用者向けの変更を書いた changeset を含める（パッケージに影響しない変更は不要、または `changeset add --empty`）。
-  CHANGELOG はそこから生成される。
-- 次のリリースで全 21 パッケージが 5.0.0 になり、新しい 4 パッケージが初めて公開される。
-- 一つの変更でも全パッケージのバージョンが上がる。将来パッケージを独立させる場合は、そのパッケージを `fixed` から外す新しい ADR を書く。
-- lerna-lite とその推移的依存（と、それを抑える overrides）が無くなる。
+- PRs that make changes include a changeset describing the user-facing change (not needed for changes that do not affect packages, or use `changeset add --empty`).
+  CHANGELOGs are generated from them.
+- In the next release, all 21 packages become 5.0.0, and the 4 new packages are published for the first time.
+- Even a single change raises the version of all packages. If a package is to be made independent in the future, write a new ADR that removes it from `fixed`.
+- lerna-lite and its transitive dependencies (and the overrides holding them down) go away.

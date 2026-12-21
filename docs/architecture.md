@@ -1,14 +1,14 @@
-# 目標アーキテクチャ
+# Target architecture
 
-このドキュメントは刷新後の Phenyl の構造を定義する。**実装済み** と **構想（未実装）** を明確に区別する。
-現行構造は `current-architecture.md`、同期規則の詳細は `synchronization.md` を参照。
+This document defines the structure of Phenyl after the overhaul. It clearly distinguishes what is **implemented** from what is **planned (not implemented)**.
+For the current structure see `current-architecture.md`; for the details of the synchronization rules see `synchronization.md`.
 
-| 記号 | 意味 |
+| Symbol | Meaning |
 |---|---|
-| ✅ | 実装済み（このリポジトリにコードとテストがある） |
-| 🚧 | 設計のみ（未実装） |
+| ✅ | Implemented (this repository contains code and tests for it) |
+| 🚧 | Design only (not implemented) |
 
-## 1. レイヤー構成
+## 1. Layers
 
 ```mermaid
 graph TD
@@ -45,89 +45,89 @@ graph TD
   central --> sp2
 ```
 
-依存方向の規則:
+Rules for the direction of dependencies:
 
-1. `sync-core` は `sp2` と `fast-deep-equal` 以外に依存しない（Redux / React / HTTP / `@phenylene/interfaces` 非依存）。
-2. 副作用（通信・時刻・ID 生成・永続化）は `sync engine` 以上の層にのみ存在する。
-3. Redux / React はアダプターであり、同期規則を持たない。
+1. `sync-core` depends on nothing except `sp2` and `fast-deep-equal` (it does not depend on Redux / React / HTTP / `@phenylene/interfaces`).
+2. Side effects (communication, time, ID generation, persistence) exist only in the `sync engine` layer and above.
+3. Redux / React are adapters and contain no synchronization rules.
 
-## 2. Core（✅ Phase 1 で一部実装）
+## 2. Core (✅ partly implemented in Phase 1)
 
-1 Entity の同期状態に対する純粋関数群。
+A set of pure functions over the synchronization state of one Entity.
 
 ```ts
 type EntitySyncState<E> = {
-  origin: E                     // サーバーで確定した状態（versionId 時点）
+  origin: E                     // state confirmed by the server (as of versionId)
   versionId: string | null | undefined
-  commits: GeneralUpdateOperation[] // 未確定のローカル操作（順序付き）
-  head: E | null                // update(origin, ...commits)。commits が空なら null（旧規約）
-  commitIds?: string[]          // commits の Operation ID（同じ長さ・順序。ADR-0007）
+  commits: GeneralUpdateOperation[] // unconfirmed local operations (ordered)
+  head: E | null                // update(origin, ...commits); null if commits is empty (legacy convention)
+  commitIds?: string[]          // Operation IDs of commits (same length and order; ADR-0007)
 }
 ```
 
-既存の `LocalEntityInfo` と構造的に同一であり、Redux の LocalState をそのまま扱える。
+This is structurally identical to the existing `LocalEntityInfo`, so it can work directly on the Redux LocalState.
 
-| 関数 | 役割 |
+| Function | Role |
 |---|---|
-| `follow` | サーバーから取得した Entity で状態を初期化 |
-| `commit` | ローカル操作を積む（Operation ID は引数で受け取る） |
-| `planPush` | push すべき operations（と ID）と送信時の `baseVersionId` を決める |
-| `applyPushResult` | push 応答を反映（確定した commit だけを取り除く。ID があれば ID で照合） |
-| `applyPullResult` | pull 応答を反映（未確定 commit を再適用） |
-| `applyVersionDiff` | WebSocket 等の VersionDiff を反映 |
+| `follow` | Initializes the state with an Entity fetched from the server |
+| `commit` | Stacks a local operation (the operation ID is taken as an argument) |
+| `planPush` | Decides the operations (and IDs) to push and the `baseVersionId` at send time |
+| `applyPushResult` | Applies a push response (removes only the commits that were confirmed; matches by ID if IDs exist) |
+| `applyPullResult` | Applies a pull response (re-applies the unconfirmed commits) |
+| `applyVersionDiff` | Applies a VersionDiff from WebSocket or similar |
 
-各関数は「送信時に何を送ったか」を引数に取り、応答到着時の状態と照合する（ADR-0002, ADR-0003）。
+Each function takes "what was sent at send time" as an argument and checks it against the state at the time the response arrives (ADR-0002, ADR-0003).
 
-### プロンプト案の `transition(state, event)` について
+### On the `transition(state, event)` in the prompt draft
 
-単一の `transition(state, event)` に統合するのは Phase 2 の sync engine で行う。
-Phase 1 では関数を分けておく方がテストと読解が容易であり、event union は engine 側で
-これらの関数に振り分けるだけの薄い層になる想定。
+Unifying everything into a single `transition(state, event)` is done in the Phase 2 sync engine.
+In Phase 1, keeping the functions separate makes testing and reading easier, and the event union is expected to be a thin layer
+on the engine side that just dispatches to these functions.
 
-## 3. Sync Engine（✅ Phase 2 で抽出。一部 🚧）
+## 3. Sync Engine (✅ extracted in Phase 2; partly 🚧)
 
-Core を使って副作用を実行する層。責務:
+The layer that performs side effects using Core. Responsibilities:
 
-- **同一 Entity の通信の直列化**（push / pull / delete を entity ごとのキューで順に実行）。
-  ローカル commit はキューと無関係に即時反映される。
-- 送信スナップショット（`baseVersionId`, 送信 operations）の保持と応答時の照合。
-- `needsPull` を受けた自動 pull。
-- セッション世代（session epoch）の管理: logout / reset 時に世代を進め、旧世代の応答を破棄する。
-- ✅ タイムアウトした push は「結果不明」として扱う（opt-in の `requestTimeoutMs`、ADR-0009）。commits は残すが、遅れた応答が来るか follow し直すまで再送しない。
-  ✅ 結果不明の確定・冪等な再送は Phase 6（ADR-0012）: 重複排除するサーバーでは、同じ Operation ID で再送して確定する。
-- ✅ 競合の分類と通知（Phase 6、ADR-0015）: engine は既に観測している結果（push / pull の応答・失敗、VersionDiff）を分類し、
-  `samePath`（変更パスの重なり。自分の操作のエコーは除く）/ `rebased` / `deleted` / `unauthorized` / `invalid` / `unknown` の事象を
-  対応する書き込みの直後に配る（`onSyncEvent`）。現在の競合は Entity ごとにメモリに持つ（`getConflicts` / `subscribeConflicts`。LocalState・action は増えない）。
-  勝者は決めない（LWW にしない）: サーバーの受信順がそのまま結果。パスの計算・重なり・分類は sync-core の純関数（`changedPaths` / `overlappingPaths` / `classifyRebase`）。
-- ✅ 開発用の観測（Phase 6、ADR-0016）: `onDevtoolsEvent` / `getDevtoolsSnapshot` で、キューで待った操作・request の送信と結果・タイムアウト・
-  lineage の更新・結果不明のブロック・確定 ID・outcome・競合の事象を配る。観測だけで、request・書き込み・タイミングは変えない
-  （listener が無ければ何も作らない。engine の流れに await を足さず、事象は engine が状態を読み取っていない時点で配る）。
-  セッション ID・資格情報は含めず、本文と操作は `data` の下だけ。利用者向けの道具は `@phenylene/devtools`（§6）。
+- **Serializing communication for the same Entity** (push / pull / delete run in order on a per-entity queue).
+  Local commits are reflected immediately, independently of the queue.
+- Keeping the send snapshot (`baseVersionId`, the operations sent) and checking it against the response.
+- Automatic pull upon `needsPull`.
+- Managing the session generation (session epoch): advance the generation on logout / reset and discard responses from older generations.
+- ✅ A push that timed out is treated as "result unknown" (opt-in `requestTimeoutMs`, ADR-0009). The commits are kept, but they are not resent until a late response arrives or the Entity is followed again.
+  ✅ Confirming an unknown result and idempotent resending are in Phase 6 (ADR-0012): with a server that deduplicates, the commits are resent with the same operation ID and confirmed.
+- ✅ Conflict classification and notification (Phase 6, ADR-0015): the engine classifies results it already observes (push / pull responses and failures, VersionDiffs), and
+  delivers `samePath` (overlapping change paths; echoes of its own operations are excluded) / `rebased` / `deleted` / `unauthorized` / `invalid` / `unknown` events
+  right after the corresponding write (`onSyncEvent`). Current conflicts are kept in memory per Entity (`getConflicts` / `subscribeConflicts`; no LocalState or actions are added).
+  It does not pick a winner (no LWW): the order in which the server received the operations is the result. Computing paths, overlaps and classification is done by pure functions in sync-core (`changedPaths` / `overlappingPaths` / `classifyRebase`).
+- ✅ Observation for development (Phase 6, ADR-0016): `onDevtoolsEvent` / `getDevtoolsSnapshot` deliver events for operations that waited on the queue, request sending and results, timeouts,
+  lineage updates, unknown-result blocks, confirmed IDs, outcomes and conflicts. This is observation only and does not change requests, writes or timing
+  (nothing is created if there is no listener; no await is added to the engine's flow, and events are delivered at points where the engine is not reading the state).
+  Session IDs and credentials are not included; bodies and operations appear only under `data`. The user-facing tool is `@phenylene/devtools` (§6).
 
-実装（Phase 2）: `@phenylene/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
-`@phenylene/sync-client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
-同期ロジックは二重に持たない。
+Implementation (Phase 2): the synchronization logic that was in `MiddlewareHandler` of `@phenylene/redux` was moved, without changing behavior,
+into `SyncEngine<TM, W>` of `@phenylene/sync-client`. The Redux middleware is a thin adapter that calls it,
+and the synchronization logic is not duplicated.
 
 ```ts
 type SyncTransport<TM> = Pick<RestApiClient<TM>, "push" | "pull" | "login" | "logout" | "delete">
 interface SyncWriter<W> {
-  apply(ops: GeneralUpdateOperation[]): W // 同期的に状態を更新する（空配列でも呼ばれる。通知するかは Store の選択: ADR-0008）
+  apply(ops: GeneralUpdateOperation[]): W // updates the state synchronously (called even with an empty array; whether to notify is up to the Store: ADR-0008)
   reset(): W
 }
 new SyncEngine<TM, W>({ transport, getState, writer })
 ```
 
-- engine の各操作は action ではなく payload（と network request の tag）を受け取り、`writer` の戻り値
-  `W` をそのまま返す（Redux では `phenyl/assign` / `phenyl/reset` action）。
-- 送るものがない push は `push(payload, tag, notPushed)` の `notPushed()` の戻り値を返す
-  （Redux アダプターは元の `phenyl/push` action を `next` に流す）。アプリケーション自身の
-  reset は `reset(write)` で、lineage を破棄してから `write()` を呼ぶ。
-- 状態の読み取りから書き込みまでの間に await を挟まない規則、per-entity キュー、lineage / epoch の規則は
-  移動前と同一（`synchronization.md` §3, §7）。
-- セッション境界は logout / reset のみ（setSession / login は境界ではない。`synchronization.md` 参照）。
-- `LocalStateUpdater` / `LocalStateFinder` も `@phenylene/sync-client` に移り、`@phenylene/redux` は同じ API で再 export する。
+- Each engine operation takes a payload (and the network request tag) rather than an action, and returns the `writer`'s return value
+  `W` as is (in Redux, the `phenyl/assign` / `phenyl/reset` action).
+- A push with nothing to send returns the return value of `notPushed()` from `push(payload, tag, notPushed)`
+  (the Redux adapter passes the original `phenyl/push` action to `next`). The application's own
+  reset is `reset(write)`, which discards the lineage and then calls `write()`.
+- The rule of not putting an await between reading the state and writing it, the per-entity queue, and the lineage / epoch rules are
+  the same as before the move (`synchronization.md` §3, §7).
+- The only session boundaries are logout / reset (setSession / login are not boundaries; see `synchronization.md`).
+- `LocalStateUpdater` / `LocalStateFinder` also moved to `@phenylene/sync-client`, and `@phenylene/redux` re-exports them with the same API.
 
-## 4. Store（✅ Phase 2。Redux store を状態保持先とする client は ✅ Phase 3）
+## 4. Store (✅ Phase 2; the client that keeps its state in a Redux store is ✅ Phase 3)
 
 ```ts
 interface Store<S> {
@@ -135,48 +135,48 @@ interface Store<S> {
   subscribe(listener: () => void): () => void
 }
 
-// ✅ engine が書き込む単体 Store（@phenylene/sync-client の createLocalStore）
+// ✅ Standalone Store the engine writes to (createLocalStore in @phenylene/sync-client)
 interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
-  apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM> // sp2 update、同期
+  apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM> // sp2 update, synchronous
   reset(): LocalStateOf<TM>
 }
 ```
 
-- 書き込み口は `setState(updater)` ではなく sp2 operation の `apply(ops)` とした（ADR-0008）。engine の書き込みは
-  Redux（`phenyl/assign` → reducer の `update`）と単体 Store で同じ operation・同じ `update` を通る。
-  `createInitialState` も `@phenylene/sync-client` に置き、`@phenylene/redux` は再 export する。
-- ✅ `useSyncExternalStore` 互換: `getState` は同一状態に対して同一参照を返す。
-- ✅ 書き込みは同期的で、listener は状態設定後に呼ばれる。変化のない書き込み（operation なし・結果が deep equal）は
-  同一参照のまま通知しない。書き込まれなかった部分は参照を保つ（structural sharing。sp2 の結果に対し deep equal な部分は前の参照を再利用する）。
-- ✅ listener からの再入書き込みを許す。通知は再帰せず、通知中に変化があれば全 listener をもう一巡する（通知の取りこぼしなし、ループが終わる限りスタックを消費しない）。
-  毎回変化を書き込む listener は通知を終わらせない（無限ループ。Redux で毎回 dispatch する subscriber と同じ）。
-- ✅ listener の例外は書き込み側に伝えない: 例外を投げた listener があっても残りの listener と後続の巡回は続き（全 listener が最終状態を見る）、
-  `apply` / `reset` は正常に戻る。例外は通知が終わってから投げられた順に `onListenerError`（`createLocalStore(initial, { onListenerError })`）へ渡す。
-  既定（`reportListenerError`）は `console.error`（どの実行環境でも致命的でない）。
-  `globalThis.reportError` はブラウザでは致命的でない標準の報告手段だが、テスト環境（vitest 上の jsdom / happy-dom など）では
-  テスト失敗として扱われることがあり、React Native などでの扱いも環境依存なので、opt-in の `reportListenerErrorToHost`
-  （`reportError` が無ければ `console.error`）とする。
-  以前の既定（`queueMicrotask` で非同期に再 throw）は Node では `uncaughtException` でプロセスが終了し、React Native の release build でも致命的なので、
-  opt-in の `rethrowListenerError`（`queueMicrotask` が無い環境では `setTimeout`）として export する。
-  `onListenerError` 自体が投げた例外も書き込み側に伝えず、元の listener の例外とともに `reportListenerError` で報告し、残りの例外の処理を続ける。
-  engine は操作の途中で書き込むので、
-  書き込みが適用済みの操作（`client.commit()` 等）が listener の例外で reject しないようにするため。Redux 経由では
-  Redux 自身の契約どおり（subscriber の例外は `dispatch` に伝わる）で、変えていない。engine は書き込みの例外を「適用後」（その書き込み自身の効果、
-  すなわち network request の tag の増減が状態に残っている）と「適用前」に区別し、適用後の例外では操作を続け、`state.error` に記録せず、操作の終了後にその例外で reject する（synchronization.md §7）。
-- ✅ `reset()` は `createInitialState()`（空の LocalState）に戻す。`createLocalStore(initial)` の `initial` ではない。
-- ✅ Entity 単位の購読は `subscribe` + 参照比較（`client.entity(name, id).subscribe` は info の参照が変わったときだけ呼ぶ）。専用の購読木は必要になるまで作らない。
-  `client.entity(name, id)` は同じ Entity に同じ handle を返す（`subscribe` 等が参照として安定）。
-- ✅ Redux 互換期間は Redux store を唯一の状態保持先とする client（`createReduxPhenylClient`、§7、ADR-0011）を使う。
-  `getState` は phenyl の slice（`reduxStore.getState()[storeKey]`）、`subscribe` は slice の参照が変わったときだけ通知する。
-  新 Hooks と既存 `connect` / `useSelector` が同じ状態を見る。
+- The write entry point is `apply(ops)` with sp2 operations, not `setState(updater)` (ADR-0008). The engine's writes
+  go through the same operations and the same `update` in Redux (`phenyl/assign` → `update` in the reducer) and in the standalone Store.
+  `createInitialState` is also placed in `@phenylene/sync-client`, and `@phenylene/redux` re-exports it.
+- ✅ Compatible with `useSyncExternalStore`: `getState` returns the same reference for the same state.
+- ✅ Writes are synchronous, and listeners are called after the state is set. A write with no change (no operations, or a result that is deep equal) keeps
+  the same reference and does not notify. Parts that were not written keep their references (structural sharing: for parts of the sp2 result that are deep equal, the previous reference is reused).
+- ✅ Re-entrant writes from listeners are allowed. Notification does not recurse; if there is a change during notification, all listeners are run through once more (no missed notifications, and no stack is consumed as long as the loop terminates).
+  A listener that writes a change every time never lets notification end (infinite loop; the same as a Redux subscriber that dispatches every time).
+- ✅ Listener exceptions are not propagated to the writer: even if a listener throws, the remaining listeners and subsequent rounds continue (all listeners see the final state),
+  and `apply` / `reset` return normally. After notification ends, the exceptions are passed, in the order they were thrown, to `onListenerError` (`createLocalStore(initial, { onListenerError })`).
+  The default (`reportListenerError`) is `console.error` (not fatal in any runtime).
+  `globalThis.reportError` is the standard non-fatal reporting mechanism in browsers, but in test environments (jsdom / happy-dom on vitest, etc.)
+  it can be treated as a test failure, and its handling in React Native and elsewhere depends on the environment, so it is the opt-in `reportListenerErrorToHost`
+  (`console.error` if `reportError` does not exist).
+  The previous default (rethrow asynchronously with `queueMicrotask`) ends the process via `uncaughtException` in Node and is also fatal in React Native release builds, so
+  it is exported as the opt-in `rethrowListenerError` (`setTimeout` in environments without `queueMicrotask`).
+  Exceptions thrown by `onListenerError` itself are also not propagated to the writer; they are reported with `reportListenerError` together with the original listener exception, and processing of the remaining exceptions continues.
+  The reason is that the engine writes in the middle of an operation,
+  and an operation whose write has already been applied (`client.commit()` etc.) must not reject because of a listener exception. Through Redux,
+  Redux's own contract applies (subscriber exceptions propagate to `dispatch`) and this has not been changed. The engine distinguishes write exceptions between "after applied" (the write's own effect,
+  i.e. the increase or decrease of network request tags, remains in the state) and "before applied"; for an exception after applied, it continues the operation, does not record it in `state.error`, and rejects with that exception after the operation ends (synchronization.md §7).
+- ✅ `reset()` goes back to `createInitialState()` (an empty LocalState), not to the `initial` of `createLocalStore(initial)`.
+- ✅ Per-Entity subscription is `subscribe` + reference comparison (`client.entity(name, id).subscribe` calls back only when the info reference changes). A dedicated subscription tree is not built until it is needed.
+  `client.entity(name, id)` returns the same handle for the same Entity (so `subscribe` etc. are referentially stable).
+- ✅ During the Redux compatibility period, use the client that keeps its only state in the Redux store (`createReduxPhenylClient`, §7, ADR-0011).
+  `getState` is the phenyl slice (`reduxStore.getState()[storeKey]`), and `subscribe` notifies only when the slice reference changes.
+  The new Hooks and the existing `connect` / `useSelector` see the same state.
 
-- ✅ 永続化（ADR-0014）: 永続化するのは `entities`（`head` を除く）・`unreachedCommits`・選んだ場合の `session` だけ。
-  `toPersistedState(state, { session })` が版つきのスナップショット（`{ format: 1, state }`）を作り、`restoreLocalState(snapshot)` が検証して
-  `LocalState` に戻す（純粋・例外を投げない。`network` は初期値、`error` なし、`head` は再計算、壊れた部分は捨てて report に記録）。
-  `createPersistence({ adapter, store, session, throttleMs })` は Store を購読し、durable な部分が変わったときだけ、throttle して一度に一つずつ保存する
-  （書き込みを止めない、last write wins、`flush()`）。adapter（`load` / `save` / `clear?`）はアプリが用意する（例は client の README）。
+- ✅ Persistence (ADR-0014): only `entities` (excluding `head`), `unreachedCommits` and, if chosen, `session` are persisted.
+  `toPersistedState(state, { session })` creates a versioned snapshot (`{ format: 1, state }`), and `restoreLocalState(snapshot)` validates it and
+  turns it back into a `LocalState` (pure and does not throw; `network` is the initial value, no `error`, `head` is recomputed, broken parts are dropped and recorded in a report).
+  `createPersistence({ adapter, store, session, throttleMs })` subscribes to the Store and saves only when the durable part changes, throttled and one save at a time
+  (does not block writes, last write wins, `flush()`). The application provides the adapter (`load` / `save` / `clear?`) (an example is in the client README).
 
-## 5. Client / Transport（✅ client API・Transport）
+## 5. Client / Transport (✅ client API and Transport)
 
 ```ts
 const client = createClient<TypeMap>({ transport: phenylHttpClient, store: createLocalStore<TypeMap>() })
@@ -186,70 +186,70 @@ user.commit({ $set: { name: 'Alice' } })
 await user.push()
 ```
 
-- ✅ `createClient` は Redux アダプターと同じ `SyncEngine` を `createLocalStore` に書き込ませるだけで、同期ロジックを持たない。
-  メソッドは engine の操作（Redux の action と同じ集合）を payload で受け取り、tag は内部で生成する。戻り値は操作完了で resolve する `Promise<void>`（`W` は外に出さない）。
-- ✅ 同期の信頼性シナリオ（`modules/redux/test/spec/sync-reliability*.test.ts`、118 件）のうち 116 件を Redux 経由と
-  `createClient` + `createLocalStore` 経由の両方で流し、最終 LocalState・サーバー状態・送信リクエスト列が一致することを検証している
-  （`modules/redux/test/sync-helper.ts` の `it`。両経路を毎回最後まで流し、失敗した経路をすべて報告する。
-  id / versionId / tag は既知の位置から集めた値だけを出現順のプレースホルダーに正規化）。
-  操作の戻り値の検証は `expectAssignResult` / `expectResolvedResult` で経路ごとに分ける
-  （Redux は `phenyl/assign` 等の action、`createClient` は `undefined` で resolve）。
-  残り 2 件は Redux 経由のみ（`itReduxOnly`）: `phenyl/replace` を使うもの（client に相当する操作がない）と、
-  キュー待ちの空 push が dispatch した action そのもの（`next(action)`）で resolve することを確かめるもの。
-  サーバーと制御可能な transport は `modules/client/test/sync-env.ts` にあり、両パッケージのテストが使う。
-- ✅ Transport は既存 `RestApiClient<TM>` の部分集合 `SyncTransport<TM>`（push / pull / login / logout / delete）。既存 REST API サーバーとの互換性を最優先する。
-  - `PhenylHttpClient`（`@phenylene/http-client`）はそのまま `SyncTransport` を満たす（`modules/redux/test/integration/transport-equivalence.test.ts` の型テスト）。
-  - ✅ `createInMemoryTransport(restApi, { latencyMs })`（`@phenylene/sync-client/in-memory`。テスト・オフラインデモ用）: 同じプロセスの `PhenylRestApi` に、HTTP と同じ符号化
-    （`@phenylene/http-rules` の `encodeRequest` → JSON 往復 → `ServerLogic` → `decodeResponse`）で届ける。JSON にならない値・サーバーエラーは HTTP と同じ形になる。
-    同じシナリオを `PhenylHttpClient` + 実 HTTP サーバーと流し、結果・エラー・サーバー状態が一致することを検証している（同テスト）。
-  - ✅ opt-in のリクエストタイムアウト `requestTimeoutMs`（engine / `createClient` / `createRedux`）。応答の返らない request による head-of-line blocking を解消する。
-    push のタイムアウトは「送信失敗」ではなく「結果不明」: commits を残し、`unreachedCommits` に入れず、遅れた応答を処理するまで（または follow し直すまで）
-    その Entity を push しない。遅れた応答は時間内の応答と同じ処理にかける。pull のタイムアウトは単に失敗（ADR-0009）。
-- ✅ 再起動・オフラインからの復帰（ADR-0014）: `client.resume()` が commits のある Entity をすべて通常の push で送る（送信中に終わった commit も含む。
-  信頼できる ID があれば ID 付き。重複排除するサーバーでは 1 回だけ適用、旧サーバーでは H7 が残る）。`resumeOnOnline` で `online()` から呼ぶ。
-  `createPersistedClient` は load → restore → client → 保存開始をまとめる（読めないスナップショットは上書きせずに reject）。
-- WebSocket は VersionDiff の受信経路として扱う。現行の VersionDiff は push / id update の場合 `operation` を含まないため、
-  受信時は「pull のきっかけ」として扱うのが基本（`synchronization.md` 参照）。
-  ✅ `subscribeVersionDiffs(source, client | engine, { pullOnNeedsPull, onError })`: `VersionDiffSubscriber`（`PhenylWebSocketClient` 等）の diff を `patch` に流し、
-  opt-in で、適用できず versionId が遅れたままの Entity を pull する（Entity ごとに合流）。
-- ✅ 競合の通知と解決の補助（ADR-0015）: `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`、`keepLocal` / `discardLocal` / `retryPush`
-  （既存の操作の組み合わせ。Redux-backed client も同じ API で、middleware の engine の事象を読む）。
+- ✅ `createClient` just has the same `SyncEngine` as the Redux adapter write into `createLocalStore`, and contains no synchronization logic.
+  Its methods take the engine's operations (the same set as the Redux actions) as payloads, and tags are generated internally. The return value is a `Promise<void>` that resolves when the operation completes (`W` is not exposed).
+- ✅ Of the synchronization reliability scenarios (`modules/redux/test/spec/sync-reliability*.test.ts`, 118 cases), 116 are run both through Redux and
+  through `createClient` + `createLocalStore`, verifying that the final LocalState, server state and sequence of sent requests match
+  (`it` in `modules/redux/test/sync-helper.ts`. Both paths are always run to the end, and all failing paths are reported.
+  id / versionId / tag are normalized to placeholders in order of appearance, only for values collected from known positions).
+  Verification of operation return values is split per path with `expectAssignResult` / `expectResolvedResult`
+  (Redux resolves with an action such as `phenyl/assign`, `createClient` resolves with `undefined`).
+  The remaining 2 cases run through Redux only (`itReduxOnly`): one that uses `phenyl/replace` (the client has no equivalent operation), and
+  one that checks that a queued empty push resolves with the very action that was dispatched (`next(action)`).
+  The server and a controllable transport are in `modules/client/test/sync-env.ts`, and the tests of both packages use them.
+- ✅ The Transport is `SyncTransport<TM>`, a subset of the existing `RestApiClient<TM>` (push / pull / login / logout / delete). Compatibility with existing REST API servers has the highest priority.
+  - `PhenylHttpClient` (`@phenylene/http-client`) satisfies `SyncTransport` as is (type test in `modules/redux/test/integration/transport-equivalence.test.ts`).
+  - ✅ `createInMemoryTransport(restApi, { latencyMs })` (`@phenylene/sync-client/in-memory`; for tests and offline demos): delivers to a `PhenylRestApi` in the same process with the same encoding as HTTP
+    (`encodeRequest` of `@phenylene/http-rules` → JSON round trip → `ServerLogic` → `decodeResponse`). Values that cannot become JSON and server errors take the same shape as over HTTP.
+    The same scenarios are run with `PhenylHttpClient` + a real HTTP server, verifying that results, errors and server state match (same test).
+  - ✅ Opt-in request timeout `requestTimeoutMs` (engine / `createClient` / `createRedux`). It removes the head-of-line blocking caused by requests that never get a response.
+    A push timeout is not a "send failure" but "result unknown": the commits are kept, not put in `unreachedCommits`, and the Entity is not pushed until the late response is processed (or the Entity is followed again).
+    A late response goes through the same processing as an in-time response. A pull timeout is simply a failure (ADR-0009).
+- ✅ Recovery after restart / from offline (ADR-0014): `client.resume()` sends all Entities that have commits with a normal push (including commits that were in flight.
+  With IDs if there are trusted IDs; applied once with a server that deduplicates, while H7 remains with an old server). `resumeOnOnline` calls it from `online()`.
+  `createPersistedClient` combines load → restore → client → start saving (it rejects, without overwriting, a snapshot it cannot read).
+- WebSocket is treated as the path for receiving VersionDiffs. The current VersionDiff does not include `operation` for push / id update, so
+  the basic approach is to treat it on receipt as "a trigger to pull" (see `synchronization.md`).
+  ✅ `subscribeVersionDiffs(source, client | engine, { pullOnNeedsPull, onError })`: feeds diffs from a `VersionDiffSubscriber` (`PhenylWebSocketClient` etc.) into `patch`, and,
+  opt-in, pulls Entities whose diff could not be applied and whose versionId is still behind (merged per Entity).
+- ✅ Conflict notification and resolution helpers (ADR-0015): `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`, `keepLocal` / `discardLocal` / `retryPush`
+  (combinations of existing operations; the Redux-backed client has the same API and reads the events of the middleware's engine).
 
-## 6. React Integration（✅ Phase 4 `@phenylene/react`。Redux-backed client 経由の利用も ✅ Phase 3）
+## 6. React Integration (✅ Phase 4 `@phenylene/react`; use through the Redux-backed client is also ✅ Phase 3)
 
 ```tsx
 const { PhenylProvider, useEntity, useQuery } = createPhenylHooks<TypeMap, PhenylClient<TypeMap>>()
-const user = useEntity('user', userId)          // 購読のみ
-useQuery(c => fetchAndFollow(c, userId), [userId]) // 取得は明示的
+const user = useEntity('user', userId)          // subscription only
+useQuery(c => fetchAndFollow(c, userId), [userId]) // fetching is explicit
 if (!user.data) return <Loading />
 <TextInput value={user.data.name} onChangeText={name => user.commit({ $set: { name } })} onBlur={() => user.push()} />
 ```
 
-- ✅ 購読（通信しない）: `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`。すべて `useSyncExternalStore`。
-  `useEntity` は `client.entity(name, id)` の handle（同じ Entity に同じ handle）の `subscribe` / `info` を使い、その Entity の info の参照が変わったときだけ再 render する。
-  selector 系は snapshot を状態の参照ごとにキャッシュし、結果が `isEqual` なら前回の参照を返す（`useEntities` は構造共有した配列）。
-- ✅ 通信（明示的）: `useQuery(fn, deps)`（effect 内で実行、古い実行の結果は捨てる。結果は現在の `deps` を key に導出し、前の `deps` の結果は見せない）/
-  `useCommand(fn)`（`[run, state]`、`run` は reject しない）。client の push / delete / login は失敗で reject せず `state.error` に記録するので、
-  `useCommand` で包んでも失敗は `success` になる。呼び出しごとの成否は `usePush` / `useDelete`（client の `pushWithOutcome` / `deleteWithOutcome` の結果: ADR-0010）。結果不明の Entity は `useResolveUnknown` で明示的に解く（ADR-0009）。
-  競合は `useConflicts(entityName?, id?)` で購読する（ADR-0015）。
-  `SyncTransport` に find / customQuery が無く client も transport を公開しないので、`fn` は client を受け取る利用者の関数とする。
-- ✅ Hooks が依存するのは `PhenylReactClient<TM>`（`getState` / `subscribe` / `entity`）だけ（ADR-0010）。`PhenylClient` はこれを満たし、
-  Redux store を状態保持先とする `ReduxPhenylClient`（§7、ADR-0011）もこれを満たし、`PhenylClient` と同じ公開 API（`*WithOutcome` / `resolveUnknown`）を持つ。
-  Hooks のテストは両方の client で実行する（`modules/react/vitest.redux.config.mts`）。
-- ✅ `createPhenylHooks<TM, C>()` で Entity 名の検査と Entity 型の推論（型テストあり）。
-- ✅ React Native 互換: `src` は DOM API / `react-dom` を使わない（DOM 型なしの build、oxlint、テストで検査）。実機での確認は 🚧。
-- ✅ React 18 / 19 の両方でテストを実行する（`modules/react-react18`）。
-- ✅ DevTools（`@phenylene/devtools`、ADR-0016）: `createSyncRecorder`（engine の事象の timeline と Entity ごとの同期状態、整形済みの書き出し）、
-  `connectReduxDevtools`（`createClient` のアプリを Redux DevTools 拡張で見る。読み取り専用）、`usePhenylDevtools`（`@phenylene/devtools/react`、RN 可）、
-  Web 用の `PhenylDevtoolsPanel`（`@phenylene/devtools/web`）。React は任意の peer で、主 entry は React を読まない。
-- 購読と取得を分けることで、オフライン時・Redux 併用時の挙動を単純に保つ。
+- ✅ Subscription (no communication): `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`. All use `useSyncExternalStore`.
+  `useEntity` uses `subscribe` / `info` of the `client.entity(name, id)` handle (the same handle for the same Entity), and re-renders only when the reference of that Entity's info changes.
+  The selector hooks cache the snapshot per state reference and return the previous reference if the result is `isEqual` (`useEntities` returns a structurally shared array).
+- ✅ Communication (explicit): `useQuery(fn, deps)` (runs inside an effect and discards results of old runs; the result is derived keyed by the current `deps`, and results for previous `deps` are not shown) /
+  `useCommand(fn)` (`[run, state]`; `run` does not reject). The client's push / delete / login do not reject on failure but record it in `state.error`, so
+  even when wrapped in `useCommand`, a failure becomes `success`. Per-call success or failure is given by `usePush` / `useDelete` (the results of the client's `pushWithOutcome` / `deleteWithOutcome`: ADR-0010). An Entity with an unknown result is resolved explicitly with `useResolveUnknown` (ADR-0009).
+  Conflicts are subscribed to with `useConflicts(entityName?, id?)` (ADR-0015).
+  Because `SyncTransport` has no find / customQuery and the client does not expose its transport, `fn` is a user function that receives the client.
+- ✅ The Hooks depend only on `PhenylReactClient<TM>` (`getState` / `subscribe` / `entity`) (ADR-0010). `PhenylClient` satisfies it,
+  and `ReduxPhenylClient`, which keeps its state in a Redux store (§7, ADR-0011), also satisfies it and has the same public API as `PhenylClient` (`*WithOutcome` / `resolveUnknown`).
+  The Hooks tests run with both clients (`modules/react/vitest.redux.config.mts`).
+- ✅ `createPhenylHooks<TM, C>()` checks Entity names and infers Entity types (with type tests).
+- ✅ React Native compatible: `src` does not use DOM APIs / `react-dom` (checked by a build without DOM types, oxlint and tests). Verification on real devices is 🚧.
+- ✅ Tests run on both React 18 and 19 (`modules/react-react18`).
+- ✅ DevTools (`@phenylene/devtools`, ADR-0016): `createSyncRecorder` (a timeline of engine events and the per-Entity synchronization state, with formatted export),
+  `connectReduxDevtools` (view a `createClient` app in the Redux DevTools extension; read-only), `usePhenylDevtools` (`@phenylene/devtools/react`, works with RN),
+  and `PhenylDevtoolsPanel` for the web (`@phenylene/devtools/web`). React is an optional peer, and the main entry does not load React.
+- Separating subscription from fetching keeps the behavior simple when offline and when used together with Redux.
 
-## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）
+## 7. Redux compatibility (started in Phase 1, completed in Phase 3)
 
-- 公開 API 名は `createRedux`（内部実装 `createPhenylRedux` の別名 export。`modules/redux/src/index.ts`、`compatibility.md` 参照）。
-- Phase 1: middleware が計算に `sync-core` を使うよう置き換え（✅）。action の形式・dispatch の戻り値・LocalState 形式は維持。
-- Phase 3: middleware を sync engine の上の薄いアダプターにする（✅ Phase 2 で `SyncEngine` を抽出し、middleware は action の振り分けのみになった）。
-- ✅ Phase 3: Redux store を状態保持先とする client（ADR-0011）。
+- The public API name is `createRedux` (an alias export of the internal implementation `createPhenylRedux`; see `modules/redux/src/index.ts` and `compatibility.md`).
+- Phase 1: the middleware was changed to use `sync-core` for computation (✅). The action format, dispatch return values and LocalState format are kept.
+- Phase 3: make the middleware a thin adapter on top of the sync engine (✅ `SyncEngine` was extracted in Phase 2, and the middleware now only dispatches actions).
+- ✅ Phase 3: a client that keeps its state in a Redux store (ADR-0011).
 
 ```tsx
 const phenylRedux = createRedux<TypeMap>({ client: httpClient })
@@ -258,40 +258,40 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
 <Provider store={store}><PhenylProvider client={client}>...</PhenylProvider></Provider>
 ```
 
-  - 同期ロジックは middleware が store ごとに持つ engine だけ。client の操作（`entity(...).commit` / `push` / `pushWithOutcome` / ...）は
-    `ActionCreator` の従来の action を `store.dispatch` する。phenyl middleware より前の middleware（logger 等）は `phenyl/commit` / `phenyl/push` を、
-    後ろの middleware・reducer（と `applyMiddleware` の内側に置いた DevTools）は engine の書き込み `phenyl/assign` を見る。どちらも直接 dispatch した場合と同じ action 列（テストで比較）。
-  - client は生成時に内部 action `phenyl/@@connect` を dispatch し、同じ storeKey の phenyl middleware がそれを `next` に渡さずに
-    その store の engine の outcome 追跡（`trackOutcome` / `takeOutcome`）を返す。`*WithOutcome` は action の tag を追跡してから dispatch し、完了後に outcome を読む。
-  - `getState` / `subscribe` は §4。Entity の handle は `PhenylClient` と同じ `createEntityHandles`（`@phenylene/sync-client`）。
-  - 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加のみ）。
+  - The only synchronization logic is the engine that the middleware holds per store. The client's operations (`entity(...).commit` / `push` / `pushWithOutcome` / ...)
+    `store.dispatch` the existing `ActionCreator` actions. Middleware before the phenyl middleware (a logger etc.) sees `phenyl/commit` / `phenyl/push`,
+    and middleware after it, the reducer (and DevTools placed inside `applyMiddleware`) see the engine's write `phenyl/assign`. Both see the same sequence of actions as when dispatching directly (compared in tests).
+  - On creation, the client dispatches the internal action `phenyl/@@connect`; the phenyl middleware with the same storeKey does not pass it to `next`, and
+    returns the outcome tracking (`trackOutcome` / `takeOutcome`) of that store's engine. `*WithOutcome` tracks the action's tag before dispatching and reads the outcome after completion.
+  - `getState` / `subscribe` are as in §4. Entity handles use the same `createEntityHandles` (`@phenylene/sync-client`) as `PhenylClient`.
+  - The existing action format, dispatch return values, LocalState and reducer do not change (additions only).
 
-## 8. Server（🟡 Phase 5）
+## 8. Server (🟡 Phase 5)
 
-既存概念（EntityDefinition, UserDefinition, CustomQuery, CustomCommand, FunctionalGroup, Authorization, VersionDiff）を維持する。
-認可・検証はサーバーの責務のまま。Phase 6 のプロトコル拡張（operation ID）はサーバー側の重複排除を伴う（✅ ADR-0012: `PushCommand.operationIds`、`_PhenylMeta.versions[].opId`）。
+Existing concepts (EntityDefinition, UserDefinition, CustomQuery, CustomCommand, FunctionalGroup, Authorization, VersionDiff) are kept.
+Authorization and validation remain the server's responsibility. The Phase 6 protocol extension (operation ID) comes with server-side deduplication (✅ ADR-0012: `PushCommand.operationIds`, `_PhenylMeta.versions[].opId`).
 
-- **wire プロトコルはゴールデンテストで固定する**（`modules/express/test/wire-protocol.golden.test.ts`、期待値は `wire-protocol/expected.ts`）。
-  3 つのフロント（express の 2 つの middleware、`@phenylene/http-server`）は同じ `PhenylRestApi` の応答を同じステータス・本文で返す
-  （ヘッダは異なる: express は content-type に `charset=utf-8` を付ける）。期待値の変更は wire の変更であり、`migration.md` に行を足す。
-- 層: フロント（HTTP ↔ `EncodedHttpRequest`）→ `http-rules`（decode / encode、`getStatusCode`）→ `PhenylRestApi`（session → executor の
-  authorize → normalize → validate → `DefinitionExecutor#run`。失敗には `detail.writeResult` を付ける、ADR-0009）→ `PhenylEntityClient`
-  （`_PhenylMeta` の付与・除去、push のロックと rollback）→ `DbClient`（memory-db / mongodb）。デコード失敗は `PhenylRestApi` に届かず、
-  `writeResult` の無いエラーになる。
-- `_PhenylMeta` はサーバー内部の情報で、応答には出さない（D9 で `hasEntity: 1` を修正）。version の `op` は push された operation そのもの
-  （ロック解除などのサーバー内部の操作は含めない。D36。修正前に保存された version は読み出し時に除く）。保存形式（直近 100 件・JSON 文字列）は変えない。
-- 複数 operation の push は operation ごとに version を作る（1 version にまとめると保存データの意味が変わるため、Phase 6 で operation ID と合わせて検討）。
+- **The wire protocol is fixed by golden tests** (`modules/express/test/wire-protocol.golden.test.ts`, expected values in `wire-protocol/expected.ts`).
+  The 3 fronts (the 2 express middlewares and `@phenylene/http-server`) return the same `PhenylRestApi` response with the same status and body
+  (headers differ: express adds `charset=utf-8` to content-type). A change in expected values is a change in the wire, and a row is added to `migration.md`.
+- Layers: front (HTTP ↔ `EncodedHttpRequest`) → `http-rules` (decode / encode, `getStatusCode`) → `PhenylRestApi` (session → executor's
+  authorize → normalize → validate → `DefinitionExecutor#run`; failures get `detail.writeResult`, ADR-0009) → `PhenylEntityClient`
+  (adding / removing `_PhenylMeta`, push locking and rollback) → `DbClient` (memory-db / mongodb). Decode failures never reach `PhenylRestApi` and
+  become errors without `writeResult`.
+- `_PhenylMeta` is server-internal information and is not included in responses (`hasEntity: 1` fixed by D9). A version's `op` is exactly the operation that was pushed
+  (server-internal operations such as releasing the lock are not included; D36. For versions saved before the fix, they are removed when read). The storage format (the latest 100 entries, JSON strings) does not change.
+- A push with multiple operations creates one version per operation (merging them into 1 version would change the meaning of stored data, so this is to be considered together with operation IDs in Phase 6).
 
-## 9. プロンプト（初期設計案）へのレビュー
+## 9. Review of the prompt (initial design draft)
 
-| 論点 | 指摘 | 対応 |
+| Topic | Finding | Response |
 |---|---|---|
-| `createRedux` の戻り値 | 依頼書の例の `{ actions, reducer, middleware }` と一致する。ただし README の例は reducer を store のルートに置いており、middleware が `getState()[storeKey]` を読むため動かない | `combineReducers({ phenyl: reducer })` を前提に互換性を定義する |
-| WebSocket VersionDiff | push / id update の VersionDiff は `operation` を持たない | VersionDiff は pull のトリガーとして扱う |
-| Last Write Wins 回避 | 現行サーバーは versionId による競合検出をせず、受け取った操作を常に最新 Entity に適用する（サーバー側 rebase）。クライアントだけで「同一プロパティ競合」を強制的に扱うことはできない | クライアントでは rebase 時の衝突 **検出と通知** まで。拒否を伴う競合解決はプロトコル拡張（Phase 6）として扱う |
-| 二重適用防止 | 「応答消失後の再送」は現行プロトコルでは判定不能 | 制約を明示（ADR-0004）、結果不明状態を API に出す |
-| Operation ID を Phase 6 に置く順序 | Core の内部表現に影響するため、クライアント内部の ID（wire に出さない）は Phase 2 で導入すべき | ロードマップを修正 |
-| `transition(state, event)` 一本化 | Phase 1 から event union にすると Redux 互換の検証が難しくなる | 関数単位で抽出し、engine 側で統合 |
-| Store の Entity 単位購読 | 最初から専用の購読機構を作るのは過剰 | selector + 参照比較で開始し、計測してから最適化 |
-| ツールチェーン刷新 | 同時に行うと差分検証が困難 | 分離（ADR-0005） |
-| WebSocket と HTTP の競合 | 現行 VersionDiff の多くは `operation` を持たないため「適用」できない | VersionDiff は pull トリガーとして扱う |
+| Return value of `createRedux` | Matches the `{ actions, reducer, middleware }` in the request document's example. However, the README example puts the reducer at the root of the store, which does not work because the middleware reads `getState()[storeKey]` | Define compatibility assuming `combineReducers({ phenyl: reducer })` |
+| WebSocket VersionDiff | VersionDiffs from push / id update have no `operation` | Treat VersionDiff as a trigger to pull |
+| Avoiding Last Write Wins | The current server does not detect conflicts by versionId and always applies the received operations to the latest Entity (server-side rebase). The client alone cannot enforce handling of "same-property conflicts" | On the client, go as far as **detecting and notifying** conflicts at rebase time. Conflict resolution involving rejection is treated as a protocol extension (Phase 6) |
+| Preventing double application | "Resending after a lost response" cannot be determined with the current protocol | State the constraint explicitly (ADR-0004) and expose the result-unknown state in the API |
+| Placing Operation ID in Phase 6 | It affects Core's internal representation, so client-internal IDs (not put on the wire) should be introduced in Phase 2 | Roadmap revised |
+| Unifying into `transition(state, event)` | Using an event union from Phase 1 makes verifying Redux compatibility hard | Extract per function and unify on the engine side |
+| Per-Entity subscription in the Store | Building a dedicated subscription mechanism from the start is overkill | Start with selector + reference comparison, and optimize after measuring |
+| Toolchain overhaul | Doing it at the same time makes verifying diffs hard | Separate it (ADR-0005) |
+| Conflicts between WebSocket and HTTP | Most current VersionDiffs have no `operation`, so they cannot be "applied" | Treat VersionDiff as a trigger to pull |

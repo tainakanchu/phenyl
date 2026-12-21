@@ -1,245 +1,245 @@
-# ADR-0009: リクエストのタイムアウトと「結果不明」の push
+# ADR-0009: Request timeouts and "unknown" push results
 
-- Status: Implemented（Phase 2）
+- Status: Implemented (Phase 2)
 - Date: 2026-12-18
 - Related: ADR-0003, ADR-0004, ADR-0007
 
 ## Context
 
-`SyncEngine` は同一 Entity の通信（push / commitAndPush / pushAndCommit / repush / pull / delete と、push 後の追従 pull）を
-`KeyedQueue` で直列化している（H3/H4/H11 の修正）。そのため settle しない request が一つあると、その Entity の後続の通信がすべて止まる
-（head-of-line blocking。`synchronization.md` §8）。Transport の `PhenylHttpClient` にはタイムアウトがない。
+`SyncEngine` serializes the requests for the same Entity (push / commitAndPush / pushAndCommit / repush / pull / delete, and the follow-up pull after a push)
+with a `KeyedQueue` (the fix for H3/H4/H11). As a result, one request that never settles stops all subsequent requests for that Entity
+(head-of-line blocking; `synchronization.md` §8). The transport `PhenylHttpClient` has no timeout.
 
-タイムアウトを入れると、push の扱いが問題になる。応答が来ないことは「送信失敗」ではない。サーバーは適用したかもしれない（H7）。
-これを既存の送信失敗（`NetworkFailed` → `unreachedCommits` → repush）と同じに扱うと、適用済みの commit を再送して二重適用する。
-一方、現行プロトコルには Operation ID が wire に無い（ADR-0004。ADR-0007 の ID はクライアント内部のみ）。
-そのため後から pull しても「その commit がサーバーで適用されたか」は判定できない。pull 応答の origin に含まれていても、どの commit 由来かは分からない
-（同じ内容の操作を他のクライアントが送ったかもしれない）。さらに、タイムアウトした request が pull の後にサーバーへ届くこともある。
+Introducing a timeout makes the handling of pushes a problem. No response is not the same as "the send failed": the server may have applied it (H7).
+Treating it the same as the existing send failure (`NetworkFailed` → `unreachedCommits` → repush) re-sends commits that were already applied, and applies them twice.
+On the other hand, the current protocol has no operation ID on the wire (ADR-0004; the IDs of ADR-0007 exist only inside the client).
+So even a later pull cannot tell "whether that commit was applied on the server". Even if the operation is reflected in the origin of a pull response, it is not known which commit it came from
+(another client may have sent an operation with the same content). Moreover, the timed-out request may reach the server after the pull.
 
-「結果不明」を解消できるのは次の四つだけである。
+Only the following four things can resolve an "unknown" result.
 
-1. 元の `transport.push` の promise が（遅れて）settle し、その結果が適用の有無を示すこと。示すのは次の二つだけである。
-   - 正しい形（`PushResult`）の成功応答: `SyncTransport` の契約により「適用した」。
-   - サーバーが返した error（`at: "server"` でサーバーの error type を持つ PhenylError。`PhenylRestApiClient` がエラー応答を復号して作るもの。`isServerError`）のうち、
-     `detail.writeResult: "notApplied"` の印があるもの、または印が無く `InternalServer` 以外のもの: 「適用していない」（`isNotAppliedError`）。
-     `"unknown"` の印があるものと、印の無い `InternalServer` は何も示さない（下記「サーバーの印と InternalServer」）。
-   クライアント側で作られた失敗（`NetworkFailed`、502 / 504 の HTML 本文を JSON として読めなかった `PhenylHttpClient` の `SyntaxError`、Phenyl の応答でない本文など）や
-   形の不正な成功応答は、何も示さない。タイムアウトした後では、サーバーが適用した後に応答だけが失われた可能性が高いため、これらでは結果不明を解消しない。
-   （時間内の `NetworkFailed` は従来どおり送信失敗として扱い、適用済みである可能性は H7 として残る。）
-2. 系譜（lineage）が変わること（follow / followAll / setSession・login / unfollow / delete / logout / reset。setSession・login は、ブロックしている結果不明の push がある user の Entity の系譜を変えない: ADR-0014）。アプリが Entity を作り直した場合にあたり、
-   その後は新しい系譜の commit を扱う。
-3. サーバーが応答を返し終えた（request の処理が終わった）後の pull が、送信時の versionId をそのまま返すこと（下記「pull による確認」）。
-4. アプリが明示的に `resolveUnknown` を呼ぶこと（下記「明示的な出口」）。
+1. The original `transport.push` promise settles (late), and its result shows whether it was applied. Only the following two show this:
+   - A well-formed (`PushResult`) success response: by the `SyncTransport` contract, "applied".
+   - Among errors returned by the server (a PhenylError with `at: "server"` and a server error type, built by `PhenylRestApiClient` by decoding the error response; `isServerError`),
+     those marked `detail.writeResult: "notApplied"`, or unmarked ones other than `InternalServer`: "not applied" (`isNotAppliedError`).
+     Those marked `"unknown"`, and unmarked `InternalServer`, show nothing (see "Server markers and InternalServer" below).
+   Failures created on the client side (`NetworkFailed`, a `SyntaxError` from `PhenylHttpClient` that could not read the HTML body of a 502 / 504 as JSON, a body that is not a Phenyl response, etc.)
+   and malformed success responses show nothing. After a timeout, it is likely that the server applied the request and only the response was lost, so these do not resolve the unknown result.
+   (A `NetworkFailed` within the time limit is treated as a send failure as before; the possibility that it was applied remains, as H7.)
+2. The lineage changes (follow / followAll / setSession and login / unfollow / delete / logout / reset. setSession and login do not change the lineage of the user's Entity if it has an unknown push blocking it: ADR-0014). This corresponds to the app recreating the Entity;
+   after that, commits of the new lineage are handled.
+3. A pull made after the server has finished returning its response (finished processing the request) returns the versionId at send time unchanged (see "Confirmation by pull" below).
+4. The app explicitly calls `resolveUnknown` (see "The explicit way out" below).
 
 ## Decision
 
-`SyncEngineOptions.requestTimeoutMs`（`createClient` / `createRedux` の同名オプション）を opt-in で追加する。既定値は無し（従来どおり）。
-指定しない場合はタイマーも競争（`Promise.race`）も使わず、transport を従来どおり呼ぶ（応答処理を関数に切り出したため、操作の promise の settle が数 microtask 遅れることはある。既存テストは無変更で通る）。正の有限数でなければ constructor が `RangeError` を投げる。
+Add `SyncEngineOptions.requestTimeoutMs` (the option of the same name on `createClient` / `createRedux`) as opt-in. There is no default (as before).
+If not specified, neither a timer nor a race (`Promise.race`) is used, and the transport is called as before (because response handling was factored out into a function, the settling of an operation's promise may be delayed by a few microtasks; the existing tests pass unchanged). If the value is not a positive finite number, the constructor throws a `RangeError`.
 
-対象は Entity のキューに入る request（push 系、pull、delete、push 後の追従 pull（N1 / N2 / drop-pull））。login / logout はキューに入らず
-head-of-line blocking を起こさないため、対象外とする。
+It applies to the requests that go into the Entity's queue (push-type requests, pull, delete, and the follow-up pull after a push (N1 / N2 / drop-pull)). login / logout do not go into the queue
+and do not cause head-of-line blocking, so they are out of scope.
 
-### push のタイムアウト
+### push timeout
 
-- 操作はその時点で終わる。キューを解放し、tag を `network.requests` から除き、操作の promise を resolve する。
-- `state.error` に、`PUSH_RESULT_UNKNOWN_ERROR_PREFIX`（"The result of the push is unknown: "）で始まる error を push の tag で記録する。
-  `type` は `InvalidData` とし、`NetworkFailed` にはしない。アプリの「ネットワーク失敗なら再送」の扱いに乗せないためである。
-  不正な push 応答を「適用されたか不明」とする既存の扱いと同じ型になる。
-  系譜が変わっていた場合は記録しない（従来の破棄規則と同じ）。
-- commits は残す。`unreachedCommits` には追加せず、`offline` にもしない（送信失敗ではないため）。
-- 結果が分かる（上記 1）まで、その Entity は push しない。push / commitAndPush / pushAndCommit / repush は request を送らず、
-  同じ prefix の error（"an earlier push of this entity timed out ..."）を記録する。commitAndPush の commit はローカルに残り、pushAndCommit の操作は commit されない。
-  repush のエントリは残す。ブロックの条件は、「同じ系譜（generation）」または「現在の `commitIds` に送った ID が含まれる」のいずれかである。
-  - 系譜で判定するのは、push が常に commits の先頭から送るからである。また pushAndCommit の操作は commits に入らないため、ID では捕まえられない。
-  - ID でも判定するのは、reset 後に保存済みの状態を復元した場合（系譜は変わるが、同じ commit が同じ ID で戻る）にも再送しないためである。
-- pull は止めない（head-of-line blocking の解消が目的のため）。ただし、pull では結果不明は解消しない。サーバーが適用済みだった場合、
-  pull した origin にその操作が入り、commits にも残る。そのため**遅れた応答が来るまで、head ではその操作が二重に見える**（ローカル表示のみ。サーバーでは一回）。
-- 遅れた応答は、その Entity のキューのタスクとして処理する。結果を示す応答（上記 1）は、時間内の応答とまったく同じ処理（`handlePushResponse`）にかける。
-  - 成功: 送った commit を ID で確定し（確定済み ID レジストリにも記録）、差分を origin に適用する。間に pull 等で versionId が動いていれば stale として扱い、
-    commit を除いて pull する（ADR-0003）。系譜が変わっていれば応答を破棄し、ID だけ記録して N2 の追いつき pull をする。
-  - サーバーの error: 時間内の失敗と同じく error を記録する。commits は再び push できる。
-  - 結果が分かった場合、その Entity について記録した結果不明の error（タイムアウト・その後に拒否した push・クライアント側の遅れた失敗のもの）が
-    `state.error` に残っていれば、Entity が他の結果不明の push / delete でブロックされていない限り消す（他の error は消さない）。
-    どの error がその Entity についてのものかは、メッセージの部分一致ではなく、Entity ごとに持つ最新の結果不明の error の tag で判定する（メモリのみ。`state.error` は一つなので最新の tag で足りる。どの記録が拒否の原因だったかは問わない。
-    例: push のタイムアウト → delete のタイムアウト → 拒否された push → push の遅れた成功 → delete の遅れた成功、では最後に拒否の error が消える）。
-    時間内に処理した push の応答の後も同じ判定をする（push を送れた＝ブロックされていない。例: follow していない id の delete がタイムアウトした後に
-    その Entity を follow して push が成功すると、delete の結果不明の error が消える）。消したら、または Entity がブロックされていなければ、その tag は忘れる（ブロックしていない記録が上限で忘れられたときも、Entity の記録が無くなれば忘れる）。
-  - どちらの場合も、ブロックはその時点で解除される。tag は既に無いため、書き込みで writer が例外を投げた場合は既存の「tag が無い場合」の規則に従う
-    （同じセッションなら `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` の error を記録し、logout / reset 後なら記録しない）。誰も await していないため、reject はしない。
-- 結果を示さない遅れた応答（クライアント側で作られた失敗・形の不正な応答・結果を示さないサーバーの error）は、ブロックを残し、`unreachedCommits` にも入れない（repush で再送しない）。
-  系譜が同じなら、`PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error（元の error の message を含む）を記録する。
-  サーバーが応答したもの（形の不正な応答・結果を示さないサーバーの error）は、その後 pull で確認する（下記「pull による確認」）。
-- follow / followAll で Entity を follow し直すと（系譜が変わりブロックが外れる）、その Entity について記録した結果不明の error も消す（書き込みの後に判定する）。
-- 応答が永遠に来ない場合（またはクライアント側で作られた失敗しか来ない場合）は、アプリが `resolveUnknown` を呼ぶか、Entity を再取得して follow し直す
-  （系譜が変わり、ブロックが外れる）まで push できない。応答が来ていない request はまだ適用され得るため、pull では解除しない。
-  これは意図した制限である。現行プロトコルには、この場合に「適用されたか」を自動で決める安全な方法がない。
-- ブロックの記録はメモリのみで、目安は 1000 件。超えたときは、もうブロックしていない記録（Entity が unfollow 済み、または系譜が変わり送った ID も commits に無い）だけを古いものから忘れる。
-  まだブロックしている記録は件数を超えても忘れない（確定済み ID レジストリと同じ方針）。アプリを再起動すると失われる（H7 と同じく Phase 6 で扱う。✅ ADR-0012: 重複排除するサーバーでは、再起動後の再送は同じ ID で飛ばされる）。
-  reset で Entity が消えた間（unfollow 扱い）に件数を超えると、その記録は忘れられ得る。その後に保存済みの状態を復元すると再送を防げない（まれ）。
-- reset 後の復元の保護は、送った commit の ID（信頼できる Operation ID）による。ID の無い状態（旧バージョンが書いた状態、legacy ID）から送った push は
-  ID を `ids = []` として記録するため、系譜が変わった後の復元は保護しない（同じ系譜の間だけブロックする）。
+- The operation ends at that point. The queue is released, the tag is removed from `network.requests`, and the operation's promise is resolved.
+- An error starting with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` ("The result of the push is unknown: ") is recorded in `state.error` under the push's tag.
+  Its `type` is `InvalidData`, not `NetworkFailed`, so that it does not fall into the app's "re-send on network failure" handling.
+  This is the same type as the existing handling of a malformed push response as "unknown whether applied".
+  If the lineage has changed, nothing is recorded (same as the existing discard rule).
+- The commits are kept. They are not added to `unreachedCommits`, and the state is not set to `offline` (because it is not a send failure).
+- Until the result is known (1 above), the Entity is not pushed. push / commitAndPush / pushAndCommit / repush send no request and
+  record an error with the same prefix ("an earlier push of this entity timed out ..."). The commit of commitAndPush stays local, and the operation of pushAndCommit is not committed.
+  repush entries are kept. The blocking condition is either "the same lineage (generation)" or "the current `commitIds` contain an ID that was sent".
+  - The lineage is checked because a push always sends from the head of commits. Also, the operation of pushAndCommit does not go into commits, so it cannot be caught by ID.
+  - The ID is also checked so that nothing is re-sent when a saved state is restored after a reset (the lineage changes, but the same commit comes back with the same ID).
+- pull is not stopped (because the purpose is to remove head-of-line blocking). However, pull does not resolve the unknown result. If the server had applied it,
+  the operation is in the pulled origin and also remains in commits. So **until the late response arrives, the operation appears twice in head** (local display only; once on the server).
+- A late response is processed as a task in the Entity's queue. A response that shows the result (1 above) goes through exactly the same processing as an in-time response (`handlePushResponse`).
+  - Success: the sent commits are confirmed by ID (and recorded in the confirmed-ID registry), and the diff is applied to origin. If versionId has moved in the meantime because of a pull etc., it is treated as stale:
+    the commits are removed and a pull is done (ADR-0003). If the lineage has changed, the response is discarded, only the IDs are recorded, and the N2 catch-up pull is done.
+  - Server error: the error is recorded, as for an in-time failure. The commits can be pushed again.
+  - When the result is known, any unknown-result errors recorded for that Entity (from the timeout, from pushes refused afterwards, from late client-side failures) that
+    remain in `state.error` are cleared, unless the Entity is blocked by another unknown push / delete (other errors are not cleared).
+    Which error belongs to that Entity is determined not by partial message matching but by the tag of the latest unknown-result error kept per Entity (memory only; `state.error` holds one error, so the latest tag is enough. It does not matter which record caused the refusal.
+    Example: push timeout → delete timeout → refused push → late success of the push → late success of the delete: at the end, the refusal error is cleared).
+    The same check is done after an in-time push response (the push could be sent = not blocked. Example: after a delete of a non-followed id times out,
+    following that Entity and a successful push clear the delete's unknown-result error). Once cleared, or if the Entity is not blocked, the tag is forgotten (also when a non-blocking record is forgotten due to the limit, the tag is forgotten once the Entity has no records).
+  - In either case, the block is lifted at that point. The tag is already gone, so if the writer throws on the write, the existing "no tag" rule applies
+    (in the same session, an error with `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` is recorded; after logout / reset, nothing is recorded). Nobody is awaiting it, so it does not reject.
+- A late response that does not show the result (a client-side failure, a malformed response, a server error that does not show the result) keeps the block, and is not put into `unreachedCommits` (not re-sent by repush).
+  If the lineage is the same, an error with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` (including the original error's message) is recorded.
+  Those the server responded to (a malformed response, a server error that does not show the result) are then confirmed by pull (see "Confirmation by pull" below).
+- When the Entity is re-followed with follow / followAll (the lineage changes and the block is lifted), the unknown-result errors recorded for that Entity are also cleared (checked after the write).
+- If the response never comes (or only client-side failures come), the Entity cannot be pushed until the app calls `resolveUnknown` or re-fetches and re-follows the Entity
+  (the lineage changes and the block is lifted). A request whose response has not come may still be applied, so pull does not lift the block.
+  This is an intentional limitation. The current protocol has no safe way to decide automatically "whether it was applied" in this case.
+- Block records are kept in memory only, with a guideline of 1000 entries. When exceeded, only records that no longer block (the Entity has been unfollowed, or the lineage changed and the sent IDs are not in commits either) are forgotten, oldest first.
+  Records that still block are not forgotten even beyond the count (the same policy as the confirmed-ID registry). They are lost when the app restarts (handled in Phase 6, like H7. ✅ ADR-0012: with a deduplicating server, a re-send after a restart is skipped by the same IDs).
+  If the count is exceeded while the Entity is gone due to a reset (treated as unfollowed), the record may be forgotten. If a saved state is then restored, the re-send cannot be prevented (rare).
+- Protection against restoring after a reset relies on the IDs of the sent commits (trustworthy operation IDs). A push sent from a state without IDs (state written by an old version, legacy IDs)
+  records its IDs as `ids = []`, so a restore after the lineage changes is not protected (it blocks only while the lineage is the same).
 
-### サーバーの印と InternalServer
+### Server markers and InternalServer
 
-`InternalServer` は、書き込みの前の失敗（authorize の `TypeError`、DB の接続エラーでロールバックに成功した push など）にも、書き込みの後の失敗
-（`PhenylEntityClient#push` のトランザクション終了やロールバックの失敗、書いてから読む DbClient の読み込みの失敗）にも返る。
-`guessServerErrorType` は `Error` の派生クラス（`MongoError`、`TypeError` など）をすべて `InternalServer` にするため、型だけでは区別できない。
-そこで、知っている側（サーバー）が error に印を付け、クライアントはそれを読む。印は error の `detail.writeResult` に入れる（`"notApplied" | "unknown"`）。
-`detail` に追加するだけで type も message も変えないので、印を知らない旧クライアントには従来どおりに見える。`detail` は `toJSON` → JSON → `createServerError` を経ても残る。
+`InternalServer` is returned both for failures before the write (a `TypeError` in authorize, a push rolled back successfully after a DB connection error, etc.) and for failures after the write
+(a failure to end the transaction or to roll back in `PhenylEntityClient#push`, a read failure in a DbClient that writes and then reads).
+`guessServerErrorType` maps every subclass of `Error` (`MongoError`, `TypeError`, etc.) to `InternalServer`, so the type alone cannot distinguish them.
+So the side that knows (the server) marks the error, and the client reads the marker. The marker is put in the error's `detail.writeResult` (`"notApplied" | "unknown"`).
+It is only added to `detail`, with neither the type nor the message changed, so old clients that do not know the marker see the error as before. `detail` survives `toJSON` → JSON → `createServerError`.
 
-サーバー側（`@phenyl/utils` の `markWriteResult` / `markedServerErrorJSON` / `writeResultOf`）:
+Server side (`markWriteResult` / `markedServerErrorJSON` / `writeResultOf` in `@phenyl/utils`):
 
-- `PhenylRestApi#handleRequestData`: 実行の前に投げられたもの（request の検証、session、名前の解決、authorize、normalize、validate）は
-  すべて `"notApplied"`。読み取り専用の method（find / findOne / get / getByIds / pull / runCustomQuery）の失敗も `"notApplied"`。
-  それ以外の method の実行の失敗（throw、または `wrapExecution` が返した `type: "error"` の応答）は、`DefinitionExecutor#run` が
-  `wrapExecution` に渡す実行のコールバック（`executeOwn`）の呼び出しを追跡して判定する:
-  - 一度も呼ばれなかった（`wrapExecution` が実行前に `Forbidden` などを投げた）: `"notApplied"`。
-  - 呼ばれた push / delete: 呼び出しがすべて終わるのを待ってから（まだ書き込み中の実行がある間に答えると、確認の pull がその書き込みより先に届き、
-    「適用していない」と誤って判定して二重適用になるため）、どの呼び出しも push / delete で、`"notApplied"` の印付きで失敗していれば `"notApplied"`
-    （ロールバックされた push を `wrapExecution` が別の `Error` に包んで投げ直した場合など。push / delete は `PhenylEntityClient` が失敗のたびに
-    印を付け直すので、共有された error のインスタンスに残った古い印を信用せずに済む。印は呼び出しごとの method で判定し、push の `wrapExecution` が
-    `updateById` などを呼んだ場合、その error の印は信用しない）。それ以外は `"unknown"`（実行後の素の `Error` が
-    「適用していない」`BadRequest` に読まれないため）。
-  - 呼ばれたそれ以外の method: 呼び出しの終わりを待たずに、すぐに `"unknown"` で答える（読み取り専用の method は `"notApplied"`）。
-    クライアントが pull で確認するのは push / delete だけなので、待つ必要がない。
-  - 投げられた error 自体が `"unknown"` の印を持っていれば `"unknown"`。判定の後のコールバックの呼び出し（`wrapExecution` が遅らせた実行）は
-    実行せず、`"notApplied"` の error で reject する（成功を答えた後の呼び出しは拒否しない。`wrapExecution` がその reject を待たなくても
-    unhandled rejection にはならない）。
-  - 印は投げられた error ではなく応答の payload（`markedServerErrorJSON` が作る wire 形式の複製）に付ける。独自の `toJSON` を持つ error や、
-    `detail` が plain object でない error でも JSON を経て印が残り（`detail` が object にならない場合は `detail.value` に入れる）、
-    複数の request が同じ error のインスタンスを投げても、前の request の印は残らない（`createServerError` が従来どおり設定する `ok` / `at` /
-    `type` / `toJSON` を除き、投げられた error は変更しない）。direct client（`PhenylRestApiDirectClient`。`ServerLogic.restApiClient`、
-    `PhenylRestApi#createDirectClient`）は、payload に（列挙されない symbol で）残した元の error から、同じクラス（`instanceof` が成り立つ）で
-    独自のプロパティ（`code` など）を持つ、印を付けた複製を投げる（`errorOfResponsePayload`）。HTTP 経由では payload から作った `Error` のまま。
-    複製の制約: `stack` は元の値をそのまま持つ。`#private` フィールドに触れるメソッド・getter は複製では例外になり、`Error.isError` / `util.types.isNativeError` は false。`DOMException` など内部スロットを持つホストのエラーは複製できないため、payload から作った `Error` を投げる。
-  - push / delete で `wrapExecution` が実行を待たずに失敗した場合、応答は実行が終わるまで返らない（タイムアウトを実装する wrapper は、
-    そのタイムアウトでは応答を早められない）。それ以外の method は `wrapExecution` が失敗した時点で答える。
-- `markWriteResult` は `"unknown"` の印を保ち、`"notApplied"` の印は `"unknown"` で上書きする（共有された error のインスタンスが、書き込み後の
-  失敗で「適用していない」と読まれないため）。
-- `PhenylEntityClient#push`: ロック取得までの失敗（`NotFound`、`Cannot acquire lock`）とロールバックに成功した失敗（検証の失敗を含む）は `"notApplied"`
-  （error の型は変えない。DB のドライバの error なら `InternalServer` のまま）。ロールバックの失敗とトランザクション終了の失敗は、`InternalServer` にして `"unknown"`。
-- `PhenylEntityClient#delete`: DbClient の失敗は `"unknown"`、`NotFound` は `"notApplied"`。
-- VersionDiff の配信（`versionDiffPublisher`）の失敗は request を失敗にしない（同期の throw も、返した promise の reject も捕まえてログに出し、結果を返す）。
-  適用済みの request が失敗に見えると、クライアントはそれが適用されたことを知れないため。
+- `PhenylRestApi#handleRequestData`: anything thrown before execution (request validation, session, name resolution, authorize, normalize, validate)
+  is `"notApplied"`. Failures of read-only methods (find / findOne / get / getByIds / pull / runCustomQuery) are also `"notApplied"`.
+  Failures in executing any other method (a throw, or a `type: "error"` response returned by `wrapExecution`) are determined by tracking the calls to the execution callback (`executeOwn`) that
+  `DefinitionExecutor#run` passes to `wrapExecution`:
+  - Never called (`wrapExecution` threw `Forbidden` or similar before execution): `"notApplied"`.
+  - Called, for push / delete: wait until all calls have finished (if the server answered while an execution was still writing, the confirming pull could arrive before that write,
+    be wrongly judged "not applied", and cause double application); then, if every call was a push / delete and failed with the `"notApplied"` marker, `"notApplied"`
+    (e.g. when `wrapExecution` wraps a rolled-back push in another `Error` and rethrows it. For push / delete, `PhenylEntityClient` re-marks the error on every failure,
+    so a stale marker left on a shared error instance need not be trusted. The marker is judged by the method of each call; if a push's `wrapExecution`
+    calls `updateById` etc., the marker of that error is not trusted). Otherwise `"unknown"` (so that a bare `Error` after execution
+    is not read as a "not applied" `BadRequest`).
+  - Called, for any other method: answer `"unknown"` immediately, without waiting for the calls to finish (read-only methods are `"notApplied"`).
+    The client confirms by pull only for push / delete, so there is no need to wait.
+  - If the thrown error itself carries the `"unknown"` marker, `"unknown"`. Calls to the callback after the determination (executions delayed by `wrapExecution`)
+    are not executed, and are rejected with a `"notApplied"` error (calls after a success has been answered are not refused. Even if `wrapExecution` does not await that rejection,
+    it does not become an unhandled rejection).
+  - The marker is attached not to the thrown error but to the response payload (a copy in wire format made by `markedServerErrorJSON`). So even for errors with their own `toJSON`, or
+    whose `detail` is not a plain object, the marker survives JSON (if `detail` cannot become an object, it is put in `detail.value`),
+    and if several requests throw the same error instance, the marker of an earlier request does not persist (apart from `ok` / `at` /
+    `type` / `toJSON`, which `createServerError` sets as before, the thrown error is not modified). The direct client (`PhenylRestApiDirectClient`; `ServerLogic.restApiClient`,
+    `PhenylRestApi#createDirectClient`) throws a marked copy, made from the original error kept in the payload (under a non-enumerable symbol), of the same class (`instanceof` holds) and
+    with its own properties (`code` etc.) (`errorOfResponsePayload`). Over HTTP it stays the `Error` made from the payload.
+    Constraints of the copy: `stack` keeps the original value as is. Methods and getters that touch `#private` fields throw on the copy, and `Error.isError` / `util.types.isNativeError` are false. Host errors with internal slots, such as `DOMException`, cannot be copied, so the `Error` made from the payload is thrown.
+  - If, for push / delete, `wrapExecution` fails without waiting for the execution, the response is not returned until the execution finishes (a wrapper that implements a timeout
+    cannot make the response earlier with that timeout). For other methods, the server answers as soon as `wrapExecution` fails.
+- `markWriteResult` keeps an `"unknown"` marker, and overwrites a `"notApplied"` marker with `"unknown"` (so that a shared error instance is not read as "not applied"
+  after a failure following a write).
+- `PhenylEntityClient#push`: failures up to acquiring the lock (`NotFound`, `Cannot acquire lock`) and failures that were rolled back successfully (including validation failures) are `"notApplied"`
+  (the error type is not changed; a DB driver error stays `InternalServer`). Rollback failures and transaction-end failures become `InternalServer` with `"unknown"`.
+- `PhenylEntityClient#delete`: DbClient failures are `"unknown"`, `NotFound` is `"notApplied"`.
+- A failure in delivering the VersionDiff (`versionDiffPublisher`) does not fail the request (both a synchronous throw and a rejection of the returned promise are caught and logged, and the result is returned).
+  If an applied request looked like a failure, the client could not know it was applied.
 
-クライアント側（`@phenyl/client`）:
+Client side (`@phenyl/client`):
 
-- `"notApplied"` の印、または印が無く `InternalServer` 以外のサーバーの error: 失敗（`failed`）。commits は残り、再び push できる。
-- `"unknown"` の印: 結果不明。タイムアウトと同じくブロックする（`PUSH_RESULT_UNKNOWN_ERROR_PREFIX` / `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` の error を tag で記録し、
-  commits は残し、`unreachedCommits` には入れない。pushAndCommit の操作は commit しない）。その後、下記の pull による確認をする。
-- 印の無い `InternalServer`（印を付けない旧サーバー）: 結果不明として同じく扱い、pull で確認する（無条件にはブロックし続けない）。
-- 形の不正な push 応答（サーバーは応答したが `PushResult` でない）も同じく結果不明としてブロックし、pull で確認する（以前は記録するだけでブロックしていなかった）。
-- 判定関数として `isNotAppliedError`（「適用していない」証拠か）と `writeResultOf`（印）を公開する。`isServerError` の意味は変えない。
+- A `"notApplied"` marker, or an unmarked server error other than `InternalServer`: failure (`failed`). The commits remain and can be pushed again.
+- An `"unknown"` marker: unknown result. It blocks, as for a timeout (an error with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` / `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` is recorded under the tag,
+  the commits are kept and not put into `unreachedCommits`; the operation of pushAndCommit is not committed). After that, the confirmation by pull below is done.
+- An unmarked `InternalServer` (an old server that does not mark errors): handled likewise as an unknown result, and confirmed by pull (it does not keep blocking unconditionally).
+- A malformed push response (the server responded but it is not a `PushResult`) also blocks as an unknown result and is confirmed by pull (previously it was only recorded and did not block).
+- `isNotAppliedError` (is it evidence of "not applied") and `writeResultOf` (the marker) are exported as predicate functions. The meaning of `isServerError` does not change.
 
-### pull による確認
+### Confirmation by pull
 
-サーバーが適用した操作は一つごとに version を一つ進める。そのため、サーバーが応答を返し終えた（request の処理が終わった）後の pull が
-送信時の versionId（push の `versionId`。delete では送信時の Entity の versionId）をそのまま返せば、その request は何も適用していない。
+Every operation the server applies advances the version by one. So if a pull made after the server has finished returning its response (finished processing the request)
+returns the versionId at send time (the push's `versionId`; for delete, the Entity's versionId at send time) unchanged, the request applied nothing.
 
-- 時間内の結果不明（`"unknown"` の印、印の無い `InternalServer`、形の不正な応答）と、タイムアウトした request の遅れた応答のうち同じ種類のものは、
-  記録を「応答済み」にして、すぐに pull（`versionId` は送信時のもの）を一回送る（Entity のキューの中。`requestTimeoutMs` があればそれに従う）。
-  pull の結果はローカル状態に適用しない（確認だけ）。
-  - 送信時の versionId が返った: ブロックを外し、失敗として扱う（outcome は `failed`、`state.error` にはサーバーの error、形の不正な応答なら
-    「pull で適用されていないと分かった」error を tag で記録する）。commits は再び push できる。
-  - 別の versionId: 結果不明のまま（outcome は `unknown`）。**他のクライアントの書き込みでも versionId は変わるため、その場合も結果不明のままになる**（安全側）。
-    確認は、クライアントが push の基にした versionId がサーバーの最新だったことを前提にする。クライアントが遅れていた（送信前に他のクライアントが
-    書き込んでいた）場合は、後の pull でも送信時の versionId は返らないため、`resolveUnknown` か follow し直しでしか解けない。
-  - pull が失敗した: 結果不明のまま。
-  - delete で pull が `NotFound`: 削除された（自分の delete とは限らないが、どちらでも Entity は無い）。unfollow し、outcome は `confirmed`。
-  - delete で pull が成功した: versionId によらず削除されていない（クライアントが遅れていても確認できる）。解除し、失敗として扱う。
-  - 失敗として扱う場合、outcome の error はサーバーの error の複製に `"notApplied"` の印を付けたもの（`isNotAppliedError` が true。
-    形の不正な応答の場合はクライアントの `InvalidData` の error で、`isNotAppliedError` は false）。
-- その後にアプリが呼んだその Entity の pull でも同じ判定をする（pull を送った時点で「応答済み」だった記録だけ。送信時の versionId が返れば記録を外し、
-  delete の記録で `NotFound` なら unfollow して pull は resolve する）。解除したら、その Entity について記録した結果不明の error も消す。
-- **応答がまだ来ていない（タイムアウトしただけの）request は pull では解除しない**。その後にサーバーに届いて適用され得るため。
-- 応答が届いた時点で系譜が変わっていた request は、その場では確認しない（記録は残り、後の pull で確認され得る）。
+- For in-time unknown results (an `"unknown"` marker, an unmarked `InternalServer`, a malformed response), and for late responses of the same kinds to timed-out requests,
+  the record is marked "responded" and one pull (with the `versionId` at send time) is sent immediately (in the Entity's queue; it follows `requestTimeoutMs` if set).
+  The result of the pull is not applied to the local state (it is only a check).
+  - The versionId at send time came back: the block is lifted and it is treated as a failure (the outcome is `failed`; `state.error` records under the tag the server error, or, for a malformed response,
+    an error saying "the pull showed it was not applied"). The commits can be pushed again.
+  - A different versionId: it stays unknown (the outcome is `unknown`). **The versionId also changes because of other clients' writes, so in that case too it stays unknown** (the safe side).
+    The confirmation assumes that the versionId the client based its push on was the latest on the server. If the client was behind (another client had
+    written before the send), a later pull will not return the versionId at send time either, so it can only be resolved by `resolveUnknown` or by re-following.
+  - The pull failed: it stays unknown.
+  - For delete, the pull returns `NotFound`: it was deleted (not necessarily by our delete, but either way the Entity is gone). It is unfollowed, and the outcome is `confirmed`.
+  - For delete, the pull succeeded: it was not deleted, regardless of versionId (this can be confirmed even if the client was behind). The block is lifted and it is treated as a failure.
+  - When treated as a failure, the outcome's error is a copy of the server error with the `"notApplied"` marker (`isNotAppliedError` is true.
+    For a malformed response, it is the client's `InvalidData` error, and `isNotAppliedError` is false).
+- The same check is done on later pulls of that Entity called by the app (only for records that were already "responded" when the pull was sent. If the versionId at send time comes back, the record is removed;
+  for a delete record with `NotFound`, the Entity is unfollowed and the pull resolves). When the block is lifted, the unknown-result errors recorded for that Entity are also cleared.
+- **A request whose response has not come yet (one that merely timed out) is not released by pull**, because it may still reach the server and be applied.
+- A request whose lineage had changed by the time its response arrived is not confirmed on the spot (the record remains and may be confirmed by a later pull).
 
-### 明示的な出口: resolveUnknown
+### The explicit way out: resolveUnknown
 
-`client.resolveUnknown({ entityName, id }, "retry" | "discard")`（Redux: `actions.resolveUnknown(...)` = `phenyl/resolveUnknown`、React: `useResolveUnknown`）。
-Entity のキューで実行する。
+`client.resolveUnknown({ entityName, id }, "retry" | "discard")` (Redux: `actions.resolveUnknown(...)` = `phenyl/resolveUnknown`; React: `useResolveUnknown`).
+It runs in the Entity's queue.
 
-- `"retry"`: その Entity の結果不明の記録をすべて外し、その Entity についての結果不明の error を消す。commits は残り、再び push できる
-  （アプリは二重適用の危険を受け入れる）。
-- `"discard"`: 同じく外した上で、それらの push が送った commits を除き（Operation ID で。送ったすべての操作の ID が信頼できる ID でない場合（legacy ID が混ざる場合を含む）は、同じ系譜なら先頭から送った数だけ）、Entity を pull する
-  （pull が失敗すれば `pull` と同じく reject する。commits は除いたまま）。アプリはそれらが適用されない可能性を受け入れる。
-- 結果不明の記録があれば、どちらも系譜を新しくする（記録が無ければ error を消すだけで、系譜は変えず pull もしない）。応答がまだ来ていない request の遅れた成功は古い系譜の応答として扱われ、送った ID を確定済みとして記録し追いつきの pull をする
-  （`"retry"` の後に commits が残っていても、次の push はそれを ID で除いて pull する。再送しない）。
-- ブロックの記録はプロセス内のメモリにだけある。アプリを再起動すると失われ、ブロックも外れる（H7 と同じく Phase 6 で扱う。✅ ADR-0012: 重複排除するサーバーでは、その後の再送は同じ ID で飛ばされる。証明のある engine は結果不明の push を次の push で再送して確定する）。
+- `"retry"`: removes all unknown-result records of that Entity and clears the unknown-result errors for that Entity. The commits remain and can be pushed again
+  (the app accepts the risk of double application).
+- `"discard"`: removes them likewise, then removes the commits those pushes sent (by operation ID; if not all the IDs of the sent operations are trustworthy IDs (including when legacy IDs are mixed in), then, if the lineage is the same, as many as were sent, from the head), and pulls the Entity
+  (if the pull fails, it rejects as `pull` does; the commits stay removed). The app accepts the possibility that they were not applied.
+- If there are unknown-result records, both renew the lineage (if there are none, they only clear the errors, without changing the lineage or pulling). A late success of a request whose response has not come yet is treated as a response of the old lineage: the sent IDs are recorded as confirmed and a catch-up pull is done
+  (even if commits remain after `"retry"`, the next push removes them by ID and pulls; it does not re-send them).
+- Block records exist only in the process's memory. They are lost when the app restarts, and the block is lifted (handled in Phase 6, like H7. ✅ ADR-0012: with a deduplicating server, subsequent re-sends are skipped by the same IDs. An engine with proof re-sends the unknown push with the next push and confirms it).
 
-### delete の結果不明
+### Unknown delete results
 
-delete は冪等なので、結果不明の delete で push を無期限に止める必要はない。結果不明の間はその系譜の push を拒否するが、
-pull による確認（`NotFound` → 削除された → unfollow。Entity がある → versionId によらず削除されていない → 解除して失敗）、`resolveUnknown`、follow し直しのいずれかで解ける。
+delete is idempotent, so there is no need to stop pushes indefinitely because of an unknown delete. While it is unknown, pushes of that lineage are refused, but
+it is resolved by confirmation by pull (`NotFound` → deleted → unfollow; the Entity exists → not deleted regardless of versionId → released and treated as a failure), by `resolveUnknown`, or by re-following.
 
-### 限界
+### Limitations
 
-- 独自の DbClient・独自の定義が、適用後に印を付けずに、execute の外（authorize / validate など）で投げた場合は「適用していない」と扱われる。
-  execute の中で投げた印の無い error は `"unknown"` になる。
-- `wrapExecution` が実行を呼んだ後の、適用していない失敗（実行の結果を見てから `Forbidden` を投げたなど）は `"unknown"` になる。
-  pull による確認は、**クライアントが push の基にした versionId がサーバーの最新だった場合にだけ**解除できる。クライアントが遅れていた
-  （他のクライアントが先に書き込んでいた）場合、pull は送信時の versionId を返せないため確認できず、`resolveUnknown` か follow し直しでしか解けない。
-- 確認の pull は読み取りなので、DbClient が読み取りをセカンダリに送る設定（mongodb の `readPreference` が `secondary` など）では、
-  pull が古いデータ（送信時の versionId）を返し、適用済みの push を「適用していない」と判定し得る（二重適用）。確認にはプライマリから読む設定で使うこと。
-- 形の不正な（`PushResult` でない）成功応答を「サーバーが応答し終えた」とみなして pull で確認するのは、その本文をサーバー（の request 処理）が返した場合にだけ正しい。
-  途中の proxy 等が、サーバーの処理中に成功ステータスで別の本文を返した場合は、確認の pull の後に適用され得る（まれ。HTML などの読めない本文はクライアント側の失敗として扱い、確認しない）。
-- `isNotAppliedError` / `writeResultOf` は outcome の error に使う。`state.error` は `{ type, at, message, actionTag }` だけを持つため印は残らない
-  （`state.error` に記録されたサーバーの error は、push / delete については常に「適用していない」）。
-- login は、サーバーがログインした後に結果の書き込みを組み立てられなかった場合も `confirmed`（`followUpError` 付き。`state.error` にも記録）とする（push と同じ）。
+- If a custom DbClient or a custom definition throws, without a marker, outside execute (authorize / validate, etc.) after applying, it is treated as "not applied".
+  An unmarked error thrown inside execute becomes `"unknown"`.
+- A not-applied failure after `wrapExecution` has called the execution (e.g. throwing `Forbidden` after looking at the result of the execution) becomes `"unknown"`.
+  Confirmation by pull can release it **only if the versionId the client based its push on was the latest on the server**. If the client was behind
+  (another client wrote first), the pull cannot return the versionId at send time, so it cannot be confirmed and can only be resolved by `resolveUnknown` or by re-following.
+- The confirming pull is a read, so with a setting where the DbClient sends reads to a secondary (mongodb's `readPreference` set to `secondary`, etc.),
+  the pull may return stale data (the versionId at send time) and judge an applied push as "not applied" (double application). Use it with a setting that reads from the primary for confirmation.
+- Treating a malformed (non-`PushResult`) success response as "the server has finished responding" and confirming by pull is correct only if that body was returned by the server (its request processing).
+  If a proxy or similar in between returned a different body with a success status while the server was still processing, the request may be applied after the confirming pull (rare. Unreadable bodies such as HTML are treated as client-side failures and are not confirmed).
+- `isNotAppliedError` / `writeResultOf` are used on the outcome's error. `state.error` holds only `{ type, at, message, actionTag }`, so the marker does not survive there
+  (a server error recorded in `state.error` is, for push / delete, always "not applied").
+- login is also `confirmed` (with `followUpError`; also recorded in `state.error`) when the server logged in but the write of the result could not be assembled (same as push).
 
-### pull のタイムアウト
+### pull timeout
 
-pull は reject する（`type: "NetworkFailed"`。message は `REQUEST_TIMEOUT_ERROR_PREFIX` で始まる）。遅れた応答は無視する（従来の stale 応答と同じく適用しない）。
-push 後の追従 pull がタイムアウトした場合は、追従 pull の失敗として扱う（`FOLLOW_UP_PULL_ERROR_PREFIX` の error。push 自体は成功している）。
+pull rejects (`type: "NetworkFailed"`; the message starts with `REQUEST_TIMEOUT_ERROR_PREFIX`). A late response is ignored (not applied, as with the existing stale responses).
+If the follow-up pull after a push times out, it is treated as a failure of the follow-up pull (an error with `FOLLOW_UP_PULL_ERROR_PREFIX`; the push itself succeeded).
 
-### delete のタイムアウト
+### delete timeout
 
-`DELETE_RESULT_UNKNOWN_ERROR_PREFIX` で始まる error（`InvalidData`）を記録し、Entity は follow したまま操作を終える。
-結果が分かる（成功応答、またはサーバーの error）まで、その系譜（generation）の push / commitAndPush / pushAndCommit / repush は送信せず、
-同じ prefix の error を記録する（サーバーが削除していれば push は無意味であり、NotFound を待つより先に止める）。
-遅れた応答はキューのタスクとして処理する。クライアント側で作られた失敗・結果を示さないサーバーの error では結果不明のまま（ブロックは続く。同じ prefix の error を記録する。
-follow していない Entity の delete でも、系譜が変わっていなければ記録する。時間内の失敗と同じ）。結果を示さないサーバーの error の場合は、その後 pull で確認する（上記）。
+An error starting with `DELETE_RESULT_UNKNOWN_ERROR_PREFIX` (`InvalidData`) is recorded, and the operation ends with the Entity still followed.
+Until the result is known (a success response, or a server error), push / commitAndPush / pushAndCommit / repush of that lineage (generation) are not sent, and
+an error with the same prefix is recorded (if the server deleted it, a push is pointless, so it is stopped before waiting for NotFound).
+A late response is processed as a task in the queue. With a client-side failure or a server error that does not show the result, it stays unknown (the block continues, and an error with the same prefix is recorded;
+even for a delete of a non-followed Entity, it is recorded if the lineage has not changed, as for an in-time failure). For a server error that does not show the result, it is then confirmed by pull (above).
 
-delete の成功で unfollow するのは、**時間内でも遅れても、送信時と同じ系譜の場合だけ**とする（`requestTimeoutMs` の有無によらない）。
-以前は、時間内の成功は途中で follow し直した Entity も unfollow していた。follow し直した後の commits を失うため、push の応答と同じ系譜規則に揃えた。
-その代わり、サーバーでは削除済みの Entity が follow されたまま残り、その後の push / pull は `NotFound` で失敗する（アプリが unfollow する）。
-失敗の error は、系譜が変わっていない場合に記録する（follow していない Entity の delete の失敗も含む。従来どおり）。遅れた成功は、記録した delete の結果不明の error を消す。
+A successful delete unfollows the Entity **only if the lineage is the same as at send time, whether in time or late** (regardless of whether `requestTimeoutMs` is set).
+Previously, an in-time success also unfollowed an Entity that had been re-followed in the meantime. That lost the commits made after re-following, so it was aligned with the same lineage rule as push responses.
+In exchange, an Entity already deleted on the server stays followed, and subsequent push / pull fail with `NotFound` (the app unfollows it).
+The failure error is recorded if the lineage has not changed (including failures of deletes of non-followed Entities, as before). A late success clears the recorded unknown-result error of the delete.
 
-### Transport 自身のタイムアウト
+### The transport's own timeout
 
-この扱いは engine の `requestTimeoutMs` に限られる。Transport が自分のタイムアウトで reject した場合（特に `NetworkFailed` で）、engine からは通常の送信失敗に見え、
-`unreachedCommits` に入って repush で再送される（H7 の二重適用の危険）。タイムアウトは Transport ではなく `requestTimeoutMs` で設定すること。
+This handling is limited to the engine's `requestTimeoutMs`. If the transport rejects with its own timeout (especially with `NetworkFailed`), it looks like an ordinary send failure to the engine:
+the commits go into `unreachedCommits` and are re-sent by repush (the H7 risk of double application). Set the timeout with `requestTimeoutMs`, not in the transport.
 
-### サーバーの push ロック待ちとの関係
+### Relation to waiting for the server's push lock
 
-`PhenylEntityClient#push` は Entity をロックしてから適用する。ロックが取れない間は指数バックオフで 5 回まで試す
-（200 ms × (2^(n-1) + 乱数) の待ちを最後の試行の後には入れないので、待ちは 4 回、最悪およそ 3.0〜3.8 秒。その後 `Cannot acquire lock` で失敗する）。
-`requestTimeoutMs` はこれより長くすること。短いと、ロック待ちの push が結果不明になり、その Entity の push が止まる。
-存在しない Entity への push は、ロック待ちをせず即座に `NotFound` で失敗する（以前はロック競合と区別できず、約 6.6 秒待ってから `BadRequest` で失敗していた。
-memory-db / mongodb の `updateAndGet` / `updateById` は、filter に合わないだけの場合に `NotFound` ではなく `BadRequest` を投げる）。
-filter に合わないだけの場合にも `NotFound` を投げる `DbClient`（以前の `@phenyl/memory-db` / `@phenyl/mongodb`、独自の DbClient）のために、
-`acquireLock` は `NotFound` を受けたら `dbClient.get` で存在を確かめ、Entity があればロック競合として再試行する（無ければ `NotFound` を即座に返す。
-`get` が `NotFound` 以外で失敗した場合は存在するとみなして再試行する）。
-`acquireLock` は `NotFound` 以外の error（DB の接続エラーなども）はロック競合とみなして再試行する（従来どおり。最悪で上記の時間の後に `Cannot acquire lock` になる）。
+`PhenylEntityClient#push` locks the Entity before applying. While the lock cannot be acquired, it tries up to 5 times with exponential backoff
+(the wait of 200 ms × (2^(n-1) + random) is not inserted after the last attempt, so there are 4 waits, at worst about 3.0–3.8 seconds; after that it fails with `Cannot acquire lock`).
+`requestTimeoutMs` should be longer than this. If it is shorter, a push waiting for the lock becomes unknown, and pushes of that Entity stop.
+A push to a non-existent Entity fails immediately with `NotFound` without waiting for the lock (previously it could not be distinguished from lock contention, and failed with `BadRequest` after waiting about 6.6 seconds.
+memory-db / mongodb `updateAndGet` / `updateById` throw `BadRequest`, not `NotFound`, when the filter merely does not match).
+For a `DbClient` that also throws `NotFound` when the filter merely does not match (the earlier `@phenyl/memory-db` / `@phenyl/mongodb`, custom DbClients),
+`acquireLock`, on receiving `NotFound`, checks existence with `dbClient.get`, and retries as lock contention if the Entity exists (if not, it returns `NotFound` immediately.
+If `get` fails with something other than `NotFound`, it assumes the Entity exists and retries).
+`acquireLock` treats errors other than `NotFound` (including DB connection errors) as lock contention and retries (as before; at worst it becomes `Cannot acquire lock` after the time above).
 
 ## Consequences
 
-- head-of-line blocking を opt-in で解消できる。既定の挙動は、delete の系譜規則（送信後に follow し直した Entity を成功応答で unfollow しない）と、
-  結果を示さないサーバーの error（`"unknown"` の印、印の無い `InternalServer`）と形の不正な応答で失敗した push / delete を結果不明として扱うこと
-  （pull で確認する。上記「サーバーの印と InternalServer」）を除いて変わらない。新しいサーバーと組み合わせれば、既定の経路でブロックするのは
-  サーバーが `"unknown"` と印を付けた場合（実行の後の失敗）に限られ、その pull で送信時の versionId が返れば解ける。クライアントが遅れていた場合は
-  `resolveUnknown` か follow し直しが必要になる。
-- 「結果不明」がアプリから見える（error の prefix）。アプリはこの error を受けて再 commit してはいけない（二重適用になる）。
-- 結果不明の間、その Entity は push できない。結果を示す応答も pull による確認も無ければ、`resolveUnknown` か follow し直しで解く（クライアント側の遅れた失敗でも解除しない。安全側に倒す）。pull はできるが、サーバーが適用済みだった場合は head に二重に見える。
-- 根本解決は ADR-0004（Operation ID の wire 対応とサーバー側の重複排除）である。これが実現すれば、タイムアウトした push を同じ ID で安全に再送でき、ブロックは不要になる。
-- テスト: `modules/client/test/request-timeout.test.ts` と `modules/redux/test/spec/request-timeout.test.ts`（Redux 経由のオプション）。
-  前者は、タイムアウト後の遅れた成功・サーバーの error・クライアント側の失敗（`SyntaxError` / `NetworkFailed` / Phenyl でない本文）・形の不正な応答、
-  応答前の再 push、pull を挟んだ場合、pushAndCommit の再試行、再 follow、reset 後の復元、pull / 追従 pull / delete のタイムアウト、
-  delete の結果不明による push の拒否、delete の系譜規則、解消済みの結果不明 error の消去、error の判定関数を扱う。
-  `modules/client/test/unknown-pushes.test.ts` は記録の上限（ブロック中の記録を忘れない）を、
-  `modules/memory-db/test/push-lock.test.ts` / `modules/mongodb/test/push-lock.test.ts` はロック待ちと NotFound の区別を扱う。
-  filter の不一致を NotFound で返す DbClient と、`detail.writeResult` の印は memory-db の方だけが扱う。
-  REST 層の印と VersionDiff の配信の失敗は `modules/rest-api/test/write-result.test.ts`、印の wire の往復は `modules/utils/test/write-result.test.ts`、
-  印の読み取り・pull による確認・`resolveUnknown`・follow による error の消去は `modules/client/test/write-result.test.ts`、
-  Redux の `phenyl/resolveUnknown` は `modules/redux/test/spec/request-timeout.test.ts`、`useResolveUnknown` は `modules/react/test/network-hooks.test.tsx` が扱う。
-  `InternalServer` の扱いと Entity ごとの tag は `request-timeout.test.ts` の `InternalServer: ...` と `stale result-unknown errors with several blockers (N2)` で扱う。
+- Head-of-line blocking can be removed, opt-in. The default behaviour does not change, except for the delete lineage rule (a success response does not unfollow an Entity re-followed after the send) and
+  treating pushes / deletes that failed with a server error that does not show the result (an `"unknown"` marker, an unmarked `InternalServer`) or with a malformed response as unknown
+  (confirmed by pull; see "Server markers and InternalServer" above). Combined with a new server, the default path blocks only
+  when the server marks `"unknown"` (a failure after execution), and it is resolved if that pull returns the versionId at send time. If the client was behind,
+  `resolveUnknown` or re-following is needed.
+- "Unknown" is visible to the app (the error prefix). The app must not re-commit on this error (that would apply it twice).
+- While the result is unknown, the Entity cannot be pushed. If there is neither a response showing the result nor a confirmation by pull, it is resolved by `resolveUnknown` or by re-following (a late client-side failure does not release it either; erring on the safe side). Pull is possible, but if the server had applied it, it appears twice in head.
+- The fundamental solution is ADR-0004 (operation IDs on the wire and server-side deduplication). Once that is in place, a timed-out push can be safely re-sent with the same IDs, and blocking becomes unnecessary.
+- Tests: `modules/client/test/request-timeout.test.ts` and `modules/redux/test/spec/request-timeout.test.ts` (the option via Redux).
+  The former covers late success after a timeout, server errors, client-side failures (`SyntaxError` / `NetworkFailed` / non-Phenyl bodies), malformed responses,
+  re-push before the response, an intervening pull, retrying pushAndCommit, re-follow, restore after reset, pull / follow-up pull / delete timeouts,
+  refusing pushes because of an unknown delete, the delete lineage rule, clearing resolved unknown-result errors, and the error predicate functions.
+  `modules/client/test/unknown-pushes.test.ts` covers the record limit (records that are blocking are not forgotten), and
+  `modules/memory-db/test/push-lock.test.ts` / `modules/mongodb/test/push-lock.test.ts` cover distinguishing lock waits from NotFound.
+  Only the memory-db one covers a DbClient that returns NotFound for a filter mismatch, and the `detail.writeResult` marker.
+  Markers in the REST layer and VersionDiff delivery failures are covered by `modules/rest-api/test/write-result.test.ts`, the wire round trip of markers by `modules/utils/test/write-result.test.ts`,
+  reading markers, confirmation by pull, `resolveUnknown` and clearing errors by follow by `modules/client/test/write-result.test.ts`,
+  Redux's `phenyl/resolveUnknown` by `modules/redux/test/spec/request-timeout.test.ts`, and `useResolveUnknown` by `modules/react/test/network-hooks.test.tsx`.
+  The handling of `InternalServer` and per-Entity tags is covered by `InternalServer: ...` and `stale result-unknown errors with several blockers (N2)` in `request-timeout.test.ts`.

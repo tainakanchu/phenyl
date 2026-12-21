@@ -1,17 +1,17 @@
-# ADR-0013: MongoDB Node.js ドライバを 4.17 から 7.10 へ段階的に上げる
+# ADR-0013: Upgrade the MongoDB Node.js driver from 4.17 to 7.10 in stages
 
 - Status: Accepted
 - Date: 2026-12-18
 
 ## Context
 
-- `@phenyl/mongodb` は `mongodb ^4.0.0`（lock: 4.17.2）と `bson ^4.4.0` に依存していた。
-- MongoDB サーバーのメジャーバージョンには EOL があり、Atlas では EOL に合わせてクラスタのアップグレードが必要になる。4.17 のドライバのままでは 8.0 に上げられない。
-  Atlas のサポート終了日（MongoDB の lifecycle ページ）: 6.0 は 2025-07-31（終了済み）、7.0 は 2027-08-31、8.0 は 2029-10-31。
-- Atlas のメジャーアップグレードは 1 メジャーずつ（6.0 → 7.0 → 8.0。スキップ不可。Atlas のドキュメント「Upgrade Major MongoDB Version for a Cluster」）。
-- ドライバとサーバーの互換表（MongoDB Node.js Driver ドキュメントの Compatibility。2026-12-18 に取得）。✓ = 全機能対応、⊛ = 動作するが新機能の一部は未対応、– = 未検証:
+- `@phenyl/mongodb` depended on `mongodb ^4.0.0` (lock: 4.17.2) and `bson ^4.4.0`.
+- MongoDB server major versions have an EOL, and on Atlas clusters must be upgraded in line with the EOL. With the 4.17 driver, the cluster cannot be upgraded to 8.0.
+  Atlas end-of-support dates (MongoDB's lifecycle page): 6.0 on 2025-07-31 (already ended), 7.0 on 2027-08-31, 8.0 on 2029-10-31.
+- Atlas major upgrades go one major at a time (6.0 → 7.0 → 8.0; no skipping. Atlas documentation "Upgrade Major MongoDB Version for a Cluster").
+- Driver / server compatibility table (Compatibility in the MongoDB Node.js Driver documentation; retrieved 2026-12-18). ✓ = all features supported, ⊛ = works but some new features unsupported, – = not tested:
 
-  | ドライバ | 9.0 | 8.0 | 7.0 | 6.0 | 5.0 | 4.4 | 4.2 |
+  | Driver | 9.0 | 8.0 | 7.0 | 6.0 | 5.0 | 4.4 | 4.2 |
   |---|---|---|---|---|---|---|---|
   | 7.6 – 7.10 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – |
   | 7.3 – 7.5 | ⊛ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -19,99 +19,99 @@
   | 5.7 – 6.8 | – | ⊛ | ✓ | ✓ | ✓ | ✓ | ✓ |
   | 4.8 – 4.17 | – | – | ⊛ | ✓ | ✓ | ✓ | ✓ |
 
-  つまり 4.17 は 7.0 に部分対応、8.0 は未検証。**8.0 に正式対応するのはドライバ 6.9 以上**。
-- ドライバ 7.x は Node.js `>=20.19.0`（6.x は `>=16.20.1`）を要求する。Phenyl の公開パッケージは `engines.node >=20`（ADR-0006）。
-- テストは Nix flake の mongodb-ce 8.3.17（nixpkgs 26.11 の最新系列）だけで動いており、Atlas が動かす 7.0 / 8.0 では確認していなかった。
+  So 4.17 partially supports 7.0, and 8.0 is not tested. **Official support for 8.0 starts at driver 6.9.**
+- Driver 7.x requires Node.js `>=20.19.0` (6.x requires `>=16.20.1`). Phenyl's published packages have `engines.node >=20` (ADR-0006).
+- The tests ran only on mongodb-ce 8.3.17 from the Nix flake (the latest series in nixpkgs 26.11), and had not been checked against 7.0 / 8.0, which Atlas runs.
 
 ## Decision
 
-ドライバを **メジャーごとに 1 コミット**で上げ、各段階で 6.0 / 7.0 / 8.0 / 8.3 の実サーバーに対してテストする。利用者はどの段階でも止められる。最終的に **mongodb 7.10.1（bson 7.4.0）** とする。
+Upgrade the driver **one major per commit**, testing each stage against real 6.0 / 7.0 / 8.0 / 8.3 servers. Users can stop at any stage. The final state is **mongodb 7.10.1 (bson 7.4.0)**.
 
-| 段階 | 内容 | コミット |
+| Stage | Content | Commit |
 |---|---|---|
-| 0 | flake に MongoDB 7.0.50 / 8.0.40 の dev shell（`.#mongodb-7_0` / `.#mongodb-8_0`。nixpkgs の mongodb-ce を公式バイナリで上書き）、`.#mongodb-8_3`（= 既定）。ドライバ・サーバーに依存する挙動の特性テスト `test/driver-contract.test.ts`（id の往復、件数、NotFound と filter 不一致の区別、重複キー 11000、`$slice`、change stream、起動中の mongod が dev shell のものかの確認） | `103d318` |
-| 1 | 4.17.2 → **5.9.2**。`bson` への直接依存と `@types/mongodb`（空の stub）を削除し、`ObjectId` は `mongodb` から import（ドライバと別の bson を持たない）。`MongoDbConnection#collection` の型を `Collection<PhenylMongoDocument>`（`_id?: string \| ObjectId`）に | `e0db458` |
-| 2 | → **6.22.0**（8.0 に正式対応する最小の段階）。sp2 の更新操作を `UpdateFilter` へ cast | `1cb8a8d` |
-| 3 | → **7.10.1**。`@phenyl/mongodb` の `engines.node` を `>=20.19.0` に（他パッケージは `>=20` のまま） | `006c238` |
-| 4 | CI の mongodb ジョブを MongoDB 系列の matrix に（Nix store のキャッシュは系列ごと）。CONTRIBUTING に系列ごとの実行方法 | `8b87a84` |
-| – | MongoDB 6.0.30 の dev shell（Linux のみ。macOS arm64 版が無い）と CI ジョブ。移行中にクラスタが 6.0 のままの可能性があるため | `8d1ab66` |
+| 0 | Dev shells for MongoDB 7.0.50 / 8.0.40 in the flake (`.#mongodb-7_0` / `.#mongodb-8_0`; nixpkgs' mongodb-ce overridden with the official binaries), `.#mongodb-8_3` (= default). Characterization tests for driver- and server-dependent behaviour, `test/driver-contract.test.ts` (id round trip, counts, distinguishing NotFound from a filter mismatch, duplicate key 11000, `$slice`, change streams, checking that the running mongod is the dev shell's) | `103d318` |
+| 1 | 4.17.2 → **5.9.2**. Removed the direct dependency on `bson` and `@types/mongodb` (an empty stub); `ObjectId` is imported from `mongodb` (no bson separate from the driver's). The type of `MongoDbConnection#collection` becomes `Collection<PhenylMongoDocument>` (`_id?: string \| ObjectId`) | `e0db458` |
+| 2 | → **6.22.0** (the lowest stage with official support for 8.0). sp2 update operations cast to `UpdateFilter` | `1cb8a8d` |
+| 3 | → **7.10.1**. `engines.node` of `@phenyl/mongodb` set to `>=20.19.0` (other packages stay at `>=20`) | `006c238` |
+| 4 | The CI mongodb job becomes a matrix over MongoDB series (Nix store cache per series). How to run each series documented in CONTRIBUTING | `8b87a84` |
+| – | A dev shell for MongoDB 6.0.30 (Linux only; there is no macOS arm64 build) and a CI job, because clusters may still be on 6.0 during the migration | `8d1ab66` |
 
-テスト結果（`@phenyl/mongodb` 全 51 件。6.0 は段階 1–3 の後に各コミットを worktree で再実行）:
+Test results (all 51 tests of `@phenyl/mongodb`; for 6.0, each commit of stages 1–3 was re-run afterwards in a worktree):
 
-| ドライバ | 6.0.30 | 7.0.50 | 8.0.40 | 8.3.17 | 公式の 8.0 対応 |
+| Driver | 6.0.30 | 7.0.50 | 8.0.40 | 8.3.17 | Official 8.0 support |
 |---|---|---|---|---|---|
-| 4.17.2 | 51/51 | 51/51 | 51/51 | 51/51 | 未検証（–） |
-| 5.9.2 | 51/51 | 51/51 | 51/51 | 51/51 | 部分（⊛） |
+| 4.17.2 | 51/51 | 51/51 | 51/51 | 51/51 | Not tested (–) |
+| 5.9.2 | 51/51 | 51/51 | 51/51 | 51/51 | Partial (⊛) |
 | 6.22.0 | 51/51 | 51/51 | 51/51 | 51/51 | ✓ |
-| 7.10.1 | 51/51 | 51/51 | 51/51 | 51/51 | ✓（9.0 も ✓） |
+| 7.10.1 | 51/51 | 51/51 | 51/51 | 51/51 | ✓ (9.0 also ✓) |
 
-上表は各段階のコミット時点の記録（当時 51 件）。その後 id の sort 修正と契約テストの追加で 65 件になり、7.10.1 で 6.0 / 7.0 / 8.0 / 8.3 のすべてで 65/65 を確認済み（接続オプションの契約テストは 7.10 の挙動に固定しているため、それ以前の段階のコミットでは失敗する）。
+The table above records each stage at the time of its commit (51 tests then). Later, an id sort fix and added contract tests brought the count to 65, and 65/65 was confirmed with 7.10.1 on all of 6.0 / 7.0 / 8.0 / 8.3 (the connection-option contract tests are pinned to 7.10's behaviour, so they fail on the commits of earlier stages).
 
-4.17 が 8.0 / 8.3 でテストに通るのは「Phenyl が使う範囲では動いた」であって、サポートされた組み合わせではない。
+That 4.17 passes the tests on 8.0 / 8.3 means "it worked within the range Phenyl uses", not that it is a supported combination.
 
-### 各メジャーの変更で確認したこと
+### What was checked for each major's changes
 
-- 5.0: コールバック API・`Collection.insert/update/remove` などの削除。Phenyl は Promise API と `insertOne` / `updateOne` 等しか使わないため影響なし。フィルタの型がコレクションのスキーマで付くようになり（`_id` の既定は ObjectId）、型だけ修正した。
-- 6.0: `findOneAndX` の戻り値（`includeResultMetadata` 既定 false）。Phenyl は `updateOne` + `find` で実装しており影響なし。
-  **5.x で非推奨だった接続オプション（`keepAlive`、`sslValidate`、`sslCA` などの `ssl*`）が削除され、渡すと `connect()` が `MongoParseError` で reject する**（無視されるのではない。下の「接続オプションの各段階の挙動」）。接続文字列の解釈も厳しくなった（真偽値は `true` / `false` のみ、オプションの重複は不可）。
-  **bson 6 で ObjectId が列挙可能な自身のプロパティ（`buffer`）を持つため、sp2 の `normalizeQueryCondition` が ObjectId の id を `{ $eq: ObjectId }` で包むようになった**（以前は素のまま）。一致する文書は同じ。単体テストの期待値を更新し、ObjectId と文字列 id の混在する `$in` 検索を特性テストに追加した。
-- 7.0: Node.js `>=20.19.0`、MONGODB-AWS 認証は `@aws-sdk/credential-providers` が必須で URI 等の明示的な認証情報は不可、`getMore` の既定 `batchSize` 廃止、`useNewUrlParser` / `useUnifiedTopology` の削除（6.22 では警告だけだったが、**7.10 では `connect()` が `MongoParseError` で reject する**）。Phenyl のコードは変更不要。
-- push のロック（filter 付き `updateAndGet`）、NotFound と filter 不一致（BadRequest）の区別、write の件数、`_PhenylMeta.versions` の `$push` + `$slice`、重複キーのエラーコードはすべての段階・系列で特性テストが同じ結果。
+- 5.0: removal of the callback API, `Collection.insert/update/remove` etc. Phenyl uses only the Promise API and `insertOne` / `updateOne` etc., so no impact. Filter types are now derived from the collection's schema (`_id` defaults to ObjectId); only types were fixed.
+- 6.0: the return value of `findOneAndX` (`includeResultMetadata` defaults to false). Phenyl is implemented with `updateOne` + `find`, so no impact.
+  **Connection options deprecated in 5.x (`keepAlive`, `sslValidate`, `ssl*` such as `sslCA`) were removed, and passing them makes `connect()` reject with `MongoParseError`** (they are not ignored; see "Connection option behaviour at each stage" below). Parsing of connection strings also became stricter (booleans only `true` / `false`, no duplicated options).
+  **In bson 6, ObjectId has an enumerable own property (`buffer`), so sp2's `normalizeQueryCondition` now wraps an ObjectId id in `{ $eq: ObjectId }`** (previously it was left bare). The matching documents are the same. The unit test expectations were updated, and an `$in` search mixing ObjectId and string ids was added to the characterization tests.
+- 7.0: Node.js `>=20.19.0`; MONGODB-AWS authentication requires `@aws-sdk/credential-providers`, and explicit credentials in the URI etc. are not allowed; the default `batchSize` of `getMore` was removed; `useNewUrlParser` / `useUnifiedTopology` were removed (6.22 only warned, but **with 7.10 `connect()` rejects with `MongoParseError`**). No change to Phenyl's code was needed.
+- The push lock (`updateAndGet` with a filter), distinguishing NotFound from a filter mismatch (BadRequest), write counts, `$push` + `$slice` on `_PhenylMeta.versions`, and the duplicate-key error code all gave the same characterization test results at every stage and on every series.
 
-### 接続オプションの各段階の挙動（実測）
+### Connection option behaviour at each stage (measured)
 
-削除・非推奨のオプションを `connect(url, dbName, options)` の `options` または接続文字列に渡したときの挙動。
-各ドライバ（4.17.2 / 5.9.2 / 6.22.0 / 7.10.1）を別ディレクトリに入れ、MongoDB 8.0.40 に対して `new MongoClient(...)` + `connect()` + `ping` を実行して確認した（2026-12-18）。
-「例外」は `MongoClient` の生成時に投げられ、Phenyl の `connect()` は reject する（アプリは起動時に失敗する）。
-型（`MongoClientOptions`）: `keepAlive` / `sslValidate` / `ssl*` は 5.9 まであり 6.x で無くなる。`useNewUrlParser` / `useUnifiedTopology` は 4.17 から型に無い。いずれも JS、`as any`、オブジェクトリテラルでない変数で渡すと型エラーにならない。接続文字列は型で検査されない。
+Behaviour when removed / deprecated options are passed in the `options` of `connect(url, dbName, options)` or in the connection string.
+Checked by installing each driver (4.17.2 / 5.9.2 / 6.22.0 / 7.10.1) in a separate directory and running `new MongoClient(...)` + `connect()` + `ping` against MongoDB 8.0.40 (2026-12-18).
+"Exception" means it is thrown when the `MongoClient` is created, and Phenyl's `connect()` rejects (the app fails at startup).
+Types (`MongoClientOptions`): `keepAlive` / `sslValidate` / `ssl*` exist up to 5.9 and are gone in 6.x. `useNewUrlParser` / `useUnifiedTopology` are not in the types from 4.17 on. Passing any of them from JS, with `as any`, or via a variable that is not an object literal does not produce a type error. Connection strings are not type-checked.
 
-| オプション | 4.17 | 5.9 | 6.22 | 7.10 |
+| Option | 4.17 | 5.9 | 6.22 | 7.10 |
 |---|---|---|---|---|
-| `keepAlive`（options / URL） | 受理 | 警告 | **例外** `MongoParseError` | **例外** |
-| `sslValidate`（options / URL） | 受理 | 警告 | **例外** | **例外** |
-| `sslCA` / `sslCert` / `sslKey` / `sslCRL`（options） | 受理（ファイルを読む） | 警告 | **例外** | **例外** |
-| `sslPass`（options） | 警告 | 警告 | **例外** | **例外** |
-| `useNewUrlParser` / `useUnifiedTopology`（options / URL） | 受理 | 受理 | 警告 | **例外** |
-| `keepAliveInitialDelay`（options） | 受理 | 警告 | 受理 | 受理 |
-| `keepAliveInitialDelay`（URL） | 受理 | 警告 | **接続失敗**（server selection timeout まで待ってから `MongoServerSelectionError`: `"options.keepAliveInitialDelay" property must be of type number`） | 同左 |
-| URL の真偽値 `retryWrites=1` / `yes` など | 警告（true として受理） | 警告 | **例外** `MongoParseError`（`true` / `false` のみ） | **例外** |
-| URL の真偽値 `retryWrites=TRUE`（大文字） | 受理 | 受理 | **例外** | **例外** |
-| URL のオプションの重複 `w=majority&w=1`、`retryWrites=true&retryWrites=false`、`appName=a&appName=b` | 最初の値を採用 | 同左 | **例外** `MongoInvalidArgumentError`（`cannot appear more than once`） | **例外** |
-| `ssl: false`、`tlsInsecure: false`（options）、`tls=false`、`retryWrites=true&w=majority`（URL） | 受理 | 受理 | 受理 | 受理 |
+| `keepAlive` (options / URL) | Accepted | Warning | **Exception** `MongoParseError` | **Exception** |
+| `sslValidate` (options / URL) | Accepted | Warning | **Exception** | **Exception** |
+| `sslCA` / `sslCert` / `sslKey` / `sslCRL` (options) | Accepted (reads the file) | Warning | **Exception** | **Exception** |
+| `sslPass` (options) | Warning | Warning | **Exception** | **Exception** |
+| `useNewUrlParser` / `useUnifiedTopology` (options / URL) | Accepted | Accepted | Warning | **Exception** |
+| `keepAliveInitialDelay` (options) | Accepted | Warning | Accepted | Accepted |
+| `keepAliveInitialDelay` (URL) | Accepted | Warning | **Connection failure** (waits until the server selection timeout, then `MongoServerSelectionError`: `"options.keepAliveInitialDelay" property must be of type number`) | Same as left |
+| URL booleans `retryWrites=1` / `yes` etc. | Warning (accepted as true) | Warning | **Exception** `MongoParseError` (only `true` / `false`) | **Exception** |
+| URL boolean `retryWrites=TRUE` (upper case) | Accepted | Accepted | **Exception** | **Exception** |
+| Duplicated URL options `w=majority&w=1`, `retryWrites=true&retryWrites=false`, `appName=a&appName=b` | First value used | Same as left | **Exception** `MongoInvalidArgumentError` (`cannot appear more than once`) | **Exception** |
+| `ssl: false`, `tlsInsecure: false` (options), `tls=false`, `retryWrites=true&w=majority` (URL) | Accepted | Accepted | Accepted | Accepted |
 
-「警告」は `process.emitWarning`（DeprecationWarning）を出して動作する。
-7.10 で例外になるもの（`keepAlive`、`sslValidate`、`ssl*`、`useNewUrlParser`、`useUnifiedTopology`、真偽値、重複）は特性テスト `test/driver-contract.test.ts` で固定している。
+"Warning" means it emits `process.emitWarning` (DeprecationWarning) and works.
+The cases that throw on 7.10 (`keepAlive`, `sslValidate`, `ssl*`, `useNewUrlParser`, `useUnifiedTopology`, booleans, duplicates) are pinned by the characterization tests in `test/driver-contract.test.ts`.
 
-**利用者は、ドライバを上げる前に `connect()` / `MongoClient` に渡しているオプションと、環境変数・シークレットにある接続文字列を確認する**。例:
+**Before upgrading the driver, users should check the options they pass to `connect()` / `MongoClient` and the connection strings in environment variables and secrets.** For example:
 
 ```sh
 grep -rnE "keepAlive|sslValidate|ssl(CA|Cert|Key|Pass|CRL)|useNewUrlParser|useUnifiedTopology" src/ config/
-# 接続文字列（本番・staging の値も）: オプションを 1 行ずつに分けて確認する
+# Connection string (including the production / staging values): split the options one per line and check them
 URL="$MONGODB_URL"
 OPTS=$(printf '%s' "${URL#*\?}" | tr '&' '\n')
-# 1) 削除されたオプション（大文字小文字を問わない）
+# 1) Removed options (case-insensitive)
 printf '%s\n' "$OPTS" | grep -inE '^(keepAlive|keepAliveInitialDelay|sslValidate|useNewUrlParser|useUnifiedTopology)='
-# 2) 真偽値が小文字の true / false 以外（True, TRUE, 1, -1, yes, Y など。6.22 以降で例外）
+# 2) Booleans other than lower-case true / false (True, TRUE, 1, -1, yes, Y, etc.; an exception from 6.22 on)
 printf '%s\n' "$OPTS" | grep -iE '=(true|false|-?1|0|[yntf]|yes|no)$' | grep -vE '=(true|false)$'
-# 3) 同じオプションの重複（6.22 以降で例外。キーは大文字小文字を区別しない。readPreferenceTags の繰り返しは正当なので除外）
+# 3) Duplicates of the same option (an exception from 6.22 on; keys are case-insensitive; repeated readPreferenceTags are legitimate and excluded)
 printf '%s\n' "$OPTS" | cut -d= -f1 | tr 'A-Z' 'a-z' | grep -v '^readpreferencetags$' | sort | uniq -d
 ```
 
-（2) の `=1` / `=0` は `w=1` などの数値オプションにも当たるので、当たった行は目で確認する。Atlas 既定の `?retryWrites=true&w=majority&appName=...` はどれにも当たらない。）
+(`=1` / `=0` in 2) also match numeric options such as `w=1`, so check matching lines by eye. Atlas's default `?retryWrites=true&w=majority&appName=...` matches none of them.)
 
-置き換え: `keepAlive` は削除（常に有効）、`sslValidate: false` → `tlsAllowInvalidCertificates: true`、`sslCA` → `tlsCAFile`、`sslCert` / `sslKey` → `tlsCertificateKeyFile`、`sslPass` → `tlsCertificateKeyFilePassword`、`sslCRL` → `tlsCRLFile`、`useNewUrlParser` / `useUnifiedTopology` は削除（4.0 から効果なし）、`keepAliveInitialDelay` は URL ではなく options に（数値で）渡す。
+Replacements: remove `keepAlive` (always enabled); `sslValidate: false` → `tlsAllowInvalidCertificates: true`; `sslCA` → `tlsCAFile`; `sslCert` / `sslKey` → `tlsCertificateKeyFile`; `sslPass` → `tlsCertificateKeyFilePassword`; `sslCRL` → `tlsCRLFile`; remove `useNewUrlParser` / `useUnifiedTopology` (no effect since 4.0); pass `keepAliveInitialDelay` in options (as a number), not in the URL.
 
-### Atlas の更新手順（推奨）
+### Atlas upgrade procedure (recommended)
 
-0. 現在の Atlas のバージョンを確認する（Atlas UI のクラスタカードの「Version」、または `mongosh` で `db.version()`）。期限の対象バージョン（EOL を迎える側）は Atlas からの通知メールまたは lifecycles ページで確認する（6.0 は 2025-07-31、7.0 は 2027-08-31 に EOL）。
-1. **ドライバを先に上げてデプロイする**（少なくとも段階 2 = 6.9 以上。推奨は段階 3 = 7.10）。7.10 は 6.0 / 7.0 / 8.0 のすべてに対応するため、Atlas のアップグレード前後で同じデプロイのまま動く。
-2. その後で Atlas を 1 メジャーずつ上げる（6.0 なら 7.0 → 8.0、7.0 なら 8.0）。各段階の前に Atlas の staging クラスタで確認する。
-3. **ドライバ 6.9 未満のまま Atlas を 8.0 に上げない**（8.0 は未検証または部分対応）。
+0. Check the current Atlas version ("Version" on the cluster card in the Atlas UI, or `db.version()` in `mongosh`). Check which version the deadline applies to (the one reaching EOL) in Atlas's notification email or on the lifecycles page (6.0 reaches EOL on 2025-07-31, 7.0 on 2027-08-31).
+1. **Upgrade the driver first and deploy** (at least stage 2 = 6.9 or later; stage 3 = 7.10 recommended). 7.10 supports all of 6.0 / 7.0 / 8.0, so the same deployment keeps working before and after the Atlas upgrade.
+2. Then upgrade Atlas one major at a time (from 6.0: 7.0 → 8.0; from 7.0: 8.0). Check on an Atlas staging cluster before each step.
+3. **Do not upgrade Atlas to 8.0 while the driver is below 6.9** (8.0 is untested or only partially supported).
 
 ## Consequences
 
-- `@phenyl/mongodb` は `connect()` の `MongoClientOptions`、`MongoDbConnection#collection` の `Collection`、`watch()` の `ChangeStream` でドライバの型を公開している。ドライバのメジャー更新は利用者にとって型の破壊的変更になる（`migration.md`）。`@phenyl/mongodb` 自体のメジャーバージョンを上げるかはリリース時に判断する。
-- `@phenyl/mongodb` だけ `engines.node >=20.19.0`。
-- `bson` を直接は持たない。利用者が `bson` パッケージの `ObjectId` を渡す場合は、ドライバと同じメジャー（7.x）であること。
-- CI は MongoDB 6.0 / 7.0 / 8.0 / 8.3 の 4 ジョブ。6.0 は Atlas で終了済みのため、利用者のクラスタが 7.0 以上になったら外してよい。ジョブ名が変わったため、branch protection の必須チェックに旧名 `test (@phenyl/mongodb, Nix)` があれば更新が必要。
-- 系列のパッチ更新は `flake.nix` の `mongodbSeries` の version と hash を `https://downloads.mongodb.org/full.json` の値で書き換える（CONTRIBUTING）。aarch64-linux / aarch64-darwin のハッシュは公式の sha256 を変換したもので、このリポジトリの CI（x86_64-linux）ではビルドしていない。
+- `@phenyl/mongodb` exposes the driver's types: `MongoClientOptions` in `connect()`, `Collection` in `MongoDbConnection#collection`, and `ChangeStream` in `watch()`. A major driver upgrade is a breaking type change for users (`migration.md`). Whether to bump the major version of `@phenyl/mongodb` itself will be decided at release time.
+- Only `@phenyl/mongodb` has `engines.node >=20.19.0`.
+- It does not hold `bson` directly. Users who pass an `ObjectId` from the `bson` package must use the same major as the driver (7.x).
+- CI has 4 jobs: MongoDB 6.0 / 7.0 / 8.0 / 8.3. 6.0 has already ended on Atlas, so it can be removed once users' clusters are on 7.0 or later. The job names changed, so if branch protection has the old name `test (@phenyl/mongodb, Nix)` as a required check, it needs updating.
+- For a patch update of a series, rewrite the version and hash in `mongodbSeries` in `flake.nix` with the values from `https://downloads.mongodb.org/full.json` (CONTRIBUTING). The aarch64-linux / aarch64-darwin hashes are converted from the official sha256 and are not built in this repository's CI (x86_64-linux).

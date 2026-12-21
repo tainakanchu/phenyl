@@ -1,141 +1,139 @@
-# ADR-0016: 同期の DevTools（観測イベントと `@phenyl/devtools`）
+# ADR-0016: Sync DevTools (observation events and `@phenyl/devtools`)
 
-- Status: Implemented（Phase 6）
+- Status: Implemented (Phase 6)
 - Date: 2026-12-19
-- Related: ADR-0009（結果不明の push / delete）、ADR-0011（Redux-backed client）、ADR-0012（Operation ID による重複排除）、
-  ADR-0014（永続化）、ADR-0015（競合の分類と通知）
+- Related: ADR-0009 (unknown push / delete results), ADR-0011 (Redux-backed client), ADR-0012 (deduplication by operation ID),
+  ADR-0014 (persistence), ADR-0015 (conflict classification and notification)
 
 ## Context
 
-同期の挙動（どの操作が Entity のキューで待ったか、どの request がいつ送られ何を返したか、タイムアウト、結果不明のブロック、
-lineage の更新による応答の破棄、重複排除）は engine の内部にあり、アプリの開発者から見えるのは LocalState と `state.error`、
-`*WithOutcome`、`onSyncEvent` だけだった。Redux を使うアプリは Redux DevTools で `phenyl/*` action を見られるが、
-action は request の単位ではない（一つの `phenyl/push` が push・追いつきの pull・書き込みを含む）。`createClient` のアプリには
-Redux store が無いので、何も見えない。
+Synchronization behaviour (which operation waited in an Entity's queue, which request was sent when and what it returned, timeouts, unknown-result blocks,
+responses discarded due to lineage renewal, deduplication) is inside the engine; what app developers could see was only LocalState, `state.error`,
+`*WithOutcome` and `onSyncEvent`. Apps using Redux can see `phenyl/*` actions in Redux DevTools, but
+actions are not per request (one `phenyl/push` includes the push, the catch-up pull and the writes). Apps using `createClient` have
+no Redux store, so they see nothing.
 
-要件:
+Requirements:
 
-- `createClient` と Redux-backed client（`createReduxPhenylClient`）の両方で、request 単位の事象を観測できる。
-- 観測は挙動を変えない（request・書き込み・action・タイミングが同じ）。使わないときの費用はほぼ無い。
-- セッション ID・資格情報・Entity の本文を既定で記録しない。
-- React Native でも使える（DOM 非依存）。UI 依存を増やさない。
+- Per-request events can be observed with both `createClient` and the Redux-backed client (`createReduxPhenylClient`).
+- Observation does not change behaviour (the same requests, writes, actions and timing). The cost when unused is close to zero.
+- Session IDs, credentials and Entity bodies are not recorded by default.
+- Usable on React Native too (no dependency on the DOM). No added UI dependencies.
 
 ## Decision
 
-### engine の観測チャネル（`onDevtoolsEvent`、追加のみ）
+### The engine's observation channel (`onDevtoolsEvent`, additive only)
 
-`SyncEngine` に `DevtoolsHub` を持たせ、`PhenylClient.onDevtoolsEvent(listener)` / `getDevtoolsSnapshot()` で公開する。
-Redux-backed client は middleware の engine のものを読む（connection の任意のメンバー。古い `@phenyl/redux` の middleware では
-何も来ず、snapshot は空）。事象（`DevtoolsEvent`）:
+`SyncEngine` gets a `DevtoolsHub`, exposed via `PhenylClient.onDevtoolsEvent(listener)` / `getDevtoolsSnapshot()`.
+The Redux-backed client reads the one in the middleware's engine (an optional member of the connection; with an old `@phenyl/redux` middleware
+nothing arrives and the snapshot is empty). Events (`DevtoolsEvent`):
 
-| `type` | 内容 | 発生箇所 |
+| `type` | Content | Where it is emitted |
 |---|---|---|
-| `operation`（`start` / `run` / `end`） | Entity のキューに入る通信操作（push・commitAndPush・pushAndCommit・repush の各エントリ・pull・delete・resolveUnknown）。`start` の `queued` は先行する操作を待つか、`end` の `failed` は promise が reject したか | キューへの投入、タスクの開始、キューの `finally` |
-| `request`（`sent` / `settled` / `timeout`） | transport の呼び出し（push / pull / delete / login / logout）。`sent`: `baseVersionId`、push の操作数・Operation ID・ID を wire に載せたか。`settled`: 成否、整形したエラー（`writeResult` の印を含む）、結果の形（`hasEntity`・操作数・`versionId`・`appliedOperationIds` / `duplicateOperationIds`）。`timeout`: `requestTimeoutMs` | transport の呼び出しと、その promise の settle |
-| `lineage` | Entity（`entityName` なしは全体: logout / reset）の lineage の更新 | `Lineages` |
-| `unknownBlock`（`set` / `cleared`） | 結果不明の push / delete の登録と解除（`resolvedByResend`: 再送で確定） | `UnknownPushes` |
-| `registry` | サーバーが適用したと分かった Operation ID の記録（ADR-0007） | `recordConfirmed` |
-| `outcome` | 操作の outcome（追跡していない tag も含む） | `report` |
-| `sync` | ADR-0015 の事象（同じ順序の流れに入れる） | `SyncEventHub` |
+| `operation` (`start` / `run` / `end`) | Communication operations that go into an Entity's queue (push, commitAndPush, pushAndCommit, each repush entry, pull, delete, resolveUnknown). `queued` on `start` says whether it waits for a preceding operation; `failed` on `end` says whether the promise rejected | Enqueueing, task start, the queue's `finally` |
+| `request` (`sent` / `settled` / `timeout`) | Transport calls (push / pull / delete / login / logout). `sent`: `baseVersionId`, the push's operation count, operation IDs, whether IDs were put on the wire. `settled`: success or failure, the formatted error (including the `writeResult` marker), the shape of the result (`hasEntity`, operation count, `versionId`, `appliedOperationIds` / `duplicateOperationIds`). `timeout`: `requestTimeoutMs` | The transport call, and the settling of its promise |
+| `lineage` | Renewal of an Entity's lineage (without `entityName`, everything: logout / reset) | `Lineages` |
+| `unknownBlock` (`set` / `cleared`) | Registration and removal of unknown push / delete results (`resolvedByResend`: confirmed by a re-send) | `UnknownPushes` |
+| `registry` | Recording of operation IDs known to have been applied by the server (ADR-0007) | `recordConfirmed` |
+| `outcome` | The outcome of an operation (including untracked tags) | `report` |
+| `sync` | The events of ADR-0015 (put into the same ordered stream) | `SyncEventHub` |
 
-`getDevtoolsSnapshot()` は engine のメモリ上の記録（結果不明のブロック、送信中の push、重複排除の証明）の読み取り専用の写し。
-ブロックは LocalState に無いので、事象の履歴（リングバッファから落ちうる、後から付けた recorder は過去を知らない）ではなく
-この写しから Entity ごとの状態を作る。
+`getDevtoolsSnapshot()` is a read-only copy of the engine's in-memory records (unknown-result blocks, pushes being sent, the proof of deduplication).
+Blocks are not in LocalState, so per-Entity status is built from this copy rather than from the event history (which can drop out of the ring buffer, and a recorder attached later knows nothing of the past).
 
-永続化（ADR-0014）は engine の外にあるので、`createPersistence` の戻り値に任意の `onDevtoolsEvent`（`save` / `clear` の
-`start` / `done` / `failed`）を加える。復元は client より前に起きるので、recorder に `RestoreReport` を渡す（`recordRestore`）。
+Persistence (ADR-0014) is outside the engine, so an optional `onDevtoolsEvent` (`start` / `done` / `failed` of `save` / `clear`) is added to the return value of `createPersistence`.
+Restore happens before the client exists, so a `RestoreReport` is passed to the recorder (`recordRestore`).
 
-### 挙動を変えない（タイミング）
+### Not changing behaviour (timing)
 
-- listener が無いとき、engine は事象を組み立てず、時刻も読まない（`active` を見てから作る）。transport の呼び出しは
-  そのまま、キューは `entityQueue.run` そのまま。
-- engine は時刻を扱わない（所要時間は recorder が自分の時計で `sent` と `settled` の差から求める）。
-- engine の流れに await・`.then`・書き込みを足さない。request の `settled` は transport の promise に**別の枝**として付けた
-  反応で観測し、engine が await する promise は transport のものそのまま。操作の `end` はキューの既存の `finally` から呼ぶ。
-  別の枝は `Promise.prototype.then` で付け、中ですべての例外を捕まえ、枝の終わりも `.catch` するので、未処理の reject を
-  作らない。transport が**ネイティブの promise でない thenable** や **`Promise` のサブクラス**を返したときは枝を付けない
-  （`then` を呼ぶと遅延評価の thenable は request をもう一度始めうる。サブクラスでは `Promise.prototype.then` が派生 promise を
-  サブクラスのコンストラクタ（species）で作るので、遅延評価のサブクラスは request をもう一度始めるか、executor を呼ばない
-  コンストラクタなら例外を投げる。`then` を上書きしたサブクラス自身は settle しないこともある）: その request には `settled` が
-  無い（`sent` とタイムアウトだけ）。枝を付けるのは `Promise` そのもののインスタンス（プロトタイプが `Promise.prototype`）だけ。
-- 計測（事象の組み立て・エラーの要約・結果の要約）は例外を engine に出さない: 要約は全域関数（null プロトタイプの
-  エラー、例外を投げる getter でも投げない）で、計測の各箇所は捕まえて `onSyncListenerError` に報告する。
-  listener の有無で操作の結果・`state.error`・promise が settle するまでの tick 数が変わらないことをテストで確かめる。
-- 事象はキューに積み、engine が読み取った状態を持っていない時点で配る: 書き込みの直後（ADR-0015 と同じ `writer` の `finally`）、
-  操作の終わり、request の settle、それ以外は事象自身のマイクロタスク。listener が engine の読み取りと書き込みの間で
-  動くこと（そこで別の操作を始めること）は無い。永続化の事象も同様にマイクロタスクで配る（保存の途中で listener が
-  `flush()` を呼んでも adapter が並行に呼ばれない）。
-- listener の例外は `onSyncListenerError`（既定は `console.error`）に報告し、操作は続く。
+- When there is no listener, the engine does not build events and does not read the time (it checks `active` before building). Transport calls are
+  unchanged, and the queue is `entityQueue.run` unchanged.
+- The engine does not deal with time (the recorder computes durations with its own clock, from the difference between `sent` and `settled`).
+- No awaits, `.then`s or writes are added to the engine's flow. A request's `settled` is observed with a reaction attached to the transport's promise as **a separate branch**,
+  and the promise the engine awaits is the transport's own. An operation's `end` is called from the queue's existing `finally`.
+  The separate branch is attached with `Promise.prototype.then`, catches all exceptions inside, and also `.catch`es the end of the branch, so it creates no
+  unhandled rejections. If the transport returns **a thenable that is not a native promise** or **a subclass of `Promise`**, no branch is attached
+  (calling `then` on a lazily evaluated thenable could start the request again. With a subclass, `Promise.prototype.then` creates the derived promise with
+  the subclass's constructor (species), so a lazily evaluated subclass could start the request again, or, if its constructor does not call the executor,
+  throw. A subclass that overrides `then` may itself never settle): such requests have no `settled`
+  (only `sent` and timeouts). Branches are attached only to instances of `Promise` itself (whose prototype is `Promise.prototype`).
+- Instrumentation (building events, summarizing errors, summarizing results) does not let exceptions into the engine: the summaries are total functions (they do not throw even on
+  null-prototype errors or getters that throw), and each instrumentation point catches and reports to `onSyncListenerError`.
+  Tests confirm that the presence of a listener does not change operation results, `state.error`, or the number of ticks until promises settle.
+- Events are queued and delivered at points where the engine holds no state it has read: right after a write (the same `finally` of `writer` as in ADR-0015),
+  at the end of an operation, at the settling of a request, and otherwise in the event's own microtask. A listener never runs
+  between the engine's read and write (and so never starts another operation there). Persistence events are likewise delivered in a microtask (even if a listener
+  calls `flush()` during a save, the adapter is not called concurrently).
+- Listener exceptions are reported to `onSyncListenerError` (default `console.error`), and the operation continues.
 
-証明はテストで行う: `@phenyl/redux` の同期シナリオ（sync-reliability、両 front-end の比較）とランダム差分テスト
-（fast-check）を、すべての client front-end に recorder を付けて（もう一つは例外を投げる listener・recorder の購読者・
-Redux DevTools 拡張も付けて）実行し、**計測していない Redux 経路**と最終 LocalState・サーバー状態・request 列
-（差分テストでは各ステップの状態）が一致することを確かめる（`modules/devtools/test/harness-*.test.ts`、
-`differential-with-recorder.test.ts`）。これらは `requestTimeoutMs` を使わないので、タイムアウトした push / pull / delete と
-遅れた応答は、recorder の有無で各ステップの結果を比べる別のテストで確かめる（`timeouts-with-recorder.test.ts`）。
-キューの操作に余分なマイクロタスクを 1 つ入れる変更は、同期シナリオの比較で検出された（確認済み。ランダム差分テストは
-この変更では失敗しなかった）。
+This is demonstrated by tests: the `@phenyl/redux` sync scenarios (sync-reliability, comparing both front-ends) and the random differential tests
+(fast-check) are run with a recorder attached to every client front-end (and the other with a listener that throws, a recorder subscriber and
+the Redux DevTools extension attached), and the final LocalState, server state and request sequence (in the differential tests, the state at each step)
+are checked to match **the uninstrumented Redux path** (`modules/devtools/test/harness-*.test.ts`,
+`differential-with-recorder.test.ts`). These do not use `requestTimeoutMs`, so timed-out push / pull / delete and
+late responses are checked by a separate test that compares the result of each step with and without a recorder (`timeouts-with-recorder.test.ts`).
+A change that inserts one extra microtask into queued operations was detected by the sync scenario comparison (confirmed; the random differential tests
+did not fail with this change).
 
-### プライバシー
+### Privacy
 
-- engine の事象は、セッション ID、login の command（資格情報）、login / logout の結果を**含めない**。エラーは
-  `SyncErrorSummary`（`type` / `at` / `message` / `writeResult`。stack と `detail` は含めない）。
-- エラーの `message` の文（サーバーやアプリのデータを引用しうる）は、recorder では `includeData` のときだけ残す。既定では
-  `type` / `at` / `writeResult` / `actionTag` と、ライブラリ自身のエラーの分類 `kind`（`pushResultUnknown` /
-  `deleteResultUnknown` / `pushResultWriteUnknown` / `followUpPull` / `requestTimeout` / `validationFailed`。メッセージの
-  既知の接頭辞で判定）だけ（`RecordedErrorSummary`。request・outcome・persistence・sync の事象と `getState().error`・
-  `export()` のすべて）。生の listener（`onDevtoolsEvent`）には engine の `SyncErrorSummary` がそのまま渡る。
-- Entity の本文と操作は `data` の下にだけ置く（参照のまま。生の listener は自分で扱う）。
-- `createSyncRecorder` は既定で `data` を捨て、`includeData: true` のときだけ JSON でコピーして残す。LocalState も整形する
-  （`SanitizedLocalState`: versionId・commit 数・Operation ID・unreachedCommits の件数・通信中の request 数・オンラインか・
-  `state.error` の `type` / `at` / `actionTag` / `kind`（`message` は `includeData` のときだけ）・セッションの有無。本文（origin / head / commits）は
-  `includeData` のときだけ）。`getState()` は LocalState ごとに一度だけ計算する（同じ LocalState なら同じオブジェクト）。
-  セッション ID は `includeData` でも残さない。復元の `issues[].dropped`（本文やセッションを含みうる）は記録せず、
-  `problem`（データについてのエラーメッセージを含みうる）は `includeData` のときだけ記録する（既定は `path` だけ）。
-- recorder の購読者と Redux DevTools 拡張の例外は報告（`reportListenerError`）するだけで client に投げない（Redux store は
-  購読者の例外を `dispatch` から投げ、engine の書き込みの失敗になるため）。
-- Redux DevTools への送信・Web パネル・`export()` はすべて recorder の整形済みの値を使う。
+- Engine events **do not include** session IDs, the login command (credentials), or the results of login / logout. Errors are
+  `SyncErrorSummary` (`type` / `at` / `message` / `writeResult`; no stack or `detail`).
+- The text of an error's `message` (which may quote server or app data) is kept by the recorder only with `includeData`. By default only
+  `type` / `at` / `writeResult` / `actionTag` and `kind`, the library's own classification of its errors (`pushResultUnknown` /
+  `deleteResultUnknown` / `pushResultWriteUnknown` / `followUpPull` / `requestTimeout` / `validationFailed`; determined by known message
+  prefixes) are kept (`RecordedErrorSummary`; in all request, outcome, persistence and sync events, in `getState().error`, and in
+  `export()`). The raw listener (`onDevtoolsEvent`) receives the engine's `SyncErrorSummary` as is.
+- Entity bodies and operations are placed only under `data` (as references; raw listeners handle them themselves).
+- `createSyncRecorder` discards `data` by default, and keeps it, copied via JSON, only with `includeData: true`. It also formats LocalState
+  (`SanitizedLocalState`: versionId, commit count, operation IDs, the number of unreachedCommits, the number of requests in flight, whether online,
+  `type` / `at` / `actionTag` / `kind` of `state.error` (`message` only with `includeData`), whether there is a session. Bodies (origin / head / commits) only
+  with `includeData`). `getState()` is computed only once per LocalState (the same object for the same LocalState).
+  Session IDs are not kept even with `includeData`. The `issues[].dropped` of a restore (which may contain bodies or sessions) are not recorded, and
+  `problem` (which may contain error messages about the data) is recorded only with `includeData` (by default only `path`).
+- Exceptions from recorder subscribers and from the Redux DevTools extension are only reported (`reportListenerError`), not thrown to the client (a Redux store
+  throws subscriber exceptions from `dispatch`, which would make the engine's write fail).
+- Sending to Redux DevTools, the web panel and `export()` all use the recorder's formatted values.
 
 ### `@phenyl/devtools`
 
-devDependency として入れる想定の新パッケージ。アプリが呼ばない限り何も動かない（`sideEffects: false`、import しただけでは
-何も購読しない）。依存は `@phenyl/client`（型と、実行時の import: `reportListenerError`、エラーの述語
-`isPushResultUnknownError` など）で、React は任意の peer。
+A new package intended to be installed as a devDependency. Nothing runs unless the app calls it (`sideEffects: false`; importing it alone
+subscribes to nothing). Its dependency is `@phenyl/client` (types, and runtime imports: `reportListenerError` and error predicates such as
+`isPushResultUnknownError`), and React is an optional peer.
 
-| entry | 内容 | 環境 |
+| entry | Content | Environment |
 |---|---|---|
-| `@phenyl/devtools` | `createSyncRecorder(client, { limit, includeData, persistence, restoreReport, now })`: リングバッファの timeline（`getEvents`、変わるまで同じ凍結配列）、Entity ごとの同期状態（`getEntities`: versionId・commits 数・unreachedCommits・送信中・結果不明のブロック・競合）、`subscribe` / `clear` / `export()`（`format: 1`）/ `dispose`。`connectReduxDevtools(client, { name })` | React を読まない。DOM 非依存（RN・Node 可） |
-| `@phenyl/devtools/react` | `usePhenylDevtools(recorder)`: timeline と Entity の状態（`useSyncExternalStore`）。アプリ内のデバッグ画面用 | DOM 非依存（RN 可） |
-| `@phenyl/devtools/web` | `<PhenylDevtoolsPanel recorder />`: Entity の状態の表と最近の事象。スタイル依存なし | react-dom のみ |
+| `@phenyl/devtools` | `createSyncRecorder(client, { limit, includeData, persistence, restoreReport, now })`: a ring-buffer timeline (`getEvents`, the same frozen array until it changes), per-Entity sync status (`getEntities`: versionId, commit count, unreachedCommits, sending, unknown-result blocks, conflicts), `subscribe` / `clear` / `export()` (`format: 1`) / `dispose`. `connectReduxDevtools(client, { name })` | Does not load React. No DOM dependency (RN and Node OK) |
+| `@phenyl/devtools/react` | `usePhenylDevtools(recorder)`: the timeline and Entity status (`useSyncExternalStore`). For in-app debug screens | No DOM dependency (RN OK) |
+| `@phenyl/devtools/web` | `<PhenylDevtoolsPanel recorder />`: a table of Entity status and recent events. No styling dependency | react-dom only |
 
-`export()` の形式（`format: 1`）: `{ format, exportedAt, limit, includeData, droppedCount, events, entities, state, snapshot }`。
-`events` の各要素は事象に `seq`（記録順、`clear` で戻らない）・`time`・`durationMs`（request の `settled` / `timeout`、操作の
-`end`）・`waitedMs`（操作の `run`: キューで待った時間）を加えたもの。形式を変えるときは `format` を上げる。
+The `export()` format (`format: 1`): `{ format, exportedAt, limit, includeData, droppedCount, events, entities, state, snapshot }`.
+Each element of `events` is the event plus `seq` (recording order; not reset by `clear`), `time`, `durationMs` (for `settled` / `timeout` of a request, and `end` of an operation)
+and `waitedMs` (for `run` of an operation: time spent waiting in the queue). When the format changes, `format` is bumped.
 
 ### Redux DevTools
 
-- `createClient` のアプリ: `connectReduxDevtools(client, { name })` が Redux DevTools 拡張（グローバルの
-  `__REDUX_DEVTOOLS_EXTENSION__`、または `extension` オプション）に接続し、recorder の各事象を
-  `phenyl/devtools/<type>[/<method>][/<phase>]` action として、LocalState の変化を `phenyl/devtools/state` として、
-  整形した LocalState とともに送る。拡張が無ければ何もしない（`connected: false`。RN・Node・本番で安全）。
-  拡張の `connect` は recorder を作る前に呼び、例外を投げた（報告する）・connection を返さなかったときも `connected: false` で、
-  何も作らず購読もしない。
-  グローバルの参照は typeof で守った一箇所だけ。
-- **読み取り専用**: time travel（jump / skip / reorder）・import・dispatch・persist は無効にし、拡張からのメッセージは
-  購読しない（無視する）。engine の状態（キュー・lineage・ブロック）は巻き戻せないため。
-- Redux のアプリ: store の DevTools には既に `phenyl/*` action が見える。request 単位の事象を加えたいときは、
-  `createReduxPhenylClient(store)` に対して `connectReduxDevtools` を呼ぶ（別のインスタンスとして表示される）か、
-  `onDevtoolsEvent` の中でアプリの action を dispatch する（phenyl は事象のための action を dispatch しない: ADR-0015 と同じ）。
+- Apps using `createClient`: `connectReduxDevtools(client, { name })` connects to the Redux DevTools extension (the global
+  `__REDUX_DEVTOOLS_EXTENSION__`, or the `extension` option), and sends each recorder event as a
+  `phenyl/devtools/<type>[/<method>][/<phase>]` action, and LocalState changes as `phenyl/devtools/state`,
+  together with the formatted LocalState. If there is no extension, it does nothing (`connected: false`; safe on RN, Node and in production).
+  The extension's `connect` is called before the recorder is created; if it throws (reported) or does not return a connection, the result is also `connected: false`, and
+  nothing is created or subscribed.
+  The global is referenced in only one place, guarded by typeof.
+- **Read-only**: time travel (jump / skip / reorder), import, dispatch and persist are disabled, and messages from the extension are
+  not subscribed to (they are ignored), because the engine's state (queues, lineage, blocks) cannot be rewound.
+- Redux apps: the store's DevTools already show `phenyl/*` actions. To add per-request events,
+  call `connectReduxDevtools` on `createReduxPhenylClient(store)` (shown as a separate instance), or
+  dispatch the app's own actions inside `onDevtoolsEvent` (phenyl does not dispatch actions for events: same as ADR-0015).
 
 ## Consequences
 
-- 追加のみ: ワイヤプロトコル・LocalState・Redux の action・`state.error`・outcome は変わらない。`Persistence.onDevtoolsEvent` は
-  インターフェースでは任意のメンバー（独自の `Persistence` 実装はそのまま型が合う）。
-- 事象はプロセス内のメモリだけ。`export()` は利用者が明示的に取り出す。
-- `request` の `settled` は engine が応答を処理する前に配られることがある（応答の到着の記録）。処理の結果は後に続く
-  `outcome` / `registry` / `unknownBlock` / `sync` と LocalState で分かる。
-- タイムアウトした request の遅れた応答も `settled` として記録される（`timeout` の後）。
-- ネイティブの promise でない thenable や `Promise` のサブクラス（遅延評価のものを含む）を返す transport の request には
-  `settled` が記録されない。
-- 生の listener（`onDevtoolsEvent`）には `data` が参照で渡る。保持する場合はコピーする（recorder はコピーする）。
-- 内部の追いつき・検証の pull も `request` として現れる（`operation` は公開された操作の単位）。
+- Additive only: the wire protocol, LocalState, the Redux actions, `state.error` and outcomes do not change. `Persistence.onDevtoolsEvent` is
+  an optional member of the interface (custom `Persistence` implementations still type-check as they are).
+- Events are kept only in in-process memory. `export()` is taken out explicitly by the user.
+- A request's `settled` may be delivered before the engine processes the response (it records the arrival of the response). The result of processing is visible from the subsequent
+  `outcome` / `registry` / `unknownBlock` / `sync` events and LocalState.
+- Late responses to timed-out requests are also recorded as `settled` (after `timeout`).
+- No `settled` is recorded for requests of a transport that returns a thenable that is not a native promise or a subclass of `Promise` (including lazily evaluated ones).
+- Raw listeners (`onDevtoolsEvent`) receive `data` by reference. Copy it if you keep it (the recorder copies).
+- Internal catch-up and verification pulls also appear as `request`s (`operation` is per public operation).

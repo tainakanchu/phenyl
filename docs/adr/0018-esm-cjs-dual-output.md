@@ -1,169 +1,169 @@
-# ADR-0018: 公開パッケージを ES modules と CommonJS の両方で出力する
+# ADR-0018: Output published packages as both ES modules and CommonJS
 
 - Status: Accepted
 - Date: 2026-12-19
-- Related: ADR-0005（ツールチェーン刷新の分離）、ADR-0006（ES2022 / CommonJS 出力。「ESM 対応は別 PR」）、ADR-0007（Operation ID）、ADR-0010（React Hooks）、ADR-0011（Redux）、ADR-0016（DevTools）、ADR-0017（固定バージョン、5.0.0）
+- Related: ADR-0005 (separating toolchain modernization), ADR-0006 (ES2022 / CommonJS output; "ESM support in a separate PR"), ADR-0007 (operation IDs), ADR-0010 (React Hooks), ADR-0011 (Redux), ADR-0016 (DevTools), ADR-0017 (fixed versioning, 5.0.0)
 
-> 注記（2026-12-21）: 本文の `@phenyl/*` は当時の名前。5.0.0 から `@phenylene/*` で、`@phenyl/client` は `@phenylene/sync-client`（ADR-0019）。
+> Note (2026-12-21): the `@phenyl/*` names in the text are the names at the time. From 5.0.0 they are `@phenylene/*`, and `@phenyl/client` is `@phenylene/sync-client` (ADR-0019).
 
 ## Context
 
-- 公開する 21 パッケージ（Changesets の `fixed` グループ）は、どれも `tsc -p tsconfig.build.json` で `lib/` に **CommonJS（ES2022）だけ**を出力していた。
-  `"type": "module"` を持つパッケージは無い。
-- マニフェストの状態:
-  - `exports` を持つのは `client`（`.`、`./in-memory`）と `devtools`（`.`、`./react`、`./web`）だけ。
-    この 2 つは、`exports` を読まないリゾルバ（TypeScript `moduleResolution: node10`、package exports 無効の Metro）向けに、
-    ルートに shim（`in-memory.js` / `.d.ts`、`react.js` / `.d.ts`、`web.js` / `.d.ts`）を置いている。
-  - 残りの 19 パッケージは `main` / `types` だけで、`@phenyl/redux/lib/middleware` のような deep import がすべて通る。
-    `migration.md` にも、利用者がこうした deep import を使っている前提の記述がある。
-  - `module` が CommonJS のファイル（`lib/index.js`）を指している（16 パッケージ）。
-  - `websocket-client` は `types: "lib/esm/index.d.ts"` が存在しない（D15）。`browser` マップが、配布物に含まれない `./src/websocket.js` を指している。
-  - `http-client` の `files` には存在しない `global-fetch.js` がある。
-- ソースの相対 import 396 件に拡張子が無かった。ES modules としてそのまま出力すると Node.js で解決できない。
-- CommonJS 専用の依存の default import が、Node.js の ES modules では CommonJS 出力と違う値になる箇所があった。
-  `power-crypt` は `exports.default` + `__esModule` の CommonJS のため、ESM からの default import は関数ではなく `module.exports` オブジェクトになり、
-  `StandardUserDefinition` の既定の `encrypt` が関数でなくなる。`api-explorer` は ESM には無い `require.resolve.paths` を使っていた。
-  `ws` / `fast-deep-equal` / `cross-fetch` / `raw-body` / `ejs` は `module.exports` 自体が使われる値なので、どちらでも同じになる。
-- `engines.node` は `>=20`（`@phenyl/mongodb` だけ `>=20.19.0`）。ESM だけを出力して `require(esm)` に頼る構成にすると、
-  `require(esm)` がフラグ無しで使えない Node.js 20.0〜20.18 の CommonJS 利用者が壊れる。
-- **dual package hazard**: 同じパッケージの CommonJS 版と ESM 版が一つのプロセスで両方読み込まれると、モジュールが 2 つ存在する。
-  モジュール単位の状態は 2 つに分かれ、クラスは別物になって `instanceof` が通らなくなる。公開パッケージのモジュール単位の状態を洗い出した結果:
+- All 21 published packages (the Changesets `fixed` group) were output by `tsc -p tsconfig.build.json` to `lib/` as **CommonJS (ES2022) only**.
+  No package has `"type": "module"`.
+- State of the manifests:
+  - Only `client` (`.`, `./in-memory`) and `devtools` (`.`, `./react`, `./web`) have `exports`.
+    These two put shims at the root (`in-memory.js` / `.d.ts`, `react.js` / `.d.ts`, `web.js` / `.d.ts`) for resolvers that do not read `exports`
+    (TypeScript `moduleResolution: node10`, Metro with package exports disabled).
+  - The other 19 packages have only `main` / `types`, and deep imports such as `@phenyl/redux/lib/middleware` all resolve.
+    `migration.md` also contains text assuming that users use such deep imports.
+  - `module` points to a CommonJS file (`lib/index.js`) (16 packages).
+  - In `websocket-client`, `types: "lib/esm/index.d.ts"` does not exist (D15). The `browser` map points to `./src/websocket.js`, which is not included in the distribution.
+  - The `files` of `http-client` lists a non-existent `global-fetch.js`.
+- 396 relative imports in the sources had no extension. Output as ES modules as they are, they cannot be resolved by Node.js.
+- There were places where a default import of a CommonJS-only dependency gives a different value in Node.js ES modules than in the CommonJS output.
+  `power-crypt` is CommonJS with `exports.default` + `__esModule`, so a default import from ESM gives the `module.exports` object rather than the function,
+  and the default `encrypt` of `StandardUserDefinition` stops being a function. `api-explorer` used `require.resolve.paths`, which does not exist in ESM.
+  For `ws` / `fast-deep-equal` / `cross-fetch` / `raw-body` / `ejs`, `module.exports` itself is the value used, so it is the same either way.
+- `engines.node` is `>=20` (`>=20.19.0` only for `@phenyl/mongodb`). A setup that outputs only ESM and relies on `require(esm)` would break
+  CommonJS users on Node.js 20.0–20.18, where `require(esm)` is not available without a flag.
+- **Dual package hazard**: if both the CommonJS and ESM versions of the same package are loaded in one process, there are two modules.
+  Module-level state is split in two, and classes become distinct so `instanceof` fails. The result of auditing the module-level state of the published packages:
 
-  | パッケージ | モジュール単位の状態 | 分かれたときの影響 |
+  | Package | Module-level state | Effect if split |
   |---|---|---|
-  | client | `defaultCreateOperationId` の Math.random フォールバック用カウンタ（`fallbackCounter`）。export するエラークラス（`PersistedCommitsDroppedError`、`UnreadablePersistedStateError`）。`Symbol()` の定数（`TIMED_OUT` など） | フォールバックの id は「プロセス内で一意」を前提にしている（ADR-0007）。カウンタが 2 つになるとこの保証が崩れる（**データ整合性**）。復元失敗の `instanceof` 判定が、どちらのコピーが投げたかによって外れる |
-  | react | `PhenylContext`（`createContext`） | 一方のコピーの `PhenylProvider` の下で、もう一方のコピーの hook を使うと、client が見つからない |
-  | redux | 接続プローブのトークン連番（`tokenCount`）。`actions` / `reducer` のシングルトン。レジストリとブランドは既に `globalThis` と `Symbol.for` に置いている | トークン連番が 2 つになる（乱数と併用なので衝突はしない）。`actions` / `reducer` が 2 つになる |
-  | devtools | なし（リスナーは recorder ごとのクロージャ） | なし（engine は `@phenyl/client` のもの） |
-  | central-state / state / memory-db / mongodb / rest-api / standards ほか | クラス（`PhenylSessionClient` など）。状態は持たない | 利用者がクラスで `instanceof` 判定すると外れることがある。ライブラリ自身は、パッケージをまたいで `instanceof` を使っていない |
-  | utils | `Symbol.for` のキーだけ | なし |
-  | sync-core | 不変の定数だけ（純粋関数） | なし |
+  | client | The counter for the Math.random fallback of `defaultCreateOperationId` (`fallbackCounter`). Exported error classes (`PersistedCommitsDroppedError`, `UnreadablePersistedStateError`). `Symbol()` constants (`TIMED_OUT`, etc.) | Fallback ids assume "unique within the process" (ADR-0007). Two counters break this guarantee (**data integrity**). `instanceof` checks for restore failures miss depending on which copy threw |
+  | react | `PhenylContext` (`createContext`) | Using one copy's hooks under the other copy's `PhenylProvider` fails to find the client |
+  | redux | The token sequence of the connection probe (`tokenCount`). The `actions` / `reducer` singletons. The registry and the brand are already on `globalThis` and `Symbol.for` | Two token sequences (combined with random numbers, so no collisions). Two `actions` / `reducer` |
+  | devtools | None (listeners are per-recorder closures) | None (the engine is `@phenyl/client`'s) |
+  | central-state / state / memory-db / mongodb / rest-api / standards and others | Classes (`PhenylSessionClient`, etc.). No state | `instanceof` checks by users against the classes may miss. The library itself does not use `instanceof` across packages |
+  | utils | Only `Symbol.for` keys | None |
+  | sync-core | Only immutable constants (pure functions) | None |
 
-  client の engine が持つ確認済み id のレジストリ（`confirmedOf`）や devtools のリスナーは engine / recorder のインスタンスごとの状態で、
-  モジュール単位ではない。分かれるとすれば engine を含む `@phenyl/client` そのものが 2 つになる場合である。
-- この変更の途中で一度、Vitest 5（Vite 8）の実行で `memory-db` のテストの `PhenylSessionClient` の `instanceof` が外れ、
-  `@phenyl/state` などが CommonJS 版として読み込まれているのを観測した。ただし原因は特定できず、その後は再現しない
-  （turbo 経由・環境変数を変えた実行・Node.js 22 で繰り返し実行し、解決先は一貫して `lib/esm`）。ツールの解決で
-  2 つのコピーができるという確証は無い。
+  The confirmed-id registry held by the client's engine (`confirmedOf`) and devtools listeners are per-instance state of the engine / recorder,
+  not module-level. If they were split, it would be because `@phenyl/client` itself, which contains the engine, existed twice.
+- Once during this change, in a Vitest 5 (Vite 8) run, `instanceof` of `PhenylSessionClient` failed in the `memory-db` tests,
+  and `@phenyl/state` etc. were observed being loaded as the CommonJS version. However, the cause could not be identified, and it has not reproduced since
+  (repeated runs via turbo, with changed environment variables, and on Node.js 22 consistently resolved to `lib/esm`). There is no firm evidence that
+  tool resolution creates two copies.
 
 ## Decision
 
-### 1. `tsc` を 2 回実行する（tsdown / tsup は使わない）
+### 1. Run `tsc` twice (do not use tsdown / tsup)
 
-`scripts/build-package.mjs`（各パッケージの `build` script）が、`tsconfig.build.json` で 2 回コンパイルする。
+`scripts/build-package.mjs` (each package's `build` script) compiles twice with `tsconfig.build.json`.
 
-- **CommonJS**: 従来どおり `lib/` に出力する（`module: node16`、パッケージは `"type"` 無し）。`main` / `types` も従来のまま。
-- **ESM**: `--module esnext --moduleResolution bundler --outDir lib/esm` で `lib/esm/` に出力し、`lib/esm/package.json` に
-  `{"type":"module"}` を書く。`.d.ts` も `lib/esm/` に出力する（ESM の利用者は ESM として解釈される宣言を読む）。
+- **CommonJS**: output to `lib/` as before (`module: node16`; the package has no `"type"`). `main` / `types` also stay as before.
+- **ESM**: output to `lib/esm/` with `--module esnext --moduleResolution bundler --outDir lib/esm`, and write
+  `{"type":"module"}` to `lib/esm/package.json`. `.d.ts` files are also output to `lib/esm/` (ESM users read declarations interpreted as ESM).
 
-CommonJS を `lib/cjs/` に移さないのは、`main` / `types`、ルートの shim、`lib/*` の deep import、`exports` を読まないリゾルバの
-解決先を一つも変えないためである。
+CommonJS is not moved to `lib/cjs/` so as not to change any of the resolution targets: `main` / `types`, the root shims, deep imports of `lib/*`, and those of resolvers
+that do not read `exports`.
 
-tsdown / tsup（rolldown / esbuild でバンドルし、`.d.ts` は別のプラグインで生成する）を採らない理由:
+Reasons for not adopting tsdown / tsup (bundling with rolldown / esbuild, and generating `.d.ts` with a separate plugin):
 
-- 依存が増える（ADR-0006 の `minimumReleaseAge` の制約の中で、ビルドツール一式を追うことになる）。
-- `.d.ts` が tsc の出力ではなくなる。`check:dts` で検査してきた宣言と同じものを配布できる保証がなくなる。
-- バンドルするとモジュール構成が変わり、`lib/*` の deep import を保てない。
+- More dependencies (a whole set of build tools to keep up with, under ADR-0006's `minimumReleaseAge` constraint).
+- `.d.ts` would no longer be tsc's output. There would be no guarantee that what is distributed is the same as the declarations checked by `check:dts`.
+- Bundling changes the module structure, so deep imports of `lib/*` cannot be kept.
 
-相対 import はソースに `.js` 拡張子を付ける（別コミット。CommonJS の出力の `require` にも `.js` が付くが、解決先は変わらない）。
-`rewriteRelativeImportExtensions` は `.ts` 拡張子の import を書き換えるだけで、拡張子の無い import には効かない。
-`module: nodenext` で ESM を出力するには、ソースのパッケージを `"type": "module"` にする必要がある。
-ESM 出力の型検査は `bundler` 解決で行うため、拡張子の付け忘れはコンパイラでは見つからない。そこで `check:exports` が
-`lib/esm` の拡張子の無い相対 import を検出し、`check:dts` が ESM の `.d.ts` を node16 で検査する（TS2835）。
+Relative imports get a `.js` extension in the sources (a separate commit; the `require`s in the CommonJS output also get `.js`, but the resolution targets do not change).
+`rewriteRelativeImportExtensions` only rewrites imports with a `.ts` extension, and has no effect on imports without an extension.
+Outputting ESM with `module: nodenext` would require making the source packages `"type": "module"`.
+Type checking of the ESM output uses `bundler` resolution, so a missing extension is not caught by the compiler. So `check:exports`
+detects extensionless relative imports in `lib/esm`, and `check:dts` checks the ESM `.d.ts` with node16 (TS2835).
 
-CommonJS 専用の依存の default import は、両方の出力で同じ値になるようにソースで吸収する（`standards` の `power-crypt`）。
-`api-explorer` の `require.resolve.paths` は `.cts` のモジュールに移す。`.cts` は ESM のビルドでも CommonJS（`.cjs`）として出力される。
+Default imports of CommonJS-only dependencies are absorbed in the sources so that both outputs give the same value (`power-crypt` in `standards`).
+`require.resolve.paths` in `api-explorer` is moved into a `.cts` module. A `.cts` file is output as CommonJS (`.cjs`) even in the ESM build.
 
-### 2. dual package hazard: 状態を持つ 3 パッケージは ESM から CommonJS を再 export する
+### 2. Dual package hazard: the 3 stateful packages re-export CommonJS from ESM
 
-`client` / `react` / `redux`（`scripts/packages.mjs` の `SINGLE_INSTANCE`）は、ESM の entry（`lib/esm/<entry>.js`）を
-コンパイルせずに生成する。entry は CommonJS 版を明示的な名前で再 export するだけである（`export { a, b } from "../index.js"`）。
-名前はビルド時に CommonJS 版を `require` して得る。宣言は `export * from "../index.js"` とする。
-`import` と `require` のどちらで読んでも同じ CommonJS のモジュールになり、状態もクラスも一つになる。
-3 パッケージとも default export を持たないので、ESM 側の default の扱いの差は生じない（default export があるとビルドが失敗する）。
+For `client` / `react` / `redux` (`SINGLE_INSTANCE` in `scripts/packages.mjs`), the ESM entry (`lib/esm/<entry>.js`) is
+generated without compiling. The entry only re-exports the CommonJS version with explicit names (`export { a, b } from "../index.js"`).
+The names are obtained at build time by `require`-ing the CommonJS version. The declaration is `export * from "../index.js"`.
+Whether loaded with `import` or `require`, it is the same CommonJS module, so there is one copy of state and classes.
+None of the 3 packages has a default export, so no difference in default handling arises on the ESM side (the build fails if there is a default export).
 
-- `import` で読んだ export と `require` で読んだ export が同じオブジェクトであることを `check:exports` が確認する。
-- 依存する側（`react` → `client`、`redux` → `client`、`devtools` → `client`）は、どちらの形式で読み込まれても同じ `@phenyl/client` を使う。
-  devtools の recorder は engine に直接つながるので、engine が一つなら devtools のリスナーも分かれない。
-- 代償: この 3 パッケージは、ESM として読み込んでも中身は CommonJS で、バンドラの tree-shaking は効かない。
+- `check:exports` confirms that exports loaded with `import` and with `require` are the same objects.
+- Dependents (`react` → `client`, `redux` → `client`, `devtools` → `client`) use the same `@phenyl/client` whichever format they are loaded in.
+  The devtools recorder connects directly to the engine, so if there is one engine, the devtools listeners are not split either.
+- Cost: these 3 packages are CommonJS inside even when loaded as ESM, and bundler tree-shaking does not apply.
 
-`SINGLE_INSTANCE` の 3 パッケージは依存（`utils` / `sync-core` / `http-rules` / `interfaces`）も常に CommonJS 版を読む。
-一方、ESM を実際に配布するパッケージ（`http-client` / `websocket-client` / `devtools` など）を `import` すると、それらの依存は ESM 版になる。
-そのため `client` や `redux` と ESM 配布のパッケージを組み合わせる ESM のアプリでは（利用者が `require` と `import` を混ぜなくても）、
-`utils` / `sync-core` / `http-rules` / `interfaces` が CommonJS 版と ESM 版の 2 つ読み込まれる。代償はバンドルの大きさだけである:
-これらはモジュール単位の状態を持たず、パッケージ間で受け渡す値は
-コピーをまたいでも通じる形にしている（エラーの判定は `type` / `at` の文字列、`writeResult` は `detail` のプレーンオブジェクト、
-`markedServerErrorJSON` の元の Error は `Symbol.for` のキー）。`check:exports` は、ESM 版の `@phenyl/utils` が作った値を
-`@phenyl/client`（CommonJS 版の `@phenyl/utils` を使う）が正しく扱えることも確認する。
+The 3 `SINGLE_INSTANCE` packages always load the CommonJS versions of their dependencies (`utils` / `sync-core` / `http-rules` / `interfaces`) too.
+On the other hand, `import`-ing packages that actually ship ESM (`http-client` / `websocket-client` / `devtools`, etc.) loads the ESM versions of those dependencies.
+So in an ESM app that combines `client` or `redux` with ESM-shipping packages (even if the user does not mix `require` and `import`),
+`utils` / `sync-core` / `http-rules` / `interfaces` are loaded twice, as CommonJS and as ESM. The only cost is bundle size:
+these have no module-level state, and values passed between packages
+are in forms that work across copies (error checks use the `type` / `at` strings, `writeResult` is a plain object in `detail`,
+the original Error of `markedServerErrorJSON` uses a `Symbol.for` key). `check:exports` also confirms that values created by the ESM version of `@phenyl/utils`
+are handled correctly by `@phenyl/client` (which uses the CommonJS version of `@phenyl/utils`).
 
-その他の 18 パッケージは ESM を実際にコンパイルして配布し、hazard を受け入れる。モジュール単位の状態を持たず、
-ライブラリ自身もパッケージをまたいだ `instanceof` を使わないため、2 つ読み込まれても動作は変わらない。
-利用者がこれらのクラス（`PhenylSessionClient`、`StandardUserDefinition` など）で `instanceof` 判定する場合は、
-`require` と `import` を混ぜないこと（`migration.md` に記載）。今後、モジュール単位の状態を持たせる場合は `SINGLE_INSTANCE` に加える。
+The other 18 packages actually compile and ship ESM, and accept the hazard. They have no module-level state, and
+the library itself does not use `instanceof` across packages, so behaviour does not change even if they are loaded twice.
+Users who check `instanceof` against these classes (`PhenylSessionClient`, `StandardUserDefinition`, etc.)
+should not mix `require` and `import` (described in `migration.md`). If module-level state is added in the future, add the package to `SINGLE_INSTANCE`.
 
-### 3. `exports` の形
+### 3. Shape of `exports`
 
 ```jsonc
-"main": "lib/index.js",          // node10 と exports を読まないリゾルバ（従来どおり）
-"module": "lib/esm/index.js",    // 従来は CommonJS のファイルを指していた
+"main": "lib/index.js",          // node10 and resolvers that do not read exports (as before)
+"module": "lib/esm/index.js",    // previously pointed to a CommonJS file
 "types": "lib/index.d.ts",
 "exports": {
   ".": {
     "import": { "types": "./lib/esm/index.d.ts", "default": "./lib/esm/index.js" },
     "require": { "types": "./lib/index.d.ts", "default": "./lib/index.js" },
-    // どちらの条件も使わないリゾルバ向けの最後の候補: CommonJS 版
+    // Last candidate for resolvers that use neither condition: the CommonJS version
     "default": { "types": "./lib/index.d.ts", "default": "./lib/index.js" }
   },
-  // exports を持っていなかった 19 パッケージだけ: 従来の deep import を CommonJS のまま残す
+  // Only for the 19 packages that had no exports: keep the existing deep imports as CommonJS
   "./lib/*.js": { "types": "./lib/*.d.ts", "default": "./lib/*.js" },
   "./lib/*": { "types": "./lib/*.d.ts", "default": "./lib/*.js" },
   "./package.json": "./package.json"
 }
 ```
 
-- 条件は形式ごとに `types` を入れ子にする（`import` → `lib/esm` の宣言、`require` → `lib/` の宣言）。
-- `client` の `./in-memory`、`devtools` の `./react` / `./web` も同じ形にする。ルートの shim は CommonJS 版を指したまま残す。
-- `lib/*` の deep import は公開 API ではないが、`exports` を加えると使えなくなるため残す（CommonJS のみ）。
-  `client` / `devtools` には従来から無いので加えない。パターンなので `lib/esm/*` も同じ経路で解決できる（ESM 版のファイル）。
-  ディレクトリとしての `@phenyl/x/lib`（`lib/index.js` の暗黙の解決）は `exports` のパターンでは解決できなくなる。
-- `"sideEffects": false` を全パッケージに付ける（import 時に副作用のあるモジュールは無い）。
-- `websocket-client`: `types` を `lib/index.d.ts` にし（D15）、`browser` マップを両方の出力のファイル
-  （`./lib/websocket.js`、`./lib/esm/websocket.js` → `*.browser.js`）に向ける。
-- `http-client` の `files` から `global-fetch.js` を除く。
+- `types` is nested per format under each condition (`import` → declarations in `lib/esm`, `require` → declarations in `lib/`).
+- `./in-memory` of `client` and `./react` / `./web` of `devtools` get the same shape. The root shims are kept, still pointing to the CommonJS version.
+- Deep imports of `lib/*` are not public API, but adding `exports` would make them unusable, so they are kept (CommonJS only).
+  `client` / `devtools` never had them, so they are not added. Because it is a pattern, `lib/esm/*` also resolves through the same route (to the ESM files).
+  `@phenyl/x/lib` as a directory (implicit resolution to `lib/index.js`) can no longer be resolved through the `exports` pattern.
+- `"sideEffects": false` is set on all packages (no module has side effects on import).
+- `websocket-client`: set `types` to `lib/index.d.ts` (D15), and point the `browser` map at the files of both outputs
+  (`./lib/websocket.js`, `./lib/esm/websocket.js` → `*.browser.js`).
+- Remove `global-fetch.js` from the `files` of `http-client`.
 
-### 4. 検証（CI の `type-check` ジョブ、`check:dts` の隣）
+### 4. Verification (the CI `type-check` job, next to `check:dts`)
 
-- `pnpm check:exports`（`scripts/check-exports.mjs`）: 全パッケージの全 entry を Node.js で `require()` と `import()` し、
-  解決先（`lib/` と `lib/esm/`）、`main` / `module` との一致、export 名の一致、`SINGLE_INSTANCE` の同一性、
-  ルート shim と `lib/*` の deep import を確認する。`lib/esm` の拡張子の無い相対 import と、
-  CommonJS interop に依存する振る舞い（`standards` の既定の `encrypt`、`api-explorer` の `.cts` を経由した
-  `@phenyl/api-explorer-client` の探索）と、上記のコピーをまたいだ値の受け渡しも検査する。
-- `pnpm check:pack`（`scripts/check-pack.mjs`）: `pnpm pack` した tarball に `src/` / `test/` / 設定ファイルが無く、
-  マニフェストが名指しするパス（`main` / `module` / `types` / `browser` / `exports` / `files`）がすべて含まれることを確認し、
-  `@arethetypeswrong/cli`（0.18.6。`minimumReleaseAge` を満たす最新）で node10 / node16（CommonJS・ESM）/ bundler の型解決を検査する。
-- `@phenyl/ts-consumer-tests`（private）: client / redux / react / devtools / sync-core の entry を使う TypeScript の利用者を、
-  node10（TypeScript 6.0.3。TypeScript 7 は node10 を削除した）、node16 の CommonJS と ESM、nodenext の ESM、bundler でコンパイルし、
-  node16 / nodenext の出力を Node.js で実行する。turbo の `test` で実行する。
-- `check:dts` は `exports` の入れ子の条件をたどり、ESM の宣言も検査する。D15 の既知の例外は削除した。
+- `pnpm check:exports` (`scripts/check-exports.mjs`): `require()`s and `import()`s every entry of every package in Node.js and checks
+  the resolution targets (`lib/` and `lib/esm/`), consistency with `main` / `module`, matching export names, identity for `SINGLE_INSTANCE`,
+  and the root shims and deep imports of `lib/*`. It also checks for extensionless relative imports in `lib/esm`,
+  behaviour that depends on CommonJS interop (the default `encrypt` of `standards`, the lookup of `@phenyl/api-explorer-client` via the `.cts` of `api-explorer`),
+  and the passing of values across copies described above.
+- `pnpm check:pack` (`scripts/check-pack.mjs`): checks that the tarball made by `pnpm pack` contains no `src/` / `test/` / config files,
+  and that it contains every path named by the manifest (`main` / `module` / `types` / `browser` / `exports` / `files`), and
+  checks type resolution for node10 / node16 (CommonJS and ESM) / bundler with `@arethetypeswrong/cli` (0.18.6; the latest satisfying `minimumReleaseAge`).
+- `@phenyl/ts-consumer-tests` (private): compiles TypeScript consumers that use the entries of client / redux / react / devtools / sync-core
+  with node10 (TypeScript 6.0.3; TypeScript 7 removed node10), node16 CommonJS and ESM, nodenext ESM, and bundler, and
+  runs the node16 / nodenext output in Node.js. Run by turbo's `test`.
+- `check:dts` follows the nested conditions of `exports` and also checks the ESM declarations. The known exception for D15 was removed.
 
-### 5. テストは ES modules 版に対して実行する
+### 5. Run the tests against the ES modules version
 
-Vitest は `@phenyl/*` を `exports` の `import` 条件で解決し、`lib/esm` を Node.js にそのまま読ませる。
-テストは依存パッケージの ESM 版（`SINGLE_INSTANCE` の 3 パッケージは、その ESM entry の裏の CommonJS 版）を使う。
-CommonJS の entry は `check:exports` / `check:pack` / `ts-consumer-tests` で検証する。
+Vitest resolves `@phenyl/*` with the `import` condition of `exports`, and has Node.js load `lib/esm` as is.
+The tests use the ESM versions of the dependency packages (for the 3 `SINGLE_INSTANCE` packages, the CommonJS version behind their ESM entry).
+The CommonJS entries are verified by `check:exports` / `check:pack` / `ts-consumer-tests`.
 
 ## Consequences
 
-- 利用者から見た破壊的変更（5.0.0。changeset と `migration.md` に記載）:
-  - `exports` を持たなかった 19 パッケージに `exports` が付き、`lib/` 以外のパス（`@phenyl/x/src/...` など。もともと配布していない）は解決できなくなる。
-    `lib/*` の deep import は残る（ESM から読んでも CommonJS 版）。ただしディレクトリとしての `require("@phenyl/x/lib")` は解決できない。
-    `@phenyl/api-explorer/lib/utils` の `pkgDir` は `lib/package-dir.cjs` に移したが、`lib/utils` からも再 export する。
-  - Node.js の ESM から default export を持つパッケージ（`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`）を
-    default import すると、従来の `module.exports` オブジェクトではなくクラスそのものになる。`.default` で取り出していたコードは修正が要る。
-  - `module` フィールドとバンドラの `import` 条件が ESM 版を指す。18 パッケージはバンドラが CommonJS の代わりに ESM のコードを読む。
-- 配布物の大きさとビルド時間はおよそ 2 倍になる（`SINGLE_INSTANCE` の 3 パッケージは entry だけを足す）。
-- ESM の宣言と CommonJS の宣言は別のファイルなので、TypeScript の一つのプログラムが同じパッケージを `import` と `require` の両方で
-  読むと、クラスの型が別物として扱われることがある（`SINGLE_INSTANCE` の 3 パッケージは宣言も一つなので起きない）。
-- `watch` script（`tsc --watch`）は CommonJS だけを更新する。
-- 新しいパッケージや entry を加えるときは、同じ `exports` の形にし、状態を持つなら `SINGLE_INSTANCE` に加える。
-  `check:exports` / `check:pack` が形の崩れを検出する。
+- Breaking changes for users (5.0.0; described in the changeset and `migration.md`):
+  - The 19 packages that had no `exports` get `exports`, and paths other than `lib/` (such as `@phenyl/x/src/...`, which were never distributed) can no longer be resolved.
+    Deep imports of `lib/*` remain (the CommonJS version even when loaded from ESM). However, `require("@phenyl/x/lib")` as a directory cannot be resolved.
+    `pkgDir` of `@phenyl/api-explorer/lib/utils` was moved to `lib/package-dir.cjs`, but is also re-exported from `lib/utils`.
+  - Default-importing a package with a default export (`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`) from Node.js ESM
+    gives the class itself rather than the former `module.exports` object. Code that took it out with `.default` needs fixing.
+  - The `module` field and the bundlers' `import` condition point to the ESM version. For 18 packages, bundlers read ESM code instead of CommonJS.
+- Distribution size and build time roughly double (the 3 `SINGLE_INSTANCE` packages only add entries).
+- ESM declarations and CommonJS declarations are separate files, so if a single TypeScript program reads the same package with both `import` and `require`,
+  class types may be treated as distinct (this does not happen for the 3 `SINGLE_INSTANCE` packages, which have a single declaration).
+- The `watch` script (`tsc --watch`) updates only CommonJS.
+- When adding new packages or entries, use the same `exports` shape, and add stateful ones to `SINGLE_INSTANCE`.
+  `check:exports` / `check:pack` detect deviations from the shape.

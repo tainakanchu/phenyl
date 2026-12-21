@@ -1,390 +1,390 @@
-# 同期処理（Synchronization）
+# Synchronization
 
-Phenyl の Git-like synchronization の規則、現行実装で確認した不具合、現行プロトコルの制約、仕様とテストの対応をまとめる。
+This document summarizes the rules of Phenyl's Git-like synchronization, the defects confirmed in the current implementation, the constraints of the current protocol, and the mapping between the specification and the tests.
 
-- 「確認済み」= 再現テストで観測した事実。「推測」= コードからの推論で未検証。
-- テスト:
-  - 旧挙動の記録と再現: `modules/redux/test/spec/sync-reliability.test.ts`（H1–H5）, `sync-reliability-2.test.ts`（H6–H11）
-  - Phase 1 レビュー指摘（A–D, H）の修正: `sync-reliability-3.test.ts`
-  - 純粋関数: `modules/sync-core/test/*.test.ts`
-  - 2 回目のレビュー指摘（N1, N2）の修正: `sync-reliability-4.test.ts`
-  - 新旧差分: `modules/redux/test/differential/legacy-vs-core.test.ts`（旧実装は `test/differential/legacy/` に凍結したコピー）
+- "Confirmed" = a fact observed by a reproduction test. "Guess" = an inference from the code, not verified.
+- Tests:
+  - Recording and reproducing the old behavior: `modules/redux/test/spec/sync-reliability.test.ts` (H1–H5), `sync-reliability-2.test.ts` (H6–H11)
+  - Fixes for the Phase 1 review findings (A–D, H): `sync-reliability-3.test.ts`
+  - Pure functions: `modules/sync-core/test/*.test.ts`
+  - Fixes for the second review's findings (N1, N2): `sync-reliability-4.test.ts`
+  - Old-vs-new differences: `modules/redux/test/differential/legacy-vs-core.test.ts` (the old implementation is a frozen copy in `test/differential/legacy/`)
 
-## 1. データモデル
+## 1. Data model
 
 ```
 entities[entityName][id] = {
-  origin:    サーバーで確定した Entity（versionId 時点）
-  versionId: origin に対応するサーバーのバージョン ID
-  commits:   未確定のローカル操作（sp2 UpdateOperation の配列）
-  head:      update(origin, ...commits)。commits が空なら null
+  origin:    the Entity confirmed by the server (as of versionId)
+  versionId: the server's version ID corresponding to origin
+  commits:   unconfirmed local operations (array of sp2 UpdateOperation)
+  head:      update(origin, ...commits); null if commits is empty
 }
 ```
 
-不変条件:
+Invariants:
 
-- **I1** `head === null ⇔ commits.length === 0`、それ以外は `head ≡ update(origin, ...commits)`
-- **I2** ローカル commit は「commits に残っている」か「サーバーで確定済み」のどちらかであり、黙って消えない
-- **I3** サーバーで確定した操作は origin に一度だけ適用される
-- **I4** origin は常に「サーバーの versionId 時点のスナップショット」に一致する
-- **I5** 古い応答で versionId / origin が巻き戻らない
+- **I1** `head === null ⇔ commits.length === 0`; otherwise `head ≡ update(origin, ...commits)`
+- **I2** A local commit is either "still in commits" or "confirmed by the server"; it never disappears silently
+- **I3** An operation confirmed by the server is applied to origin exactly once
+- **I4** origin always matches "the snapshot as of the server's versionId"
+- **I5** versionId / origin are never rolled back by an old response
 
-## 2. サーバー側の規則（`modules/central-state/src/entity-client.ts`, `versioning.ts`）— 確認済み
+## 2. Server-side rules (`modules/central-state/src/entity-client.ts`, `versioning.ts`) — confirmed
 
-- Entity は `_PhenylMeta.versions`（直近 100 件、`{ id, op }`）を持つ。`op` は適用した操作の JSON。
-- **push**: `_PhenylMeta.locked` でロックを取得 → `masterOperations = (client versionId 以降、push 前までの op)` →
-  送られた operations を **最新の Entity に順に適用**（versionId による競合検出・拒否はしない）→
-  応答 `{ hasEntity: 0, operations: masterOperations, versionId }`。
-- client versionId が null または 100 件より古い場合、標準の `validatePushCommand` が BadRequest（"Too many diffs"）で拒否する。
-  `hasEntity: 1`（Entity 全体）の応答はカスタム validator 使用時のみ発生する。
-- `hasEntity: 1` の応答 Entity は `stripMeta` されず `_PhenylMeta` がクライアントに漏れる（`versioning.ts` の `createPushCommandResult`）。
-- 1 operation の push では、ロック解除の `$unset` が version の `op` に混入し、他クライアントへの差分として返る。
-- **pull**: versionId 以降の op 列、または versionId 不明時は Entity 全体。
-- **delete**: `id` キーを持つコマンドは `where` があっても id による削除（id が null / undefined なら何も削除しない）。`id` キーが無く `where` があれば該当する全件を削除する。応答の `n` は実際に削除した件数（存在しない id は 0）。memory-db と mongodb で同じ（D41, D42, D44。`DELETE` のクエリ文字列の payload は検証されないため、id を名指すコマンドが複数削除にならないことを保証する）。
-- **VersionDiff**（WebSocket 配信）: `updateById` / `push` 由来のものは `operation` を持たない。`updateMulti` 由来のみ持つ。
-  push の `prevVersionId` は複数 operation の場合、中間のバージョンになる。
+- An Entity has `_PhenylMeta.versions` (the latest 100 entries, `{ id, op }`). `op` is the JSON of the applied operation.
+- **push**: acquire a lock with `_PhenylMeta.locked` → `masterOperations = (ops after the client's versionId, up to before the push)` →
+  apply the sent operations **in order to the latest Entity** (no conflict detection or rejection by versionId) →
+  respond `{ hasEntity: 0, operations: masterOperations, versionId }`.
+- If the client's versionId is null or older than 100 entries, the standard `validatePushCommand` rejects it with BadRequest ("Too many diffs").
+  A `hasEntity: 1` (whole Entity) response only happens when a custom validator is used.
+- The Entity in a `hasEntity: 1` response is not `stripMeta`-ed, and `_PhenylMeta` leaks to the client (`createPushCommandResult` in `versioning.ts`).
+- For a push of 1 operation, the `$unset` that releases the lock gets mixed into the version's `op` and is returned to other clients as part of the diff.
+- **pull**: the sequence of ops after versionId, or the whole Entity when the versionId is unknown.
+- **delete**: a command with an `id` key deletes by id even if it also has `where` (if the id is null / undefined, nothing is deleted). If there is no `id` key and there is a `where`, all matching entries are deleted. The response's `n` is the number actually deleted (0 for a non-existent id). memory-db and mongodb behave the same (D41, D42, D44. The payload of a `DELETE` query string is not validated, so this guarantees that a command that names an id never deletes multiple entries).
+- **VersionDiff** (WebSocket delivery): those from `updateById` / `push` have no `operation`. Only those from `updateMulti` have it.
+  For a push with multiple operations, `prevVersionId` is an intermediate version.
 
-## 3. クライアント側の規則（`@phenylene/sync-core`）
+## 3. Client-side rules (`@phenylene/sync-core`)
 
-送信時に `sent = { baseVersionId, operations }` を記録し、応答到着時に照合する。
+At send time, `sent = { baseVersionId, operations }` is recorded and checked when the response arrives.
 
-| 遷移 | 条件 | 結果 |
+| Transition | Condition | Result |
 |---|---|---|
-| push 応答（差分） | `versionId === baseVersionId` かつ送信 ops が commits の先頭 | `origin = update(origin, ...masterOps, ...sentOps)`、commits から送信分を除く、versionId 更新 |
-| push 応答（全体） | 同上 | `origin = entity`、**残りの commits は保持して再適用** |
-| push 応答（stale） | versionId が送信後に変化、または送信 ops が先頭にない | 送信分を commits から除く（サーバー適用済みのため）。origin / versionId は変えず `needsPull`（ADR-0003） |
-| pull 応答 | `versionId === baseVersionId` | 差分 or 全体で origin を更新し、commits を再適用（全体応答でも commits を保持） |
-| pull 応答（stale） | versionId が送信後に変化 | 何もしない |
-| VersionDiff | `operation` があり `prevVersionId === versionId` | origin に適用 |
-| VersionDiff（その他） | `operation` なし / 不一致 | 何もしない（versionId を進めない）。必要なら pull |
+| push response (diff) | `versionId === baseVersionId` and the sent ops are at the front of commits | `origin = update(origin, ...masterOps, ...sentOps)`, remove the sent ones from commits, update versionId |
+| push response (whole) | Same as above | `origin = entity`, **keep the remaining commits and re-apply them** |
+| push response (stale) | versionId changed after sending, or the sent ops are not at the front | Remove the sent ones from commits (because the server has applied them). Leave origin / versionId unchanged and return `needsPull` (ADR-0003) |
+| pull response | `versionId === baseVersionId` | Update origin with the diff or the whole Entity and re-apply commits (commits are kept even for a whole-Entity response) |
+| pull response (stale) | versionId changed after sending | Do nothing |
+| VersionDiff | Has `operation` and `prevVersionId === versionId` | Apply to origin |
+| VersionDiff (other) | No `operation` / mismatch | Do nothing (do not advance versionId). Pull if necessary |
 
-commit の同一性は **Operation ID**（ADR-0007）で判定する: 各 commit はクライアントが生成した ID を `LocalEntityInfo.commitIds`（`commits` と同じ長さ・順序）に持ち、
-送信時の `sent` にも `ids` を記録する。state と `sent` の両方に ID があれば ID で照合する
-（先頭一致を ID で判定。stale 経路では、先頭一致分に加えて、送信した ID を持つ commit を位置によらず除く）。
-同一内容の操作が再度 commit されても ID が違うので確定済みとは誤認しない（sync-core のユニットテスト・property test で固定）。
-ID が無い場合（旧バージョンが書いた状態、`commitIds` の長さが `commits` と違う状態）は従来どおり「参照一致 → deep equal」で判定する。
-このとき engine は `"legacy-"` で始まる ID を補完するが、legacy ID は「別物」と判定する根拠にはしない（同じ commit を二度補完すると別の ID になるため）。
-公開 `LocalStateUpdater.commit` / `revert` は、その Entity の `commitIds` が揃っている（あり、`commits` と同じ長さ）場合は整列を保つ（ID レビュー ID-F1）:
-`commit` は新しい legacy ID を操作と一緒に `$push` し、`revert` は除いた commit と同じ位置の ID を除く（`$set`。どの commit を除くかは従来どおり「deep equal な最後のもの」）。
-他の commit の ID はそのまま残るので、確定済み ID レジストリにある commit は引き続き ID で除かれる。`commit` の ID を legacy にするのは、
-出力（値）が 2 回 dispatch されると同じ ID の commit が 2 つでき、信頼できる ID だと 1 回の確定で両方が除かれ得るため（legacy ID は確定にも「別物」の判定にも使わない）。
-`commitIds` が無い・長さが違う場合は `$unset` する（ID レビュー N1(a)。以前は `revert` → `commit` で長さだけが元に戻り、整列の崩れた ID が残った）。
-`$unset` 後の commits は engine が legacy ID を振り直し、従来どおり deep equal で照合する。
-アプリが LocalState を自分で書き換えた場合（`phenyl/replace` / `phenyl/assign` で commits だけを変える等）は、長さが同じでも整列が崩れ得る。そこで多重防御として、
-送信した ID（または確定済み ID レジストリの ID）と同じ ID が、その操作と別の操作の commit に付いていれば、その state の ID は整列が崩れているとみなし、一切使わない
-（ID では何も確定せず「参照一致 → deep equal」で判定し、遷移結果から `commitIds` を外す）。送っていない commit を ID のずれで確定済みとして捨てることはない
-（sync-core のユニットテスト・property test、redux の sync-reliability-8 [R1]・sync-reliability-9 で固定）。
-「別の操作」の判定は、参照一致・deep equal・**JSON コピー同士の deep equal**（`JSON.parse(JSON.stringify(op))`）のいずれでも等しくない場合だけ。
-LocalState の JSON コピー（redux-persist 等での永続化・復元、`phenyl/replace(JSON.parse(JSON.stringify(state)))`）は ID を保つが、操作は完全には再現しない
-（値が `undefined` のキーは消え、Date は文字列になる）。以前は deep equal だけで判定していたため、そのコピーが自分の ID と「矛盾」し、
-全 ID が使われなくなって確定済みの commit を再送した（二重適用。ID レビュー N1）。
-JSON 化できない操作（BigInt・循環参照）では JSON による比較を「等しくない」とし、deep equal の判定（矛盾）をそのまま使う。
-誤って「矛盾」とすると ID を使わない比較（ID 導入前の deep equal の挙動）に戻るだけだが、誤って「一致」とすると、ID だけで
-送っていない commit を確定済みとして除去し得る（消失）。JSON 化できない操作は JSON コピーから生じることも無いため、安全側の「矛盾」とした。
+Commit identity is determined by **Operation ID** (ADR-0007): each commit has a client-generated ID in `LocalEntityInfo.commitIds` (same length and order as `commits`),
+and `ids` are also recorded in `sent` at send time. If both the state and `sent` have IDs, matching is done by ID
+(the front match is determined by ID. On the stale path, in addition to the front-matching ones, commits that have a sent ID are removed regardless of position).
+Even if an operation with identical content is committed again, its ID differs, so it is not mistaken for a confirmed one (fixed by sync-core unit tests and property tests).
+When there are no IDs (state written by an older version, or state where the length of `commitIds` differs from `commits`), matching is done as before by "reference equality → deep equal".
+In that case the engine fills in IDs starting with `"legacy-"`, but a legacy ID is never used as grounds for deciding two commits are "different" (because filling in the same commit twice gives different IDs).
+The public `LocalStateUpdater.commit` / `revert` keep the alignment when that Entity's `commitIds` are complete (present and the same length as `commits`) (ID review ID-F1):
+`commit` `$push`es a new legacy ID together with the operation, and `revert` removes the ID at the same position as the removed commit (`$set`. Which commit is removed is, as before, "the last deep-equal one").
+The IDs of other commits remain as they are, so commits in the confirmed ID registry continue to be removed by ID. The reason `commit` uses a legacy ID is that
+if its output (the value) is dispatched twice, there would be two commits with the same ID, and with a trusted ID one confirmation could remove both (legacy IDs are used neither for confirmation nor for deciding "different").
+When `commitIds` is missing or has a different length, it is `$unset` (ID review N1(a). Previously, `revert` → `commit` restored only the length, leaving misaligned IDs behind).
+After `$unset`, the engine reassigns legacy IDs to the commits and matches them by deep equal as before.
+If the application rewrites the LocalState itself (e.g. changing only commits with `phenyl/replace` / `phenyl/assign`), the alignment can break even if the length is the same. So, as defense in depth,
+if the same ID as a sent ID (or an ID in the confirmed ID registry) is attached to a commit of a different operation, the IDs in that state are considered misaligned and are not used at all
+(nothing is confirmed by ID; matching is done by "reference equality → deep equal", and `commitIds` is dropped from the transition result). A commit that was not sent is never discarded as confirmed because of shifted IDs
+(fixed by sync-core unit tests and property tests, and by redux's sync-reliability-8 [R1] and sync-reliability-9).
+An operation is judged "different" only if it is not equal by any of reference equality, deep equal, or **deep equal between JSON copies** (`JSON.parse(JSON.stringify(op))`).
+A JSON copy of the LocalState (persisting and restoring with redux-persist etc., `phenyl/replace(JSON.parse(JSON.stringify(state)))`) keeps the IDs, but does not fully reproduce the operations
+(keys whose value is `undefined` disappear, and Dates become strings). Previously the judgment used deep equal only, so such a copy "contradicted" its own IDs,
+all IDs went unused, and confirmed commits were resent (double application; ID review N1).
+For operations that cannot be turned into JSON (BigInt, circular references), the JSON comparison is treated as "not equal", and the deep-equal judgment (contradiction) is used as is.
+Wrongly deciding "contradiction" only falls back to comparison without IDs (the deep-equal behavior from before IDs were introduced), but wrongly deciding "match" could remove,
+by ID alone, a commit that was not sent as confirmed (loss). Operations that cannot be turned into JSON also never arise from a JSON copy, so the safe side, "contradiction", was chosen.
 
-**ID の無い比較での制約**: 送信中に follow / reset 等で commits が置き換わり、同一内容の操作が再度 commit された場合、
-deep equal ではそれを確定済みと誤認し得る（`sync-core` のユニットテストで固定）。
-このため **呼び出し側が系譜（lineage）を保証する** ことを sync-core の前提として残す。`@phenylene/sync-client` の engine は Entity ごとの
-generation を持ち、送信後に generation が変わった応答は sync-core に渡さずに破棄する（§7）。
-stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingMatches`）は、同一系譜内で versionId が pull / VersionDiff により進んだ場合のために残している。
+**Constraint of comparison without IDs**: if commits are replaced by follow / reset etc. while a push is in flight, and an operation with identical content is committed again,
+deep equal can mistake it for a confirmed one (fixed by `sync-core` unit tests).
+For this reason, **the caller guarantees the lineage** remains a precondition of sync-core. The engine of `@phenylene/sync-client` keeps a
+generation per Entity, and discards, without passing it to sync-core, any response whose generation changed after sending (§7).
+The rule on the stale path "treat the front-matching ones as confirmed" (`countLeadingMatches`) is kept for the case where versionId advanced by pull / VersionDiff within the same lineage.
 
-## 4. 現行実装（v4.2.0 `@phenyl/redux`）で確認した問題
+## 4. Problems confirmed in the current implementation (v4.2.0 `@phenyl/redux`)
 
-| ID | ケース | 判定 | 旧挙動（確認済み） | Phase 1 後 |
+| ID | Case | Verdict | Old behavior (confirmed) | After Phase 1 |
 |---|---|---|---|---|
-| H1 | push 中に commit B、差分応答 | 正常 | origin に A、commits=[B] | 同じ |
-| H1' | 同上、Entity 全体の応答 | **バグ** | B が消える（commits=[]） | ✅ 修正（残りの commit を保持） |
-| H2 | VersionDiff（patch）適用 | **バグ** | versionId だけ進み origin 不変。以後の pull でも回復しない | ✅ 修正（operation があり prevVersionId 一致時のみ適用、それ以外は無視）。ただし実サーバーの VersionDiff の多くは operation を持たないため、実質「無視」になる。アプリは pull が必要 |
-| H3 | 同一 Entity への並行 push | **バグ** | 2 本目が [A,B] を同じ versionId で送信し、サーバーで A が二重適用 | ✅ 修正（同一 Entity の通信を直列化し、2 本目は開始時点の commits を新しい versionId から送る） |
-| H4 | push 中に pull 応答が先着 | **バグ** | origin に A が二重適用 | ✅ 修正（直列化） |
-| H5 | 全体応答の pull、ローカル commit あり | **バグ** | 未確定 commit が消える | ✅ 修正 |
-| H6 | logout 後に push 応答 | **バグ** | エラーが記録される／全体応答ではログアウト済みユーザーの Entity が復活 | ✅ 修正（push / pull の応答・失敗、delete の失敗が対象。Entity 不在、または generation が変わった場合は何も確定・記録せず破棄。再 follow 済みの場合も含む（成功応答なら新しい系譜で pull する。N2）。`phenyl/replace` による置き換えは generation を変えないため対象外） |
-| H7 | サーバー保存後に応答消失 → repush | **プロトコル制約** | サーバーで二重適用 | ✅ 解消（Phase 6、ADR-0012）: 重複排除するサーバーと `operationIdDedup: "auto"`（既定）のクライアントの組み合わせでは、再送は同じ Operation ID で送られ、サーバーが飛ばす（アプリの再起動後も、永続化された ID で同じ）。旧サーバー・`"off"`・legacy ID の commit・ID の窓（直近 100 version）を外れた場合は従来どおり |
-| H8 | unreachedCommits の件数管理 | **バグ（一部）** | 古い push の成功で新しい失敗分が消える／unfollow 済み Entity で repush が詰まる 等 | ✅ 修正: 直列化により順序起因の消失は解消。unfollow / delete 成功で該当エントリを除去、repush は Entity 不在のエントリを破棄し残りを続行、送るものが無いエントリは送信せず除去、logout / unfollow 後の失敗はエントリを追加しない。Phase 2 でエントリを Operation ID ベースにした（`commitIds`。repush は ID で残っている commit だけを送り、全て無いエントリは送信せず除去。再 follow でエントリを除去: N4）。`commitIds` の無い旧エントリは件数ベースのまま |
-| H9 | pushAndCommit 中の commit B | **バグ** | B が消える（送信数で slice するため） | ✅ 修正 |
-| H10 | network.requests の順序逆転 | 正常 | — | — |
-| H11 | 古い pull 応答が push 後に到着 | **バグ** | versionId が巻き戻り、次の pull で二重適用 | ✅ 修正（直列化に加え、送信時の baseVersionId と現在の versionId が異なる pull 応答は適用しない） |
-| A | push 送信中に再 follow し、同一内容の commit をした | **バグ（Phase 1 レビューで発見）** | stale 経路が新しい commit を確定済みと誤認して削除（2 回目の操作が送られない） | ✅ 修正（generation 規則） |
-| C | stale な push 応答 | **UX 不具合（Phase 1 初版）** | commit 除去を先に反映し、後続 pull 完了まで操作が head から消えて見える | ✅ 修正（pull 後に 1 回の assign で反映） |
+| H1 | commit B during a push, diff response | Correct | A in origin, commits=[B] | Same |
+| H1' | Same as above, whole-Entity response | **Bug** | B disappears (commits=[]) | ✅ Fixed (the remaining commits are kept) |
+| H2 | Applying a VersionDiff (patch) | **Bug** | Only versionId advances and origin is unchanged. Not recovered by later pulls either | ✅ Fixed (applied only when it has an operation and prevVersionId matches; otherwise ignored). However, most VersionDiffs from real servers have no operation, so in practice they are "ignored". The application needs to pull |
+| H3 | Concurrent pushes to the same Entity | **Bug** | The second one sends [A,B] with the same versionId, and A is applied twice on the server | ✅ Fixed (communication for the same Entity is serialized, and the second one sends the commits as of its start from the new versionId) |
+| H4 | A pull response arrives first during a push | **Bug** | A is applied twice to origin | ✅ Fixed (serialization) |
+| H5 | Whole-Entity pull response with local commits | **Bug** | Unconfirmed commits disappear | ✅ Fixed |
+| H6 | Push response after logout | **Bug** | An error is recorded / with a whole-Entity response, a logged-out user's Entity comes back | ✅ Fixed (covers push / pull responses and failures, and delete failures. If the Entity is gone or the generation has changed, nothing is confirmed or recorded and the response is discarded. This includes the case where the Entity has been followed again (for a success response, it pulls in the new lineage; N2). Replacement by `phenyl/replace` does not change the generation, so it is not covered) |
+| H7 | Response lost after the server saved → repush | **Protocol constraint** | Applied twice on the server | ✅ Resolved (Phase 6, ADR-0012): with a server that deduplicates and a client with `operationIdDedup: "auto"` (default), the resend is sent with the same Operation ID and the server skips it (the same after an application restart, thanks to the persisted IDs). With an old server, `"off"`, commits with legacy IDs, or outside the ID window (the latest 100 versions), it is as before |
+| H8 | Count management of unreachedCommits | **Bug (partly)** | A success of an old push wipes out the newer failed ones / repush gets stuck on an unfollowed Entity, etc. | ✅ Fixed: serialization removes losses caused by ordering. unfollow / successful delete removes the corresponding entry; repush discards entries whose Entity is gone and continues with the rest; entries with nothing to send are removed without sending; failures after logout / unfollow do not add entries. Phase 2 made entries Operation-ID-based (`commitIds`. repush sends only the commits still present by ID, and entries where none remain are removed without sending. Following again removes the entry: N4). Old entries without `commitIds` remain count-based |
+| H9 | commit B during pushAndCommit | **Bug** | B disappears (because it slices by the number sent) | ✅ Fixed |
+| H10 | Reordering of network.requests | Correct | — | — |
+| H11 | An old pull response arrives after a push | **Bug** | versionId is rolled back, and the next pull applies twice | ✅ Fixed (in addition to serialization, a pull response whose baseVersionId at send time differs from the current versionId is not applied) |
+| A | Followed again while a push was in flight, and committed an operation with identical content | **Bug (found in the Phase 1 review)** | The stale path mistook the new commit for a confirmed one and removed it (the second operation is never sent) | ✅ Fixed (generation rule) |
+| C | Stale push response | **UX defect (first version of Phase 1)** | Removal of commits was reflected first, so the operation appeared to vanish from head until the subsequent pull completed | ✅ Fixed (reflected in a single assign after the pull) |
 
-その他（確認済み・未修正）:
+Others (confirmed, not fixed):
 
-- `pull` / `logout` は失敗時に dispatch が reject し、`state.error` に記録されない（他の action と非対称）。互換性のため維持。
-- repush 成功後も `network.isOnline` が true に戻らない。
-- pushAndCommit の NetworkFailed は offline / unreachedCommits を設定しない。
-- `ActionCreator.setSession(session, user)` は versionId を渡さないため user を follow しない（Phase 3 で第 3 引数 `versionId` を追加。渡せば follow する）。
+- `pull` / `logout` reject the dispatch on failure and are not recorded in `state.error` (asymmetric with other actions). Kept for compatibility.
+- `network.isOnline` does not go back to true even after a successful repush.
+- NetworkFailed in pushAndCommit does not set offline / unreachedCommits.
+- `ActionCreator.setSession(session, user)` does not pass a versionId, so it does not follow the user (Phase 3 added a third argument `versionId`; it follows if one is passed).
 
-## 5. 通信障害の扱い（現行プロトコルでの方針）
+## 5. Handling network failures (policy under the current protocol)
 
-| 障害 | 判定可能性 | 方針 |
+| Failure | Determinable? | Policy |
 |---|---|---|
-| 送信前の失敗 | 可能（NetworkFailed かつ未送信） | commits に残し再送してよい |
-| サーバー処理中の失敗（`detail.writeResult: "notApplied"` の印、または印の無い `InternalServer` 以外） | 可能 | サーバーはロールバック済み。commits に残す。Authorization / Validation 拒否はアプリに通知（`unauthorized` / `invalid`、§8.2。ただし `message` が `FOLLOW_UP_PULL_ERROR_PREFIX` で始まる error は push 成功後の pull の失敗であり、push の拒否ではない。§7「push 成功・後続 pull 失敗の error」参照） |
-| `"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な push 応答 | **不可能** | サーバーが書き込みの後に失敗した（トランザクション終了・ロールバックの失敗、実行後の throw）か、旧サーバーで区別できない。タイムアウトと同じく「結果不明」: `PUSH_RESULT_UNKNOWN_ERROR_PREFIX`（delete は `DELETE_RESULT_UNKNOWN_ERROR_PREFIX`）の error を記録し、commits を残し、その Entity を push しない。すぐに pull で確認し、送信時の versionId が返れば適用されていないので解除する（失敗として扱う。delete は Entity があれば versionId によらず解除）。確認はクライアントが送信時にサーバーの最新にいたことを前提にし、遅れていた場合は `resolveUnknown`・follow し直しでしか解けない。他は後の pull・`resolveUnknown`・follow し直しで解ける（`requestTimeoutMs` の有無によらない。ADR-0009「サーバーの印と InternalServer」「pull による確認」） |
-| 保存成功後の応答消失・タイムアウト | **不可能** | 「結果不明」。非冪等操作の自動再送は二重適用の危険（H7）。opt-in の `requestTimeoutMs` でタイムアウトした push は `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` の error を記録し、commits を残すが、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）を処理するまで（または `resolveUnknown`・follow し直すまで）その Entity を push しない。タイムアウトした delete も同様に push を止める（ADR-0009）。Phase 6（ADR-0012）: サーバーが重複排除することを応答で確かめた後は、次の push が同じ Operation ID で再送して確定する（ブロックしない） |
-| オフライン復帰 | — | 通信状態の検出はアプリ（`offline()` / `online()`）。`isOnline` は push を止めない。復帰後は `resume()`（commits のある Entity をすべて push。`resumeOnOnline` で `online()` から自動。ADR-0014） |
-| 再起動 | 不可能（送信中だったかは分からない） | ADR-0014: 永続化するのは `entities`（`head` は復元時に再計算）・`unreachedCommits`・選んだ場合の `session`。`network.requests`・`isOnline`・`error`・engine のメモリ上の記録（確定済み ID、結果不明の push、重複排除の証明）は引き継がない（ブロックも外れる）。`restoreLocalState` の後 `resume()` で全 commits を push する（送信中だった commit も含む）。信頼できる ID があれば ID 付きで送るので、重複排除するサーバーでは 1 回だけ適用される。旧サーバー・ID の無い commit では、送信中にサーバーが適用していた push を二重に適用し得る（H7）。送信中の `pushAndCommit` の操作はローカルから消える（適用済みなら pull で現れる）。throttle の窓の中の未保存の変化は失われる（`flush()`） |
-| セッション失効 | 可能（401 系） | commits を保持し、再ログイン後に push（`unauthorized` の `reauthenticate` → `retryPush`、§8.2） |
-| ログアウト・再 follow 後の遅延応答 | 可能 | generation が変わった応答・失敗は破棄し、何も確定・記録しない（Phase 1）。成功応答を破棄し、Entity がまだ follow 中なら新しい系譜を pull で追いつかせる（N2。stale なら合計 3 回まで再 pull する。N2-R1） |
+| Failure before sending | Yes (NetworkFailed and not sent) | Keep in commits; may be resent |
+| Failure during server processing (the `detail.writeResult: "notApplied"` mark, or anything other than `InternalServer` without a mark) | Yes | The server has rolled back. Keep in commits. Authorization / Validation rejections are notified to the application (`unauthorized` / `invalid`, §8.2. However, an error whose `message` starts with `FOLLOW_UP_PULL_ERROR_PREFIX` is a failure of the pull after a successful push, not a rejection of the push. See "Error for a successful push followed by a failed pull" in §7) |
+| The `"unknown"` mark, `InternalServer` without a mark (old server), malformed push response | **No** | The server failed after writing (transaction end / rollback failure, a throw after execution), or an old server cannot tell. Same as a timeout, "result unknown": record an error with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` (`DELETE_RESULT_UNKNOWN_ERROR_PREFIX` for delete), keep the commits, and do not push that Entity. Check immediately with a pull; if the versionId at send time comes back, it was not applied, so the block is released (treated as a failure. For delete, released if the Entity exists, regardless of versionId). The check assumes the client was at the server's latest at send time; if it was behind, it can only be resolved by `resolveUnknown` or following again. Otherwise it is resolved by a later pull, `resolveUnknown`, or following again (regardless of whether `requestTimeoutMs` is set. ADR-0009 "Server markers and InternalServer", "Confirmation by pull") |
+| Response lost / timeout after a successful save | **No** | "Result unknown". Automatic resending of non-idempotent operations risks double application (H7). A push that timed out with the opt-in `requestTimeoutMs` records an error with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` and keeps the commits, but does not push that Entity until it processes a late response that indicates the result (a well-formed success response, or a server error indicating it was not applied) (or until `resolveUnknown` / following again). A delete that timed out also stops pushes in the same way (ADR-0009). Phase 6 (ADR-0012): once it has confirmed from a response that the server deduplicates, the next push resends with the same Operation ID and confirms it (no blocking) |
+| Coming back online | — | Detecting connectivity is up to the application (`offline()` / `online()`). `isOnline` does not stop pushes. After coming back, `resume()` (pushes all Entities that have commits. Automatically from `online()` with `resumeOnOnline`. ADR-0014) |
+| Restart | No (it is unknown whether a send was in flight) | ADR-0014: what is persisted is `entities` (`head` is recomputed on restore), `unreachedCommits`, and `session` if chosen. `network.requests`, `isOnline`, `error`, and the engine's in-memory records (confirmed IDs, unknown-result pushes, proof of deduplication) are not carried over (blocks are released too). After `restoreLocalState`, `resume()` pushes all commits (including commits that were in flight). If there are trusted IDs they are sent with the IDs, so with a server that deduplicates they are applied only once. With an old server or commits without IDs, a push the server had applied while it was in flight can be applied twice (H7). The operation of an in-flight `pushAndCommit` disappears locally (if it was applied, it appears with a pull). Unsaved changes within the throttle window are lost (`flush()`) |
+| Session expiry | Yes (401 family) | Keep commits and push after logging in again (`reauthenticate` → `retryPush` of `unauthorized`, §8.2) |
+| Late responses after logout / following again | Yes | Responses and failures whose generation changed are discarded, and nothing is confirmed or recorded (Phase 1). A success response is discarded, and if the Entity is still followed, the new lineage is caught up with a pull (N2. If stale, it re-pulls up to 3 times in total; N2-R1) |
 
-## 6. 仕様とテストの対応（Specification Coverage）
+## 6. Specification coverage
 
-| 仕様 | テスト | 状態 |
+| Specification | Tests | Status |
 |---|---|---|
-| I1 head 整合 | sync-core property test（全ステップで検査） / redux ランダム操作列（middleware レベル、全ステップ） | ✅ |
-| I2 commit 消失なし | sync-core property（再 follow を含むイベント列。全応答配送と最終 pull の後、未送信のまま再 follow で破棄されたもの以外の全 commit がローカル head とサーバーの両方にちょうど 1 回ずつ存在することを検査） / redux H1', H5, H9, [A] | ✅（注: property はトークンが一意なため同一内容 commit の誤認は扱わない。これは redux [A] で検証） |
-| I3 二重適用なし（クライアント） | sync-core property（一意トークンの `$push`） / redux ランダム操作列（サーバー・head のトークン） / redux H4, H11 | ✅ |
-| I3 二重適用なし（サーバー、並行 push） | redux H3 | ✅ |
-| I3 二重適用なし（応答消失） | redux H7（`sync-reliability-2.test.ts`。ID 無しは従来どおり二重適用、ID ありは 1 回）/ redux ランダム操作列の重複排除モード（H7 の例外なし。1000 回 × 3 seed）/ `operation-id-dedup.test.ts`（再起動を含む） | ✅（重複排除するサーバー。ADR-0012） |
-| I4 origin = サーバースナップショット | sync-core property / redux ランダム操作列（実サーバーの versionId ごとのスナップショットと照合） | ✅ |
-| I5 巻き戻りなし | sync-core property / redux H11 | ✅ |
-| I2 commit 消失なし・収束（middleware レベル） | redux ランダム操作列（`random-operation-sequences.test.ts`。実 in-memory サーバー・2 Entity・応答の任意順配送・保留・NetworkFailed・他者更新・patch・再 follow / unfollow・resolveUnknown。トークンごとにサーバー上の出現回数の範囲 [min, max] を持ち、各ステップで max 以下・min ≥ 1 なら「サーバーかローカルのどちらかにある」、出し切った後で範囲内（通常は「ちょうど 1 回」）。再 follow / unfollow で破棄された commit は、その時点のサーバー上の回数に固定（送信中だった場合のみ +1。送信中でなかったものは以後サーバーに届かない）。pushAndCommit の operation が消えてよいのは、それを運ぶ push をハーネスが失敗させた・再 follow で破棄された・結果不明の push で拒否された場合だけ（それ以外は失敗）。適用後に応答が消えた push（H7。NetworkFailed、または印の無い InternalServer＝結果不明で、pull による確認と resolveUnknown を通る）も生成し、それが運んだトークンだけ max を +1 する（Phase 6 の重複排除モード（ID を送る engine と重複排除するサーバー）では +1 しない: 2 回あれば失敗。1000 回 × 3 seed で確認）。空振り防止に、保留 push・patch 適用・古いスナップショットへの再 follow・リクエストの重なり・適用後の応答消失・結果不明・旧系譜の失敗の到達回数の下限を検査） | ✅ |
-| 系譜（generation）規則（middleware レベル） | redux ランダム操作列（再 follow / unfollow の前に送られた push / pull が失敗しても、その失敗が `state.error` に記録されず unreachedCommits も増えないこと、再 follow / unfollow の直後にその Entity の unreachedCommits が無いこと（N4）を各ステップで検査。`isSameLineage` が generation を無視する変異で失敗することを確認） / redux H6, [A] | ✅ |
-| 3 経路の一致（ランダム操作列） | redux ランダム操作列（Redux / `createClient` / Redux-backed client の各ステップの LocalState・settle・サーバー・リクエスト列） | ✅ |
-| v4.2.0 との食い違いが既知のバグ分類に限られること | redux ランダム操作列（凍結した v4.2.0 middleware と並走。Entity ごとに、射影（origin / versionId / commits、unreachedCommits のエントリ、その Entity の操作の最後の error の type、各操作の settle、サーバーの Entity、通信中のリクエスト）が最初に食い違ったステップまでに、その Entity について H2（未 follow の Entity への patch を含む）・H3/H4/H11・H6・H8（再 follow / unfollow によるエントリ除去 N4 を含む）・H9 の前提が成立していなければ失敗。適用後に応答が消えた push（H7）は v4.2.0 と同じ結果になる（前提に含めなくても食い違わないことを 1000 回 × 3 seed で確認）。通信の選択も Entity ごと。結果不明の push と resolveUnknown は v4.2.0 に無いため生成しない。H1'・H5 はこの生成器が全体応答を引き起こさないため未到達で、pure レベルの `legacy-vs-core.test.ts` が扱う） | 🟡 H1'・H5 は未到達 |
-| 遷移の各分岐の到達 | sync-core property（正常 diff / 正常 full / stale prefix / stale non-prefix / pull stale を手書き例 + 計数で必ず 1 回以上通る） | ✅ |
-| stale push で中間状態を見せない | redux [C]（store subscriber が A を含まない状態を一度も観測しない） | ✅ |
-| セッション間・系譜間の混入なし | redux H6, [A]（follow / followAll / setSession / logout / reset の各契機）, [B] | 🟡 push / pull の応答・失敗と delete の失敗は ✅（generation 規則）。`phenyl/replace` での置き換え、login 失敗の記録は対象外 |
-| 無関係な Entity の参照維持 | sync-core（同一参照返却） | 🟡 Redux 全体では未検証 |
-| 認可・検証拒否の区別 | client `sync-events.test.ts`（`classifySyncFailure` の判定順）/ redux `conflicts.test.ts`（実 in-memory サーバーの定義で Unauthorized・Forbidden・Validation を返し、`createClient` と Redux-backed client の両方で `unauthorized` / `invalid` を検査） | ✅（ADR-0015） |
-| 同一プロパティ競合の検出 | sync-core `conflict.test.ts`（全 sp2 演算子の変更パス、セグメント単位の重なり、自分の操作の除去。property: 重ならない操作は可換、重なりは対称）/ redux `conflicts.test.ts`（push・pull・VersionDiff・古い push 応答の後の pull での `samePath` / `rebased`、自分の操作のエコーで報告しないこと。両 front-end）/ react `conflict-hooks.test.tsx`（`useConflicts`。React 18 でも） | ✅ 通知のみ（ADR-0015） |
+| I1 head consistency | sync-core property test (checked at every step) / redux random operation sequences (middleware level, every step) | ✅ |
+| I2 no loss of commits | sync-core property (event sequences including following again. After all responses are delivered and a final pull, checks that every commit, except those discarded unsent by following again, exists exactly once both in the local head and on the server) / redux H1', H5, H9, [A] | ✅ (Note: the property uses unique tokens, so it does not cover misidentifying commits with identical content. That is verified by redux [A]) |
+| I3 no double application (client) | sync-core property (`$push` of unique tokens) / redux random operation sequences (tokens on the server and in head) / redux H4, H11 | ✅ |
+| I3 no double application (server, concurrent pushes) | redux H3 | ✅ |
+| I3 no double application (lost response) | redux H7 (`sync-reliability-2.test.ts`. Without IDs, applied twice as before; with IDs, once) / deduplication mode of redux random operation sequences (no H7 exception. 1000 runs × 3 seeds) / `operation-id-dedup.test.ts` (including restarts) | ✅ (with a server that deduplicates. ADR-0012) |
+| I4 origin = server snapshot | sync-core property / redux random operation sequences (checked against the real server's snapshot for each versionId) | ✅ |
+| I5 no rollback | sync-core property / redux H11 | ✅ |
+| I2 no loss of commits, convergence (middleware level) | redux random operation sequences (`random-operation-sequences.test.ts`. Real in-memory server, 2 Entities, delivery of responses in arbitrary order, holding, NetworkFailed, updates by others, patch, following again / unfollow, resolveUnknown. Each token has a range [min, max] of occurrence counts on the server; at each step, if the count is ≤ max and min ≥ 1 it is "either on the server or local", and after everything is flushed it is within the range (normally "exactly once"). A commit discarded by following again / unfollow is fixed to its count on the server at that time (+1 only if it was in flight; one that was not in flight never reaches the server afterwards). A pushAndCommit operation may disappear only if the harness failed the push carrying it, it was discarded by following again, or it was refused by an unknown-result push (otherwise it is a failure). It also generates pushes whose response is lost after being applied (H7. NetworkFailed, or InternalServer without a mark = unknown result, going through confirmation by pull and resolveUnknown), and increments max by +1 only for the tokens they carried (in Phase 6 deduplication mode (an engine that sends IDs and a server that deduplicates), no +1: twice is a failure. Confirmed with 1000 runs × 3 seeds). To avoid vacuous passes, it checks lower bounds on how often held pushes, patch application, following again to an old snapshot, overlapping requests, response loss after application, unknown results, and failures of old lineages are reached) | ✅ |
+| Lineage (generation) rule (middleware level) | redux random operation sequences (checks at each step that even if a push / pull sent before following again / unfollow fails, that failure is not recorded in `state.error` and unreachedCommits does not grow, and that right after following again / unfollow there is no unreachedCommits entry for that Entity (N4). Confirmed that it fails with a mutation where `isSameLineage` ignores generation) / redux H6, [A] | ✅ |
+| Agreement of the 3 paths (random operation sequences) | redux random operation sequences (LocalState, settle, server and request sequence at each step for Redux / `createClient` / Redux-backed client) | ✅ |
+| Differences from v4.2.0 are limited to known bug categories | redux random operation sequences (run side by side with the frozen v4.2.0 middleware. Per Entity, fails unless, by the step at which the projection (origin / versionId / commits, unreachedCommits entries, the type of the last error of that Entity's operations, the settle of each operation, the server's Entity, in-flight requests) first diverges, the preconditions of H2 (including patch to an Entity that is not followed), H3/H4/H11, H6, H8 (including entry removal by following again / unfollow, N4), or H9 hold for that Entity. A push whose response is lost after being applied (H7) has the same result as v4.2.0 (confirmed with 1000 runs × 3 seeds that it does not diverge even without including it in the preconditions). The choice of communication is also per Entity. Unknown-result pushes and resolveUnknown do not exist in v4.2.0, so they are not generated. H1' and H5 are unreached because this generator never causes whole-Entity responses; they are covered by the pure-level `legacy-vs-core.test.ts`) | 🟡 H1' and H5 unreached |
+| Reaching every branch of the transitions | sync-core property (normal diff / normal full / stale prefix / stale non-prefix / pull stale are always passed at least once via hand-written examples + counting) | ✅ |
+| No intermediate state shown on a stale push | redux [C] (a store subscriber never observes a state that does not contain A) | ✅ |
+| No mixing across sessions or lineages | redux H6, [A] (for each trigger: follow / followAll / setSession / logout / reset), [B] | 🟡 Push / pull responses and failures and delete failures are ✅ (generation rule). Replacement by `phenyl/replace` and recording of login failures are not covered |
+| Unrelated Entities keep their references | sync-core (returns the same reference) | 🟡 Not verified for Redux as a whole |
+| Distinguishing authorization and validation rejections | client `sync-events.test.ts` (order of decisions in `classifySyncFailure`) / redux `conflicts.test.ts` (returns Unauthorized, Forbidden and Validation from definitions on a real in-memory server, and checks `unauthorized` / `invalid` with both `createClient` and the Redux-backed client) | ✅ (ADR-0015) |
+| Detecting same-property conflicts | sync-core `conflict.test.ts` (change paths of all sp2 operators, per-segment overlap, removing own operations. property: non-overlapping operations commute, overlap is symmetric) / redux `conflicts.test.ts` (`samePath` / `rebased` on push, pull, VersionDiff, and the pull after an old push response; not reported for echoes of own operations. Both front-ends) / react `conflict-hooks.test.tsx` (`useConflicts`. Also on React 18) | ✅ Notification only (ADR-0015) |
 
-## 7. Phase 1 で導入した Redux middleware の挙動変更（互換性リスク）
+## 7. Behavior changes of the Redux middleware introduced in Phase 1 (compatibility risks)
 
-- 同一 Entity の通信（push / commitAndPush / pushAndCommit / repush / pull / delete）は直列化される。
-  - 待機中の request の tag は、実行開始時に `network.requests` に入る（commitAndPush は dispatch 時）。
-  - `push` の `until` は実行開始時点の commits に対して数える。
-  - **Head-of-line blocking**: 応答が返らない request は、その Entity の後続の通信をすべて止める。
-    既定ではタイムアウトを持たない。Phase 2 で opt-in の `requestTimeoutMs` を追加した（タイムアウトした push は「結果不明」として扱う。ADR-0009）。
-  - 待機中に Entity が unfollow / logout で消えた場合、待機中の操作は通信せずに resolve する。
-    このとき **resolve 値が操作により異なる**: `push` は元の action（`next(action)` の戻り値）、
-    `pushAndCommit` / `pull` は空の `phenyl/assign`、`commitAndPush` は tag を除く `phenyl/assign`。互換性のため現状維持。
-- **Generation（系譜）規則**: middleware は Entity ごとに非公開の generation を持ち、
-  `follow` / `followAll`（各 Entity）/ `setSession`・`login`（user の info を置き換える場合（user の Entity に commits がある場合は ADR-0014「session」: commits を残し、送信中などなら info も系譜も変えない））/ `unfollow` / `delete` 成功 / `logout` / `phenyl/reset` で更新する。
-  通信タスクは送信する commits を読んだ時点の generation を記録し、応答（または失敗）到着時に generation が変わっていれば:
-  - commit を確定・除去せず、origin も変えない（アプリが状態を置き換えたため、応答は古い系譜のもの）。
-  - error / `isOnline: false` / unreachedCommits を記録しない。
-  - 応答が **成功** で、push 送信後に logout / reset がなく（下記「セッション境界」）、Entity がまだ follow 中
-    （`follow` / `followAll` / user 付きの `setSession`・`login` により古いスナップショットで再 follow された可能性がある）なら、同じキュータスク内で新しい系譜を pull で追いつかせる
-    （N2。通常の pull と同じく baseVersionId を照合し、commits は保持）。pull 応答が stale（pull 中に VersionDiff で versionId が進んだ）なら、
-    下記 stale push と同じ規則で現在の versionId から再 pull する（合計 3 回まで）。
-    dispatch はその pull の反映後に resolve する。pull が失敗した場合・上限に達した場合は、push の tag で「push 成功・後続 pull 失敗」の error を記録する（下記。reject しない）。
-    pull 中にさらに generation が変わった場合、その応答・失敗は破棄する（再度の pull はしない）。
-    unfollow で Entity が無い場合、失敗した push の応答、および **セッション境界をまたいだ場合** は pull しない。
-  - **セッション境界**: push 送信時点の epoch（`logout` / `phenyl/reset` で変わる）を記録し、
-    応答・後続 pull の時点で epoch が変わっている場合は、後続 pull（N1 の再 pull、N2 の追いつき pull）を行わず、error も記録しない
-    （logout / reset で LocalState が初期化されるため、前のセッションの応答や古い tag のエラーを新しい状態に持ち込まない）。
-    logout を経ない別セッション ID への切り替え（setSession / login）は境界としない。状態と follow 中の Entity はそのまま引き継がれ、
-    サーバー上の Entity の状態はセッションに依存しないため、後続 pull は現在のセッションで行い、その失敗も現在のセッションの state に記録する。
-    `unsetSession` も境界としない（state はそのまま残る）。この場合、後続 pull はセッションなし（sessionId `null`）で送られ、
-    権限によっては失敗して「push 成功・後続 pull 失敗」の error（例: `Unauthorized`）になる。
-  - `network.requests` から tag を除く（上記 pull を行う場合はその後）。
-  pull の応答も同様に破棄する。`phenyl/replace` は generation を変えない（永続化状態の復元で同じ commits が戻る場合に、確定を失って二重送信しないため）。
-- **stale な push 応答**（送信後に versionId が進んでいた）: 同じ dispatch の中でまず pull し、その応答の後で
-  「確定した commit の除去」と「pull 結果」を 1 回の assign でまとめて反映してから resolve する。
-  - 両方とも、pull 応答到着時点の状態に対して計算する（pull 中に追加された commit は保持）。
-  - pull 中も push の tag は `network.requests` に残る。
-  - pull 応答自体が stale（pull 中に VersionDiff で versionId が進んだ）の場合は、何も反映せず、その時点の versionId から再 pull する
-    （N1。pull は合計 3 回まで（`MAX_STALE_PUSH_PULL_ATTEMPTS`）。試行の間は何も assign しないため、成功した時点で 1 回の assign で反映される）。
-  - pull が失敗した場合、または 3 回とも stale だった場合も、確定した commit は除去する（サーバーは適用済みで、再送すると二重適用になる）。
-    エラーは push の tag で `state.error` に記録する（下記「push 成功・後続 pull 失敗」の error）。
-    **この場合に限り、次に pull が成功するまで head / origin にはその操作が含まれない**。
-  - pull 中に generation が変わった場合は、上記の generation 規則に従う（応答を破棄し、logout / reset がなく Entity がまだ follow 中なら新しい系譜で pull）。
-- **push 成功・後続 pull 失敗の error**: push 自体は成功（サーバー適用済み）したが、その後の pull（N1 の再 pull・N2 の追いつき pull）が失敗した、
-  または上限まで stale だった場合、`state.error` は従来と同じ形 `{ type, at, message, actionTag }`（actionTag は push の tag）で記録するが、
-  `message` は `"Push succeeded, but the follow-up pull failed: <元の message>. A pull is required to catch up."` になる
-  （接頭辞は `FOLLOW_UP_PULL_ERROR_PREFIX` として export）。`type` / `at` は pull のエラーのもの（ネットワーク障害なら `NetworkFailed` のまま。
-  上限到達時は `InvalidData` / `local`）。たとえば現在のセッションにその Entity の読み取り権限がなければ、`type` は `Unauthorized` のままになる
-  （push 自体は送信時のセッションで受理されている）。
-  **アプリは push の tag の error を見て再 commit してはならない場合がある**: `message` がこの接頭辞で始まる場合、操作はサーバーに適用済みで
-  commit も除去済みなので、再 commit すると二重適用になる。必要なのは pull だけである。
-  **`type` に基づいてロールバック・再 commit をする前に（§5 の「Authorization / Validation 拒否はアプリに通知」を含む）、
-  必ず `message` がこの接頭辞で始まるかを確認すること**。始まる場合は push の拒否ではないため、ロールバック・再 commit をしてはならない。
-  （`type` を新設しなかったのは、`LocalState.error.type` を網羅的に扱うアプリとの互換性と、ネットワーク障害であることを `type` で判断しているアプリのため。）
-- **repush**: 実行開始時に Entity が存在しないエントリは送信せずに除去し、残りのエントリを続行する（以前は最初のエントリで reject し、以後のエントリに到達しなかった）。
-  実行開始時点で送る commit が無いエントリ（先行する commitAndPush 等で送信済み）は、空の push を送らずに除去する。
-- `unfollow` と `delete` 成功は、その Entity の unreachedCommits エントリを除去する（エントリがある場合のみ payload に `$pull` が加わる）。
-- logout / unfollow / 再 follow 後に失敗した push は、error・offline・unreachedCommits を記録しない（tag のみ除去）。delete の失敗も同様に error を記録しない。
-- push 応答の形は、成功（resolve）直後・系譜の判定より前に検査する（`hasEntity` が 1 / true なら `entity`、0 / false なら `operations` 配列、`versionId` は文字列か null）。
-  形の正しくない応答は「サーバーが適用したか不明」として扱う: 確定済み ID レジストリに何も記録せず、commits を残し、push の tag で `InvalidData` の error を記録して tag を除去する
-  （破棄する系譜の応答なら error も記録せず、追いつき pull もしない。dispatch は reject しない）。以前は `entity` の無い `hasEntity: 1` で entity info が壊れ、
-  stale 経路（応答を読まない）では形が不正でも ID を確定済みとして記録していた。
-  `SyncTransport.push` の resolve は「サーバーが適用した」ことを意味する（適用していない push は reject すること）。
-- 応答の適用中に例外が出た場合（内部エラーなど）は、push の tag で `state.error` に記録し tag を除去する（dispatch は reject しない）。後続 pull の応答が適用できない場合は pull の失敗と同じ扱い。
-- **書き込み（writer）が例外を投げた場合**（Redux の `dispatch` は reducer の実行後に subscriber の例外を投げる。`next` より下流の middleware や
-  store enhancer が投げることもある）: engine は、その書き込みが**自分の効果**を LocalState に残したか（landed）で区別する。
-  engine が途中で行う書き込みはどれも、1 つの `phenyl/assign`（reducer は全 operation を適用するか、例外で何も適用しないか）で、
-  network request の tag を増減させる。そこで判定は tag の個数で行う:
-  tag の登録（push / commitAndPush（commit と同じ assign）/ pushAndCommit / repush / delete / login）は「書き込み後に tag が 1 つ増えた」、
-  push 応答の書き込みは「書き込み前より tag が 1 つ減った」を適用済みとする。書き込みの前に tag が既に無かった場合は書き込みの効果が観測できないため、
-  push の送信後に logout / reset があった場合（何も記録しないので、例外を失わないよう reject させる）だけ適用済みとし、それ以外
-  （送信中に `phenyl/replace` で tag の無い状態に置き換えた等）は適用されなかったものとして push の tag で記録する
-  （以前は「tag が無い」だけで適用済みとしていたため、着地しなかった書き込みが記録されなかった）。
-  このとき記録する error の `message` は `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`（`"Push succeeded, but whether its result was written to the LocalState is unknown: "`、
-  `@phenylene/sync-client` と `@phenylene/redux/middleware` から export）に writer の例外の message を続けたもの（`type` / `at` は writer の例外のもの）。
-  実際に着地していて subscriber が投げた場合も区別できないので同じ error になる（ID レビュー N3。以前は writer の例外の message のままで、push の失敗と区別できなかった）。
-  どちらの場合も push 自体はサーバーで適用済み: 着地していれば commit は除かれており、着地していなければ残った commit の ID は確定済み ID レジストリにあり、
-  その commit が信頼できる（engine が生成した）ID を持ったままなら（下記の F1 の条件）次の push は送らずに除去して pull する。**アプリはこの error で再 commit してはならない**（二重適用になる。未確定の commit が残っていれば `push` する）。
-  以前（edb43d6 まで）は「書き込みの前後で状態の参照が変わったか」で判定していたため、下流の middleware が別の phenyl action を
-  dispatch して状態を変えてから、assign を reducer に渡す前に例外を投げると「適用後」と誤判定され、push 応答の場合は tag が
-  `network.requests` に残り続け、`state.error` も記録されず、サーバーが適用済みの commit が残った（次の push で二重適用）。
-  （参照はどちらの向きにも当てにならない: 参照が変わっても、その書き込みが適用されたとは限らない（上記の下流 middleware）。
-  参照が変わらなくても、適用されなかったとは限らない（等しい値の `$set` や、存在しない tag の除去は空でない assign でも新しい参照を返さないことがある）。）
-  - **適用後の例外**（subscriber が reducer の実行後に投げた等）: 操作の失敗とはしない。push 応答の書き込みで起きた場合も `state.error` に記録しない
-    （サーバーは適用済みで、LocalState でも commit の確定・tag の除去が済んでいる。以前は push の tag で `InvalidData` として記録され、
-    アプリが再 commit すると二重適用になり得た）。通信前の書き込み（tag の登録、commitAndPush の commit）で起きた場合も操作は続行する
-    （以前は未処理の rejection になり、Node ではプロセスが終了し得た）。いずれも、操作が終わった後に dispatch の Promise がその例外
-    （同じオブジェクト）で reject する（複数あれば最初のもの）。subscriber 自身が別の書き込みを dispatch してから例外を投げた場合も、
-    engine の書き込み自体は reducer に届いているので「適用後」になる。
-  - **適用前の例外**（reducer が例外を投げた、下流の middleware が assign を渡す前に投げた等。その間に別の action で状態が変わっていてもよい）:
-    通信前の書き込みなら操作は通信せずにその例外で reject する（tag は残らない）。
-    push 応答の書き込みなら従来どおり（上記の「応答の適用中の例外」として push の tag で記録し、tag を除去する）。この場合、サーバーは
-    push を適用済みだが commit は LocalState に残る。`state.error`（`message` は writer の例外のもの）がそれを知らせる。
-    以前は残った commit をそのまま push すると二重適用になった（F1）。Phase 2 からは engine の確定済み ID レジストリ（下記）がその commit の ID を
-    覚えているため、次の push はそれを送らずに除去して pull する。これは残った commit が信頼できる ID（engine の commit / commitAndPush / pushAndCommit が
-    生成したもの。legacy ID はレジストリに入らない）を持ち、それを持ち続けている（`commitIds` が揃っている）間だけ成り立つ:
-    engine の操作、公開 `LocalStateUpdater.commit` / `revert`（ID-F1 以降。他の commit の ID を保つ）、LocalState の JSON コピーは ID を保つ。
-    アプリが `phenyl/assign` / `phenyl/replace` で commits や `commitIds` を書き換えて ID が外れた・整列が崩れた場合は、その commit は deep equal で照合され、
-    再送される（二重適用）。legacy ID の commit（公開 `LocalStateUpdater.commit` で加えた commit、旧バージョンが書いた状態の commit）も同じく
-    deep equal で照合され、F1 の後に再送される（ID 導入前と同じ。`sync-reliability-9.test.ts` の `[ID-F1]` の documented）。またレジストリはメモリのみなので、アプリを再起動した後は
-    以前と同じく二重適用になり得る（§8 の H7 と同じく「結果を LocalState に反映できなかった」状態）。
-  - **reject は「適用されなかった」を意味しない**: `commitAndPush` / `push` / `pushAndCommit`（および `repush`・`delete`・`login`）の Promise が
-    writer の例外（subscriber / middleware の例外）で reject しても、それは push の結果について何も示さない。次の 3 通りがあり、状態でしか区別できない:
-    （1）送信していない（tag の登録が適用されなかった。commitAndPush の commit も適用されていない）、
-    （2）送信して確定した（その tag の `state.error` が無く、送った commit は `commits` から除かれている）、
-    （3）送信して失敗した（`state.error.actionTag` がその tag で、commit は残る）。
-    特に (2) では commit は適用済みで push もサーバーに適用・確定済みなので、
-    `.catch(() => 再試行)` のように reject を「未適用」とみなして同じ operation を commit / push し直すと二重適用になる。
-    一方、push 自体の失敗（通信障害・サーバーの拒否）は reject せず、push の tag で `state.error` に記録して resolve する。
-    見分け方:
-    - reject の値が自分の subscriber（または middleware）が投げた例外と同一（`===`）なら、それは writer の例外であり push の失敗ではない。
-      その操作の結果は LocalState で判断する。
-    - LocalState での判断: 再試行の要否は reject ではなく状態で決める。未確定の commit は Entity の `commits` に残り、確定済みのものは除かれている
-      （`push` は残っている commit だけを送るので、再 commit ではなく `push` を使う）。push の失敗は `state.error.actionTag` が
-      その操作の tag であることで分かる（その場合、残った commit がサーバーで適用済みかどうかは `error` の内容による: 通信障害なら不明、
-      writer の例外（上記の「適用前の例外」）なら適用済み）。`pushAndCommit` の operation が適用されたかは、Entity の `versionId`（サーバーが適用すれば進む）で分かる。
-  - `repush` では、あるエントリが reject（上記の例外）しても残りのエントリを続行し、最後の書き込みの後で最初の例外で reject する
-    （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
-  - `@phenylene/sync-client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
-- **確定済み Operation ID レジストリ**（Phase 2、ADR-0007）: engine は、サーバーが適用したことが分かっている push の（legacy でない）ID をメモリに保持する
-  （Entity ごとに直近 1000 件。下記）。記録するのは、形の正しい成功応答を受けた時点（書き込みの前なので、書き込みが着地しなくても残る）と、
-  系譜規則で破棄した成功応答（reset / logout をまたいだ場合を含む）。
-  - ID は送った操作と組にして **Entity ごと**に持つ。上限は Entity ごとに直近 1000 件だが、追加中の push の ID と、その Entity の commits に残っている ID は追い出さない
-    （上限を超えることがある。以前は全体で 1000 件だったため、1000 件を超える push の書き込みが着地しなかった後に、追い出された分を再送して二重適用した）。
-    別の Entity にコピーされた commit（`phenyl/replace` 等）は、その Entity では確定済みとみなさない。
-  - 記録する Entity の数にも上限がある（既定 1000。ID レビュー N4）。超えた場合は記録が最も古い Entity から忘れるが、追加中の Entity と、
-    LocalState に commits のある Entity（確定済みの commit が残っている可能性がある）は忘れない（すべて該当すれば上限を超える）。
-    忘れた Entity の commit は、レジストリが無い場合と同じに扱われる（push 応答は従来どおり ID で照合する）。
-  - commit を確定済みとみなすのは、ID が一致し、かつ操作が記録した操作と等しい（参照一致・deep equal・JSON コピー同士の deep equal。§3）場合だけ。ID が一致して操作が違う commit があれば、
-    その state の ID は整列が崩れている（§3）ので何も除かない（送っていない commit を捨てない）。push / commitAndPush / pushAndCommit / repush は、送信内容を読む前に
-  レジストリにある ID の commit を除き、その Entity を pull する（stale push と同じ `pullUntilApplied`、1 回の assign。
-  pull が失敗・上限到達でも除去し、その操作の tag で「push 成功・後続 pull 失敗」の error を記録）。該当する commit が無ければ何もしない（従来どおり同期的に開始する）。
-  除去の書き込みが着地しなかった場合（writer の例外）は送信しない。`push` の `until` は除去後に残っている commits の先頭から数え、送るのは高々 `until` 件
-  （除去された commit は送る対象ではないため。例: `[A(確定済み), B, C]` に `until: 1` なら A を除いて pull し、B だけを送る）。
-  公開の `pull` も、応答を適用するときにレジストリにある commit を除く（以前は除かず、次の push まで head がその操作を二重に数えた）。
-  - この pull の間、`push` と `repush` の tag はまだ `network.requests` に無い（tag は pull の後、送信の直前に入る。commitAndPush・pushAndCommit は既に入っている）。
-  - pull が失敗し、まだ送る commit が残っている場合も、その push は続けて送られ、その応答（差分応答・stale なら追従 pull）で origin は追いつく。
-    pull 失敗時に記録した「push 成功・後続 pull 失敗」の error は、同じ操作（同じ tag）で同じ Entity の push が適用されると消す
-    （`state.error.actionTag` がその tag で、その error である場合だけ。他の error は残す。repush は全エントリで 1 つの tag を使うため、別の Entity の push では消さない）。送る commit が残っていなければ push しないので error は残る。
-    engine はこの「tag と Entity」の対応をメモリに持つが、その操作がその Entity について終わった時点（push の成否・送信の有無によらない。repush は同じ Entity の後のエントリが消し得るので、全エントリの終了時）と logout / reset で忘れる（ID レビュー N4）。
-  - logout / reset ではレジストリを消さない。ID は commit ごとに一意なので、その ID を持つ commit はどこから戻ってきても（reset 後の `phenyl/replace(保存済み状態)` など）
-    サーバーが適用した当の commit であり、送ってはならない（N3）。
-  - アプリの再起動でレジストリは空になる。再起動をまたぐ場合は H7 と同じくプロトコルの制約だったが、Phase 6 で重複排除するサーバーなら同じ ID の再送が飛ばされる（ADR-0012）。
-  - 形の正しくない push 応答は記録しない（サーバーが適用したとは言えないため）。
-- **unreachedCommits（Operation ID ベース、Phase 2）**: NetworkFailed で失敗した push は、送信した commit の ID を `UnreachedCommit.commitIds` に記録する
-  （同じ Entity の既存エントリに無い ID だけ。`commitCount` はその数で、互換性のため残す）。repush は、エントリの ID を持つ commit のうち LocalState に
-  残っているものを送る（push は常に先頭からの prefix なので、その最後の commit までを送る）。ID が全て無くなったエントリは、state の ID が揃っていて
-  信用できる（その読み込みで legacy ID を振り直しておらず、legacy ID も含まない）場合だけ送信せずに除去する。そうでなければ（公開 `LocalStateUpdater.commit` で
-  legacy ID が加わった・`commitIds` が外れた、旧バージョンが書いた状態など）エントリの commit が legacy ID で残っている可能性があるため、`commitCount` 件を先頭から送る（件数ベース）。
-  `follow` / `followAll` / `setSession`・`login`（user を follow し直す場合。user の Entity に commits があれば除去しない: ADR-0014）は、その Entity のエントリを除去する（N4。エントリがある場合のみ payload に `$pull` が加わる）。
-  `network.isOnline` は Entity ごとではないため変えない。`commitIds` の無いエントリ（旧バージョンが書いたもの、または永続化されていない legacy ID の commit の失敗）は従来どおり件数で扱う。
-- push・後続 pull が `null` / `undefined` で reject した場合も、`"Request failed without an error"` という Error として他の失敗と同じ規則で記録する
-  （以前は error の作成で例外になり、push 成功後でも commit が残って二重送信される、または dispatch が reject して tag が残ることがあった）。
-- 未 follow の Entity への `pushAndCommit` は、`network.requests` に tag を残さずに reject する。
-- 未 follow の Entity への `patch` は reject せず no-op になる。
-- `patch` で sync-core が返す `needsPull` は、middleware では意図的に使わない（自動 pull しない。ADR-0003 の注記参照）。
-- 失敗した `pull` は従来どおり reject し、`state.error` に記録しない。
-- **push の送信中にその Entity の commits を書き換える・取り消すことはサポートしない**（公開 `LocalStateUpdater.revert` / `commit`、`phenyl/assign` /
-  `phenyl/replace` での書き換え等。ID レビュー N2）。応答を受けたとき、送った commit が commits の先頭に並んでいなければ、
-  応答は stale として扱われ（pull する）、ID で確定できない commit は deep equal で照合される（`commitIds` が外れた・整列が崩れた state、
-  公開 `LocalStateUpdater.commit` の legacy ID の commit）。その結果、送った commit が残って次の push で再送される（二重適用）か、送っていない commit が等しい送信済みの操作と
-  誤認されて除かれる（消失）ことがある。公開 `LocalStateUpdater.revert` は揃った `commitIds` の整列を保つ（ID-F1）ため、送った commit が ID を持ったまま残っていれば ID で除かれる
-  （例: `[A, B]` の送信中に A を `revert` すると、以前は応答の後も B が残り次の push で B が二重に適用されたが、今は B が ID で除かれる。
-  `sync-reliability-9.test.ts` の `[N2]`）。それでもサポート外であることは変わらない。commits を書き換えるのは、その Entity の push が終わってから（`network.requests` に tag が無いとき）にする。
+- Communication for the same Entity (push / commitAndPush / pushAndCommit / repush / pull / delete) is serialized.
+  - The tag of a waiting request goes into `network.requests` when it starts executing (for commitAndPush, at dispatch time).
+  - The `until` of `push` is counted against the commits at the time execution starts.
+  - **Head-of-line blocking**: a request that never gets a response stops all subsequent communication for that Entity.
+    There is no timeout by default. Phase 2 added the opt-in `requestTimeoutMs` (a push that timed out is treated as "result unknown"; ADR-0009).
+  - If the Entity disappears by unfollow / logout while waiting, the waiting operation resolves without communicating.
+    In that case **the resolve value differs by operation**: `push` resolves with the original action (the return value of `next(action)`),
+    `pushAndCommit` / `pull` with an empty `phenyl/assign`, and `commitAndPush` with a `phenyl/assign` that removes the tag. Kept as is for compatibility.
+- **Generation (lineage) rule**: the middleware keeps a private generation per Entity,
+  and updates it on `follow` / `followAll` (each Entity) / `setSession` / `login` (when it replaces the user's info (if the user's Entity has commits, ADR-0014 "session": the commits are kept, and if a push is in flight etc., neither the info nor the lineage is changed)) / `unfollow` / successful `delete` / `logout` / `phenyl/reset`.
+  A communication task records the generation at the time it read the commits to send, and if the generation has changed when the response (or failure) arrives:
+  - It does not confirm or remove commits, and does not change origin (the application replaced the state, so the response belongs to an old lineage).
+  - It does not record error / `isOnline: false` / unreachedCommits.
+  - If the response is a **success**, there was no logout / reset after the push was sent (see "session boundary" below), and the Entity is still followed
+    (it may have been followed again with an old snapshot by `follow` / `followAll` / `setSession` / `login` with a user), the new lineage is caught up with a pull within the same queue task
+    (N2. As with a normal pull, baseVersionId is checked and commits are kept). If the pull response is stale (versionId advanced by a VersionDiff during the pull),
+    it re-pulls from the current versionId by the same rule as for stale pushes below (up to 3 times in total).
+    The dispatch resolves after that pull is reflected. If the pull fails or the limit is reached, a "successful push followed by a failed pull" error is recorded with the push's tag (below; it does not reject).
+    If the generation changes again during the pull, that response or failure is discarded (no further pull).
+    It does not pull if the Entity is gone due to unfollow, for the response of a failed push, or **when a session boundary was crossed**.
+  - **Session boundary**: the epoch at the time the push is sent (changed by `logout` / `phenyl/reset`) is recorded,
+    and if the epoch has changed at the time of the response or the subsequent pull, the subsequent pull (N1's re-pull, N2's catch-up pull) is not done and no error is recorded
+    (logout / reset initialize the LocalState, so responses from the previous session and errors with old tags are not carried into the new state).
+    Switching to a different session ID without logout (setSession / login) is not a boundary. The state and the followed Entities are carried over as is,
+    and the state of Entities on the server does not depend on the session, so the subsequent pull is done with the current session and its failure is also recorded in the current session's state.
+    `unsetSession` is not a boundary either (the state remains as is). In this case, the subsequent pull is sent without a session (sessionId `null`), and,
+    depending on permissions, may fail and become a "successful push followed by a failed pull" error (e.g. `Unauthorized`).
+  - The tag is removed from `network.requests` (after the pull above, if it is done).
+  Pull responses are discarded in the same way. `phenyl/replace` does not change the generation (so that when restoring persisted state brings back the same commits, confirmations are not lost and nothing is sent twice).
+- **Stale push response** (versionId had advanced after sending): within the same dispatch, it first pulls, and after that response,
+  reflects "removal of the confirmed commits" and "the pull result" together in a single assign, then resolves.
+  - Both are computed against the state at the time the pull response arrives (commits added during the pull are kept).
+  - The push's tag stays in `network.requests` during the pull as well.
+  - If the pull response itself is stale (versionId advanced by a VersionDiff during the pull), nothing is reflected, and it re-pulls from the versionId at that time
+    (N1. Up to 3 pulls in total (`MAX_STALE_PUSH_PULL_ATTEMPTS`). Nothing is assigned between attempts, so on success it is reflected in a single assign).
+  - If the pull fails, or all 3 are stale, the confirmed commits are still removed (the server has applied them, and resending would apply them twice).
+    The error is recorded in `state.error` with the push's tag (the "successful push followed by a failed pull" error below).
+    **Only in this case, head / origin do not include that operation until the next pull succeeds**.
+  - If the generation changes during the pull, the generation rule above applies (the response is discarded, and if there was no logout / reset and the Entity is still followed, it pulls in the new lineage).
+- **Error for a successful push followed by a failed pull**: when the push itself succeeded (applied on the server) but the subsequent pull (N1's re-pull, N2's catch-up pull) failed,
+  or was stale up to the limit, `state.error` is recorded in the same shape as before, `{ type, at, message, actionTag }` (actionTag is the push's tag), but
+  `message` becomes `"Push succeeded, but the follow-up pull failed: <original message>. A pull is required to catch up."`
+  (the prefix is exported as `FOLLOW_UP_PULL_ERROR_PREFIX`). `type` / `at` are those of the pull's error (for a network failure, still `NetworkFailed`;
+  when the limit is reached, `InvalidData` / `local`). For example, if the current session has no read permission for that Entity, `type` stays `Unauthorized`
+  (the push itself was accepted with the session at send time).
+  **The application must not re-commit based on an error with the push's tag in some cases**: if `message` starts with this prefix, the operation has already been applied on the server and
+  the commit has already been removed, so re-committing would apply it twice. All that is needed is a pull.
+  **Before rolling back or re-committing based on `type` (including the "Authorization / Validation rejections are notified to the application" in §5),
+  always check whether `message` starts with this prefix**. If it does, it is not a rejection of the push, so do not roll back or re-commit.
+  (A new `type` was not introduced for compatibility with applications that handle `LocalState.error.type` exhaustively, and for applications that use `type` to tell that it is a network failure.)
+- **repush**: entries whose Entity does not exist at the start of execution are removed without sending, and the remaining entries continue (previously it rejected at the first entry and never reached the later ones).
+  Entries with no commits to send at the start of execution (already sent by a preceding commitAndPush etc.) are removed without sending an empty push.
+- `unfollow` and successful `delete` remove that Entity's unreachedCommits entry (a `$pull` is added to the payload only if there is an entry).
+- A push that fails after logout / unfollow / following again does not record error, offline or unreachedCommits (only the tag is removed). A delete failure likewise does not record an error.
+- The shape of the push response is checked right after success (resolve), before the lineage check (`entity` if `hasEntity` is 1 / true, an `operations` array if 0 / false, and `versionId` is a string or null).
+  A malformed response is treated as "unknown whether the server applied it": nothing is recorded in the confirmed ID registry, the commits are kept, an `InvalidData` error is recorded with the push's tag, and the tag is removed
+  (if it is a response of a lineage being discarded, no error is recorded and no catch-up pull is done. The dispatch does not reject). Previously, a `hasEntity: 1` without `entity` corrupted the entity info, and
+  the stale path (which does not read the response) recorded IDs as confirmed even for malformed responses.
+  A resolve of `SyncTransport.push` means "the server applied it" (a push that was not applied must reject).
+- If an exception occurs while applying a response (an internal error etc.), it is recorded in `state.error` with the push's tag and the tag is removed (the dispatch does not reject). If the response of a subsequent pull cannot be applied, it is treated the same as a pull failure.
+- **When the writer throws** (Redux's `dispatch` throws a subscriber's exception after running the reducer; middleware downstream of `next` or
+  a store enhancer can also throw): the engine distinguishes whether that write left **its own effect** in the LocalState (landed).
+  Every write the engine does along the way is a single `phenyl/assign` (the reducer applies all operations, or applies nothing with an exception),
+  and increases or decreases network request tags. So the judgment uses the number of tags:
+  for registering a tag (push / commitAndPush (the same assign as the commit) / pushAndCommit / repush / delete / login), "one more tag after the write" means applied;
+  for writing a push response, "one fewer tag than before the write" means applied. If the tag was already gone before the write, the effect of the write cannot be observed, so
+  it is considered applied only if there was a logout / reset after the push was sent (nothing is recorded, so it is made to reject so as not to lose the exception), and otherwise
+  (e.g. the state was replaced with one without the tag by `phenyl/replace` while in flight) it is treated as not applied and recorded with the push's tag
+  (previously "the tag is gone" alone was treated as applied, so writes that did not land were not recorded).
+  The `message` of the error recorded in this case is `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` (`"Push succeeded, but whether its result was written to the LocalState is unknown: "`,
+  exported from `@phenylene/sync-client` and `@phenylene/redux/middleware`) followed by the message of the writer's exception (`type` / `at` are those of the writer's exception).
+  The case where it actually landed and a subscriber threw cannot be distinguished either, so it gets the same error (ID review N3. Previously it was the writer's exception message as is, and could not be distinguished from a push failure).
+  In both cases the push itself has been applied on the server: if it landed, the commit has been removed; if it did not land, the ID of the remaining commit is in the confirmed ID registry, and
+  if that commit still has a trusted (engine-generated) ID (the F1 condition below), the next push removes it without sending and pulls. **The application must not re-commit on this error** (it would apply twice. If unconfirmed commits remain, `push`).
+  Previously (up to edb43d6) the judgment was "whether the state reference changed before and after the write", so if a downstream middleware dispatched another phenyl action
+  and changed the state, and then threw before passing the assign to the reducer, it was misjudged as "after applied"; for a push response, the tag
+  remained in `network.requests` forever, `state.error` was not recorded, and commits already applied by the server remained (applied twice by the next push).
+  (The reference is unreliable in both directions: a changed reference does not mean the write was applied (the downstream middleware above).
+  An unchanged reference does not mean it was not applied (a `$set` of an equal value, or removing a tag that does not exist, may not return a new reference even with a non-empty assign).)
+  - **Exception after applied** (a subscriber threw after the reducer ran, etc.): not treated as a failure of the operation. Even if it happens while writing a push response, it is not recorded in `state.error`
+    (the server has applied it, and in the LocalState the commit is confirmed and the tag is removed. Previously it was recorded as `InvalidData` with the push's tag,
+    and if the application re-committed, it could be applied twice). If it happens in a write before communication (registering the tag, the commit of commitAndPush), the operation also continues
+    (previously it became an unhandled rejection, which could end the process in Node). In all cases, after the operation ends, the dispatch's Promise rejects with that exception
+    (the same object) (the first one if there are several). Even if a subscriber dispatches another write itself and then throws,
+    the engine's write itself has reached the reducer, so it is "after applied".
+  - **Exception before applied** (the reducer threw, a downstream middleware threw before passing on the assign, etc. The state may have been changed by another action in the meantime):
+    for a write before communication, the operation rejects with that exception without communicating (no tag remains).
+    For writing a push response, it is as before (recorded with the push's tag as an "exception while applying a response" above, and the tag is removed). In this case the server
+    has applied the push but the commit remains in the LocalState. `state.error` (whose `message` is the writer's exception's) signals this.
+    Previously, pushing the remaining commit as is applied it twice (F1). From Phase 2, the engine's confirmed ID registry (below) remembers the ID of that commit,
+    so the next push removes it without sending and pulls. This holds only while the remaining commit has a trusted ID (generated by the engine's commit / commitAndPush / pushAndCommit;
+    legacy IDs are not put in the registry) and keeps it (`commitIds` is complete):
+    engine operations, the public `LocalStateUpdater.commit` / `revert` (from ID-F1 on; they keep the IDs of other commits), and JSON copies of the LocalState keep IDs.
+    If the application rewrites commits or `commitIds` with `phenyl/assign` / `phenyl/replace` so that IDs are dropped or misaligned, the commit is matched by deep equal and
+    resent (applied twice). Commits with legacy IDs (commits added with the public `LocalStateUpdater.commit`, commits in state written by an older version) are likewise
+    matched by deep equal and resent after F1 (the same as before IDs were introduced; documented in `[ID-F1]` of `sync-reliability-9.test.ts`). Also, the registry is in memory only, so after the application restarts,
+    double application can happen as before (like H7 in §8, a state where "the result could not be reflected in the LocalState").
+  - **A rejection does not mean "not applied"**: even if the Promise of `commitAndPush` / `push` / `pushAndCommit` (and `repush`, `delete`, `login`)
+    rejects with the writer's exception (a subscriber / middleware exception), that says nothing about the result of the push. There are 3 possibilities, distinguishable only by the state:
+    (1) not sent (the tag registration was not applied; the commit of commitAndPush was not applied either),
+    (2) sent and confirmed (there is no `state.error` for that tag, and the sent commits have been removed from `commits`),
+    (3) sent and failed (`state.error.actionTag` is that tag, and the commits remain).
+    In particular, in (2) the commit has been applied and the push has been applied and confirmed on the server, so
+    treating the rejection as "not applied", as in `.catch(() => retry)`, and committing / pushing the same operation again applies it twice.
+    On the other hand, a failure of the push itself (network failure, rejection by the server) does not reject; it is recorded in `state.error` with the push's tag and resolves.
+    How to tell:
+    - If the rejection value is identical (`===`) to the exception your own subscriber (or middleware) threw, it is the writer's exception, not a push failure.
+      Judge the result of that operation by the LocalState.
+    - Judging by the LocalState: decide whether to retry from the state, not from the rejection. Unconfirmed commits remain in the Entity's `commits`, and confirmed ones have been removed
+      (`push` sends only the remaining commits, so use `push`, not a re-commit). A push failure can be recognized by `state.error.actionTag` being
+      that operation's tag (in that case, whether the remaining commits have been applied on the server depends on the content of `error`: unknown for a network failure,
+      applied for a writer exception (the "exception before applied" above)). Whether the operation of `pushAndCommit` was applied can be seen from the Entity's `versionId` (it advances if the server applied it).
+  - In `repush`, even if one entry rejects (the exception above), the remaining entries continue, and after the last write it rejects with the first exception
+    (entries not sent because of an exception before applied remain in unreachedCommits).
+  - `createLocalStore` of `@phenylene/sync-client` does not propagate listener exceptions to the writer, so this path occurs only with Redux (or a custom `SyncWriter`).
+- **Confirmed Operation ID registry** (Phase 2, ADR-0007): the engine keeps in memory the (non-legacy) IDs of pushes known to have been applied by the server
+  (the latest 1000 per Entity; below). They are recorded when a well-formed success response is received (before the write, so they remain even if the write does not land), and
+  for success responses discarded by the lineage rule (including when a reset / logout was crossed).
+  - IDs are kept **per Entity**, paired with the operations sent. The limit is the latest 1000 per Entity, but the IDs of the push being added and the IDs still in that Entity's commits are not evicted
+    (the limit can be exceeded. Previously the limit was 1000 in total, so after the write of a push of more than 1000 did not land, the evicted ones were resent and applied twice).
+    A commit copied to another Entity (`phenyl/replace` etc.) is not considered confirmed in that Entity.
+  - There is also a limit on the number of Entities recorded (default 1000; ID review N4). When exceeded, the Entity recorded longest ago is forgotten, but the Entity being added and
+    Entities that have commits in the LocalState (which may still contain confirmed commits) are not forgotten (if all qualify, the limit is exceeded).
+    Commits of a forgotten Entity are treated the same as when there is no registry (push responses are matched by ID as before).
+  - A commit is considered confirmed only if its ID matches and its operation equals the recorded operation (reference equality, deep equal, or deep equal between JSON copies; §3). If there is a commit whose ID matches but whose operation differs,
+    the IDs in that state are misaligned (§3), so nothing is removed (commits that were not sent are not discarded). push / commitAndPush / pushAndCommit / repush, before reading what to send,
+  remove the commits whose IDs are in the registry and pull that Entity (the same `pullUntilApplied` as for a stale push, a single assign.
+  Even if the pull fails or reaches the limit, they are removed, and a "successful push followed by a failed pull" error is recorded with that operation's tag). If there is no such commit, nothing is done (it starts synchronously as before).
+  If the write of the removal does not land (writer exception), nothing is sent. The `until` of `push` is counted from the front of the commits remaining after removal, and at most `until` commits are sent
+  (because removed commits are not subject to sending. Example: with `[A(confirmed), B, C]` and `until: 1`, A is removed, it pulls, and only B is sent).
+  The public `pull` also removes commits in the registry when applying the response (previously it did not, and head counted that operation twice until the next push).
+  - During this pull, the tags of `push` and `repush` are not yet in `network.requests` (the tag goes in after the pull, right before sending. For commitAndPush and pushAndCommit it is already in).
+  - Even if the pull fails, if commits to send remain, the push is sent next, and origin catches up with its response (a diff response, or the follow-up pull if stale).
+    The "successful push followed by a failed pull" error recorded when the pull failed is cleared when a push of the same Entity by the same operation (same tag) is applied
+    (only if `state.error.actionTag` is that tag and it is that error. Other errors remain. repush uses a single tag for all entries, so a push of a different Entity does not clear it). If no commits remain to send, it does not push, so the error remains.
+    The engine keeps this "tag and Entity" mapping in memory, but forgets it when that operation has finished for that Entity (regardless of the push's success or failure or whether anything was sent. For repush, a later entry of the same Entity may clear it, so when all entries have finished) and on logout / reset (ID review N4).
+  - logout / reset do not clear the registry. IDs are unique per commit, so a commit with that ID, wherever it comes back from (`phenyl/replace(saved state)` after reset, etc.),
+    is the very commit the server applied and must not be sent (N3).
+  - Restarting the application empties the registry. Crossing a restart was a protocol constraint like H7, but from Phase 6, with a server that deduplicates, a resend with the same ID is skipped (ADR-0012).
+  - Malformed push responses are not recorded (because one cannot say the server applied them).
+- **unreachedCommits (Operation-ID-based, Phase 2)**: a push that failed with NetworkFailed records the IDs of the sent commits in `UnreachedCommit.commitIds`
+  (only IDs not in an existing entry for the same Entity. `commitCount` is their number and is kept for compatibility). repush sends, among the commits having the entry's IDs, those still
+  in the LocalState (a push is always a prefix from the front, so it sends up to the last such commit). An entry whose IDs are all gone is removed without sending only if the state's IDs are complete and
+  trustworthy (that read did not reassign legacy IDs, and they include no legacy IDs). Otherwise (legacy IDs were added by the public `LocalStateUpdater.commit`,
+  `commitIds` was dropped, state written by an older version, etc.) the entry's commits may remain with legacy IDs, so `commitCount` commits are sent from the front (count-based).
+  `follow` / `followAll` / `setSession` / `login` (when following the user again. If the user's Entity has commits, it is not removed: ADR-0014) remove that Entity's entry (N4. A `$pull` is added to the payload only if there is an entry).
+  `network.isOnline` is not per Entity, so it is not changed. Entries without `commitIds` (written by an older version, or failures of commits with non-persisted legacy IDs) are handled by count as before.
+- When a push or subsequent pull rejects with `null` / `undefined`, it is also recorded as an Error `"Request failed without an error"` under the same rules as other failures
+  (previously creating the error threw, and commits could remain even after a successful push and be sent twice, or the dispatch rejected and the tag remained).
+- `pushAndCommit` to an Entity that is not followed rejects without leaving a tag in `network.requests`.
+- `patch` to an Entity that is not followed does not reject and is a no-op.
+- The `needsPull` that sync-core returns for `patch` is intentionally not used in the middleware (no automatic pull; see the note in ADR-0003).
+- A failed `pull` rejects as before and is not recorded in `state.error`.
+- **Rewriting or reverting an Entity's commits while its push is in flight is not supported** (public `LocalStateUpdater.revert` / `commit`, rewriting with `phenyl/assign` /
+  `phenyl/replace`, etc.; ID review N2). When the response is received, if the sent commits are not lined up at the front of commits,
+  the response is treated as stale (it pulls), and commits that cannot be confirmed by ID are matched by deep equal (state where `commitIds` was dropped or misaligned,
+  commits with legacy IDs from the public `LocalStateUpdater.commit`). As a result, sent commits may remain and be resent by the next push (applied twice), or commits that were not sent may be mistaken
+  for equal operations that were sent and removed (loss). The public `LocalStateUpdater.revert` keeps the alignment of complete `commitIds` (ID-F1), so if a sent commit remains with its ID, it is removed by ID
+  (e.g. reverting A while `[A, B]` is in flight: previously B remained after the response and was applied twice by the next push; now B is removed by ID.
+  `[N2]` in `sync-reliability-9.test.ts`). It is still unsupported nonetheless. Rewrite commits only after that Entity's push has finished (when there is no tag in `network.requests`).
 
-## 8. 未解決の問題（Phase 2 以降）
+## 8. Open problems (Phase 2 and later)
 
-- H7: 応答消失後の再送による二重適用（プロトコル制約、ADR-0004）。✅ Phase 6 で、重複排除するサーバーとの組み合わせでは解消（ADR-0012）。旧サーバー・ID を送らない設定では残る
-- push の送信中にその Entity の commits を書き換える・取り消すと、二重適用・消失があり得る（§7。ID 導入前と同じ。サポート外として明文化）
-- 永続化と再起動（ADR-0014）: ✅ durable / per-process の区別、検証つきの復元（`restoreLocalState`）、throttle つきの保存（`createPersistence`）、`resume()`。
-  残るもの: 旧サーバーでの再起動後の二重適用（H7）、throttle の窓の中の変化の消失、送信中の `pushAndCommit` の操作のローカルからの消失
-- H7 に近いもの: 確定済み ID レジストリはメモリのみのため、push 応答を LocalState に反映できなかった（書き込みが着地しない等）後にアプリを再起動すると、残った commit を再送し得る。✅ 重複排除するサーバーでは、再送は同じ ID で送られ飛ばされる（ADR-0012）
-- Head-of-line blocking: 応答の返らない request が同一 Entity の後続通信を止める。✅ opt-in の `requestTimeoutMs` で解消（ADR-0009。既定はタイムアウト無しで従来どおり）。
-  残るもの: タイムアウトした push / delete の結果は不明のままで、結果を示す遅れた応答（正しい形の成功応答、または適用していないことを示すサーバーの error）が来なければ
-  `resolveUnknown` か follow し直すまでその Entity を push できない（クライアント側で作られた遅れた失敗では解除しない。応答が来ていない間は pull でも解除しない）。
-  サーバーが結果を示さずに応答した場合（`"unknown"` の印、印の無い `InternalServer`、形の不正な応答）は pull で確認する。送信時の versionId が返れば解除するが、
-  他のクライアントの書き込みで versionId が動いていると結果不明のまま（安全側）。間に pull すると、サーバーが適用済みだった操作が応答の処理まで head に二重に見える。
-  ブロックの記録はメモリのみ（再起動で失われ、ブロックも外れる）。ID の無い状態から送った push は、reset 後の復元を保護しない（ADR-0009）
-- stale push の後続 pull、または N2 の追いつき pull が失敗した場合・再 pull の上限（3 回）まで stale だった場合、次の pull 成功まで確定済み操作（N2 ではサーバーの最新状態）が head に現れない（`state.error` に「push 成功・後続 pull 失敗」として記録される）
-- push 送信中に logout / reset があった場合、追いつき pull は行わない（状態は初期化済み。同じ Entity を再 follow した場合は、その時点のデータのまま）
-- サーバーの `hasEntity: 1` 応答に `_PhenylMeta` が含まれる
-- push / updateById の VersionDiff が operation を持たない
-- commit の同一性を deep equal で判定することによる誤認。Operation ID のある commit では解消（§3）。ID の無い状態（旧バージョンが書いた状態の legacy ID）では残り、系譜をまたぐ誤認は generation 規則で防止
-- （H8 は Phase 2 で Operation ID ベースにして解消。§4）
+- H7: double application by resending after a lost response (protocol constraint, ADR-0004). ✅ Resolved in Phase 6 in combination with a server that deduplicates (ADR-0012). Remains with old servers and with settings that do not send IDs
+- Rewriting or reverting an Entity's commits while its push is in flight can cause double application or loss (§7. Same as before IDs were introduced; documented as unsupported)
+- Persistence and restart (ADR-0014): ✅ the distinction between durable / per-process, validated restore (`restoreLocalState`), throttled saving (`createPersistence`), `resume()`.
+  What remains: double application after a restart with an old server (H7), loss of changes within the throttle window, and the local loss of the operation of an in-flight `pushAndCommit`
+- Close to H7: the confirmed ID registry is in memory only, so if the application restarts after a push response could not be reflected in the LocalState (the write did not land, etc.), the remaining commit may be resent. ✅ With a server that deduplicates, the resend is sent with the same ID and skipped (ADR-0012)
+- Head-of-line blocking: a request that never gets a response stops subsequent communication for the same Entity. ✅ Resolved by the opt-in `requestTimeoutMs` (ADR-0009. The default has no timeout, as before).
+  What remains: the result of a push / delete that timed out stays unknown, and unless a late response indicating the result arrives (a well-formed success response, or a server error indicating it was not applied),
+  that Entity cannot be pushed until `resolveUnknown` or following again (late failures created on the client side do not release it. While no response has arrived, a pull does not release it either).
+  If the server responds without indicating the result (the `"unknown"` mark, `InternalServer` without a mark, a malformed response), it is checked with a pull. It is released if the versionId at send time comes back, but
+  if the versionId has moved because of another client's write, it remains unknown (safe side). If you pull in between, an operation the server had already applied appears twice in head until the response is processed.
+  The block record is in memory only (lost on restart, and the block is released). A push sent from a state without IDs does not protect restoration after a reset (ADR-0009)
+- If the follow-up pull after a stale push, or N2's catch-up pull, fails or is stale up to the re-pull limit (3 times), the confirmed operation (for N2, the server's latest state) does not appear in head until the next successful pull (recorded in `state.error` as "successful push followed by a failed pull")
+- If there was a logout / reset while a push was in flight, no catch-up pull is done (the state has been initialized. If the same Entity was followed again, it stays with the data as of that time)
+- The server's `hasEntity: 1` response contains `_PhenylMeta`
+- VersionDiffs of push / updateById have no operation
+- Misidentification from judging commit identity by deep equal. Resolved for commits that have Operation IDs (§3). Remains for state without IDs (legacy IDs in state written by an older version); misidentification across lineages is prevented by the generation rule
+- (H8 was resolved in Phase 2 by making it Operation-ID-based. §4)
 
-### 8.1 Phase 6: Operation ID によるサーバー側重複排除（ADR-0012）
+### 8.1 Phase 6: Server-side deduplication by Operation ID (ADR-0012)
 
-- push は、送るすべての commit が信頼できる ID を持つとき `operationIds` を送る（`operationIdDedup`。既定 `"auto"`）。サーバーは version に `opId` を記録し、
-  既に記録された ID がコマンドの先頭部分なら飛ばして残りを適用する（応答は Entity 全体。sync-core は従来どおり `origin = entity` とし、送った commit を ID で除く）。
-- H7（NetworkFailed → repush）、再起動後の再送、`resolveUnknown("retry")` の後の push は、新サーバーなら 1 回だけ適用される。
-- サーバーが重複排除することを応答（`appliedOperationIds`）で確かめた engine は、結果不明の push（ADR-0009）で Entity を止めず、次の push が同じ ID で再送して解消する。
-  再送するのは、証明を得た後に送った push を、同じ base（Entity の versionId がその後動いていない）から送る場合だけ。
-  再送の error は結果不明を解消しない。再送の成功応答に ID が無い（旧ノード）場合も解消する（二重適用したかもしれない。証明は取り消す）。
-  pushAndCommit・delete・ID 無しや証明の前に送った push・versionId が動いた後の結果不明は従来どおりブロックする。
-- サーバーの `respondWithOperationIds: false`（記録モード）は ID を記録・重複排除するが応答に載せない。新旧ノードが混在する間はこれを使う（ADR-0012「ローリングデプロイ」）。
-- 残る制約: ID の窓（直近 100 version。H7・再起動後の再送で、base より前に適用され切り捨てられた操作は見つからない）、旧サーバー・旧ノード（証明を取り消し、再送しない）、
-  legacy ID の commit を含む push（ID を送らない）、独自の `createOperationId`（`"on"` を指定しない限り送らない）。詳細は ADR-0012。
+- A push sends `operationIds` when every commit it sends has a trusted ID (`operationIdDedup`; default `"auto"`). The server records `opId` in the version, and
+  if already recorded IDs are a prefix of the command, it skips them and applies the rest (the response is the whole Entity. sync-core does `origin = entity` as before and removes the sent commits by ID).
+- H7 (NetworkFailed → repush), resending after a restart, and a push after `resolveUnknown("retry")` are applied only once with a new server.
+- An engine that has confirmed from a response (`appliedOperationIds`) that the server deduplicates does not stop the Entity on an unknown-result push (ADR-0009); the next push resends with the same IDs and resolves it.
+  It resends only when a push sent after obtaining the proof is sent from the same base (the Entity's versionId has not moved since).
+  An error on the resend does not resolve the unknown result. It is also resolved if the resend's success response has no IDs (an old node) (it may have been applied twice; the proof is revoked).
+  pushAndCommit, delete, pushes without IDs or sent before the proof, and unknown results after the versionId has moved still block as before.
+- The server's `respondWithOperationIds: false` (recording mode) records IDs and deduplicates, but does not include them in the response. Use this while old and new nodes coexist (ADR-0012 "rolling deployment").
+- Remaining constraints: the ID window (the latest 100 versions. In H7 and resending after a restart, operations applied before the base and truncated cannot be found), old servers and old nodes (the proof is revoked and nothing is resent),
+  pushes containing commits with legacy IDs (IDs are not sent), and a custom `createOperationId` (not sent unless `"on"` is specified). Details in ADR-0012.
 
-### 8.2 Phase 6: 競合の分類と通知（ADR-0015）
+### 8.2 Phase 6: Conflict classification and notification (ADR-0015)
 
-サーバーは push を最新版の上に適用する（サーバー側 rebase。`versionId` による競合検出はしない）。ライブラリは勝者を決めず（LWW にしない）、
-サーバーの受信順をそのまま結果とし、観測した事象を Entity ごとに分類してアプリに**通知**する。要求 §5.4 との対応:
+The server applies a push on top of the latest version (server-side rebase; no conflict detection by `versionId`). The library does not pick a winner (no LWW);
+the order in which the server received operations is the result as is, and the events observed are classified per Entity and **notified** to the application. Mapping to requirements §5.4:
 
-| §5.4 の区別 | 種類 | 検出 | 推奨する解決（`resolutions`） |
+| Distinction in §5.4 | Kind | Detection | Recommended resolution (`resolutions`) |
 |---|---|---|---|
-| (a) 自動で rebase できる変更 | `rebased`（通知のみ） | サーバーの他者の操作（push 応答の masterOps、pull・古い push 応答の後の pull の `operations`、VersionDiff の `operation`）とローカルの操作（送った操作、未送信の commits）の変更パスが重ならない | なし |
-| (b) 同じプロパティへの競合 | `samePath`（`paths`） | 同じ比較でパスが重なる（`a.b` と `a.b.c`）。ローカルは送った操作と残っている commits（送信中・結果不明のものを含む）。自分の操作のエコーは除く。全体の Entity を返す応答では判定しない | まだ push していない commits が関わる: `keepLocal` / `discardLocal` / `dismiss`。送った操作だけ（サーバーは他者の後に適用済み）: `dismiss` |
-| (c) 削除済み Entity への変更 | `deleted` | 追従中の Entity の push / pull / delete にサーバーが NotFound | `unfollow` |
-| (d) Authorization による拒否 | `unauthorized`（`reason`: `unauthenticated` / `forbidden`） | Unauthorized / Forbidden。`authorize` が false の既定の応答は Unauthorized なので、権限不足を区別するには定義から Forbidden を投げる | `reauthenticate` → `retryPush`、`discardLocal` |
-| (e) Validation による拒否 | `invalid` | `"Validation Failed."` で始まるサーバーエラー（型を問わない）、その他の BadRequest | `discardLocal`（同じ commits の再送はまた拒否される） |
-| (f) 結果不明の操作 | `unknown`（`reason`） | 結果不明の push / delete（ADR-0009）、push 結果の書き込み不明、push 後の pull の失敗、pull のタイムアウト | `resolveUnknown` / `pull` |
+| (a) Changes that can be rebased automatically | `rebased` (notification only) | The change paths of others' operations on the server (masterOps in a push response, `operations` of a pull or of the pull after an old push response, `operation` of a VersionDiff) and of local operations (sent operations, unsent commits) do not overlap | None |
+| (b) Conflicts on the same property | `samePath` (`paths`) | The paths overlap in the same comparison (`a.b` and `a.b.c`). Local means the sent operations and the remaining commits (including those in flight or with unknown results). Echoes of own operations are excluded. Not judged for responses that return the whole Entity | Commits not yet pushed are involved: `keepLocal` / `discardLocal` / `dismiss`. Only sent operations (the server has applied them after the others'): `dismiss` |
+| (c) Changes to a deleted Entity | `deleted` | The server returns NotFound for push / pull / delete of a followed Entity | `unfollow` |
+| (d) Rejection by Authorization | `unauthorized` (`reason`: `unauthenticated` / `forbidden`) | Unauthorized / Forbidden. The default response when `authorize` is false is Unauthorized, so to distinguish insufficient permissions, throw Forbidden from the definition | `reauthenticate` → `retryPush`, `discardLocal` |
+| (e) Rejection by Validation | `invalid` | A server error starting with `"Validation Failed."` (of any type), other BadRequests | `discardLocal` (resending the same commits will be rejected again) |
+| (f) Operations with unknown results | `unknown` (`reason`) | Unknown-result push / delete (ADR-0009), unknown write of the push result, failure of the pull after a push, pull timeout | `resolveUnknown` / `pull` |
 
-- 競合ではないもの: NetworkFailed（`unreachedCommits` に入り再送の対象）、適用していないと分かった InternalServer、クライアントが作ったエラー。
-- 事象は対応する LocalState の書き込みの直後に `onSyncEvent` で配る。現在の競合は `getConflicts` / `subscribeConflicts` / `useConflicts`
-  （Entity と種類ごとに最新の一つ、メモリのみ。LocalState・action・request は増えない）。`state.error` は従来どおり。
-- 消える時: push の確定（失敗の競合と、まだ push していない commits についての `samePath`）、pull の成功（`deleted` と pull で解消する `unknown`）、ブロックの解除（結果不明の `unknown`）、
-  Entity の lineage の更新（follow・unfollow・delete・`resolveUnknown`・logout・reset）、`dismissConflict`。
-- 解決の補助は既存の操作の組み合わせ: `keepLocal`（push。`samePath` は確定で消える）、`discardLocal`（確定済み origin で follow し直して pull）、
-  `retryPush`（結果不明があるときは、重複排除が証明済みなら安全な再送として push、そうでなければ拒否。`acceptDoubleApply: true` のときだけ
-  `resolveUnknown("retry")` の後に push）。
+- Not conflicts: NetworkFailed (goes into `unreachedCommits` and is subject to resending), an InternalServer known not to have been applied, errors created by the client.
+- Events are delivered with `onSyncEvent` right after the corresponding LocalState write. Current conflicts are available via `getConflicts` / `subscribeConflicts` / `useConflicts`
+  (the latest one per Entity and kind, in memory only. No LocalState, actions or requests are added). `state.error` is as before.
+- When they go away: confirmation of a push (failure conflicts, and `samePath` about commits not yet pushed), a successful pull (`deleted`, and `unknown` resolved by a pull), release of a block (`unknown` from unknown results),
+  an update of the Entity's lineage (follow, unfollow, delete, `resolveUnknown`, logout, reset), `dismissConflict`.
+- The resolution helpers are combinations of existing operations: `keepLocal` (push; `samePath` goes away on confirmation), `discardLocal` (follow again with the confirmed origin and pull),
+  `retryPush` (when there is an unknown result: push as a safe resend if deduplication has been proven, otherwise refuse. Only when `acceptDoubleApply: true`,
+  push after `resolveUnknown("retry")`).
 
-## 9. 2 回目のレビューで判明した未解決事項（次の実装候補）
+## 9. Open items found in the second review (candidates for the next implementation)
 
-| ID | 重要度 | 内容 | 対応案 |
+| ID | Severity | Description | Proposed response |
 |---|---|---|---|
-| N1 | 中 | stale push 後の追従 pull 自体が stale（その間に別の VersionDiff が到着）だと、確定済み commit を除去したまま pull されず、アプリに通知もない | ✅ 修正: 現在の versionId から再 pull（合計 3 回まで）。上限到達・失敗時は commit を除去し push の tag で error を記録（§7）。テスト: `sync-reliability-4.test.ts` の `[N1] stale push: the follow-up pull is itself made stale by a VersionDiff`（"fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once" ほか）, `[N1] retries exhausted` |
-| N2 | 中〜低 | push 中に古いスナップショットで再 follow された場合、成功応答を（正しく）破棄するが pull もしないため、次の pull までサーバーより古い状態が残る | ✅ 修正: 破棄した成功応答について、Entity が follow 中なら同じ dispatch 内で新しい系譜を pull で追いつかせる（§7。当初は pull 1 回だったが、N2-R1 で stale 時に合計 3 回まで再 pull するよう変更）。テスト: `sync-reliability-4.test.ts` の `[N2] a discarded successful push response: the new lineage is caught up by a pull`（push / commitAndPush / pushAndCommit / repush、pull 失敗、再度の再 follow、logout、unfollow・失敗応答では pull しないこと） |
-| N2-R1 | 中 | （N1/N2 修正のレビュー）N2 の追いつき pull が 1 回限りで、VersionDiff で stale になると黙って破棄され、origin がサーバーより古いまま残る | ✅ 修正: N1 と同じ再 pull ロジック（`pullUntilApplied`、合計 3 回まで）を共有。上限到達・失敗時は push の tag で error（§7）。テスト: `sync-reliability-5.test.ts` の `[R1] the N2 catch-up pull is made stale by a VersionDiff` |
-| N2-R2 | 中 | （同）push 送信中に logout → 別セッションの setSession → 再 follow すると、追いつき pull が新しいセッションの sessionId で送られ、失敗すると logout 前の push の tag で新しいセッションに error が記録される | ✅ 修正: 送信時の epoch を記録し、logout / reset をまたいだら追いつき pull・N1 の再 pull・error 記録をしない（§7）。logout を経ない別セッションへの切り替えや同じセッション内の再 follow では、現在のセッションで追いつく。テスト: `sync-reliability-5.test.ts` の `[R2] the catch-up does not cross a logout / reset boundary`。`sync-reliability-3.test.ts` の reset / logout 後の再 follow のテストは「追いつき pull しない」に変更 |
-| N2-R3 | 低 | （同）後続 pull の失敗が pull の生のエラーとして push の tag に記録され、push 自体の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: `type` / `at` / 形は維持し、message を「Push succeeded, but the follow-up pull failed: …」にする（§7）。テスト: `sync-reliability-5.test.ts` の `[R3] a failed follow-up pull after a successful push is distinguishable` |
-| N2-R4 | 低 | （N1/N2 修正の 2 回目のレビュー）push・後続 pull が `null` / `undefined` で reject すると error の作成で例外になる。N1 では commit が残りサーバー適用済みの操作を再送して二重適用、N2・通常の push 失敗では dispatch が reject し tag が `network.requests` に残る | ✅ 修正: reject 理由を Error に正規化し、追いつき pull も例外処理の対象に含める（§7）。テスト: `sync-reliability-5.test.ts` の `[R4] a request that rejects with null / undefined` |
-| N3 | 低 | `phenyl/reset` の直後に `phenyl/replace(保存済み状態)` を行うと、送信中の commit が復元されて再送され、サーバーで二重適用される | ✅ 修正（Phase 2、ADR-0007）: 破棄した成功応答の ID を確定済み ID レジストリに記録し、次の push は復元された commit を送らずに除去して pull する（§7）。テスト: `sync-reliability-7.test.ts` の `[N3]`（Redux のみ。`phenyl/replace`）。アプリ再起動をまたぐ場合は残る（H7 と同類） |
-| N4 | 低 | 再 follow 後も unreachedCommits と `isOnline: false` が残り、repush が新しい系譜の commit を送る（H8 の残り） | ✅ 修正（Phase 2）: follow / followAll / setSession・login（user あり）で該当 Entity のエントリを除去。エントリは ID ベースになり、repush は ID の無くなったエントリを送信せずに除去する（§7）。`isOnline` は Entity ごとではないため変えない。テスト: `sync-reliability-2.test.ts` の `fixed (was BUG, N4): re-follow ...`、`sync-reliability-7.test.ts` の `[N4]`・`[H8]` |
-| N5 | 低 | delete 成功応答には系譜チェックがない（送信中に再 follow しても unfollow される） | 仕様として明文化しテスト追加 |
-| — | 低 | 不正な push 応答で例外が出た場合、サーバー適用済みの commit が残り再送で二重適用し得る（H7 と同類） | ✅ Phase 6（ADR-0012）: 重複排除するサーバーでは再送が同じ ID で送られ飛ばされる。不正な応答はレジストリに記録しない（§7）のは従来どおり |
-| F1 | 中 | push 応答の書き込みが着地しない（下流の middleware が例外を投げる等）と、サーバー適用済みの commit が LocalState に残り、次の push で二重適用される（§7） | ✅ 修正（Phase 2）: 応答を適用可能と判定した時点（書き込みの前）で ID を確定済み ID レジストリに記録し、次の push は送らずに除去して pull する。テスト: `sync-reliability-6.test.ts` の `fixed (was BUG, F1 residual)`。アプリ再起動をまたぐ場合は残る |
-| ID-N1 | 中 | （Operation ID の検証レビュー）ID の整列の崩れを検出する「同じ ID・別の操作」判定が deep equal だけだったため、LocalState の JSON コピー（`undefined` 値・Date を含む操作）が自分の ID と矛盾し、確定済みの commit を再送した（push 送信中の `phenyl/replace(JSON コピー)`、F1 の後の JSON コピー。二重適用） | ✅ 修正: (a) 公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` する（整列の崩れの根本原因。ID-F1 以降は揃った ID の整列を保ち、揃っていない ID だけを `$unset`）。(b) 判定は JSON コピー同士の deep equal でも等しければ一致とする（§3。JSON 化できなければ矛盾のまま）。テスト: `sync-reliability-9.test.ts` の `[N1]`、sync-core `entity-sync.ids.test.ts` |
-| ID-N2 | 中〜低 | （同）push 送信中の revert 等で送った commit が先頭でなくなると、再送され得る | サポート外として明文化（§7）。(a) により公開 `LocalStateUpdater` での書き換えは ID 導入前と同じ判定に戻る（ID-F1 以降、揃った ID のある state の公開 `revert` は ID を保つため、`[A, B]` の送信中の A の revert では B が ID で除かれる）。テスト: `sync-reliability-9.test.ts` の `[N2]`（現状の挙動を固定） |
-| ID-N3 | 低 | （同）`phenyl/replace` で tag が消えた後の push 応答の書き込みで subscriber が投げると、その例外の message のまま push の tag で記録され、push の失敗と区別できない（アプリが再 commit すると二重適用） | ✅ 修正: message に `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` を付ける（§7）。テスト: `sync-reliability-8.test.ts` の `[R7]` |
-| ID-N4 | 低 | （同）engine のメモリ上の記録が増え続ける（drop-pull 失敗の tag 対応、確定済み ID レジストリの Entity 数） | ✅ 修正: tag 対応は操作の終了時（repush は全エントリの終了時）と logout / reset で忘れる。レジストリは Entity 数を 1000 に制限（commits のある Entity は忘れない。§7）。テスト: client `engine.test.ts`・`operation-ids.test.ts`、`sync-reliability-9.test.ts` の `[N4]` |
-| ID-F1 | 低〜中 | （ID-N1 (a) のレビュー）F1（push 応答の書き込みが着地しない）の後、公開 `LocalStateUpdater.commit` / `revert` が `commitIds` を `$unset` するため、確定済み ID レジストリが残った commit を ID で見つけられず再送した（二重適用）。例: `[A]` で F1 → `commit(C)` + `revert([C])` → push で A を再送、`[A, B]` の push(1) で F1 → `revert([B])` + `commit(C)`、F1 → `commit(C)` のみ | ✅ 修正: `commitIds` が揃っている場合、公開 `commit` は新しい legacy ID を `$push` し、公開 `revert` は除いた commit と同じ位置の ID を除く（他の commit の ID を保つ。§3）。揃っていない・無い場合だけ従来どおり `$unset`。テスト: `sync-reliability-9.test.ts` の `[ID-F1]` `[N1 (a)]` `[N2]`、`local-state-updater.characterization.test.ts`。残るもの: アプリが commits / `commitIds` を自分で書き換えて ID が外れた場合と、legacy ID の commit（公開 `commit` で加えた commit 自身など）の F1 は従来どおり再送する（§7。`[ID-F1]` の documented） |
+| N1 | Medium | If the follow-up pull after a stale push is itself stale (another VersionDiff arrived in the meantime), the confirmed commits stay removed without being pulled, and the application is not notified | ✅ Fixed: re-pull from the current versionId (up to 3 times in total). When the limit is reached or on failure, the commit is removed and an error is recorded with the push's tag (§7). Tests: `[N1] stale push: the follow-up pull is itself made stale by a VersionDiff` in `sync-reliability-4.test.ts` ("fixed (was BUG): the stale pull is retried from the current versionId; head == server with A applied once" and others), `[N1] retries exhausted` |
+| N2 | Medium to low | If the Entity is followed again with an old snapshot during a push, the success response is (correctly) discarded but no pull is done either, so a state older than the server remains until the next pull | ✅ Fixed: for a discarded success response, if the Entity is followed, the new lineage is caught up with a pull within the same dispatch (§7. Initially a single pull, changed in N2-R1 to re-pull up to 3 times in total when stale). Tests: `[N2] a discarded successful push response: the new lineage is caught up by a pull` in `sync-reliability-4.test.ts` (push / commitAndPush / pushAndCommit / repush, pull failure, following again once more, logout, and no pull on unfollow or failure responses) |
+| N2-R1 | Medium | (Review of the N1/N2 fix) N2's catch-up pull happens only once, so if it becomes stale due to a VersionDiff it is silently discarded and origin remains older than the server | ✅ Fixed: shares the same re-pull logic as N1 (`pullUntilApplied`, up to 3 times in total). When the limit is reached or on failure, an error with the push's tag (§7). Test: `[R1] the N2 catch-up pull is made stale by a VersionDiff` in `sync-reliability-5.test.ts` |
+| N2-R2 | Medium | (Same) If, while a push is in flight, there is a logout → setSession of another session → following again, the catch-up pull is sent with the new session's sessionId, and if it fails, an error with the pre-logout push's tag is recorded in the new session | ✅ Fixed: the epoch at send time is recorded, and once a logout / reset is crossed, no catch-up pull, N1 re-pull, or error recording is done (§7). Switching to another session without logout, or following again within the same session, catches up with the current session. Test: `[R2] the catch-up does not cross a logout / reset boundary` in `sync-reliability-5.test.ts`. The tests for following again after reset / logout in `sync-reliability-3.test.ts` were changed to "no catch-up pull" |
+| N2-R3 | Low | (Same) A failure of the subsequent pull is recorded with the push's tag as the pull's raw error and cannot be distinguished from a failure of the push itself (if the application re-commits, it is applied twice) | ✅ Fixed: keep `type` / `at` / shape, and make the message "Push succeeded, but the follow-up pull failed: …" (§7). Test: `[R3] a failed follow-up pull after a successful push is distinguishable` in `sync-reliability-5.test.ts` |
+| N2-R4 | Low | (Second review of the N1/N2 fix) If a push or subsequent pull rejects with `null` / `undefined`, creating the error throws. In N1, the commit remains and the operation the server already applied is resent and applied twice; in N2 and normal push failures, the dispatch rejects and the tag remains in `network.requests` | ✅ Fixed: normalize the rejection reason to an Error, and include the catch-up pull in exception handling (§7). Test: `[R4] a request that rejects with null / undefined` in `sync-reliability-5.test.ts` |
+| N3 | Low | Doing `phenyl/replace(saved state)` right after `phenyl/reset` restores in-flight commits, which are resent and applied twice on the server | ✅ Fixed (Phase 2, ADR-0007): the IDs of discarded success responses are recorded in the confirmed ID registry, and the next push removes the restored commits without sending and pulls (§7). Test: `[N3]` in `sync-reliability-7.test.ts` (Redux only; `phenyl/replace`). Remains when crossing an application restart (same kind as H7) |
+| N4 | Low | Even after following again, unreachedCommits and `isOnline: false` remain, and repush sends the new lineage's commits (the remainder of H8) | ✅ Fixed (Phase 2): follow / followAll / setSession / login (with a user) remove that Entity's entry. Entries became ID-based, and repush removes entries whose IDs are gone without sending (§7). `isOnline` is not per Entity, so it is not changed. Tests: `fixed (was BUG, N4): re-follow ...` in `sync-reliability-2.test.ts`, `[N4]` and `[H8]` in `sync-reliability-7.test.ts` |
+| N5 | Low | A successful delete response has no lineage check (it is unfollowed even if followed again while in flight) | Document as specified behavior and add tests |
+| — | Low | If an exception occurs on a malformed push response, commits already applied by the server remain and may be applied twice by a resend (same kind as H7) | ✅ Phase 6 (ADR-0012): with a server that deduplicates, the resend is sent with the same IDs and skipped. Malformed responses are not recorded in the registry (§7), as before |
+| F1 | Medium | If the write of a push response does not land (a downstream middleware throws, etc.), commits already applied by the server remain in the LocalState and are applied twice by the next push (§7) | ✅ Fixed (Phase 2): the IDs are recorded in the confirmed ID registry at the point the response is judged applicable (before the write), and the next push removes them without sending and pulls. Test: `fixed (was BUG, F1 residual)` in `sync-reliability-6.test.ts`. Remains when crossing an application restart |
+| ID-N1 | Medium | (Operation ID verification review) The "same ID, different operation" check that detects misaligned IDs used deep equal only, so a JSON copy of the LocalState (operations containing `undefined` values or Dates) contradicted its own IDs, and confirmed commits were resent (`phenyl/replace(JSON copy)` while a push was in flight, a JSON copy after F1; double application) | ✅ Fixed: (a) the public `LocalStateUpdater.commit` / `revert` `$unset` `commitIds` (the root cause of misalignment. From ID-F1 on, they keep the alignment of complete IDs and `$unset` only incomplete ones). (b) The check also treats operations as matching if they are deep equal between JSON copies (§3. If they cannot be turned into JSON, they remain a contradiction). Tests: `[N1]` in `sync-reliability-9.test.ts`, sync-core `entity-sync.ids.test.ts` |
+| ID-N2 | Medium to low | (Same) If a sent commit is no longer at the front due to a revert etc. while a push is in flight, it may be resent | Documented as unsupported (§7). With (a), rewriting via the public `LocalStateUpdater` falls back to the same judgment as before IDs were introduced (from ID-F1 on, the public `revert` on a state with complete IDs keeps the IDs, so reverting A while `[A, B]` is in flight removes B by ID). Test: `[N2]` in `sync-reliability-9.test.ts` (fixes the current behavior) |
+| ID-N3 | Low | (Same) If a subscriber throws during the write of a push response after the tag disappeared due to `phenyl/replace`, it is recorded with the push's tag with that exception's message as is, and cannot be distinguished from a push failure (if the application re-commits, it is applied twice) | ✅ Fixed: prefix the message with `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX` (§7). Test: `[R7]` in `sync-reliability-8.test.ts` |
+| ID-N4 | Low | (Same) The engine's in-memory records keep growing (the tag mapping for drop-pull failures, the number of Entities in the confirmed ID registry) | ✅ Fixed: the tag mapping is forgotten when the operation ends (for repush, when all entries end) and on logout / reset. The registry limits the number of Entities to 1000 (Entities with commits are not forgotten; §7). Tests: client `engine.test.ts` and `operation-ids.test.ts`, `[N4]` in `sync-reliability-9.test.ts` |
+| ID-F1 | Low to medium | (Review of ID-N1 (a)) After F1 (the write of a push response does not land), the public `LocalStateUpdater.commit` / `revert` `$unset` `commitIds`, so the confirmed ID registry could not find the remaining commit by ID and resent it (double application). Examples: F1 on `[A]` → `commit(C)` + `revert([C])` → push resends A; F1 on push(1) of `[A, B]` → `revert([B])` + `commit(C)`; F1 → `commit(C)` only | ✅ Fixed: when `commitIds` is complete, the public `commit` `$push`es a new legacy ID, and the public `revert` removes the ID at the same position as the removed commit (keeping the IDs of other commits; §3). Only when incomplete or missing are they `$unset` as before. Tests: `[ID-F1]` `[N1 (a)]` `[N2]` in `sync-reliability-9.test.ts`, `local-state-updater.characterization.test.ts`. What remains: when the application rewrites commits / `commitIds` itself and drops IDs, and F1 on commits with legacy IDs (such as commits added with the public `commit` themselves), they are resent as before (§7; documented in `[ID-F1]`) |
