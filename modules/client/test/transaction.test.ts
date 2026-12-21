@@ -258,6 +258,14 @@ describe("transaction", () => {
     expect(() => leaked!.get("note", "n")).toThrow(/closed/);
   });
 
+  it("SyncEngine.commitBatch with no commits writes nothing", async () => {
+    const { store, counts } = countingStore();
+    const client = await setUp({ store });
+    const before = { ...counts };
+    await (client as any).engine.commitBatch({ commits: [] });
+    expect(counts).toEqual(before);
+  });
+
   it("writes nothing for an empty transaction", async () => {
     const { store, counts } = countingStore();
     const client = await setUp({ store });
@@ -338,6 +346,28 @@ describe("transaction", () => {
     release();
     await expect(pending).rejects.toBeInstanceOf(TransactionAbortedError);
     expect(thrown).toMatchObject({ reason: "lineage" });
+  });
+
+  it("is refused (lineage) when its first touch comes after a reset (the session check)", async () => {
+    const client = await setUp();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const pending = client.transaction(async (tx) => {
+      // Nothing touched before the await: only the session tells.
+      await gate;
+      tx.commit({ entityName: "note", id: "n", operation: { $inc: { n: 1 } } });
+    });
+    client.reset();
+    await client.useEntities(["note"]);
+    await client.follow({
+      entityName: "note",
+      entity: { id: "n", body: "", n: 0 },
+      versionId: "vn",
+    });
+    const state = client.getState();
+    release();
+    await expect(pending).rejects.toMatchObject({ reason: "lineage" });
+    expect(client.getState()).toBe(state);
   });
 
   it("is refused (lineage) when a touched entity is followed again, not for an untouched one", async () => {
@@ -443,11 +473,23 @@ describe("transaction", () => {
     expect(applied.cause).toEqual(new Error("after"));
     expect(client.entity("note", "n").get()!.n).toBe(3);
 
+    // The landed batch is reported to the devtools as applied.
+    const events: DevtoolsEvent[] = [];
+    client.onDevtoolsEvent((e) => events.push(e));
+    await client.transaction(move).catch(() => {});
+    await flush();
+    expect(
+      events.filter((e) => e.type === "transaction").map((e: any) => e.phase)
+    ).toEqual(["applied"]);
+    events.length = 0;
+
     mode = "before";
     const notApplied = await client.transaction(move).catch((e) => e);
     expect(notApplied).toBeInstanceOf(TransactionWriteError);
     expect(notApplied.applied).toBe(false);
-    expect(client.entity("note", "n").get()!.n).toBe(3);
+    expect(client.entity("note", "n").get()!.n).toBe(6);
+    await flush();
+    expect(events.filter((e) => e.type === "transaction")).toEqual([]);
   });
 
   it("saves one snapshot that holds the whole batch", async () => {
@@ -589,6 +631,53 @@ describe("SyncEngine.commitBatch (the data-level primitive)", () => {
         ],
       })
     ).rejects.toMatchObject({ reason: "invalid" });
+  });
+});
+
+describe("commitBatch: operation ids the server already applied", () => {
+  it("refuses a caller-supplied id found in the confirmed-ids registry", async () => {
+    const env = await createSyncServer({ respondWithOperationIds: true });
+    const client = createClient<any>({ transport: env.controllable.client });
+    await client.useEntities([ENTITY]);
+    await client.follow({
+      entityName: ENTITY,
+      entity: env.inserted.entity,
+      versionId: env.inserted.versionId,
+    });
+    const engine = (client as any).engine;
+    const operationId = "caller-supplied-id-0000000000000000";
+    await engine.commitBatch({
+      commits: [
+        {
+          entityName: ENTITY,
+          id: env.id,
+          operation: { $inc: { n: 1 } },
+          operationId,
+        },
+      ],
+    });
+    const pushed = client.push({ entityName: ENTITY, id: env.id });
+    await flush();
+    await env.take("push").deliver();
+    await pushed;
+    expect(client.getState().entities[ENTITY][env.id].commitIds).toEqual([]);
+    const state = client.getState();
+    const error = await engine
+      .commitBatch({
+        commits: [
+          {
+            entityName: ENTITY,
+            id: env.id,
+            operation: { $inc: { n: 1 } },
+            operationId,
+          },
+        ],
+      })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TransactionAbortedError);
+    expect(error.reason).toBe("invalid");
+    expect(String(error.message)).toMatch(/already applied by the server/);
+    expect(client.getState()).toBe(state);
   });
 });
 
