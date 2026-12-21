@@ -72,8 +72,11 @@ const { value, commits, entities } = await client.transaction((tx) => {
 await Promise.all(entities.map((e) => client.push(e)));
 ```
 
-- The commits are applied once, when `fn` has settled. `fn` may be synchronous (applied before `transaction` returns) or async; the commits
-  are planned again on the state at that time, so changes made meanwhile (a pull, another commit) are kept, as if the commits were made at the end.
+- The commits are applied once, when `fn` has settled. `fn` may be synchronous (applied before `transaction` returns) or async; the recorded
+  operations are replayed on the state at that time, as if the commits were made at the end.
+- **No isolation.** An operation derived from a value read before an `await` (e.g. `$set: { n: tx.get(...).n + 1 }`) overwrites whatever changed
+  that value meanwhile (a pull bringing another client's `+100`), exactly as a plain `commit` would. Use commutative operators (`$inc`, `$push`, ...),
+  keep `fn` synchronous, or check the state again after the transaction has settled.
 - `tx.commit(payload)` takes the payload of `commit` and returns the commit's operation ID; it throws (and records nothing) when the entity is
   not followed or the operation does not apply. `tx.get(name, id)` reads the in-transaction view. `tx` is closed once `fn` has settled.
 - Nothing is applied (the state keeps its reference, nobody is notified) when `fn` throws or rejects (the transaction rejects with that error),

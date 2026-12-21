@@ -128,8 +128,13 @@ sufficient because nothing was computed earlier.
 - **When.** The batch is applied **exactly once, when the callback has settled** (returned, or its promise fulfilled).
   Nothing is written before. The commits recorded by `tx.commit` are *intents* (entity, operation, operation id); the
   sp2 operations written to the LocalState are planned again from the state at the end, so an await inside the callback
-  never writes a `head` computed before it (a pull or VersionDiff applied meanwhile is kept: the result is the same as N
-  `commit` calls made at the end of the callback).
+  never writes a `head` computed before it (a pull or VersionDiff applied meanwhile stays underneath: the result is the
+  same as N `commit` calls made at the end of the callback).
+- **No isolation.** The recorded operations are replayed as they are. An operation the callback derived from a value it
+  read before an await (e.g. a `$set` of `tx.get(...).n + 1`) overwrites whatever changed that value meanwhile (a pull
+  bringing another client's `+100`), exactly as a plain `commit` computed from a stale read does. Derive operations with
+  commutative operators (`$inc`, `$push`, ...), or keep the callback synchronous, or check the state again after the
+  transaction has settled.
 - **Failure** (nothing is applied, the state keeps its reference, no listener is called, nothing is persisted):
   - the callback throws or its promise rejects: `transaction` rejects with that error (when it rethrows the lineage
     abort thrown by `tx`, with that `TransactionAbortedError`);

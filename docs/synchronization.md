@@ -378,6 +378,9 @@ and `@phenylene/react`'s `transaction-hooks.test.tsx`):
   one at that time, with the same operation IDs. Every later rule (§3, the push / pull transitions, IDs, deduplication, conflicts) is that of ordinary commits.
 - Applied exactly once, when the callback has settled; nothing is written before. The commits recorded during an async callback are re-planned on the state
   at the end (no head computed before an await is ever written).
+- **No isolation**: the recorded operations are replayed as they are, so an operation derived from a value read before an await (a `$set` computed from
+  `tx.get`) overwrites a concurrent change of that value (e.g. another client's `+100` brought by a pull), as a plain commit would. Derive operations with
+  commutative operators (`$inc`, `$push`, ...), keep the callback synchronous, or re-check the state after the transaction has settled.
 - All or nothing: a callback that throws or rejects, a commit that no longer applies, or a renewed lineage writes nothing (same state reference, no notification).
 - Lineage guard: the session (epoch) is captured when the transaction starts and each entity's generation when the transaction first touches it
   (`tx.commit` / `tx.get`). A logout / reset, or a follow again / unfollow / delete of a touched entity, before the end refuses the whole transaction.
