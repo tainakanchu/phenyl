@@ -355,6 +355,11 @@ its entities or for **none**. Nothing here is implemented; the local API above r
   entity. Keeping the grouping across restarts needs a new LocalState field (a persisted-format change, ADR-0014),
   which is out of scope for a first version.
 
+Open points to verify when this is implemented (from review):
+
+- The assumption that a concurrent single-entity push fails and retries while a batch transaction holds that entity's lock must be tested against a real replica set: a non-transactional write normally waits for the transaction instead of failing.
+- `withTransaction` retries for about 120 seconds in total. That budget must fit the client's request timeout (`requestTimeoutMs`, ADR-0009); otherwise the client can give up and mark the push `unknown` while the server is still retrying. Bound the retries on the server side or align the two.
+
 ### Risks and size
 
 - Risks: MongoDB deployments without a replica set (refused, so atomic push is unavailable there); threading a session
