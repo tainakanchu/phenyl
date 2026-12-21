@@ -1,5 +1,5 @@
 {
-  description = "Phenyl development environment (Node.js, pnpm, MongoDB for the @phenyl/mongodb tests)";
+  description = "Phenyl development environment (Node.js, pnpm, MongoDB for the @phenylene/mongodb tests)";
 
   # The channel tarball is used instead of `github:NixOS/nixpkgs` so the flake
   # can also be locked and fetched where only plain HTTPS is available.
@@ -27,7 +27,7 @@
           )
         );
 
-      # Older MongoDB release series for testing @phenyl/mongodb against the
+      # Older MongoDB release series for testing @phenylene/mongodb against the
       # server versions MongoDB Atlas runs (see docs/adr/0013). nixpkgs only
       # carries the newest series (pkgs.mongodb-ce), so these reuse its
       # derivation with the official binaries from fastdl.mongodb.org. The

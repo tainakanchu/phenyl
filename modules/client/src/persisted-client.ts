@@ -1,4 +1,4 @@
-import { GeneralTypeMap } from "@phenyl/interfaces";
+import { GeneralTypeMap } from "@phenylene/interfaces";
 import { ClientOptions, createClient, PhenylClient } from "./client.js";
 import {
   createPersistence,

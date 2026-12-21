@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/websocket-server",
+  "name": "@phenylene/websocket-server",
   "version": "4.2.0",
   "description": "",
   "repository": "https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-websocket-server",
@@ -54,8 +54,8 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "ws": "^7.5.15"
   },
   "devDependencies": {

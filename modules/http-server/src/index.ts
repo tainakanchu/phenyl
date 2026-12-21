@@ -2,10 +2,10 @@ import {
   EncodedHttpResponse,
   HttpMethod,
   GeneralServerParams,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import http, { IncomingMessage, ServerResponse } from "http";
 
-import { ServerLogic, UncheckedHttpRequest } from "@phenyl/http-rules";
+import { ServerLogic, UncheckedHttpRequest } from "@phenylene/http-rules";
 import https from "https";
 import url from "url";
 

@@ -6,7 +6,7 @@ export default mergeConfig(
   shared,
   defineProject({
     test: {
-      name: "@phenyl/devtools (React)",
+      name: "@phenylene/devtools (React)",
       environment: "happy-dom",
       include: ["test/**/*.test.tsx"],
       // The shared include (`**/*.test.ts`) is merged in: those run with

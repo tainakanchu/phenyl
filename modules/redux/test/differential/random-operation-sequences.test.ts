@@ -87,7 +87,7 @@ import {
   normalizeForComparison,
 } from "../../../client/test/sync-env";
 import { applyMiddleware, combineReducers, createStore } from "redux";
-import { isPushResultUnknownError } from "@phenyl/client";
+import { isPushResultUnknownError } from "@phenylene/sync-client";
 import { ActionCreator, createRedux, LocalStateFinder } from "../../src";
 import { createFrontEnd, FrontEnd } from "../sync-helper";
 import { createMiddleware as createLegacyMiddleware } from "./legacy/legacy-middleware";

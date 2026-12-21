@@ -1,7 +1,7 @@
 /**
  * `createInMemoryTransport`: a `PhenylRestApi` in the same process, reached
  * with the HTTP encoding and a JSON round-trip. Its equivalence with
- * `PhenylHttpClient` over a real HTTP server is tested in `@phenyl/redux`
+ * `PhenylHttpClient` over a real HTTP server is tested in `@phenylene/redux`
  * (`test/integration/transport-equivalence.test.ts`), which has the HTTP
  * packages as devDependencies.
  */
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("createInMemoryTransport", () => {
-  it("is exported from the entry @phenyl/client/in-memory only", () => {
+  it("is exported from the entry @phenylene/sync-client/in-memory only", () => {
     expect("createInMemoryTransport" in root).toBe(false);
     expect("PhenylInMemoryTransport" in root).toBe(false);
   });

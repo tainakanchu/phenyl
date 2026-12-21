@@ -9,7 +9,7 @@ import {
   PullActionPayloadOf,
   PushActionPayloadOf,
   ResponseEntityOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { LocalStateFinder } from "./local-state-finder.js";
 
 /**
@@ -46,7 +46,7 @@ export interface EntityHandle<
 /**
  * What the entity handles read and call: the LocalState and its
  * subscription, and the client's operations. Both `PhenylClient` and the
- * Redux-backed client of `@phenyl/redux` give their own.
+ * Redux-backed client of `@phenylene/redux` give their own.
  */
 export interface EntityHandleTarget<TM extends GeneralTypeMap> {
   getState(): LocalStateOf<TM>;

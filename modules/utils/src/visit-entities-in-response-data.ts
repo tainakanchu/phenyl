@@ -1,5 +1,5 @@
 import { $bind, update } from "sp2";
-import { Entity, GeneralResponseData } from "@phenyl/interfaces";
+import { Entity, GeneralResponseData } from "@phenylene/interfaces";
 
 export type EntityVisitor = (entity: Entity) => Entity;
 

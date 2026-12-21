@@ -1,5 +1,5 @@
 /**
- * Small helpers that connect the Redux LocalState to `@phenyl/sync-core`.
+ * Small helpers that connect the Redux LocalState to `@phenylene/sync-core`.
  *
  * `LocalEntityInfo` (interfaces) and `EntitySyncState` (sync-core) have the
  * same shape; the only difference is `versionId`, which sync-core types as
@@ -9,8 +9,8 @@
  * `toLocalEntityInfo` does not introduce new values.
  */
 import { createDocumentPath, GeneralUpdateOperation } from "sp2";
-import { Entity, LocalEntityInfo, VersionDiff } from "@phenyl/interfaces";
-import { EntitySyncState, VersionDiffInput } from "@phenyl/sync-core";
+import { Entity, LocalEntityInfo, VersionDiff } from "@phenylene/interfaces";
+import { EntitySyncState, VersionDiffInput } from "@phenylene/sync-core";
 
 export function toSyncState<E extends Entity>(
   info: LocalEntityInfo<E>
@@ -63,7 +63,7 @@ export function originChangeToOperation<E extends Entity>(
 }
 
 /**
- * `VersionDiff` of `@phenyl/interfaces` does not declare `operation`, but
+ * `VersionDiff` of `@phenylene/interfaces` does not declare `operation`, but
  * servers broadcasting diffs (e.g. `updateMulti`) attach it. Read it without
  * widening the interface.
  */

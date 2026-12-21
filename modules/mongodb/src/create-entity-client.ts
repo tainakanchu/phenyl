@@ -1,9 +1,9 @@
 import {
   PhenylEntityClient,
   PhenylEntityClientOptions,
-} from "@phenyl/central-state";
+} from "@phenylene/central-state";
 
-import { GeneralEntityMap } from "@phenyl/interfaces";
+import { GeneralEntityMap } from "@phenylene/interfaces";
 import { MongoDbConnection } from "./connection.js";
 import { PhenylMongoDbClient } from "./mongodb-client.js";
 

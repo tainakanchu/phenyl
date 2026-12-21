@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/http-client",
+  "name": "@phenylene/http-client",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -54,15 +54,15 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/http-rules": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/http-rules": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "cross-fetch": "^3.2.0"
   },
   "devDependencies": {
-    "@phenyl/http-server": "workspace:^",
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/http-server": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@types/node": "^20.19.0"
   },
   "publishConfig": {

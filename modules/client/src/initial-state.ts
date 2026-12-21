@@ -3,11 +3,11 @@ import {
   EntityRestInfoMapOf,
   LocalEntityState,
   LocalStateOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 /**
  * The empty LocalState: no entity, no unreached commit, online. Shared by the
- * standalone store of this package and the reducer of `@phenyl/redux`
+ * standalone store of this package and the reducer of `@phenylene/redux`
  * (`phenyl/reset`), so both front-ends start from and reset to the same state.
  */
 export function createInitialState<

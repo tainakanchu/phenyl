@@ -5,7 +5,7 @@ export default mergeConfig(
   shared,
   defineProject({
     test: {
-      name: "@phenyl/memory-db",
+      name: "@phenylene/memory-db",
     },
   })
 );

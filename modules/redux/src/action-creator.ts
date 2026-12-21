@@ -1,5 +1,5 @@
 import { GeneralUpdateOperation } from "sp2";
-import { randomStringWithTimeStamp } from "@phenyl/utils";
+import { randomStringWithTimeStamp } from "@phenylene/utils";
 import {
   AssignAction,
   CommitAction,
@@ -40,7 +40,7 @@ import {
   LogoutActionOf,
   PatchAction,
   VersionDiff,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 export class ActionCreator<TM extends GeneralTypeMap> {
   replace(state: LocalStateOf<TM>): ReplaceActionOf<TM> {
@@ -267,7 +267,7 @@ export class ActionCreator<TM extends GeneralTypeMap> {
 
   /**
    * The explicit exit from an unknown push / delete of the entity
-   * (ADR-0009; see `SyncEngine.resolveUnknown` of `@phenyl/client`).
+   * (ADR-0009; see `SyncEngine.resolveUnknown` of `@phenylene/sync-client`).
    */
   resolveUnknown<EN extends string>(
     payload: { entityName: EN; id: string },

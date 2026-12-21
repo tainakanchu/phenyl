@@ -6,9 +6,9 @@
  * rewritten request.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import PhenylRestApi from "@phenyl/rest-api";
-import { GeneralEntityClient } from "@phenyl/interfaces";
-import { writeResultOf } from "@phenyl/utils";
+import PhenylRestApi from "@phenylene/rest-api";
+import { GeneralEntityClient } from "@phenylene/interfaces";
+import { writeResultOf } from "@phenylene/utils";
 import { StandardUserDefinition } from "../src";
 
 export type ScenarioDb = {

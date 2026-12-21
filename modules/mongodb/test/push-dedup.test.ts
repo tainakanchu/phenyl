@@ -3,7 +3,7 @@
  * mongodb: the same cases as `modules/memory-db/test/push-dedup.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { writeResultOf } from "@phenyl/utils";
+import { writeResultOf } from "@phenylene/utils";
 import { MongoDbConnection, connect } from "../src/connection";
 import {
   PhenylMongoDbEntityClient,

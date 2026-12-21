@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/redux",
+  "name": "@phenylene/redux",
   "version": "4.2.0",
   "description": "phenyl wrapper for redux",
   "repository": "https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-redux",
@@ -55,18 +55,18 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/client": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/sync-client": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/http-client": "workspace:^",
-    "@phenyl/http-server": "workspace:^",
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
-    "@phenyl/standards": "workspace:^",
-    "@phenyl/sync-core": "workspace:^",
+    "@phenylene/http-client": "workspace:^",
+    "@phenylene/http-server": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
+    "@phenylene/standards": "workspace:^",
+    "@phenylene/sync-core": "workspace:^",
     "@reduxjs/toolkit": "^1.9.7",
     "@types/node": "^20.19.0",
     "@types/sinon": "^22.0.2",

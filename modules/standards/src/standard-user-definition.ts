@@ -1,5 +1,5 @@
 import powerCryptImport from "power-crypt";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 
 import { encryptPasswordInRequestData } from "./encrypt-password-in-request-data.js";
 import {
@@ -15,7 +15,7 @@ import {
   GeneralUserEntityResponseData,
   GeneralEntityClient,
   GeneralLoginCommand,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { EncryptFunction } from "./decls.js";
 

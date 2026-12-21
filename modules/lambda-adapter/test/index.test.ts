@@ -3,7 +3,7 @@ import {
   GeneralRequestData,
   GeneralRestApiHandler,
   ServerParams,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { createLambdaHandler, LambdaEvent } from "../src/index";
 
 /**

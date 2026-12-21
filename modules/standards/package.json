@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/standards",
+  "name": "@phenylene/standards",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -55,16 +55,16 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "power-crypt": "^0.2.2",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/http-client": "workspace:^",
-    "@phenyl/http-server": "workspace:^",
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/http-client": "workspace:^",
+    "@phenylene/http-server": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@types/node": "^20.19.0"
   },
   "publishConfig": {

@@ -1,10 +1,10 @@
-import { ServerLogic, UncheckedHttpRequest } from "@phenyl/http-rules";
+import { ServerLogic, UncheckedHttpRequest } from "@phenylene/http-rules";
 
 import {
   HttpMethod,
   QueryStringParams,
   ServerParams,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 export type LambdaCallback = (err?: Error | null, result?: any) => void;
 export type LambdaHandler = (

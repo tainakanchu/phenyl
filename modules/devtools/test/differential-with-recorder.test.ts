@@ -1,5 +1,5 @@
 /**
- * The random operation sequences of `@phenyl/redux` (fast-check; the
+ * The random operation sequences of `@phenylene/redux` (fast-check; the
  * front-ends must agree step by step, and the invariants hold) with a
  * recorder on every client front-end (see harness-instrumentation.ts).
  */

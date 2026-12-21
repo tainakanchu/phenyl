@@ -1,3 +1,3 @@
-// Moved to @phenyl/client; re-exported here so that the API of @phenyl/redux
+// Moved to @phenylene/sync-client; re-exported here so that the API of @phenylene/redux
 // (and this module path) stays the same.
-export { LocalStateFinder } from "@phenyl/client";
+export { LocalStateFinder } from "@phenylene/sync-client";

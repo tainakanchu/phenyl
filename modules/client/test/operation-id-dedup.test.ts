@@ -1,5 +1,5 @@
 /**
- * Operation ids on the wire (ADR-0012): `@phenyl/client` sends the trusted
+ * Operation ids on the wire (ADR-0012): `@phenylene/sync-client` sends the trusted
  * operation ids of a push as `PushCommand.operationIds`, and, once the
  * server has proven that it deduplicates (`appliedOperationIds` in a push
  * result), resends a push of unknown result instead of blocking the entity.
@@ -13,8 +13,8 @@ import {
   createLocalStore,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
 } from "../src";
-import { createServerError, markWriteResult } from "@phenyl/utils";
-import PhenylRestApi from "@phenyl/rest-api";
+import { createServerError, markWriteResult } from "@phenylene/utils";
+import PhenylRestApi from "@phenylene/rest-api";
 import {
   createControllableClient,
   createSyncServer,

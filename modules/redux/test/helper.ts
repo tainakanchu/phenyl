@@ -1,9 +1,9 @@
 import http from "http";
 import { AddressInfo } from "net";
 import { createStore, combineReducers, applyMiddleware } from "redux";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylHttpClient from "@phenyl/http-client";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylHttpClient from "@phenylene/http-client";
 import {
   GeneralTypeMap,
   ActionWithTypeMap,
@@ -11,8 +11,8 @@ import {
   AuthCommandMapOf,
   ResponseEntityMapOf,
 } from "../../interfaces";
-import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
-import { StandardUserDefinition } from "@phenyl/standards";
+import { createEntityClient as createMemoryClient } from "@phenylene/memory-db";
+import { StandardUserDefinition } from "@phenylene/standards";
 import { createRedux } from "../src";
 
 const HTTP_CLIENT_URL = `http://localhost`;

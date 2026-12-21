@@ -1,14 +1,14 @@
 /**
  * `classifySyncFailure` (ADR-0015) and the in-memory conflict registry
  * (`SyncEventHub`). Engine scenarios over the in-memory server are in
- * `@phenyl/redux`'s `test/spec/conflicts.test.ts` (both front-ends).
+ * `@phenylene/redux`'s `test/spec/conflicts.test.ts` (both front-ends).
  */
 import { describe, expect, it, vi } from "vitest";
 import {
   createLocalError,
   createServerError,
   markedServerErrorJSON,
-} from "@phenyl/utils";
+} from "@phenylene/utils";
 import { classifySyncFailure, summarizeSyncError } from "../src";
 import { SyncEventHub } from "../src/sync-events";
 import {

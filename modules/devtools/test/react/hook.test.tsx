@@ -1,14 +1,14 @@
 /// <reference types="node" />
 /**
- * `usePhenylDevtools` (`@phenyl/devtools/react`) and `PhenylDevtoolsPanel`
- * (`@phenyl/devtools/web`) over a recorder of a real client (in-memory
+ * `usePhenylDevtools` (`@phenylene/devtools/react`) and `PhenylDevtoolsPanel`
+ * (`@phenylene/devtools/web`) over a recorder of a real client (in-memory
  * server). The setup fails any test that makes React log an error (e.g. a
  * `getSnapshot` that is not cached).
  */
 import { describe, expect, it } from "vitest";
 import { StrictMode, version } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { createClient } from "@phenyl/client";
+import { createClient } from "@phenylene/sync-client";
 import { createSyncServer, ENTITY, flush } from "../../../client/test/sync-env";
 import { createSyncRecorder, SyncRecorder } from "../../src";
 import { usePhenylDevtools } from "../../src/react";

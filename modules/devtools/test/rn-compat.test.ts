@@ -1,7 +1,7 @@
 /// <reference types="node" />
 /**
- * React Native compatibility of the non-web entries (`@phenyl/devtools`,
- * `@phenyl/devtools/react`): no DOM API and no react-dom in their sources
+ * React Native compatibility of the non-web entries (`@phenylene/devtools`,
+ * `@phenylene/devtools/react`): no DOM API and no react-dom in their sources
  * (only `src/web.tsx` may use them), and the only access to a host global
  * is the guarded lookup of the Redux DevTools extension. The build compiles
  * src with `lib: ["ES2022"]` and no DOM types (tsconfig.build.json).

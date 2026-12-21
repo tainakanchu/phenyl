@@ -90,8 +90,8 @@ jobs:
           cache: pnpm
       - run: node -v && pnpm -v
       - run: pnpm install --frozen-lockfile
-      # @phenyl/mongodb runs in the Nix job below, against the flake's mongod
-      - run: pnpm turbo run test --filter='!@phenyl/mongodb'
+      # @phenylene/mongodb runs in the Nix job below, against the flake's mongod
+      - run: pnpm turbo run test --filter='!@phenylene/mongodb'
 
   test-mongodb:
     # Same toolchain as local development: Node.js, pnpm and MongoDB
@@ -100,7 +100,7 @@ jobs:
     # One job per MongoDB release series (ADR-0013): 6.0, 7.0 and 8.0 are
     # the series MongoDB Atlas runs or ran, 8.3 is nixpkgs' mongodb-ce (the
     # default dev shell).
-    name: test (@phenyl/mongodb, MongoDB ${{ matrix.mongodb }}, Nix)
+    name: test (@phenylene/mongodb, MongoDB ${{ matrix.mongodb }}, Nix)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -137,4 +137,4 @@ jobs:
       # shell's (PHENYL_EXPECTED_MONGODB_VERSION).
       - run: nix develop .#${{ matrix.shell }} --command bash -c 'node -v && pnpm -v && mongod --version | head -1'
       - run: nix develop .#${{ matrix.shell }} --command pnpm install --frozen-lockfile
-      - run: nix develop .#${{ matrix.shell }} --command pnpm turbo run test --filter=@phenyl/mongodb
+      - run: nix develop .#${{ matrix.shell }} --command pnpm turbo run test --filter=@phenylene/mongodb

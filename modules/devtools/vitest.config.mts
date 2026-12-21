@@ -10,7 +10,7 @@ export default mergeConfig(
   shared,
   defineProject({
     test: {
-      name: "@phenyl/devtools",
+      name: "@phenylene/devtools",
       include: ["test/**/*.test.ts"],
     },
   })

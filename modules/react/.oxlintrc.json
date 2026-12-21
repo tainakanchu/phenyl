@@ -21,7 +21,7 @@
             "paths": [
               {
                 "name": "react-dom",
-                "message": "@phenyl/react must run on React Native: no react-dom in src."
+                "message": "@phenylene/react must run on React Native: no react-dom in src."
               }
             ],
             "patterns": [
@@ -29,7 +29,7 @@
                 "group": [
                   "react-dom/*"
                 ],
-                "message": "@phenyl/react must run on React Native: no react-dom in src."
+                "message": "@phenylene/react must run on React Native: no react-dom in src."
               }
             ]
           }
@@ -44,11 +44,11 @@
           "location",
           {
             "name": "globalThis",
-            "message": "@phenyl/react must run on React Native: no host globals in src (e.g. globalThis.window / globalThis.location)."
+            "message": "@phenylene/react must run on React Native: no host globals in src (e.g. globalThis.window / globalThis.location)."
           },
           {
             "name": "self",
-            "message": "@phenyl/react must run on React Native: no host globals in src (e.g. self.document)."
+            "message": "@phenylene/react must run on React Native: no host globals in src (e.g. self.document)."
           }
         ]
       }

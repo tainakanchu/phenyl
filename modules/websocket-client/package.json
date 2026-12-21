@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/websocket-client",
+  "name": "@phenylene/websocket-client",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -56,8 +56,8 @@
     "watch": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "ws": "^7.5.15"
   },
   "devDependencies": {

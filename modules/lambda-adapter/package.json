@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/lambda-adapter",
+  "name": "@phenylene/lambda-adapter",
   "version": "4.2.0",
   "description": "Adapter for AWS lambda",
   "repository": "phenyl-js/phenyl",
@@ -56,8 +56,8 @@
     "watch": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
-    "@phenyl/http-rules": "workspace:^",
-    "@phenyl/interfaces": "workspace:^"
+    "@phenylene/http-rules": "workspace:^",
+    "@phenylene/interfaces": "workspace:^"
   },
   "devDependencies": {},
   "publishConfig": {

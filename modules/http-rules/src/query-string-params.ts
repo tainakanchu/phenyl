@@ -1,5 +1,5 @@
-import { EncodedHttpRequest, QueryStringParams } from "@phenyl/interfaces";
-import { createServerError } from "@phenyl/utils";
+import { EncodedHttpRequest, QueryStringParams } from "@phenylene/interfaces";
+import { createServerError } from "@phenylene/utils";
 
 /**
  * An EncodedHttpRequest whose query string params are as an HTTP framework

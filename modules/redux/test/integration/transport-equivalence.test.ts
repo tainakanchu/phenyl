@@ -1,6 +1,6 @@
 /**
- * The transports of `@phenyl/client`:
- * - `PhenylHttpClient` (`@phenyl/http-client`) is a `SyncTransport` as it is
+ * The transports of `@phenylene/sync-client`:
+ * - `PhenylHttpClient` (`@phenylene/http-client`) is a `SyncTransport` as it is
  *   (type-checked by `tsc --noEmit`, see the first test).
  * - `createInMemoryTransport` behaves like `PhenylHttpClient` over a real
  *   HTTP server: the same scenario of push / pull / login / logout / delete
@@ -10,17 +10,17 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import http from "http";
-import PhenylHttpClient from "@phenyl/http-client";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
-import { StandardUserDefinition } from "@phenyl/standards";
-import { GeneralTypeMap, RestApiClient } from "@phenyl/interfaces";
-import { SyncTransport } from "@phenyl/client";
+import PhenylHttpClient from "@phenylene/http-client";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import { createEntityClient as createMemoryClient } from "@phenylene/memory-db";
+import { StandardUserDefinition } from "@phenylene/standards";
+import { GeneralTypeMap, RestApiClient } from "@phenylene/interfaces";
+import { SyncTransport } from "@phenylene/sync-client";
 import {
   createInMemoryTransport,
   PhenylInMemoryTransport,
-} from "@phenyl/client/in-memory";
+} from "@phenylene/sync-client/in-memory";
 import { normalizeForComparison } from "../../../client/test/sync-env";
 import { listenOnEphemeralPort } from "../helper";
 

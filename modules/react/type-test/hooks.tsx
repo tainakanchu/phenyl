@@ -1,10 +1,14 @@
 /**
  * Type tests, checked by `tsc --noEmit` (`type-check`); never executed.
  */
-import { createClient, createLocalStore } from "@phenyl/client";
-import type { EntityHandle, PhenylClient, SyncTransport } from "@phenyl/client";
-import type { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
-import { createReduxPhenylClient } from "@phenyl/redux";
+import { createClient, createLocalStore } from "@phenylene/sync-client";
+import type {
+  EntityHandle,
+  PhenylClient,
+  SyncTransport,
+} from "@phenylene/sync-client";
+import type { GeneralTypeMap, LocalStateOf } from "@phenylene/interfaces";
+import { createReduxPhenylClient } from "@phenylene/redux";
 import type { Store as ReduxStore } from "redux";
 import {
   createPhenylHooks,
@@ -47,7 +51,7 @@ const plain: PhenylReactClient<TM> = {
 };
 void plain;
 
-// The Redux-backed client of @phenyl/redux (ADR-0011) satisfies it too, and
+// The Redux-backed client of @phenylene/redux (ADR-0011) satisfies it too, and
 // has the whole public API of PhenylClient (the outcome methods and
 // resolveUnknown that usePush / useDelete / useResolveUnknown call).
 declare const reduxStore: ReduxStore<any>;

@@ -1,7 +1,7 @@
 {
-  "name": "@phenyl/react",
+  "name": "@phenylene/react",
   "version": "4.2.0",
-  "description": "React hooks for @phenyl/client: subscribe to the local state and run explicit network operations.",
+  "description": "React hooks for @phenylene/sync-client: subscribe to the local state and run explicit network operations.",
   "repository": "phenyl-js/phenyl",
   "license": "Apache-2.0",
   "engines": {
@@ -48,21 +48,21 @@
     "clean": "rm -rf lib",
     "lint": "oxlint -c .oxlintrc.json src test type-test",
     "test": "vitest run && vitest run -c vitest.redux.config.mts",
-    "test:react18": "pnpm --filter @phenyl/react-react18-tests test",
+    "test:react18": "pnpm --filter @phenylene/react-react18-tests test",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/client": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
+    "@phenylene/sync-client": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
     "sp2": "^1.6.3"
   },
   "peerDependencies": {
     "react": ">=18"
   },
   "devDependencies": {
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/redux": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/redux": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^20.19.0",

@@ -1,5 +1,5 @@
 import { GeneralUpdateOperation, update } from "sp2";
-import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import { GeneralTypeMap, LocalStateOf } from "@phenylene/interfaces";
 import { createInitialState } from "./initial-state.js";
 
 /**
@@ -18,7 +18,7 @@ export interface Store<S> {
 
 /**
  * The store the standalone client writes to. Writes are expressed as sp2
- * operations on the LocalState (the same operations `@phenyl/redux` dispatches
+ * operations on the LocalState (the same operations `@phenylene/redux` dispatches
  * as `phenyl/assign`), see ADR-0008.
  */
 export interface LocalStore<TM extends GeneralTypeMap> extends Store<

@@ -643,7 +643,7 @@ describe("middlewareHandler", () => {
                 id: insertedPatient.entity.id,
                 // No password: the operations the push returns (the
                 // afterEach's $set of plainPatient) come without it, as
-                // entities do (@phenyl/standards, D47). They used to carry
+                // entities do (@phenylene/standards, D47). They used to carry
                 // its hash.
               },
               versionId: originPatient.versionId,
@@ -846,7 +846,7 @@ describe("middlewareHandler", () => {
                 id: insertedPatient.entity.id,
                 // No password: the operations the push returns (the
                 // afterEach's $set of plainPatient) come without it, as
-                // entities do (@phenyl/standards, D47). They used to carry
+                // entities do (@phenylene/standards, D47). They used to carry
                 // its hash.
               },
               versionId: originPatient.versionId,

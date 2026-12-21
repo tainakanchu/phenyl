@@ -5,7 +5,7 @@ import {
   PhenylMemoryDbEntityClient,
 } from "../src/create-entity-client";
 import { update } from "sp2";
-import type { EntityWithMetaInfo } from "@phenyl/interfaces";
+import type { EntityWithMetaInfo } from "@phenylene/interfaces";
 
 function range(n: number, start: number) {
   return Array.from(Array(n + start).keys()).slice(start);

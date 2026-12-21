@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { GeneralResponseData } from "@phenyl/interfaces";
+import { GeneralResponseData } from "@phenylene/interfaces";
 import getStatusCode from "../src/get-status-code";
 import encodeResponse from "../src/encode-response";
 
 // Every insert method creates entities and answers 201 Created (D35: before
 // Phase 5, insertOne / insertMulti answered 200). encodeResponse is what
 // ServerLogic returns, so this is also the status of createPhenylMiddleware,
-// @phenyl/http-server and @phenyl/lambda-adapter.
+// @phenylene/http-server and @phenylene/lambda-adapter.
 describe("getStatusCode", () => {
   const created: GeneralResponseData[] = [
     { type: "insertOne", payload: { n: 1, versionId: "v1" } },

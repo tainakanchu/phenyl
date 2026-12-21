@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/utils",
+  "name": "@phenylene/utils",
   "version": "4.1.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -56,7 +56,7 @@
     "watch": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
-    "@phenyl/interfaces": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
     "sp2": "^1.6.3"
   },
   "devDependencies": {

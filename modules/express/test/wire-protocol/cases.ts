@@ -4,7 +4,7 @@
  * sent in order to one server. The seed and the functional group are in
  * harness.ts; the expected exchanges are in expected.ts.
  */
-import { GeneralRequestData } from "@phenyl/interfaces";
+import { GeneralRequestData } from "@phenylene/interfaces";
 import { ServerOptions, WireRequest } from "./harness";
 
 export type Step = { reqData: GeneralRequestData } | { raw: WireRequest };

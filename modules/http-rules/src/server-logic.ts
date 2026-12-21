@@ -8,8 +8,8 @@ import {
   GeneralRestApiHandler,
   GeneralServerParams,
   GeneralRestApiClient,
-} from "@phenyl/interfaces";
-import { createDirectClient, createServerError } from "@phenyl/utils";
+} from "@phenylene/interfaces";
+import { createDirectClient, createServerError } from "@phenylene/utils";
 
 import decodeRequest from "./decode-request.js";
 import encodeResponse from "./encode-response.js";

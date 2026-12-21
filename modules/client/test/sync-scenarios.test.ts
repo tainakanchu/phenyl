@@ -1,6 +1,6 @@
 /**
  * A few sync scenarios through `createClient` over the real in-memory server
- * (`./sync-env`). The full H/N/R scenario suites run in `@phenyl/redux`
+ * (`./sync-env`). The full H/N/R scenario suites run in `@phenylene/redux`
  * through both its Redux adapter and `createClient`, comparing the outcomes
  * (`modules/redux/test/sync-helper.ts`).
  */

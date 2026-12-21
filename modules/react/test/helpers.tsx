@@ -3,8 +3,8 @@
  * hooks are given), chosen by the environment variable
  * `PHENYL_REACT_FRONT_END` (set by vitest.redux.config.mts):
  *
- * - "client" (default): `createClient` of `@phenyl/client`;
- * - "redux": `createReduxPhenylClient` of `@phenyl/redux` over a Redux store
+ * - "client" (default): `createClient` of `@phenylene/sync-client`;
+ * - "redux": `createReduxPhenylClient` of `@phenylene/redux` over a Redux store
  *   with the phenyl middleware (and an unrelated reducer), ADR-0011.
  *
  * Tests create their clients with `createFrontEndClient` (or
@@ -13,14 +13,14 @@
 import type { ReactNode } from "react";
 import { applyMiddleware, combineReducers, createStore } from "redux";
 import type { AnyAction, Store } from "redux";
-import { createClient, createLocalStore } from "@phenyl/client";
+import { createClient, createLocalStore } from "@phenylene/sync-client";
 import type {
   ClientOptions,
   PhenylClient,
   SyncTransport,
-} from "@phenyl/client";
-import { createRedux, createReduxPhenylClient } from "@phenyl/redux";
-import type { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+} from "@phenylene/sync-client";
+import { createRedux, createReduxPhenylClient } from "@phenylene/redux";
+import type { GeneralTypeMap, LocalStateOf } from "@phenylene/interfaces";
 import { createPhenylHooks } from "../src";
 
 export type FrontEnd = "client" | "redux";
@@ -33,7 +33,7 @@ export const FRONT_END: FrontEnd =
 
 /**
  * The public API of `PhenylClient` (without its private members), which
- * `ReduxPhenylClient` of `@phenyl/redux` also has (type test in
+ * `ReduxPhenylClient` of `@phenylene/redux` also has (type test in
  * type-test/hooks.tsx).
  */
 export type TestClient<TM extends GeneralTypeMap> = Pick<

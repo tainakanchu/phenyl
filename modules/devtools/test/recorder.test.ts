@@ -12,14 +12,14 @@ import {
   combineReducers,
   createStore,
 } from "redux";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 import {
   createClient,
   createInMemoryPersistenceAdapter,
   createPersistedClient,
   createPersistence,
-} from "@phenyl/client";
-import { createRedux, createReduxPhenylClient } from "@phenyl/redux";
+} from "@phenylene/sync-client";
+import { createRedux, createReduxPhenylClient } from "@phenylene/redux";
 import {
   createSyncServer,
   ENTITY,

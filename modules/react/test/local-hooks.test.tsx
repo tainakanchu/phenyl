@@ -6,7 +6,7 @@ import {
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
   PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX,
   REQUEST_TIMEOUT_ERROR_PREFIX,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import { shallowEqual, syncErrorKind, usePhenylClient } from "../src";
 import {
   alice,
@@ -395,7 +395,7 @@ describe("useSyncStatus", () => {
     consoleMessages.length = 0;
   });
 
-  it("classifies the errors by the prefixes of @phenyl/client", () => {
+  it("classifies the errors by the prefixes of @phenylene/sync-client", () => {
     expect(syncErrorKind(undefined)).toBeUndefined();
     const kind = (prefix: string) => syncErrorKind({ message: `${prefix}x` });
     expect(kind(FOLLOW_UP_PULL_ERROR_PREFIX)).toBe("followUpPull");

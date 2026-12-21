@@ -54,7 +54,7 @@ import {
   CustomCommandExtraParamsOf,
   EntityExtraResultOf,
   CustomQueryExtraResultOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { errorOfResponsePayload } from "./write-result.js";
 

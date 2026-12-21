@@ -29,14 +29,14 @@ import {
   SingleQueryResult,
   WhereQuery,
   GeneralAuthCommandMap,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { GeneralUpdateOperation, mergeUpdateOperations } from "sp2";
 import {
   assertValidOperationIds,
   createServerError,
   markWriteResult,
-} from "@phenyl/utils";
+} from "@phenylene/utils";
 import {
   PhenylSessionClient,
   PhenylSessionEntityMap,
@@ -77,7 +77,7 @@ async function exponentialBackOff<R>(
  * The error of a push that failed after its operations may have been
  * written (ending the transaction failed, or the rollback failed):
  * `InternalServer`, whatever the DbClient threw, marked
- * `detail.writeResult: "unknown"` (`markWriteResult`). `@phenyl/client`
+ * `detail.writeResult: "unknown"` (`markWriteResult`). `@phenylene/sync-client`
  * blocks the entity's pushes on it (ADR-0009).
  */
 function appliedOrUnknownError(what: string, e: unknown): Error {
@@ -544,7 +544,7 @@ export class PhenylEntityClient<
           // at once (no backoff). Any other error is taken as contention
           // (the DbClient's error when the entity does not match the
           // filter, i.e. the lock is held) and retried.
-          // Some DbClients (older @phenyl/memory-db / @phenyl/mongodb,
+          // Some DbClients (older @phenylene/memory-db / @phenylene/mongodb,
           // third-party ones) report a filter mismatch as NotFound too, so
           // a NotFound is rethrown only once `get` confirms that the entity
           // does not exist; if it exists, it is contention.

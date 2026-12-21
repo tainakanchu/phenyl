@@ -3,7 +3,7 @@ import {
   Session,
   GeneralUserEntityRequestData,
   GeneralUserEntityResponseData,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 export type RestApiExecution = (
   reqData: GeneralUserEntityRequestData,

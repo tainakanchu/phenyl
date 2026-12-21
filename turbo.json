@@ -27,7 +27,7 @@
         "PHENYL_EXPECTED_MONGODB_VERSION"
       ]
     },
-    "@phenyl/mongodb#test": {
+    "@phenylene/mongodb#test": {
       "dependsOn": [
         "build"
       ],

@@ -2,10 +2,10 @@ import { describe, it, beforeAll, afterAll } from "vitest";
 import { createServer } from "http";
 import { AddressInfo } from "net";
 import assert from "assert";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient } from "@phenyl/memory-db";
-import { GeneralTypeMap } from "@phenyl/interfaces";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import { createEntityClient } from "@phenylene/memory-db";
+import { GeneralTypeMap } from "@phenylene/interfaces";
 import PhenylHttpClient from "../src/index";
 
 const entityClient = createEntityClient();

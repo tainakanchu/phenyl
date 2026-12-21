@@ -14,7 +14,15 @@ export type WriteResult = "unknown" | "notApplied";
 
 import { createServerError } from "./create-error.js";
 
-/** The thrown Error kept on a payload by `markedServerErrorJSON`. */
+/**
+ * The thrown Error kept on a payload by `markedServerErrorJSON`.
+ *
+ * The key keeps the former package name `@phenyl/utils` on purpose (the
+ * package is now `@phenylene/utils`): `Symbol.for` keys are shared by every
+ * copy and version loaded in the process, so renaming it would hide the
+ * error from a copy that still uses the old key. It is a registry key, not a
+ * module specifier.
+ */
 const ORIGINAL_ERROR = Symbol.for("@phenyl/utils/markedServerErrorJSON/error");
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     projects: [
       "modules/*/vitest.config.mts",
-      // The @phenyl/react suite again, with the Redux-backed client.
+      // The @phenylene/react suite again, with the Redux-backed client.
       "modules/*/vitest.redux.config.mts",
     ],
   },

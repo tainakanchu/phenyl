@@ -1,5 +1,5 @@
 ---
-"@phenyl/standards": patch
+"@phenylene/standards": patch
 ---
 
 **Security fix:** `StandardUserDefinition` could store a plaintext password, or return or publish it.

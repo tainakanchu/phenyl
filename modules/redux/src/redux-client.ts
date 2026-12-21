@@ -16,14 +16,14 @@ import {
   SetSessionActionOf,
   UnfollowAction,
   UserEntityNameOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   createEntityHandles,
   discardLocal,
   keepLocal,
   resumePendingPushes,
   retryPush,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import type {
   DevtoolsEvent,
   DevtoolsSnapshot,
@@ -35,7 +35,7 @@ import type {
   Store,
   SyncConflict,
   SyncEvent,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import { ActionCreator } from "./action-creator.js";
 import {
   AMBIGUOUS_CONNECTION,
@@ -69,8 +69,8 @@ export type ReduxPhenylClientOptions = {
 
 /**
  * A client over a Redux store with the phenyl middleware (`createRedux`):
- * the same API as `PhenylClient` of `@phenyl/client` (and so a
- * `PhenylReactClient` for `@phenyl/react`), with the Redux store as the
+ * the same API as `PhenylClient` of `@phenylene/sync-client` (and so a
+ * `PhenylReactClient` for `@phenylene/react`), with the Redux store as the
  * only place the LocalState is kept (ADR-0011).
  *
  * - Reads: `getState()` is `reduxStore.getState()[storeKey]` (the reducer
@@ -362,7 +362,7 @@ export class ReduxPhenylClient<
   /**
    * See `PhenylClient.onSyncEvent` (ADR-0015): the events of the
    * middleware's engine. No action is dispatched for them. With a
-   * middleware of an older `@phenyl/redux` (no sync events), nothing is
+   * middleware of an older `@phenylene/redux` (no sync events), nothing is
    * ever called.
    */
   onSyncEvent(listener: (event: SyncEvent) => void): () => void {
@@ -372,7 +372,7 @@ export class ReduxPhenylClient<
   /**
    * See `PhenylClient.onDevtoolsEvent` (ADR-0016): the developer-tool
    * events of the middleware's engine (no action is dispatched for them).
-   * With a middleware of an older `@phenyl/redux`, nothing is ever called.
+   * With a middleware of an older `@phenylene/redux`, nothing is ever called.
    */
   onDevtoolsEvent(listener: (event: DevtoolsEvent) => void): () => void {
     return (
@@ -513,7 +513,7 @@ function isThenable(value: unknown): boolean {
  * middleware of `options.storeKey` applied and its reducer mounted at
  * `storeKey` (throws otherwise, also when a middleware before phenyl does
  * not pass the probe on synchronously). Pass it to
- * `PhenylProvider` of `@phenyl/react` to use the hooks with the Redux store
+ * `PhenylProvider` of `@phenylene/react` to use the hooks with the Redux store
  * as the state (see `ReduxPhenylClient` and ADR-0011).
  */
 export function createReduxPhenylClient<TM extends GeneralTypeMap>(

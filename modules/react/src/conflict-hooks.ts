@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import type { SyncConflict } from "@phenyl/client";
+import type { SyncConflict } from "@phenylene/sync-client";
 import { usePhenylClient } from "./context.js";
 import type { AnyPhenylReactClient } from "./types.js";
 

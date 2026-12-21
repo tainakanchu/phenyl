@@ -6,9 +6,9 @@ import {
   SessionClient,
   GeneralAuthCommandMap,
   AllSessions,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
-import { timeStampWithRandomString } from "@phenyl/utils";
+import { timeStampWithRandomString } from "@phenylene/utils";
 
 type Id = string;
 

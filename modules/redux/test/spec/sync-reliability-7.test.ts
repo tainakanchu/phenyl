@@ -25,7 +25,7 @@ import {
   expectResolvedResult,
   unreachedEntry,
 } from "../sync-helper";
-import { commitIdsOf, LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
+import { commitIdsOf, LEGACY_OPERATION_ID_PREFIX } from "@phenylene/sync-core";
 import { LocalStateUpdater } from "../../src";
 
 const pushes = (env: any) =>

@@ -3,7 +3,7 @@ import {
   GeneralTypeMap,
   LocalStateOf,
   ResponseEntityOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { OperationOutcome } from "./outcome.js";
 import { SyncConflict } from "./sync-events.js";
 

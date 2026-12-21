@@ -1,6 +1,6 @@
 import { update, createDocumentPath } from "sp2";
 import { GeneralUpdateOperation } from "sp2";
-import { createError } from "@phenyl/utils";
+import { createError } from "@phenylene/utils";
 import { lastIndexOfEqual, removeAt, removeOne } from "./utils.js";
 import {
   IdUpdateCommand,
@@ -15,13 +15,13 @@ import {
   PushCommandOf,
   ResponseEntityOf,
   UserEntityNameOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { LocalStateFinder } from "./local-state-finder.js";
 import {
   applyVersionDiff,
   commitIdsOf,
   LEGACY_OPERATION_ID_PREFIX,
-} from "@phenyl/sync-core";
+} from "@phenylene/sync-core";
 import { defaultCreateOperationId } from "./operation-id-generator.js";
 import {
   originChangeToOperation,
@@ -45,7 +45,7 @@ function commitIdsUnset(entityName: string, id: string) {
 /**
  * The operation ids of the entity info when they are present and aligned
  * with its commits (same length), else `undefined`. Unlike `commitIdsOf` of
- * `@phenyl/sync-core`, missing ids are `undefined` even with no commits: the
+ * `@phenylene/sync-core`, missing ids are `undefined` even with no commits: the
  * public updater then keeps unsetting them (its v4.2.0-compatible output).
  */
 function presentAlignedIds(info: {
@@ -380,7 +380,7 @@ export class LocalStateUpdater {
    * diff carries no operation, no operation is returned.
    * If it equals, the diff's operation is applied to origin, versionId is
    * updated and the local commits are re-applied on top (head).
-   * Delegates to `applyVersionDiff` of `@phenyl/sync-core`.
+   * Delegates to `applyVersionDiff` of `@phenylene/sync-core`.
    * Error is thrown when no entity is registered.
    */
   static patch<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>>(
@@ -434,7 +434,7 @@ export class LocalStateUpdater {
    * Apply the master commits, then apply the given local commits.
    *
    * @deprecated No longer used by the middleware, which uses
-   * `applyPushResult` of `@phenyl/sync-core` instead. This function does not
+   * `applyPushResult` of `@phenylene/sync-core` instead. This function does not
    * check that `localCommits` is a prefix of the local commits nor that the
    * versionId is unchanged since the push was sent (see
    * test/spec/sync-reliability*.test.ts [H3] [H9]).

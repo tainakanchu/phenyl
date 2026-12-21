@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import { WebSocketServerMessage } from "@phenyl/interfaces";
+import { WebSocketServerMessage } from "@phenylene/interfaces";
 
 type Id = string;
 

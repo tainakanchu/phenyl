@@ -1,11 +1,11 @@
 import http from "http";
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient } from "@phenyl/memory-db";
+import PhenylRestApi from "@phenylene/rest-api";
+import { createEntityClient } from "@phenylene/memory-db";
 import {
   StandardUserDefinition,
   StandardEntityDefinition,
-} from "@phenyl/standards";
-import PhenylHttpServer from "@phenyl/http-server";
+} from "@phenylene/standards";
+import PhenylHttpServer from "@phenylene/http-server";
 import {
   Session,
   CustomCommand,
@@ -16,7 +16,7 @@ import {
   CustomQueryResult,
   GeneralFunctionalGroup,
   KvsClient,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import crypt from "power-crypt";
 import PhenylApiExplorer from "../src/PhenylApiExplorer";
 

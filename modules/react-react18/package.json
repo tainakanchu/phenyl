@@ -1,18 +1,18 @@
 {
-  "name": "@phenyl/react-react18-tests",
+  "name": "@phenylene/react-react18-tests",
   "version": "4.2.0",
   "private": true,
-  "description": "Runs the @phenyl/react test suite against React 18 (the supported floor). Not published.",
+  "description": "Runs the @phenylene/react test suite against React 18 (the supported floor). Not published.",
   "license": "Apache-2.0",
   "scripts": {
     "test": "vitest run && vitest run -c vitest.redux.config.mts && vitest run -c vitest.devtools.config.mts"
   },
   "devDependencies": {
-    "@phenyl/client": "workspace:^",
-    "@phenyl/devtools": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/react": "workspace:^",
-    "@phenyl/redux": "workspace:^",
+    "@phenylene/sync-client": "workspace:^",
+    "@phenylene/devtools": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/react": "workspace:^",
+    "@phenylene/redux": "workspace:^",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "happy-dom": "^21.0.4",

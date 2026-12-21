@@ -22,15 +22,15 @@ import {
   GeneralUserEntityResponseData,
   GeneralEntityClient,
   GeneralSessionClient,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
-import { ErrorResponseData } from "@phenyl/interfaces";
+import { ErrorResponseData } from "@phenylene/interfaces";
 import {
   createServerError,
   markWriteResult,
   WriteResult,
   writeResultOf,
-} from "@phenyl/utils";
+} from "@phenylene/utils";
 
 /**
  * How `DefinitionExecutor#run` ended: the response of a successful

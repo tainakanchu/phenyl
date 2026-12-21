@@ -5,7 +5,7 @@ import { defineProject, mergeConfig } from "vitest/config";
 import shared from "../../vitest.shared.mts";
 
 /**
- * The @phenyl/react tests (modules/react/test), run against React 18.
+ * The @phenylene/react tests (modules/react/test), run against React 18.
  *
  * The test files live in modules/react, where `react`, `react-dom` and
  * `@testing-library/react` resolve to React 19. They are aliased to this
@@ -42,7 +42,7 @@ export default mergeConfig(
       alias: react18Aliases,
     },
     test: {
-      name: "@phenyl/react (React 18)",
+      name: "@phenylene/react (React 18)",
       environment: "happy-dom",
       include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
       setupFiles: ["./test/setup.ts"],

@@ -25,10 +25,10 @@ import {
   ReplaceOneCommand,
   SingleInsertCommand,
   WhereQuery,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { MongoDbConnection, PhenylMongoDocument } from "./connection.js";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 // ObjectId comes from the driver itself (not a separate `bson` dependency),
 // so that `instanceof ObjectId` holds for the _id values it deserializes.
 import {

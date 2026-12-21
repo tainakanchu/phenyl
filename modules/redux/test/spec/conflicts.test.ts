@@ -1,7 +1,7 @@
 /**
  * Conflict classification and notification (ADR-0015), over the real
  * in-memory server, through both front-ends that expose it:
- * `createClient` of `@phenyl/client` and the Redux-backed client
+ * `createClient` of `@phenylene/sync-client` and the Redux-backed client
  * (`createReduxPhenylClient`, whose conflicts come from the middleware's
  * engine).
  */
@@ -12,9 +12,9 @@ import {
   combineReducers,
   createStore,
 } from "redux";
-import { createServerError } from "@phenyl/utils";
-import { createClient } from "@phenyl/client";
-import type { SyncConflict, SyncEvent } from "@phenyl/client";
+import { createServerError } from "@phenylene/utils";
+import { createClient } from "@phenylene/sync-client";
+import type { SyncConflict, SyncEvent } from "@phenylene/sync-client";
 import { createRedux, createReduxPhenylClient } from "../../src";
 import {
   createSyncServer,

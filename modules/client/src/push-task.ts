@@ -4,13 +4,13 @@ import {
   GeneralTypeMap,
   PushCommandOf,
   ResponseEntityOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   commitIdsOf,
   EntitySyncState,
   findConfirmedPrefixLength,
   SentPush,
-} from "@phenyl/sync-core";
+} from "@phenylene/sync-core";
 
 /** A push request and how to record its outcome (see `SyncEngine.runPush`). */
 export type PushTask<TM extends GeneralTypeMap, EN extends EntityNameOf<TM>> = {

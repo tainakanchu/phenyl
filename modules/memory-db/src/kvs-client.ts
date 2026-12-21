@@ -1,6 +1,6 @@
-import { Entity, KvsClient, PreEntity } from "@phenyl/interfaces";
+import { Entity, KvsClient, PreEntity } from "@phenylene/interfaces";
 
-import { randomString } from "@phenyl/utils";
+import { randomString } from "@phenylene/utils";
 import { updateAndRestore } from "sp2";
 
 interface KeyValuePool<T> {

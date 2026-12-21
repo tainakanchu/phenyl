@@ -5,7 +5,7 @@
  * The same cases run against mongodb in `modules/mongodb/test/push-dedup.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { writeResultOf } from "@phenyl/utils";
+import { writeResultOf } from "@phenylene/utils";
 import {
   createEntityClient,
   PhenylMemoryDbEntityClient,

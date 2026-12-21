@@ -3,7 +3,7 @@
  * Pins the exact update operations returned today so that refactors of the
  * sync layer can detect any behavioral change. Values here are CURRENT
  * behavior. patch() was fixed to delegate to applyVersionDiff of
- * @phenyl/sync-core (see [H2] in sync-reliability.test.ts).
+ * @phenylene/sync-core (see [H2] in sync-reliability.test.ts).
  */
 import { describe, it, expect } from "vitest";
 import { update } from "sp2";

@@ -5,9 +5,9 @@ import shared from "../../vitest.shared.mts";
 import { react18Aliases } from "./vitest.config.mts";
 
 /**
- * The React tests of @phenyl/devtools (`usePhenylDevtools`,
+ * The React tests of @phenylene/devtools (`usePhenylDevtools`,
  * `PhenylDevtoolsPanel`: modules/devtools/test/react) against React 18,
- * with the aliases of the @phenyl/react tests (see vitest.config.mts).
+ * with the aliases of the @phenylene/react tests (see vitest.config.mts).
  * test/react/hook.test.tsx checks the React major it runs with.
  */
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,7 @@ export default mergeConfig(
     root: join(here, "..", "devtools"),
     resolve: { alias: react18Aliases },
     test: {
-      name: "@phenyl/devtools (React 18)",
+      name: "@phenylene/devtools (React 18)",
       environment: "happy-dom",
       include: ["test/**/*.test.tsx"],
       exclude: ["**/*.test.ts"],

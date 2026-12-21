@@ -1,5 +1,5 @@
 /**
- * Documents the sp2 behaviors that @phenyl/sync-core relies on.
+ * Documents the sp2 behaviors that @phenylene/sync-core relies on.
  * If one of these fails after an sp2 upgrade, the sync core must be revisited.
  */
 import { describe, it, expect } from "vitest";

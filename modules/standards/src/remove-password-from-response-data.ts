@@ -1,7 +1,7 @@
-import { visitEntitiesInResponseData } from "@phenyl/utils";
+import { visitEntitiesInResponseData } from "@phenylene/utils";
 import { GeneralUpdateOperation } from "sp2";
 
-import { Entity, GeneralUserEntityResponseData } from "@phenyl/interfaces";
+import { Entity, GeneralUserEntityResponseData } from "@phenylene/interfaces";
 
 import { PasswordPath } from "./password-path.js";
 

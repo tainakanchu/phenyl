@@ -3,7 +3,7 @@ import {
   createServerError,
   markedServerErrorJSON,
   writeResultOf,
-} from "@phenyl/utils";
+} from "@phenylene/utils";
 
 /**
  * Maximum number of pulls after a successful push (the follow-up pull of a

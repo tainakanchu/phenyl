@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/api-explorer",
+  "name": "@phenylene/api-explorer",
   "version": "4.2.0",
   "description": "Automatically renders API explorer pages like swagger",
   "repository": "https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-api-explorer",
@@ -58,16 +58,16 @@
   },
   "dependencies": {
     "@phenyl/api-explorer-client": "^4.2.0",
-    "@phenyl/interfaces": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
     "ejs": "^3.1.10"
   },
   "devDependencies": {
-    "@phenyl/http-client": "workspace:^",
-    "@phenyl/http-server": "workspace:^",
-    "@phenyl/lambda-adapter": "workspace:^",
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
-    "@phenyl/standards": "workspace:^",
+    "@phenylene/http-client": "workspace:^",
+    "@phenylene/http-server": "workspace:^",
+    "@phenylene/lambda-adapter": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
+    "@phenylene/standards": "workspace:^",
     "@types/ejs": "^3.0.5",
     "@types/node": "^20.19.0",
     "power-crypt": "^0.2.2",

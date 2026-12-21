@@ -185,7 +185,7 @@ export type ResolveErrorAction = {
 
 /**
  * The explicit exit from a push / delete of the entity whose result is
- * unknown (ADR-0009; `SyncEngine.resolveUnknown` of `@phenyl/client`):
+ * unknown (ADR-0009; `SyncEngine.resolveUnknown` of `@phenylene/sync-client`):
  * `"retry"` unblocks it (its commits may be pushed again), `"discard"` also
  * removes the commits it sent, then pulls the entity.
  */

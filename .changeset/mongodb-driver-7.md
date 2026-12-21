@@ -1,5 +1,5 @@
 ---
-"@phenyl/mongodb": major
+"@phenylene/mongodb": major
 ---
 
 Upgrade the MongoDB Node.js driver from 4.x to `^7.10.1` and require Node.js `>=20.19.0`.
@@ -10,4 +10,4 @@ Upgrade the MongoDB Node.js driver from 4.x to `^7.10.1` and require Node.js `>=
 - MONGODB-AWS authentication needs `@aws-sdk/credential-providers`.
 - Fixed: `sort` by `id` now sorts by `_id`, and bracket paths in `sort` (`items[0].n`) are converted to dot notation; both used to leave the results unsorted.
 
-Deploy this version before upgrading an Atlas cluster to MongoDB 8.0. See "`@phenyl/mongodb`: MongoDB ドライバの更新" in the migration guide (`docs/migration.md` in the repository) and ADR-0013.
+Deploy this version before upgrading an Atlas cluster to MongoDB 8.0. See "`@phenylene/mongodb`: MongoDB ドライバの更新" in the migration guide (`docs/migration.md` in the repository) and ADR-0013.

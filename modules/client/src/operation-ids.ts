@@ -14,12 +14,12 @@ import {
   GeneralTypeMap,
   IdUpdateCommand,
   LocalStateOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   commitIdsOf,
   ensureCommitIds,
   EntitySyncState,
-} from "@phenyl/sync-core";
+} from "@phenylene/sync-core";
 import { commitWithoutIds } from "./local-state-updater.js";
 import { LocalStateFinder } from "./local-state-finder.js";
 import { toSyncState } from "./sync-core-adapter.js";
@@ -150,7 +150,7 @@ export function addUnreachedCommitIds<
  * `phenyl/replace` after a reset), is the very commit the server applied,
  * and must not be sent again. A commit carrying it with another operation
  * means the ids of that state are misaligned (`confirmedCommitIds` of
- * `@phenyl/sync-core`).
+ * `@phenylene/sync-core`).
  */
 export class ConfirmedOperations {
   private readonly byEntity = new Map<

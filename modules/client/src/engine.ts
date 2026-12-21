@@ -20,9 +20,9 @@ import {
   ResponseEntityOf,
   Session,
   UnreachedCommit,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { GeneralUpdateOperation } from "sp2";
-import { createError } from "@phenyl/utils";
+import { createError } from "@phenylene/utils";
 import {
   applyPullResult,
   applyPushResult,
@@ -38,7 +38,7 @@ import {
   PushResult,
   removeCommitsByIds,
   SentPush,
-} from "@phenyl/sync-core";
+} from "@phenylene/sync-core";
 import { LocalStateUpdater } from "./local-state-updater.js";
 import { LocalStateFinder } from "./local-state-finder.js";
 import { entityKey, fromEntityKey, KeyedQueue } from "./keyed-queue.js";
@@ -119,7 +119,7 @@ import {
  * the lineage bookkeeping and the registry of operation ids the server is
  * known to have applied (`dropConfirmedCommits`); the LocalState is read
  * with `getState()`.
- * Framework-independent: `@phenyl/redux` is a thin adapter over it.
+ * Framework-independent: `@phenylene/redux` is a thin adapter over it.
  *
  * Every write is computed from the state read in the same synchronous
  * stretch (no await between reading the state and the write), so nothing
@@ -143,7 +143,7 @@ import {
  * tag is removed. When a *successful* push response is discarded and the
  * entity is still followed and no logout / reset happened since the push was
  * sent (re-followed with a possibly older snapshot), the entity is caught up by pulls in the new lineage within
- * the same queued task (see `catchUpAfterDiscardedPush`). `@phenyl/sync-core` relies on this:
+ * the same queued task (see `catchUpAfterDiscardedPush`). `@phenylene/sync-core` relies on this:
  * its stale path matches the sent operations against the current commits by
  * deep equality, which is only sound within one lineage.
  *
@@ -1548,7 +1548,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * of them. Counted on the commits as the push reads them, after the
    * commits the server is known to have applied were dropped
    * (`dropConfirmedCommits`): those are not commits to push. At most
-   * `until` commits are sent. (`@phenyl/redux`'s action creator still puts `until: -1` in the
+   * `until` commits are sent. (`@phenylene/redux`'s action creator still puts `until: -1` in the
    * `phenyl/push` action payload, whose type requires it.)
    */
   async push<EN extends EntityNameOf<TM>>(
@@ -2159,7 +2159,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
   }
 
   /**
-   * Apply the VersionDiff (see `applyVersionDiff` of `@phenyl/sync-core`).
+   * Apply the VersionDiff (see `applyVersionDiff` of `@phenylene/sync-core`).
    * The diff is applied only when it carries an operation and starts at the
    * local versionId; otherwise the state is left unchanged (no automatic pull).
    * A diff for an entity that is not followed is ignored (no state change).
@@ -2515,7 +2515,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    *   (`catchUpAfterDiscardedPush`); then the tag is removed.
    * - Failure: `error` + `task.onFailure(e)`.
    * - Normal response: the result of `applyPushResult` is assigned.
-   * - Stale response (`@phenyl/sync-core` reports `needsPull`): the entity is
+   * - Stale response (`@phenylene/sync-core` reports `needsPull`): the entity is
    *   pulled first (`pullUntilApplied`: a stale pull response is retried from
    *   the current versionId, at most `MAX_STALE_PUSH_PULL_ATTEMPTS` pulls),
    *   and only then the confirmed commits are removed and the pull result is
@@ -3456,7 +3456,7 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
 
   /**
    * Pull the differences from CentralState, then rebase the local commits on
-   * them (see `applyPullResult` of `@phenyl/sync-core`). Local commits are
+   * them (see `applyPullResult` of `@phenylene/sync-core`). Local commits are
    * kept for both diff and full-entity responses.
    *
    * A response is ignored (no state change) when the entity is no longer
@@ -3820,7 +3820,7 @@ function pullRequestOf(query: {
 
 /**
  * The developer-tool description of a push request: the operations go
- * under `data` (dropped by `@phenyl/devtools` unless `includeData`).
+ * under `data` (dropped by `@phenylene/devtools` unless `includeData`).
  */
 function pushRequestOf(task: PushTask<any, any>): RequestDescription {
   const { command, sent, entityName, id, tag } = task;

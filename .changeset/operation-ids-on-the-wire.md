@@ -1,7 +1,7 @@
 ---
-"@phenyl/interfaces": minor
-"@phenyl/central-state": minor
-"@phenyl/rest-api": minor
+"@phenylene/interfaces": minor
+"@phenylene/central-state": minor
+"@phenylene/rest-api": minor
 ---
 
 Operation IDs on the wire and server-side deduplication (additive):

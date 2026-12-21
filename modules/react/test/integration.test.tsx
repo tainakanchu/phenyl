@@ -1,11 +1,11 @@
 /**
  * The hooks against a real in-memory server (memory-db + PhenylRestApi
- * through its direct client, the harness of `@phenyl/client`'s sync tests),
+ * through its direct client, the harness of `@phenylene/sync-client`'s sync tests),
  * rendered under <StrictMode>.
  */
 import { describe, expect, it } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import type { GeneralTypeMap } from "@phenyl/interfaces";
+import type { GeneralTypeMap } from "@phenylene/interfaces";
 import { createSyncServer, ENTITY, flush } from "../../client/test/sync-env";
 import type { Counter } from "../../client/test/sync-env";
 import { createPhenylHooks } from "../src";

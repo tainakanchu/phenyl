@@ -11,7 +11,7 @@ import {
   Key,
   MultiUpdateCommand,
   WhereQuery,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { GeneralUpdateOperation } from "sp2";
 import PhenylStateFinder from "./phenyl-state-finder.js";

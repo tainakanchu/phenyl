@@ -2,7 +2,7 @@ import {
   EncodedHttpRequest,
   GeneralRequestData,
   QueryStringParams,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { toQueryStringParams } from "./query-string-params.js";
 
 /**

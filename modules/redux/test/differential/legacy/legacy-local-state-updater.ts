@@ -5,7 +5,7 @@
  */
 import { update, createDocumentPath } from "sp2";
 import { GeneralUpdateOperation } from "sp2";
-import { createError } from "@phenyl/utils";
+import { createError } from "@phenylene/utils";
 import { removeOne } from "./legacy-utils";
 import {
   IdUpdateCommand,
@@ -20,7 +20,7 @@ import {
   PushCommandOf,
   ResponseEntityOf,
   UserEntityNameOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { LocalStateFinder } from "./legacy-local-state-finder";
 
 type RevertCommand<N extends string> = {

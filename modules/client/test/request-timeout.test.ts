@@ -18,7 +18,7 @@ import {
   SyncEngine,
   REQUEST_TIMEOUT_ERROR_PREFIX,
 } from "../src";
-import { createServerError, PhenylRestApiClient } from "@phenyl/utils";
+import { createServerError, PhenylRestApiClient } from "@phenylene/utils";
 import { createSyncServer, ENTITY, flush, networkFailed } from "./sync-env";
 
 /** What PhenylRestApiClient rejects with for a body that is not a Phenyl response. */

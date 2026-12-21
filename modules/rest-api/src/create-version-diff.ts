@@ -16,7 +16,7 @@ import {
   UpdateMultiResponseData,
   UpdateOneResponseData,
   VersionDiff,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 /**
  *
  */

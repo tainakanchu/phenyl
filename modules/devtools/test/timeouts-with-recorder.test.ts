@@ -1,6 +1,6 @@
 /**
  * The request timeouts (`requestTimeoutMs`, ADR-0009) are not run by the
- * sync harness of `@phenyl/redux`: the timed-out push, pull and delete,
+ * sync harness of `@phenylene/redux`: the timed-out push, pull and delete,
  * and their late responses, are run here with and without a recorder,
  * through `createClient` and the Redux-backed client, and must leave the
  * same LocalState, server state and requests (`normalizeForComparison`).
@@ -12,8 +12,8 @@ import {
   combineReducers,
   createStore,
 } from "redux";
-import { createClient } from "@phenyl/client";
-import { createRedux, createReduxPhenylClient } from "@phenyl/redux";
+import { createClient } from "@phenylene/sync-client";
+import { createRedux, createReduxPhenylClient } from "@phenylene/redux";
 import {
   captureOutcome,
   createSyncServer,

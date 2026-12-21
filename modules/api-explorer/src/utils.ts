@@ -15,5 +15,5 @@ export function shallowMap(
   return ret;
 }
 
-// Moved to package-dir.cts; re-exported for `@phenyl/api-explorer/lib/utils`.
+// Moved to package-dir.cts; re-exported for `@phenylene/api-explorer/lib/utils`.
 export { pkgDir } from "./package-dir.cjs";

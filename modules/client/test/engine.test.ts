@@ -1,7 +1,7 @@
 /**
  * Smoke tests of `SyncEngine` without Redux: the LocalState is a plain
  * variable updated by the writer. The sync rules themselves are covered by the
- * tests of `@phenyl/redux`, which drive the same engine through its adapter.
+ * tests of `@phenylene/redux`, which drive the same engine through its adapter.
  */
 import { describe, it, expect } from "vitest";
 import { GeneralUpdateOperation, update } from "sp2";

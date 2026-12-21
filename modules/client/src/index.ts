@@ -1,6 +1,6 @@
 export { SyncEngine } from "./engine.js";
-export { writeResultOf } from "@phenyl/utils";
-export type { WriteResult } from "@phenyl/utils";
+export { writeResultOf } from "@phenylene/utils";
+export type { WriteResult } from "@phenylene/utils";
 export type {
   OperationIdDedup,
   SyncEngineOptions,
@@ -37,7 +37,7 @@ export type { ClientOptions } from "./client.js";
 export { createEntityHandles } from "./entity-handle.js";
 export type { EntityHandle, EntityHandleTarget } from "./entity-handle.js";
 export type { OperationOutcome, OperationStatus } from "./outcome.js";
-// The in-memory transport is in the entry `@phenyl/client/in-memory`.
+// The in-memory transport is in the entry `@phenylene/sync-client/in-memory`.
 export { subscribeVersionDiffs } from "./version-diff-subscription.js";
 export type {
   SubscribeVersionDiffsOptions,

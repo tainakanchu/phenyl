@@ -8,7 +8,7 @@ import {
   Key,
   MultiDeleteCommand,
   MultiUpdateCommand,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   GeneralUpdateOperation,
   UpdateOperand,

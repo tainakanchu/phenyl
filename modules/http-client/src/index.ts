@@ -8,9 +8,9 @@ import {
   RequestMethodName,
   ResponseDataWithTypeMap,
   ErrorResponseData,
-} from "@phenyl/interfaces";
-import { PhenylRestApiClient, createLocalError } from "@phenyl/utils";
-import { decodeResponse, encodeRequest } from "@phenyl/http-rules";
+} from "@phenylene/interfaces";
+import { PhenylRestApiClient, createLocalError } from "@phenylene/utils";
+import { decodeResponse, encodeRequest } from "@phenylene/http-rules";
 
 import fetch from "cross-fetch";
 

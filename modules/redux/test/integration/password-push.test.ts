@@ -8,7 +8,7 @@ import {
 } from "../helper";
 
 /**
- * Pushing a password with the sync engine (@phenyl/standards encrypts the
+ * Pushing a password with the sync engine (@phenylene/standards encrypts the
  * pushed operations on the server and strips the password from the
  * operations it returns): the clients stay in sync with the server, by
  * versionId and by every field but the password.

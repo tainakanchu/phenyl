@@ -11,7 +11,7 @@ import {
   createInMemoryPersistenceAdapter,
   createPersistence,
   restoreLocalState,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import { ActionCreator, createRedux, createReduxPhenylClient } from "../../src";
 import {
   createControllableClient,

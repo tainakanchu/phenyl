@@ -6,12 +6,12 @@ import {
 } from "../src/create-entity-client";
 import assert from "assert";
 import { ObjectId } from "mongodb";
-// import { assertEntityClient } from '@phenyl/interfaces'
+// import { assertEntityClient } from '@phenylene/interfaces'
 import { MongoDbConnection, connect } from "../src/connection";
 
 const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017";
 
-// @TODO: should we implement assertEntityClient in @phenyl/interfaces
+// @TODO: should we implement assertEntityClient in @phenylene/interfaces
 // describe('MongoDBEntityClient as EntityClient', async () => {
 //   const conn = await connect(url, 'phenyl-mongodb-test')
 //   const client = createEntityClient(conn)

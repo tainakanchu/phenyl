@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { GeneralUpdateOperation } from "sp2";
-import type { EntityHandle } from "@phenyl/client";
+import type { EntityHandle } from "@phenylene/sync-client";
 import {
   isDeleteResultUnknownError,
   isFollowUpPullError,
   isPushResultUnknownError,
   isPushResultWriteUnknownError,
   isRequestTimeoutError,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import type {
   EntityNameOf,
   GeneralTypeMap,
@@ -15,7 +15,7 @@ import type {
   LocalStateOf,
   PhenylError,
   ResponseEntityOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { usePhenylClient } from "./context.js";
 import type { PhenylReactClient } from "./types.js";
 import {
@@ -209,7 +209,7 @@ function selectSession(state: LocalStateOf<any>) {
 }
 
 /**
- * The kind of `state.error` (by the error predicates of `@phenyl/client`:
+ * The kind of `state.error` (by the error predicates of `@phenylene/sync-client`:
  * `isFollowUpPullError` etc., which test the message prefixes):
  * - `"followUpPull"`: the push succeeded but the pull after it failed
  *   (`FOLLOW_UP_PULL_ERROR_PREFIX`). Pull; do not re-commit.

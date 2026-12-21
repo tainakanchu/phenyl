@@ -6,7 +6,7 @@ import {
   IdsQuery,
   Key,
   WhereQuery,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { retrieve, sortByNotation } from "sp2";
 
 /**

@@ -3,11 +3,11 @@ import {
   GeneralTypeMap,
   LocalStateOf,
   RestApiClient,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 /**
  * The requests the sync engine sends: the subset of the existing
- * `RestApiClient<TM>` (e.g. `PhenylHttpClient` of `@phenyl/http-client`) it
+ * `RestApiClient<TM>` (e.g. `PhenylHttpClient` of `@phenylene/http-client`) it
  * uses. Methods are called on the given object (`transport.push(...)`), so
  * stubbing a method of the client object is seen by the engine.
  *
@@ -33,7 +33,7 @@ export type SyncTransport<TM extends GeneralTypeMap> = Pick<
  * with a throwing subscriber); see `SyncEngine` for how such an exception is
  * told from a write that was not applied.
  *
- * `W` is whatever the store returns for a write (for `@phenyl/redux`, the
+ * `W` is whatever the store returns for a write (for `@phenylene/redux`, the
  * dispatched `phenyl/assign` / `phenyl/reset` action). The engine returns it
  * unchanged from its operations.
  */

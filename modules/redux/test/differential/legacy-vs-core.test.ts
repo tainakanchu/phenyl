@@ -1,6 +1,6 @@
 /**
  * Differential tests: the legacy LocalStateUpdater transitions the middleware
- * used before the switch to @phenyl/sync-core, against the sync-core
+ * used before the switch to @phenylene/sync-core, against the sync-core
  * transitions it uses now.
  *
  * The legacy side is a FROZEN copy of v4.2.0 (commit 3cbcd16) in
@@ -39,7 +39,7 @@ import {
   applyPushResult,
   applyVersionDiff,
   findConfirmedPrefixLength,
-} from "@phenyl/sync-core";
+} from "@phenylene/sync-core";
 import { LocalStateUpdater } from "./legacy/legacy-local-state-updater";
 
 type Doc = { id: string; n: number; tags: string[] };
@@ -366,7 +366,7 @@ const NUM_RUNS = 1000;
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("differential: legacy LocalStateUpdater vs @phenyl/sync-core", () => {
+describe("differential: legacy LocalStateUpdater vs @phenylene/sync-core", () => {
   it("push response: legacy follow/synchronize vs applyPushResult", () => {
     const counts: Record<string, number> = {};
     fc.assert(

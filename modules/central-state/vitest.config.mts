@@ -5,7 +5,7 @@ export default mergeConfig(
   shared,
   defineProject({
     test: {
-      name: "@phenyl/central-state",
+      name: "@phenylene/central-state",
       // was jest.setTimeout(10000) in jest.setup.js
       testTimeout: 10000,
     },

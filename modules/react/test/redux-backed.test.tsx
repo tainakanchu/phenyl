@@ -1,6 +1,6 @@
 /**
  * The hooks over the Redux-backed client (`createReduxPhenylClient` of
- * `@phenyl/redux`, ADR-0011) with the Redux store as the only state: what
+ * `@phenylene/redux`, ADR-0011) with the Redux store as the only state: what
  * the rest of the suite (run again by vitest.redux.config.mts) cannot show.
  * These tests build their own Redux stores; they run in the Redux run only.
  */
@@ -15,8 +15,12 @@ import {
 } from "@testing-library/react";
 import { applyMiddleware, combineReducers, createStore } from "redux";
 import type { AnyAction, Middleware, Store } from "redux";
-import { ActionCreator, createRedux, ReduxPhenylClient } from "@phenyl/redux";
-import type { GeneralTypeMap } from "@phenyl/interfaces";
+import {
+  ActionCreator,
+  createRedux,
+  ReduxPhenylClient,
+} from "@phenylene/redux";
+import type { GeneralTypeMap } from "@phenylene/interfaces";
 import { createSyncServer, ENTITY, flush } from "../../client/test/sync-env";
 import type { Counter } from "../../client/test/sync-env";
 import { createPhenylHooks } from "../src";

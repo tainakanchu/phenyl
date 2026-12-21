@@ -3,7 +3,7 @@ import {
   switchByRequestMethod,
   assertValidEntityName,
   assertNonEmptyString,
-} from "@phenyl/utils";
+} from "@phenylene/utils";
 import {
   Entity,
   ForeignWhereQuery,
@@ -18,7 +18,7 @@ import {
   EntityClient,
   GeneralEntityMap,
   GeneralUserEntityRequestData,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { RestApiExecution } from "./decls.js";
 

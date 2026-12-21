@@ -1,4 +1,7 @@
-import { EncodedHttpResponse, GeneralResponseData } from "@phenyl/interfaces";
+import {
+  EncodedHttpResponse,
+  GeneralResponseData,
+} from "@phenylene/interfaces";
 
 /**
  * Decode HTTP Response into ResponseData.

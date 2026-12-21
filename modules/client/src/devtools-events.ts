@@ -3,14 +3,14 @@ import { SyncErrorSummary, SyncEvent } from "./sync-events.js";
 
 /**
  * Developer-tool events of a sync engine (ADR-0016): what the engine did,
- * for inspecting sync behaviour (`@phenyl/devtools`). Observation only:
+ * for inspecting sync behaviour (`@phenylene/devtools`). Observation only:
  * they change no request, no write and no action, and are delivered
  * outside the engine's synchronous stretches (see `DevtoolsHub`).
  *
  * No event carries a session id, a login command or a login / logout
  * result. Errors are `SyncErrorSummary` (no stack, no `detail`). Entity
  * bodies and operations are only under `data`, by reference (a consumer
- * that keeps them copies them; `@phenyl/devtools` drops them unless
+ * that keeps them copies them; `@phenylene/devtools` drops them unless
  * `includeData`).
  */
 export type DevtoolsEvent =

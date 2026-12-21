@@ -1,5 +1,5 @@
 import { entityKey, fromEntityKey } from "./keyed-queue.js";
-import { writeResultOf } from "@phenyl/utils";
+import { writeResultOf } from "@phenylene/utils";
 import {
   isDeleteResultUnknownError,
   isFollowUpPullError,

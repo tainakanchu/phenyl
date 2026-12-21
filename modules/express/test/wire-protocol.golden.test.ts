@@ -2,7 +2,7 @@
  * Golden tests of the HTTP wire protocol (docs/compatibility.md §4).
  *
  * Every case is run against three front-ends with memory-db behind
- * PhenylRestApi: the two express middlewares and @phenyl/http-server. The
+ * PhenylRestApi: the two express middlewares and @phenylene/http-server. The
  * request is the exact one PhenylHttpClient sends (checked against a
  * recording server below), and the response (status and JSON body) must be
  * the same on every front-end and equal to the expectation in
@@ -22,7 +22,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "fs";
 import http, { Server } from "http";
 import { AddressInfo } from "net";
-import PhenylHttpClient from "@phenyl/http-client";
+import PhenylHttpClient from "@phenylene/http-client";
 import { cases } from "./wire-protocol/cases";
 import { expected, Exchange } from "./wire-protocol/expected";
 import {

@@ -138,7 +138,7 @@ describe("PhenylEntityClient#push lock", () => {
 });
 
 describe("PhenylEntityClient#push lock with a DbClient that reports a filter mismatch as NotFound", () => {
-  // Older @phenyl/memory-db / @phenyl/mongodb (and third-party DbClients)
+  // Older @phenylene/memory-db / @phenylene/mongodb (and third-party DbClients)
   // throw NotFound when the entity exists but does not match the lock
   // filter. Such a mismatch is contention, not a missing entity.
   const withNotFoundOnMismatch = (

@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/http-server",
+  "name": "@phenylene/http-server",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -55,8 +55,8 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/http-rules": "workspace:^",
-    "@phenyl/interfaces": "workspace:^"
+    "@phenylene/http-rules": "workspace:^",
+    "@phenylene/interfaces": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^20.19.0"

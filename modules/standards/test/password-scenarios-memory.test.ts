@@ -1,5 +1,5 @@
 import { parseDocumentPath } from "sp2";
-import { createEntityClient } from "@phenyl/memory-db";
+import { createEntityClient } from "@phenylene/memory-db";
 import { describePasswordScenarios } from "./password-scenarios";
 
 describePasswordScenarios("memory-db", async () => ({

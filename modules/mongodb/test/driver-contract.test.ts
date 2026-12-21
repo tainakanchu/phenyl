@@ -1,5 +1,5 @@
 /**
- * Characterization tests of what @phenyl/mongodb relies on from the MongoDB
+ * Characterization tests of what @phenylene/mongodb relies on from the MongoDB
  * Node.js driver and the server (see docs/adr/0013). They pin the behaviour
  * observed with driver 4.17 (the rejected connection options: driver 7.10)
  * so that a driver or server upgrade that changes it fails here instead of
@@ -11,8 +11,8 @@ import * as driver from "mongodb";
 import { MongoDbConnection, connect } from "../src/connection";
 import { PhenylMongoDbClient } from "../src/mongodb-client";
 import { createPhenylClients } from "../src/create-phenyl-clients";
-import PhenylRestApi from "@phenyl/rest-api";
-import type { DeleteCommand } from "@phenyl/interfaces";
+import PhenylRestApi from "@phenylene/rest-api";
+import type { DeleteCommand } from "@phenylene/interfaces";
 
 type M = { contract: { id: string; name: string; n: number; tags: string[] } };
 

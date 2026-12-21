@@ -8,13 +8,13 @@
     "start": "../../node_modules/.bin/babel-node src/index.js"
   },
   "dependencies": {
-    "@phenyl/http-client": "^4.0.3",
-    "@phenyl/http-server": "^4.0.3",
-    "@phenyl/interfaces": "^4.0.3",
-    "@phenyl/memory-db": "^4.0.3",
-    "@phenyl/redux": "^4.0.3",
-    "@phenyl/rest-api": "^4.0.3",
-    "@phenyl/standards": "^4.0.3",
+    "@phenylene/http-client": "^5.0.0",
+    "@phenylene/http-server": "^5.0.0",
+    "@phenylene/interfaces": "^5.0.0",
+    "@phenylene/memory-db": "^5.0.0",
+    "@phenylene/redux": "^5.0.0",
+    "@phenylene/rest-api": "^5.0.0",
+    "@phenylene/standards": "^5.0.0",
     "redux": "^3.7.2"
   },
   "author": "",

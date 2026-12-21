@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/state",
+  "name": "@phenylene/state",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -51,7 +51,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/interfaces": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
     "sp2": "^1.6.3"
   },
   "devDependencies": {

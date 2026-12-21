@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/memory-db",
+  "name": "@phenylene/memory-db",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -51,14 +51,14 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/central-state": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/state": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/central-state": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/state": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@types/node": "^20.19.0"
   },
   "publishConfig": {

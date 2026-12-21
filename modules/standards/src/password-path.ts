@@ -3,7 +3,7 @@ import {
   DocumentPath,
   parseDocumentPath,
 } from "sp2";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 
 import { EncryptFunction } from "./decls.js";
 
@@ -87,7 +87,7 @@ const samePath = (a: Path, b: Path) =>
 
 function rejection(message: string) {
   return createServerError(
-    `${message} The password can be set only with $set (or $append of an object) at its path or a parent of it, and only with keys that memory-db and MongoDB read the same way. See "passwordPropName" in the README of @phenyl/standards.`,
+    `${message} The password can be set only with $set (or $append of an object) at its path or a parent of it, and only with keys that memory-db and MongoDB read the same way. See "passwordPropName" in the README of @phenylene/standards.`,
     "BadRequest"
   );
 }

@@ -7,13 +7,13 @@
 // - both have the same export names (`default` included);
 // - for the single-instance packages (SINGLE_INSTANCE), every export is the
 //   same object under both (one instance); for the others, the same kind;
-// - the root shims (e.g. `@phenyl/client/in-memory` for resolvers without
+// - the root shims (e.g. `@phenylene/sync-client/in-memory` for resolvers without
 //   "exports") and the `./lib/*` deep imports load the CommonJS build;
 // - lib/esm has no relative import without a file extension;
 // - behaviour that depends on CommonJS interop is the same in both builds;
 // - values made by the ES module copy of a dependency are understood by the
 //   single-instance packages, which always load the CommonJS copy (an ES
-//   module application that imports e.g. @phenyl/utils has both copies).
+//   module application that imports e.g. @phenylene/utils has both copies).
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -22,10 +22,10 @@ import { publicPackages, root, SINGLE_INSTANCE } from "./packages.mjs";
 /** Spot checks run in both builds: their results must be equal. */
 const behaviour = {
   // Default `encrypt` is power-crypt (CommonJS with `exports.default`).
-  "@phenyl/standards": `(m) => new m.StandardUserDefinition({ entityClient: {} }).encrypt("password")`,
+  "@phenylene/standards": `(m) => new m.StandardUserDefinition({ entityClient: {} }).encrypt("password")`,
   // Finds @phenyl/api-explorer-client with require.resolve.paths
   // (package-dir.cts, CommonJS in both builds).
-  "@phenyl/api-explorer": `(m) => new m.default({ users: {}, nonUsers: {}, customQueries: {}, customCommands: {} }, { path: "/explorer" }).html.length`,
+  "@phenylene/api-explorer": `(m) => new m.default({ users: {}, nonUsers: {}, customQueries: {}, customCommands: {} }, { path: "/explorer" }).html.length`,
 };
 
 /**
@@ -34,10 +34,10 @@ const behaviour = {
  * Every result must be true.
  */
 const crossCopy = {
-  "@phenyl/client": `async (load) => {
-    const client = await load("@phenyl/client", "import");
-    const esm = await load("@phenyl/utils", "import");
-    const cjs = await load("@phenyl/utils", "require");
+  "@phenylene/sync-client": `async (load) => {
+    const client = await load("@phenylene/sync-client", "import");
+    const esm = await load("@phenylene/utils", "import");
+    const cjs = await load("@phenylene/utils", "require");
     class AppError extends Error {}
     const original = new AppError("x");
     // The payload keeps the Error under a Symbol.for key: a copy of it

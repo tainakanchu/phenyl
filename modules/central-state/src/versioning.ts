@@ -10,14 +10,14 @@ import {
   PushCommandResult,
   QueryResult,
   SingleQueryResult,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   GeneralUpdateOperation,
   mergeUpdateOperations,
   normalizeUpdateOperation,
 } from "sp2";
 
-import { timeStampWithRandomString } from "@phenyl/utils";
+import { timeStampWithRandomString } from "@phenylene/utils";
 
 const LOCK_PATH = "_PhenylMeta.locked";
 

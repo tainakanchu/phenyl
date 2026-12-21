@@ -8,7 +8,7 @@
  *  - "current behavior (PROTOCOL LIMITATION): ..." -> not fixable in the
  *    redux layer alone.
  *  - "fixed (was BUG): ..." -> a confirmed bug fixed by the switch to
- *    @phenyl/sync-core or by per-entity serialization of network operations
+ *    @phenylene/sync-core or by per-entity serialization of network operations
  *    in the middleware; the test asserts the CORRECT values from its comment.
  *
  * Setup: real in-memory server (memory-db + PhenylRestApi, direct client),

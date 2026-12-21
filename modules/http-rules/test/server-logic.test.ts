@@ -3,7 +3,7 @@ import {
   EncodedHttpRequest,
   GeneralRequestData,
   GeneralRestApiHandler,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import ServerLogic from "../src/server-logic";
 
 function createServerLogic(received: GeneralRequestData[]) {

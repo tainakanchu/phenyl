@@ -4,7 +4,7 @@ import type {
   GeneralTypeMap,
   LocalStateOf,
   ResponseEntityOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { PhenylProvider, usePhenylClient } from "./context.js";
 import {
   useEntities,
@@ -21,7 +21,7 @@ import {
   useQuery,
   useResolveUnknown,
 } from "./network-hooks.js";
-import type { OperationOutcome, SyncConflict } from "@phenyl/client";
+import type { OperationOutcome, SyncConflict } from "@phenylene/sync-client";
 import { useConflicts } from "./conflict-hooks.js";
 import type {
   CommandResult,

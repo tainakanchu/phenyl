@@ -14,8 +14,8 @@ import {
   Store,
 } from "redux";
 import { configureStore } from "@reduxjs/toolkit";
-import { createServerError } from "@phenyl/utils";
-import { isPushResultUnknownError } from "@phenyl/client";
+import { createServerError } from "@phenylene/utils";
+import { isPushResultUnknownError } from "@phenylene/sync-client";
 import {
   ActionCreator,
   CONNECT_ACTION_TYPE,
@@ -197,7 +197,7 @@ describe("createReduxPhenylClient: connecting through other middleware", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   });
 
-  it("recognizes the connection of another copy of @phenyl/redux (no instanceof)", async () => {
+  it("recognizes the connection of another copy of @phenylene/redux (no instanceof)", async () => {
     const base = await createSyncServer();
     vi.resetModules();
     const copy = (await import("../../src/index.js")) as {

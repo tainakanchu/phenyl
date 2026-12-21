@@ -1,7 +1,7 @@
 /**
  * Type tests, checked by `tsc --noEmit` (`type-check`); never executed.
  *
- * The helpers of @phenyl/client take a client through a minimal interface
+ * The helpers of @phenylene/sync-client take a client through a minimal interface
  * (ResumeTarget, VersionDiffTarget, ConflictResolutionTarget). PhenylClient,
  * SyncEngine and the Redux-backed client of a concrete type map must
  * satisfy them.
@@ -13,16 +13,19 @@ import {
   resumePendingPushes,
   retryPush,
   subscribeVersionDiffs,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import type {
   ConflictResolutionTarget,
   ResumeTarget,
   SyncEngine,
   SyncTransport,
   VersionDiffTarget,
-} from "@phenyl/client";
-import type { GeneralTypeMap, VersionDiffSubscriber } from "@phenyl/interfaces";
-import { createReduxPhenylClient } from "@phenyl/redux";
+} from "@phenylene/sync-client";
+import type {
+  GeneralTypeMap,
+  VersionDiffSubscriber,
+} from "@phenylene/interfaces";
+import { createReduxPhenylClient } from "@phenylene/redux";
 import type { Store as ReduxStore } from "redux";
 
 type User = { id: string; name: string };

@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/rest-api",
+  "name": "@phenylene/rest-api",
   "version": "4.1.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -53,8 +53,8 @@
     "watch": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^"
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^20.19.0"

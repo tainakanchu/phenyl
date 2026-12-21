@@ -1,6 +1,6 @@
 /*eslint-env node*/
 import WebSocket from "ws";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 import WebSocketClientInfo from "./client-info.js";
 import {
   GeneralRestApiHandler,
@@ -10,7 +10,7 @@ import {
   WebSocketServerParams,
   SubscriptionResult,
   VersionDiff,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import http from "http";
 import https from "https";
 

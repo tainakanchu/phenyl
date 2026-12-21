@@ -14,7 +14,7 @@ import {
   GeneralQueryResult,
   UserDefinition,
   Entity,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   CustomCommandDefinitionExecutor,
   CustomQueryDefinitionExecutor,

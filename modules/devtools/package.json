@@ -1,7 +1,7 @@
 {
-  "name": "@phenyl/devtools",
+  "name": "@phenylene/devtools",
   "version": "4.2.0",
-  "description": "Developer tools for @phenyl/client: a recorder of sync events, a Redux DevTools bridge, a React hook and a web panel.",
+  "description": "Developer tools for @phenylene/sync-client: a recorder of sync events, a Redux DevTools bridge, a React hook and a web panel.",
   "repository": "phenyl-js/phenyl",
   "license": "Apache-2.0",
   "engines": {
@@ -75,7 +75,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/client": "workspace:^"
+    "@phenylene/sync-client": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18"
@@ -86,11 +86,11 @@
     }
   },
   "devDependencies": {
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/redux": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/redux": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^20.19.0",

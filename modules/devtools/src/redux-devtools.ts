@@ -1,4 +1,4 @@
-import { reportListenerError } from "@phenyl/client";
+import { reportListenerError } from "@phenylene/sync-client";
 import {
   createSyncRecorder,
   RecordableClient,

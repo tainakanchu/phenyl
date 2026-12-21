@@ -1,9 +1,9 @@
 /* eslint-disable no-console */
 import * as http from "http";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylHttpClient from "@phenyl/http-client";
-import { createEntityClient } from "@phenyl/memory-db";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylHttpClient from "@phenylene/http-client";
+import { createEntityClient } from "@phenylene/memory-db";
 import { UserDefinition, ThisTypeMap } from "./definitions";
 
 const entityClient = createEntityClient();

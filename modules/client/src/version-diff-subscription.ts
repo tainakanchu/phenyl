@@ -3,7 +3,7 @@ import {
   LocalStateOf,
   VersionDiff,
   VersionDiffSubscriber,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { LocalStateFinder } from "./local-state-finder.js";
 import { reportListenerError } from "./store.js";
 
@@ -20,7 +20,7 @@ export interface VersionDiffTarget<TM extends GeneralTypeMap> {
 export type SubscribeVersionDiffsOptions = {
   /**
    * Pull the entity when a VersionDiff could not be applied and leaves the
-   * local versionId behind (`applyVersionDiff` of `@phenyl/sync-core`
+   * local versionId behind (`applyVersionDiff` of `@phenylene/sync-core`
    * reports `needsPull`): the diffs the server publishes for push /
    * updateById carry no operation, so without this option they change
    * nothing locally. Opt-in (default false): every such diff then costs a

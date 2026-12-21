@@ -2,9 +2,9 @@ import { describe, it, beforeEach, afterEach } from "vitest";
 import assert from "assert";
 import { Server } from "http";
 import express, { Express } from "express";
-import PhenylHttpClient from "@phenyl/http-client";
-import { createEntityClient } from "@phenyl/memory-db";
-import PhenylRestApi from "@phenyl/rest-api";
+import PhenylHttpClient from "@phenylene/http-client";
+import { createEntityClient } from "@phenylene/memory-db";
+import PhenylRestApi from "@phenylene/rest-api";
 import { createPhenylApiMiddleware, createPhenylMiddleware } from "../src";
 
 import {
@@ -17,7 +17,7 @@ import {
   EncodedHttpRequest,
   GeneralTypeMap,
   FunctionalGroup,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 type Diary = { id: string };
 class DiaryDefinition implements EntityDefinition {

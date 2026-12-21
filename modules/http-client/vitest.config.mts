@@ -5,7 +5,7 @@ export default mergeConfig(
   shared,
   defineProject({
     test: {
-      name: "@phenyl/http-client",
+      name: "@phenylene/http-client",
     },
   })
 );

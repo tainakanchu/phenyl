@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GeneralRequestData } from "@phenyl/interfaces";
+import type { GeneralRequestData } from "@phenylene/interfaces";
 import { switchByRequestMethod } from "../src/switch-by-request-method";
 
 describe("switchByRequestMethod", () => {

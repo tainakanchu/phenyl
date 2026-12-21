@@ -14,7 +14,7 @@
  * proof).
  */
 import { update } from "sp2";
-import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import { GeneralTypeMap, LocalStateOf } from "@phenylene/interfaces";
 import { createInitialState } from "./initial-state.js";
 import { reportListenerError, Store } from "./store.js";
 import { summarizeSyncError } from "./sync-events.js";

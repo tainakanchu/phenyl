@@ -3,7 +3,7 @@
  * what is emitted for a queued push, how listener exceptions are handled,
  * and that nothing is built without a listener. Sequences over every
  * scenario (push / pull / conflict / timeout / dedup / persistence) and the
- * proof that a recorder changes nothing are in `@phenyl/devtools`.
+ * proof that a recorder changes nothing are in `@phenylene/devtools`.
  */
 import { describe, expect, it, vi } from "vitest";
 import {

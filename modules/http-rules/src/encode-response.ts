@@ -1,4 +1,7 @@
-import { EncodedHttpResponse, GeneralResponseData } from "@phenyl/interfaces";
+import {
+  EncodedHttpResponse,
+  GeneralResponseData,
+} from "@phenylene/interfaces";
 
 import getStatusCode from "./get-status-code.js";
 

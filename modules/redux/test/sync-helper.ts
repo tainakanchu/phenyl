@@ -7,7 +7,7 @@
  *
  * - "redux": `createRedux` (the middleware adapter over `SyncEngine`) in a
  *   Redux store;
- * - "client": `createClient` + `createLocalStore` of `@phenyl/client` (the
+ * - "client": `createClient` + `createLocalStore` of `@phenylene/sync-client` (the
  *   same `SyncEngine`, without Redux);
  * - "reduxClient": `createReduxPhenylClient` over a Redux store with the
  *   phenyl middleware (ADR-0011): operations go through the client facade,
@@ -39,7 +39,7 @@ import {
   applyMiddleware,
   Middleware,
 } from "redux";
-import { createClient, PhenylClient } from "@phenyl/client";
+import { createClient, PhenylClient } from "@phenylene/sync-client";
 import {
   captureOutcome,
   createSyncServer,
@@ -214,7 +214,7 @@ function createReduxFrontEnd(
 
 /**
  * The PhenylClient-like methods the client front-ends call (`PhenylClient`
- * of `@phenyl/client`, `ReduxPhenylClient` of `@phenyl/redux`).
+ * of `@phenylene/sync-client`, `ReduxPhenylClient` of `@phenylene/redux`).
  */
 type ClientLike = PhenylClient<any>;
 

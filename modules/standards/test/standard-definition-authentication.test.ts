@@ -1,16 +1,16 @@
 import { describe, it, beforeAll, afterAll } from "vitest";
 import http from "http";
 import { AddressInfo } from "net";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylHttpClient from "@phenyl/http-client";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylHttpClient from "@phenylene/http-client";
 import {
   GeneralTypeMap,
   Session,
   AuthCommandMapOf,
   ResponseEntityMapOf,
-} from "@phenyl/interfaces";
-import { createEntityClient } from "@phenyl/memory-db";
+} from "@phenylene/interfaces";
+import { createEntityClient } from "@phenylene/memory-db";
 import { StandardUserDefinition } from "../src";
 import assert from "assert";
 

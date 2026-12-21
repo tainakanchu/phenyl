@@ -5,15 +5,15 @@ import {
   ServerLogic,
   toQueryStringParams,
   UncheckedHttpRequest,
-} from "@phenyl/http-rules";
-import { createServerError } from "@phenyl/utils";
+} from "@phenylene/http-rules";
+import { createServerError } from "@phenylene/utils";
 
 import {
   GeneralServerParams,
   GeneralRestApiHandler,
   EncodedHttpRequest,
   GeneralResponseData,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { Request, Response, NextFunction } from "express";
 
 type Option = {

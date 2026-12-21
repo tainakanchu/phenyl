@@ -1,15 +1,15 @@
-import { OperationOutcome } from "@phenyl/client";
+import { OperationOutcome } from "@phenylene/sync-client";
 import type {
   DevtoolsEvent,
   DevtoolsSnapshot,
   SyncConflict,
   SyncEvent,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 
 /**
  * The sync events and conflicts of the middleware's engine (ADR-0015).
  * Optional in `PhenylReduxConnectionLike`: a connection made by an older
- * copy of `@phenyl/redux` has none.
+ * copy of `@phenylene/redux` has none.
  */
 export interface PhenylReduxSyncEvents {
   onSyncEvent(listener: (event: SyncEvent) => void): () => void;
@@ -21,7 +21,7 @@ export interface PhenylReduxSyncEvents {
   ): void;
   /**
    * The developer-tool events and snapshot of the engine (ADR-0016).
-   * Optional: absent from the connection of an older `@phenyl/redux`.
+   * Optional: absent from the connection of an older `@phenylene/redux`.
    */
   onDevtoolsEvent?(listener: (event: DevtoolsEvent) => void): () => void;
   getDevtoolsSnapshot?(): DevtoolsSnapshot;
@@ -65,14 +65,14 @@ export function resolveStoreKey(storeKey: string | undefined): string {
 
 /**
  * Brands a `PhenylReduxConnection` (`Symbol.for`, so that a connection made
- * by another copy of `@phenyl/redux` is recognized: `instanceof` is not).
+ * by another copy of `@phenylene/redux` is recognized: `instanceof` is not).
  */
 const CONNECTION_BRAND = Symbol.for("phenyl.reduxConnection");
 
 /**
  * The tokens of the probes being dispatched, and the connection each
  * received. Kept on `globalThis` (by `Symbol.for`), so that it is shared by
- * every copy of `@phenyl/redux` loaded in the process.
+ * every copy of `@phenylene/redux` loaded in the process.
  */
 const REGISTRY_KEY = Symbol.for("phenyl.reduxConnectRegistry");
 
@@ -152,7 +152,7 @@ export function registerConnection(
   else if (entry !== connection) map.set(token, AMBIGUOUS_CONNECTION);
 }
 
-/** What the client uses of a connection (of any copy of `@phenyl/redux`). */
+/** What the client uses of a connection (of any copy of `@phenylene/redux`). */
 export interface PhenylReduxConnectionLike {
   readonly storeKey: string;
   trackOutcome(tag: string): void;
@@ -161,7 +161,7 @@ export interface PhenylReduxConnectionLike {
   readonly syncEvents?: PhenylReduxSyncEvents;
 }
 
-/** Whether `value` is a `PhenylReduxConnection` (of any copy of `@phenyl/redux`). */
+/** Whether `value` is a `PhenylReduxConnection` (of any copy of `@phenylene/redux`). */
 export function isPhenylReduxConnection(
   value: unknown
 ): value is PhenylReduxConnectionLike {

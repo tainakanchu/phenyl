@@ -4,8 +4,8 @@
  * publishes no VersionDiff.
  */
 import { describe, expect, it } from "vitest";
-import PhenylRestApi from "@phenyl/rest-api";
-import { writeResultOf } from "@phenyl/utils";
+import PhenylRestApi from "@phenylene/rest-api";
+import { writeResultOf } from "@phenylene/utils";
 import { createEntityClient } from "../src/create-entity-client";
 
 type M = { counter: { id: string; n: number } };

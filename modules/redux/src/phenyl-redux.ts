@@ -1,4 +1,4 @@
-import { GeneralTypeMap } from "@phenyl/interfaces";
+import { GeneralTypeMap } from "@phenylene/interfaces";
 import { createMiddleware, MiddlewareOptions } from "./middleware.js";
 import { createReducer, PhenylReducerFunction } from "./reducer.js";
 import { ActionCreator } from "./action-creator.js";

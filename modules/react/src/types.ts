@@ -1,13 +1,13 @@
-import type { EntityHandle } from "@phenyl/client";
+import type { EntityHandle } from "@phenylene/sync-client";
 import type {
   EntityNameOf,
   GeneralTypeMap,
   LocalStateOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 /**
  * The minimal client the hooks need (ADR-0010). `PhenylClient` of
- * `@phenyl/client` satisfies it; a Redux-backed implementation (Phase 3)
+ * `@phenylene/sync-client` satisfies it; a Redux-backed implementation (Phase 3)
  * only has to provide the same three members over the Redux store:
  *
  * - `getState()` must return the same reference while the LocalState has not

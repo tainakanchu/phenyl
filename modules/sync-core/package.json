@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/sync-core",
+  "name": "@phenylene/sync-core",
   "version": "4.2.0",
   "description": "Framework-independent, pure state transitions for syncing entities with a Phenyl server.",
   "repository": "phenyl-js/phenyl",

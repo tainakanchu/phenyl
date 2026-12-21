@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { act, render, screen } from "@testing-library/react";
-import type { GeneralTypeMap } from "@phenyl/interfaces";
-import { restoreLocalState } from "@phenyl/client";
+import type { GeneralTypeMap } from "@phenylene/interfaces";
+import { restoreLocalState } from "@phenylene/sync-client";
 import {
   createControllableClient,
   createSyncServer,

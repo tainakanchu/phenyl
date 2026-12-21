@@ -11,7 +11,7 @@ import {
   isDeleteResultUnknownError,
 } from "../src";
 import type { OperationOutcome } from "../src";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 import { createSyncServer, ENTITY, flush, networkFailed } from "./sync-env";
 
 const TIMEOUT = 1000;

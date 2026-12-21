@@ -5,7 +5,7 @@ import {
   isPushResultWriteUnknownError,
   isRequestTimeoutError,
   reportListenerError,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 import type {
   DevtoolsEvent,
   DevtoolsPersistenceEvent,
@@ -15,7 +15,7 @@ import type {
   SyncConflict,
   SyncErrorSummary,
   SyncEvent,
-} from "@phenyl/client";
+} from "@phenylene/sync-client";
 
 /**
  * What a recorder needs of a client: `PhenylClient` (`createClient`) and

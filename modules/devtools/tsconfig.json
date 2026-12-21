@@ -3,7 +3,7 @@
   "compilerOptions": {
     "rootDir": "..",
     // Type-check only (the build uses tsconfig.build.json). The tests
-    // import the harness of @phenyl/redux, whose inferred types are not
+    // import the harness of @phenylene/redux, whose inferred types are not
     // portable declarations.
     "declaration": false,
     "types": [],

@@ -1,14 +1,14 @@
 /* eslint-disable no-console */
 import * as express from "express";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylHttpClient from "@phenyl/http-client";
-import { createEntityClient } from "@phenyl/memory-db";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylHttpClient from "@phenylene/http-client";
+import { createEntityClient } from "@phenylene/memory-db";
 import {
   createPhenylApiMiddleware,
   createPhenylMiddleware,
-} from "@phenyl/express";
+} from "@phenylene/express";
 import { UserDefinition, ThisTypeMap } from "./definitions";
-import { FunctionalGroup } from "@phenyl/interfaces";
+import { FunctionalGroup } from "@phenylene/interfaces";
 
 const entityClient = createEntityClient();
 const sessionClient = entityClient.createSessionClient();

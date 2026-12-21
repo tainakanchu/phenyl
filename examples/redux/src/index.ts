@@ -2,12 +2,12 @@
 /* eslint-env node */
 import * as assert from "assert";
 import * as http from "http";
-import { LocalStateFinder } from "@phenyl/redux";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylHttpClient from "@phenyl/http-client";
-import { createEntityClient } from "@phenyl/memory-db";
-import { createMiddleware, reducer, actions } from "@phenyl/redux";
+import { LocalStateFinder } from "@phenylene/redux";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylHttpClient from "@phenylene/http-client";
+import { createEntityClient } from "@phenylene/memory-db";
+import { createMiddleware, reducer, actions } from "@phenylene/redux";
 import { createStore, applyMiddleware, combineReducers } from "redux";
 import {
   UserDefinition,
@@ -15,7 +15,7 @@ import {
   AuthCommandMap,
   ThisEntityMap,
 } from "./definitions";
-import { LocalState } from "@phenyl/interfaces";
+import { LocalState } from "@phenylene/interfaces";
 
 function setUpServer() {
   const entityClient = createEntityClient();

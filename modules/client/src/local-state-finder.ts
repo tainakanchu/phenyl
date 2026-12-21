@@ -5,7 +5,7 @@ import {
   LocalStateOf,
   ResponseEntityOf,
   IdQuery,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 const hasOwn = (object: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(object, key);

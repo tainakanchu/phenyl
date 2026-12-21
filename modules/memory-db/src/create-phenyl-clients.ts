@@ -3,7 +3,7 @@ import {
   ResponseEntityMapOf,
   AuthCommandMapOf,
   PhenylClients,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   MemoryClientOptions,
   createEntityClient,

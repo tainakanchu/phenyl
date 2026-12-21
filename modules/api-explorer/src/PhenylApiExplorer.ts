@@ -4,7 +4,7 @@ import ejs from "ejs";
 import {
   GeneralFunctionalGroup,
   EncodedHttpResponse,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { shallowMap } from "./utils.js";
 import { pkgDir } from "./package-dir.cjs";
 

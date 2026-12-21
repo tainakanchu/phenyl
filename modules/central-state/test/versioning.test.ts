@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "assert";
 import { Versioning } from "../src/versioning";
-import type { EntityVersion } from "@phenyl/interfaces";
+import type { EntityVersion } from "@phenylene/interfaces";
 import type { GeneralUpdateOperation } from "sp2";
 
 const phenylMeta = {

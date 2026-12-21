@@ -1,13 +1,13 @@
 /**
  * `requestTimeoutMs` option of `createRedux` / `createMiddleware`
- * (ADR-0009). The semantics are tested in `@phenyl/client`
+ * (ADR-0009). The semantics are tested in `@phenylene/sync-client`
  * (`test/request-timeout.test.ts`); this checks that the option reaches the
  * engine through the Redux adapter.
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { createStore, combineReducers, applyMiddleware } from "redux";
 import { createSyncServer, ENTITY, flush } from "../../../client/test/sync-env";
-import { PUSH_RESULT_UNKNOWN_ERROR_PREFIX } from "@phenyl/client";
+import { PUSH_RESULT_UNKNOWN_ERROR_PREFIX } from "@phenylene/sync-client";
 import { createRedux, createReducer, ActionCreator } from "../../src";
 
 beforeEach(() => {

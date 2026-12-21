@@ -7,9 +7,13 @@ import {
   RequestDataWithTypeMapForResponse,
   RequestMethodName,
   ResponseDataWithTypeMap,
-} from "@phenyl/interfaces";
-import { PhenylRestApiClient } from "@phenyl/utils";
-import { decodeResponse, encodeRequest, ServerLogic } from "@phenyl/http-rules";
+} from "@phenylene/interfaces";
+import { PhenylRestApiClient } from "@phenylene/utils";
+import {
+  decodeResponse,
+  encodeRequest,
+  ServerLogic,
+} from "@phenylene/http-rules";
 import { timers } from "./settle.js";
 
 export type InMemoryTransportOptions = {
@@ -26,7 +30,7 @@ export type InMemoryTransportOptions = {
  * A `RestApiClient` (and so a `SyncTransport`) that talks to a server-side
  * `PhenylRestApi` (anything with `handleRequestData`) in the same process,
  * over the same encoding as HTTP: a request is encoded as
- * `PhenylHttpClient` encodes it (`encodeRequest` of `@phenyl/http-rules`),
+ * `PhenylHttpClient` encodes it (`encodeRequest` of `@phenylene/http-rules`),
  * copied through `JSON.stringify` / `JSON.parse` (what crosses the wire),
  * handled by the `ServerLogic` the HTTP servers use (decoding, error
  * responses), and the response is decoded from its JSON body as

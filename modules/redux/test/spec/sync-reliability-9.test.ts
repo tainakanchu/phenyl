@@ -31,7 +31,7 @@ import {
   networkFailed,
 } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
-import { LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
+import { LEGACY_OPERATION_ID_PREFIX } from "@phenylene/sync-core";
 
 const pushes = (env: any) =>
   env.controllable.all.filter((c: any) => c.method === "push");

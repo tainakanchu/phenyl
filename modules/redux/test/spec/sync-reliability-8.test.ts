@@ -27,9 +27,9 @@ import {
   unreachedEntry,
 } from "../sync-helper";
 import { LocalStateUpdater } from "../../src";
-import { LEGACY_OPERATION_ID_PREFIX } from "@phenyl/sync-core";
+import { LEGACY_OPERATION_ID_PREFIX } from "@phenylene/sync-core";
 import { PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX } from "../../src/middleware";
-import { isPushResultUnknownError } from "@phenyl/client";
+import { isPushResultUnknownError } from "@phenylene/sync-client";
 
 const pushes = (env: any) =>
   env.controllable.all.filter((c: any) => c.method === "push");

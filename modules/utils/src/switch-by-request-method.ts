@@ -6,7 +6,7 @@ import {
   GeneralTypeMap,
   RequestDataHandlers,
   RequestDataWithTypeMap,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 export async function switchByRequestMethod<
   TM extends GeneralTypeMap,

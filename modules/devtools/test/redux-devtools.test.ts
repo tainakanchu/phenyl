@@ -4,7 +4,7 @@
  * `subscribe` / `unsubscribe`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@phenyl/client";
+import { createClient } from "@phenylene/sync-client";
 import { createSyncServer, ENTITY, flush } from "../../client/test/sync-env";
 import { connectReduxDevtools, createSyncRecorder } from "../src";
 

@@ -1,4 +1,4 @@
-import { GeneralUserEntityRequestData } from "@phenyl/interfaces";
+import { GeneralUserEntityRequestData } from "@phenylene/interfaces";
 
 import { DocumentPath } from "sp2";
 

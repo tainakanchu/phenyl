@@ -5,7 +5,7 @@ export default mergeConfig(
   shared,
   defineProject({
     test: {
-      name: "@phenyl/lambda-adapter",
+      name: "@phenylene/lambda-adapter",
     },
   })
 );

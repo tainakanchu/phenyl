@@ -2,12 +2,12 @@
  * Resuming the pending pushes of a LocalState (ADR-0014): after a restart
  * (a restored LocalState) or when the network is back.
  */
-import { GeneralTypeMap, LocalStateOf } from "@phenyl/interfaces";
+import { GeneralTypeMap, LocalStateOf } from "@phenylene/interfaces";
 import { OperationOutcome } from "./outcome.js";
 
 /**
  * What `resumePendingPushes` needs of a client: `PhenylClient` and the
- * Redux-backed client of `@phenyl/redux` have it.
+ * Redux-backed client of `@phenylene/redux` have it.
  */
 export interface ResumeTarget {
   getState(): LocalStateOf<GeneralTypeMap>;

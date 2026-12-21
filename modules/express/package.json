@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/express",
+  "name": "@phenylene/express",
   "version": "4.2.0",
   "description": "Express middleware to use Phenyl in it.",
   "repository": "phenyl-js/phenyl",
@@ -56,17 +56,17 @@
     "watch": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
-    "@phenyl/http-rules": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/http-rules": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "express": "^4.22.3",
     "raw-body": "^2.4.1"
   },
   "devDependencies": {
-    "@phenyl/http-client": "workspace:^",
-    "@phenyl/http-server": "workspace:^",
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/http-client": "workspace:^",
+    "@phenylene/http-server": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@types/express": "^4.17.12",
     "@types/node": "^20.19.0"
   },

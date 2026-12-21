@@ -14,9 +14,9 @@ import {
   ReplaceOneCommand,
   SingleInsertCommand,
   WhereQuery,
-} from "@phenyl/interfaces";
-import { PhenylStateFinder, PhenylStateUpdater } from "@phenyl/state";
-import { createServerError, timeStampWithRandomString } from "@phenyl/utils";
+} from "@phenylene/interfaces";
+import { PhenylStateFinder, PhenylStateUpdater } from "@phenylene/state";
+import { createServerError, timeStampWithRandomString } from "@phenylene/utils";
 
 import { getNestedValue, update, retrieve } from "sp2";
 
@@ -279,7 +279,7 @@ export class PhenylMemoryDbClient<
     let n;
     if ("id" in command) {
       // A command with an `id` key is a delete by id, whatever its `where`
-      // (D44, as in @phenyl/mongodb). Without an id value, nothing matches.
+      // (D44, as in @phenylene/mongodb). Without an id value, nothing matches.
       if (command.id == null) return 0;
       // The entity is looked up at the document path insertOne stores it
       // at (an id with "." or "[n]" is nested), and only an entity of this
@@ -300,7 +300,7 @@ export class PhenylMemoryDbClient<
         command
       );
     }
-    // Nothing to delete (as @phenyl/mongodb, which returns its deletedCount).
+    // Nothing to delete (as @phenylene/mongodb, which returns its deletedCount).
     if (n === 0) return 0;
     this.entityState = update(this.entityState, operation) as EntityState<M>;
     return n;

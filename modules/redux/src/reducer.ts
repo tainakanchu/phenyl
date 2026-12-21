@@ -1,12 +1,12 @@
 import { update } from "sp2";
-import { createInitialState } from "@phenyl/client";
+import { createInitialState } from "@phenylene/sync-client";
 import {
   GeneralTypeMap,
   LocalStateOf,
   ActionWithTypeMap,
   EntityNameOf,
   UserEntityNameOf,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 export type PhenylReducerFunction<TM extends GeneralTypeMap> = <
   EN extends EntityNameOf<TM>,
@@ -16,7 +16,7 @@ export type PhenylReducerFunction<TM extends GeneralTypeMap> = <
   action: ActionWithTypeMap<TM, EN, UN>
 ) => LocalStateOf<TM>;
 
-// Moved to @phenyl/client (shared with its standalone store); re-exported
+// Moved to @phenylene/sync-client (shared with its standalone store); re-exported
 // from this module path, where it was defined before.
 export { createInitialState };
 

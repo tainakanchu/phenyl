@@ -3,7 +3,7 @@ import {
   VersionDiffListener,
   VersionDiffPublisher,
   VersionDiffSubscriber,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 /**
  * Direct VersionDiff Pub/Sub between PhenylRestApi and PhenylWebSocketServer.
  * This class is designed for test or small cases, thus non-scalable.

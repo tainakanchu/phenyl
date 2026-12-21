@@ -1,4 +1,4 @@
-import { EntityDefinition } from "@phenyl/interfaces";
+import { EntityDefinition } from "@phenylene/interfaces";
 
 /**
  * [deprecated] Standard entity definition.

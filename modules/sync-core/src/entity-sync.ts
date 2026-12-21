@@ -4,8 +4,8 @@ import deepEqual from "fast-deep-equal";
 /**
  * Local sync state of a single entity.
  *
- * Structurally identical to `LocalEntityInfo` in `@phenyl/interfaces`, so that
- * adapters (e.g. `@phenyl/redux`) can use it without conversion.
+ * Structurally identical to `LocalEntityInfo` in `@phenylene/interfaces`, so that
+ * adapters (e.g. `@phenylene/redux`) can use it without conversion.
  *
  * Invariant I1: `head === null` iff `commits.length === 0`; otherwise
  * `head` deep-equals `update(origin, ...commits)`.
@@ -21,7 +21,7 @@ import deepEqual from "fast-deep-equal";
  *
  * Ids of the right length may still be misaligned when the commits are
  * changed without keeping the ids (the public `LocalStateUpdater.commit` /
- * `revert` of `@phenyl/client` keep them aligned, or drop missing /
+ * `revert` of `@phenylene/sync-client` keep them aligned, or drop missing /
  * misaligned ones; an application writing the LocalState itself may not). An id equal to a known
  * one (sent or confirmed) on an operation that differs from the known
  * operation (also as a JSON copy) proves it: the ids of that state are then
@@ -47,7 +47,7 @@ export type PushPlan = {
   operations: GeneralUpdateOperation[];
   /**
    * Operation ids of `operations` (same length), when the state had them.
-   * The engine of `@phenyl/client` may send them as
+   * The engine of `@phenylene/sync-client` may send them as
    * `PushCommand.operationIds` (ADR-0012).
    */
   ids?: string[];
@@ -540,7 +540,7 @@ export function planPush<E>(
  * the current commits by deep equality, so if the application replaced the
  * state meanwhile (re-follow, reset) an equal but new commit would be taken as
  * confirmed and dropped. The caller must discard responses of an older
- * lineage instead of calling this function (`@phenyl/client`'s engine keeps a
+ * lineage instead of calling this function (`@phenylene/sync-client`'s engine keeps a
  * generation per entity). With trusted ids on both sides such a commit is
  * never taken as confirmed.
  */

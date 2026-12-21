@@ -8,11 +8,11 @@
 import http, { IncomingHttpHeaders, Server } from "http";
 import { AddressInfo } from "net";
 import express from "express";
-import { createEntityClient } from "@phenyl/memory-db";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylHttpServer from "@phenyl/http-server";
-import { encodeRequest } from "@phenyl/http-rules";
-import { createServerError } from "@phenyl/utils";
+import { createEntityClient } from "@phenylene/memory-db";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylHttpServer from "@phenylene/http-server";
+import { encodeRequest } from "@phenylene/http-rules";
+import { createServerError } from "@phenylene/utils";
 import {
   AuthenticationResult,
   EncodedHttpRequest,
@@ -22,7 +22,7 @@ import {
   GeneralRestApiHandler,
   LoginCommand,
   PushValidation,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { createPhenylApiMiddleware, createPhenylMiddleware } from "../../src";
 
 export const FRONTS = [

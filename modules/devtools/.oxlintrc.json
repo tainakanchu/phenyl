@@ -23,7 +23,7 @@
             "paths": [
               {
                 "name": "react-dom",
-                "message": "Only @phenyl/devtools/web may use react-dom: the other entries must run on React Native."
+                "message": "Only @phenylene/devtools/web may use react-dom: the other entries must run on React Native."
               }
             ],
             "patterns": [
@@ -31,7 +31,7 @@
                 "group": [
                   "react-dom/*"
                 ],
-                "message": "Only @phenyl/devtools/web may use react-dom: the other entries must run on React Native."
+                "message": "Only @phenylene/devtools/web may use react-dom: the other entries must run on React Native."
               }
             ]
           }
@@ -46,7 +46,7 @@
           "location",
           {
             "name": "self",
-            "message": "The non-web entries of @phenyl/devtools must run on React Native: no host globals."
+            "message": "The non-web entries of @phenylene/devtools must run on React Native: no host globals."
           }
         ]
       }

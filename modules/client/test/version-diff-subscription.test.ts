@@ -4,7 +4,7 @@
  * would) are fed into `patch`, and optionally trigger pulls.
  */
 import { describe, expect, it, vi } from "vitest";
-import { VersionDiff, VersionDiffListener } from "@phenyl/interfaces";
+import { VersionDiff, VersionDiffListener } from "@phenylene/interfaces";
 import {
   createClient,
   createLocalStore,

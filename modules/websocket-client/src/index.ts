@@ -1,5 +1,5 @@
 import WebSocket from "./websocket.js";
-import { randomStringWithTimeStamp } from "@phenyl/utils";
+import { randomStringWithTimeStamp } from "@phenylene/utils";
 import {
   GeneralRequestData,
   GeneralResponseData,
@@ -11,7 +11,7 @@ import {
   WebSocketServerSubscriptionResultMessage,
   WebSocketServerVersionDiffMessage,
   WebSocketServerResponseDataMessage,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 type Id = string;
 type WebSocketMessageEvent = { data: any; type: string; target: WebSocket };

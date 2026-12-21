@@ -1,4 +1,4 @@
-import { GeneralResponseData, ServerError } from "@phenyl/interfaces";
+import { GeneralResponseData, ServerError } from "@phenylene/interfaces";
 const CREATED_TYPES: string[] = [
   "insertOne",
   "insertMulti",

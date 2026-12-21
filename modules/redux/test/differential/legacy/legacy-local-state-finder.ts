@@ -10,7 +10,7 @@ import {
   LocalStateOf,
   ResponseEntityOf,
   IdQuery
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { getNestedValue, createDocumentPath } from "sp2";
 
 /**

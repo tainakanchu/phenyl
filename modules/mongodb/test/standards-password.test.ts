@@ -1,8 +1,8 @@
 /**
- * The StandardUserDefinition scenarios of @phenyl/standards
+ * The StandardUserDefinition scenarios of @phenylene/standards
  * (`modules/standards/test/password-scenarios.ts`) on MongoDB: the password
  * must be encrypted however MongoDB reads the keys of an operation.
- * @phenyl/standards is not a dependency of this package, so the scenarios
+ * @phenylene/standards is not a dependency of this package, so the scenarios
  * are imported by path (turbo.json lists them in the inputs of this test).
  */
 import path from "path";
@@ -18,7 +18,7 @@ const scenarios = path.resolve(
 );
 const entityNames = ["plain", "nested", "listed"];
 
-describe("@phenyl/standards password scenarios", async () => {
+describe("@phenylene/standards password scenarios", async () => {
   const { describePasswordScenarios } = await import(
     /* @vite-ignore */ scenarios
   );

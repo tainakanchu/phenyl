@@ -1,7 +1,7 @@
 /**
  * Attaches developer tools to every client front-end of the sync harness
- * of `@phenyl/redux` (`../../redux/test/sync-helper`, imported by a
- * relative path as `@phenyl/react` does: not a package export, no package
+ * of `@phenylene/redux` (`../../redux/test/sync-helper`, imported by a
+ * relative path as `@phenylene/react` does: not a package export, no package
  * cycle). The harness then runs each scenario through Redux (not
  * instrumented: the reference) and the instrumented client front-ends, and
  * asserts that the final LocalState, the server state and the requests

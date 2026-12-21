@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { DeleteCommand } from "@phenyl/interfaces";
+import type { DeleteCommand } from "@phenylene/interfaces";
 import { PhenylMemoryDbClient } from "../src/phenyl-memory-db-client";
 
 type M = { user: { id: string; name: string } };
 
-// Same results as @phenyl/mongodb (test/driver-contract.test.ts): the number
+// Same results as @phenylene/mongodb (test/driver-contract.test.ts): the number
 // of entities actually deleted.
 describe("PhenylMemoryDbClient#delete", () => {
   let db: PhenylMemoryDbClient<M>;

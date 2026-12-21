@@ -4,7 +4,7 @@
  * "Validation Failed. <the thrown error's message>".
  */
 import { describe, expect, it } from "vitest";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 import { PhenylRestApi } from "../src/phenyl-rest-api";
 
 function createApi(validate: () => Promise<void>) {

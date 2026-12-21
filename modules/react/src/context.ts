@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext } from "react";
 import type { ReactNode } from "react";
-import type { GeneralTypeMap } from "@phenyl/interfaces";
+import type { GeneralTypeMap } from "@phenylene/interfaces";
 import type { AnyPhenylReactClient, PhenylReactClient } from "./types.js";
 
 export const PhenylContext = createContext<AnyPhenylReactClient | null>(null);

@@ -4,8 +4,8 @@ import assert from "assert";
 import { PhenylMongoDbConnection } from "../src/connection";
 import { MongoClient } from "mongodb";
 import { PhenylMongoDbEntityClient } from "../src/create-entity-client";
-import { PhenylSessionClient } from "@phenyl/central-state";
-import PhenylRestApi from "@phenyl/rest-api";
+import { PhenylSessionClient } from "@phenylene/central-state";
+import PhenylRestApi from "@phenylene/rest-api";
 
 let dbClient: MongoClient;
 beforeAll(async () => {

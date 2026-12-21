@@ -21,14 +21,14 @@ import {
   GeneralSessionClient,
   GeneralEntityClient,
   ServerErrorType,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import {
   PhenylRestApiDirectClient,
   assertValidRequestData,
   createServerError,
   markedServerErrorJSON,
   WriteResult,
-} from "@phenyl/utils";
+} from "@phenylene/utils";
 
 import {
   CustomCommandDefinitionExecutor,

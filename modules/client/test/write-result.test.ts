@@ -13,7 +13,7 @@ import {
   isPushResultUnknownError,
   isServerError,
 } from "../src";
-import { createServerError } from "@phenyl/utils";
+import { createServerError } from "@phenylene/utils";
 import { createSyncServer, ENTITY, flush, networkFailed } from "./sync-env";
 
 const A = { $inc: { n: 1 } };

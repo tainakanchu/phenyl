@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/mongodb",
+  "name": "@phenylene/mongodb",
   "version": "4.2.0",
   "description": "",
   "repository": "phenyl-js/phenyl",
@@ -54,14 +54,14 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/central-state": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/central-state": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "mongodb": "^7.10.1",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@types/node": "^20.19.0"
   },
   "publishConfig": {

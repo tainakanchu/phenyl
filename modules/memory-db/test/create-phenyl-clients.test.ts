@@ -2,8 +2,8 @@ import { describe, it } from "vitest";
 import { createPhenylClients } from "../src/create-phenyl-clients";
 import assert from "assert";
 
-import { PhenylSessionClient } from "@phenyl/central-state";
-import PhenylRestApi from "@phenyl/rest-api";
+import { PhenylSessionClient } from "@phenylene/central-state";
+import PhenylRestApi from "@phenylene/rest-api";
 import { PhenylMemoryDbEntityClient } from "../src/create-entity-client";
 
 describe("createPhenylClients", () => {

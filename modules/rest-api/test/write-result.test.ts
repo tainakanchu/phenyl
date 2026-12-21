@@ -6,7 +6,7 @@
  * fail the request.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createServerError, writeResultOf } from "@phenyl/utils";
+import { createServerError, writeResultOf } from "@phenylene/utils";
 import { PhenylRestApi } from "../src/phenyl-rest-api";
 
 class DriverError extends Error {}

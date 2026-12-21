@@ -1,8 +1,8 @@
-import { EntityState, GeneralEntityMap } from "@phenyl/interfaces";
+import { EntityState, GeneralEntityMap } from "@phenylene/interfaces";
 import {
   PhenylEntityClient,
   PhenylEntityClientOptions,
-} from "@phenyl/central-state";
+} from "@phenylene/central-state";
 
 import { PhenylMemoryDbClient } from "./phenyl-memory-db-client.js";
 

@@ -3,13 +3,13 @@ import base from "./vitest.config.mts";
 
 /**
  * The same tests with the hooks given the Redux-backed client
- * (`createReduxPhenylClient` of `@phenyl/redux`; see test/helpers.tsx).
+ * (`createReduxPhenylClient` of `@phenylene/redux`; see test/helpers.tsx).
  */
 export default mergeConfig(
   base,
   defineProject({
     test: {
-      name: "@phenyl/react (Redux)",
+      name: "@phenylene/react (Redux)",
       env: { PHENYL_REACT_FRONT_END: "redux" },
     },
   })

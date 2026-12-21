@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DependencyList } from "react";
 import { usePhenylClient } from "./context.js";
 import type { AnyPhenylReactClient } from "./types.js";
-import type { OperationOutcome, OperationStatus } from "@phenyl/client";
+import type { OperationOutcome, OperationStatus } from "@phenylene/sync-client";
 
 const IDLE = Object.freeze({
   status: "idle" as const,
@@ -180,7 +180,7 @@ export type CommandResult<T> =
  * - `state` follows the latest call; results of earlier calls, of calls
  *   made before `reset()`, or finished after unmount do not update it.
  * - Nothing runs on render or on mount.
- * - `ok` / `error` only reflect whether `fn` rejected. `@phenyl/client`'s
+ * - `ok` / `error` only reflect whether `fn` rejected. `@phenylene/sync-client`'s
  *   push / commitAndPush / repush / delete / login do not reject on a
  *   network failure: it is recorded in `state.error` (read it with
  *   `useSyncStatus`), so wrapping them gives `ok: true` for a failed push.
@@ -252,7 +252,7 @@ export type OutcomeCommandState = {
   /**
    * `idle` / `running`; once the latest call has finished, the outcome's
    * status (`confirmed` / `failed` / `unknown` / `nothing`, see
-   * `OperationOutcome` of `@phenyl/client`), or `error` when the call
+   * `OperationOutcome` of `@phenylene/sync-client`), or `error` when the call
    * rejected (e.g. an entity that was never followed, a client without the
    * outcome methods).
    */
@@ -334,7 +334,7 @@ function useOutcomeCommand(
       const call = client[method];
       if (typeof call !== "function") {
         throw new TypeError(
-          `The client has no ${method} (a PhenylClient of @phenyl/client has it).`
+          `The client has no ${method} (a PhenylClient of @phenylene/sync-client has it).`
         );
       }
       const outcome = await call.call(client, {
@@ -409,7 +409,7 @@ const IDLE_OUTCOME = Object.freeze({
  * - The failure is also recorded in the LocalState's `state.error`, as for
  *   `push` (`useSyncStatus`).
  * - Needs a client with `pushWithOutcome` (`PhenylClient` of
- *   `@phenyl/client`); with another client, a call ends in `error`.
+ *   `@phenylene/sync-client`); with another client, a call ends in `error`.
  */
 export function usePush(
   entityName: string,
@@ -449,7 +449,7 @@ type ResolveUnknownClient = AnyPhenylReactClient & {
  * and acts on the entity of the latest render. The state is keyed by the
  * entity (as `usePush`): after `entityName` / `id` change, it is `idle`
  * until `resolve` is called for the new entity. Needs a client with
- * `resolveUnknown` (`PhenylClient` of `@phenyl/client`); with another
+ * `resolveUnknown` (`PhenylClient` of `@phenylene/sync-client`); with another
  * client, a call ends in `error`. Use it when `useSyncStatus` reports
  * `pushResultUnknown` / `deleteResultUnknown` for the entity.
  */
@@ -476,7 +476,7 @@ export function useResolveUnknown(
     ) => {
       if (typeof client.resolveUnknown !== "function") {
         throw new Error(
-          "useResolveUnknown: the client has no resolveUnknown (use PhenylClient of @phenyl/client)."
+          "useResolveUnknown: the client has no resolveUnknown (use PhenylClient of @phenylene/sync-client)."
         );
       }
       await client.resolveUnknown(payload, mode);

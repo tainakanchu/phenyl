@@ -14,9 +14,9 @@ export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
  * `reducer` singletons.
  */
 export const SINGLE_INSTANCE = new Set([
-  "@phenyl/client",
-  "@phenyl/react",
-  "@phenyl/redux",
+  "@phenylene/sync-client",
+  "@phenylene/react",
+  "@phenylene/redux",
 ]);
 
 /** The published packages: [directory, package.json]. */

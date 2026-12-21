@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { act, render, renderHook } from "@testing-library/react";
-import { isPushResultUnknownError } from "@phenyl/client";
+import { isPushResultUnknownError } from "@phenylene/sync-client";
 import {
   alice,
   createFrontEndClient,

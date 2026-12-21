@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient } from "@phenyl/memory-db";
-import { GeneralRequestData } from "@phenyl/interfaces";
+import PhenylRestApi from "@phenylene/rest-api";
+import { createEntityClient } from "@phenylene/memory-db";
+import { GeneralRequestData } from "@phenylene/interfaces";
 import { StandardUserDefinition } from "../src";
 
 /**

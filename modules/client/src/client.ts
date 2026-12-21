@@ -16,8 +16,8 @@ import {
   SetSessionActionOf,
   UnfollowAction,
   UserEntityNameOf,
-} from "@phenyl/interfaces";
-import { randomStringWithTimeStamp } from "@phenyl/utils";
+} from "@phenylene/interfaces";
+import { randomStringWithTimeStamp } from "@phenylene/utils";
 import { SyncEngine } from "./engine.js";
 import { createEntityHandles, EntityHandle } from "./entity-handle.js";
 import { createLocalStore, LocalStore, Store } from "./store.js";
@@ -46,7 +46,7 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
   store?: LocalStore<TM>;
   /**
    * Generates the network request tags (`network.requests`, `error.actionTag`).
-   * Defaults to `randomStringWithTimeStamp` (as `@phenyl/redux`'s action tags).
+   * Defaults to `randomStringWithTimeStamp` (as `@phenylene/redux`'s action tags).
    * Mainly for tests that need predictable tags.
    */
   createTag?: () => string;
@@ -91,7 +91,7 @@ export type ClientOptions<TM extends GeneralTypeMap> = {
  * Every operation returns a promise settled when the operation has finished
  * (including its network request and follow-up pulls). Local writes are
  * applied synchronously, before the method returns. The promises resolve
- * with `undefined`; failures are handled as with `@phenyl/redux`:
+ * with `undefined`; failures are handled as with `@phenylene/redux`:
  * - push / commitAndPush / pushAndCommit / repush / delete / login record
  *   failures in `state.error` and resolve;
  * - pull and logout reject with the transport's error;
@@ -360,7 +360,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
    * Calls `listener` with the developer-tool events of the engine
    * (ADR-0016: queued operations, requests, lineage changes, unknown
    * blocks, the registry of confirmed ids, outcomes, sync events). For
-   * tools such as `@phenyl/devtools`; observation only: the engine does
+   * tools such as `@phenylene/devtools`; observation only: the engine does
    * the same with or without listeners. No session id; entity bodies and
    * operations only under `data`. Returns the unsubscribe function.
    */

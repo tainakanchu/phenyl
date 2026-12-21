@@ -1,5 +1,5 @@
 import { describe, it, expect, expectTypeOf, vi } from "vitest";
-import { GeneralTypeMap } from "@phenyl/interfaces";
+import { GeneralTypeMap } from "@phenylene/interfaces";
 import {
   createClient,
   createInitialState,

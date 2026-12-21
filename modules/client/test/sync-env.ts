@@ -1,7 +1,7 @@
 /// <reference types="node" />
 /**
  * Front-end independent parts of the sync-reliability test environment,
- * shared by `@phenyl/client`, `@phenyl/redux` and `@phenyl/react` (imported
+ * shared by `@phenylene/sync-client`, `@phenylene/redux` and `@phenylene/react` (imported
  * there by a relative path, `../../client/test/sync-env`, which is why their
  * tsconfig.json has `rootDir: ".."`: not a package export, so it is not in
  * the published manifest, and no package cycle).
@@ -16,8 +16,8 @@
  * - `normalizeForComparison`, to compare the outcomes of one scenario run
  *   through different front-ends.
  */
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient as createMemoryClient } from "@phenyl/memory-db";
+import PhenylRestApi from "@phenylene/rest-api";
+import { createEntityClient as createMemoryClient } from "@phenylene/memory-db";
 
 export type Counter = { id: string; n: number; tags: string[] };
 

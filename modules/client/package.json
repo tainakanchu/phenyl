@@ -1,5 +1,5 @@
 {
-  "name": "@phenyl/client",
+  "name": "@phenylene/sync-client",
   "version": "4.2.0",
   "description": "Framework-independent sync engine that keeps a local state in sync with a Phenyl server.",
   "repository": "phenyl-js/phenyl",
@@ -59,16 +59,16 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/http-rules": "workspace:^",
-    "@phenyl/interfaces": "workspace:^",
-    "@phenyl/sync-core": "workspace:^",
-    "@phenyl/utils": "workspace:^",
+    "@phenylene/http-rules": "workspace:^",
+    "@phenylene/interfaces": "workspace:^",
+    "@phenylene/sync-core": "workspace:^",
+    "@phenylene/utils": "workspace:^",
     "fast-deep-equal": "^3.1.1",
     "sp2": "^1.6.3"
   },
   "devDependencies": {
-    "@phenyl/memory-db": "workspace:^",
-    "@phenyl/rest-api": "workspace:^",
+    "@phenylene/memory-db": "workspace:^",
+    "@phenylene/rest-api": "workspace:^",
     "@types/node": "^20.19.0",
     "fast-check": "^3.23.2"
   },

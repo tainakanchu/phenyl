@@ -2,9 +2,9 @@ import {
   EncodedHttpRequest,
   GeneralRequestData,
   QueryStringParams,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
-import { assertValidRequestData } from "@phenyl/utils";
+import { assertValidRequestData } from "@phenylene/utils";
 
 /**
  *

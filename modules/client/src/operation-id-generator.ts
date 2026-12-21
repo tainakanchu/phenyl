@@ -3,7 +3,7 @@
  * own module so that `LocalStateUpdater` (imported by `operation-ids.ts`) can
  * use it without an import cycle.
  */
-import { randomString } from "@phenyl/utils";
+import { randomString } from "@phenylene/utils";
 
 const ID_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -26,7 +26,7 @@ type CryptoLike = {
  * `WEAK_OPERATION_ID_PREFIX`. Alphanumeric except for `randomUUID` and the
  * prefix.
  *
- * (`randomStringWithTimeStamp()` of `@phenyl/utils`, used before, computes
+ * (`randomStringWithTimeStamp()` of `@phenylene/utils`, used before, computes
  * a timestamp but returns only `Math.random()` characters; it is left as is
  * since it generates every action tag.)
  */

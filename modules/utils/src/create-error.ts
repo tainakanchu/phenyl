@@ -7,7 +7,7 @@ import {
   PhenylErrorType,
   ServerError,
   ServerErrorType,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 /**
  * The Error instance that createError() decorates in place.

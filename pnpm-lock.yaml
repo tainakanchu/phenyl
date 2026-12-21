@@ -212,29 +212,29 @@ importers:
       '@phenyl/api-explorer-client':
         specifier: ^4.2.0
         version: 4.2.0
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
       ejs:
         specifier: ^3.1.10
         version: 3.1.10
     devDependencies:
-      '@phenyl/http-client':
+      '@phenylene/http-client':
         specifier: workspace:^
         version: link:../http-client
-      '@phenyl/http-server':
+      '@phenylene/http-server':
         specifier: workspace:^
         version: link:../http-server
-      '@phenyl/lambda-adapter':
+      '@phenylene/lambda-adapter':
         specifier: workspace:^
         version: link:../lambda-adapter
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
-      '@phenyl/standards':
+      '@phenylene/standards':
         specifier: workspace:^
         version: link:../standards
       '@types/ejs':
@@ -252,10 +252,10 @@ importers:
 
   modules/central-state:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       sp2:
@@ -268,16 +268,16 @@ importers:
 
   modules/client:
     dependencies:
-      '@phenyl/http-rules':
+      '@phenylene/http-rules':
         specifier: workspace:^
         version: link:../http-rules
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/sync-core':
+      '@phenylene/sync-core':
         specifier: workspace:^
         version: link:../sync-core
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       fast-deep-equal:
@@ -287,10 +287,10 @@ importers:
         specifier: ^1.6.3
         version: 1.6.3
     devDependencies:
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@types/node':
@@ -302,23 +302,23 @@ importers:
 
   modules/devtools:
     dependencies:
-      '@phenyl/client':
+      '@phenylene/sync-client':
         specifier: workspace:^
         version: link:../client
     devDependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/redux':
+      '@phenylene/redux':
         specifier: workspace:^
         version: link:../redux
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       '@testing-library/dom':
@@ -357,13 +357,13 @@ importers:
 
   modules/express:
     dependencies:
-      '@phenyl/http-rules':
+      '@phenylene/http-rules':
         specifier: workspace:^
         version: link:../http-rules
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       express:
@@ -373,16 +373,16 @@ importers:
         specifier: ^2.4.1
         version: 2.4.1
     devDependencies:
-      '@phenyl/http-client':
+      '@phenylene/http-client':
         specifier: workspace:^
         version: link:../http-client
-      '@phenyl/http-server':
+      '@phenylene/http-server':
         specifier: workspace:^
         version: link:../http-server
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@types/express':
@@ -394,26 +394,26 @@ importers:
 
   modules/http-client:
     dependencies:
-      '@phenyl/http-rules':
+      '@phenylene/http-rules':
         specifier: workspace:^
         version: link:../http-rules
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       cross-fetch:
         specifier: ^3.2.0
         version: 3.2.0
     devDependencies:
-      '@phenyl/http-server':
+      '@phenylene/http-server':
         specifier: workspace:^
         version: link:../http-server
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@types/node':
@@ -422,10 +422,10 @@ importers:
 
   modules/http-rules:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
     devDependencies:
@@ -435,10 +435,10 @@ importers:
 
   modules/http-server:
     dependencies:
-      '@phenyl/http-rules':
+      '@phenylene/http-rules':
         specifier: workspace:^
         version: link:../http-rules
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
     devDependencies:
@@ -454,32 +454,32 @@ importers:
 
   modules/lambda-adapter:
     dependencies:
-      '@phenyl/http-rules':
+      '@phenylene/http-rules':
         specifier: workspace:^
         version: link:../http-rules
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
 
   modules/memory-db:
     dependencies:
-      '@phenyl/central-state':
+      '@phenylene/central-state':
         specifier: workspace:^
         version: link:../central-state
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/state':
+      '@phenylene/state':
         specifier: workspace:^
         version: link:../state
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       sp2:
         specifier: ^1.6.3
         version: 1.6.3
     devDependencies:
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@types/node':
@@ -488,13 +488,13 @@ importers:
 
   modules/mongodb:
     dependencies:
-      '@phenyl/central-state':
+      '@phenylene/central-state':
         specifier: workspace:^
         version: link:../central-state
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       mongodb:
@@ -504,7 +504,7 @@ importers:
         specifier: ^1.6.3
         version: 1.6.3
     devDependencies:
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@types/node':
@@ -513,23 +513,23 @@ importers:
 
   modules/react:
     dependencies:
-      '@phenyl/client':
-        specifier: workspace:^
-        version: link:../client
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
+      '@phenylene/sync-client':
+        specifier: workspace:^
+        version: link:../client
       sp2:
         specifier: ^1.6.3
         version: 1.6.3
     devDependencies:
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/redux':
+      '@phenylene/redux':
         specifier: workspace:^
         version: link:../redux
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@testing-library/dom':
@@ -562,21 +562,21 @@ importers:
 
   modules/react-react18:
     devDependencies:
-      '@phenyl/client':
-        specifier: workspace:^
-        version: link:../client
-      '@phenyl/devtools':
+      '@phenylene/devtools':
         specifier: workspace:^
         version: link:../devtools
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/react':
+      '@phenylene/react':
         specifier: workspace:^
         version: link:../react
-      '@phenyl/redux':
+      '@phenylene/redux':
         specifier: workspace:^
         version: link:../redux
+      '@phenylene/sync-client':
+        specifier: workspace:^
+        version: link:../client
       '@testing-library/dom':
         specifier: ^10.4.2
         version: 10.4.2
@@ -595,35 +595,35 @@ importers:
 
   modules/redux:
     dependencies:
-      '@phenyl/client':
-        specifier: workspace:^
-        version: link:../client
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/sync-client':
+        specifier: workspace:^
+        version: link:../client
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       sp2:
         specifier: ^1.6.3
         version: 1.6.3
     devDependencies:
-      '@phenyl/http-client':
+      '@phenylene/http-client':
         specifier: workspace:^
         version: link:../http-client
-      '@phenyl/http-server':
+      '@phenylene/http-server':
         specifier: workspace:^
         version: link:../http-server
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
-      '@phenyl/standards':
+      '@phenylene/standards':
         specifier: workspace:^
         version: link:../standards
-      '@phenyl/sync-core':
+      '@phenylene/sync-core':
         specifier: workspace:^
         version: link:../sync-core
       '@reduxjs/toolkit':
@@ -650,10 +650,10 @@ importers:
 
   modules/rest-api:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
     devDependencies:
@@ -663,10 +663,10 @@ importers:
 
   modules/standards:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       power-crypt:
@@ -676,16 +676,16 @@ importers:
         specifier: ^1.6.3
         version: 1.6.3
     devDependencies:
-      '@phenyl/http-client':
+      '@phenylene/http-client':
         specifier: workspace:^
         version: link:../http-client
-      '@phenyl/http-server':
+      '@phenylene/http-server':
         specifier: workspace:^
         version: link:../http-server
-      '@phenyl/memory-db':
+      '@phenylene/memory-db':
         specifier: workspace:^
         version: link:../memory-db
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
       '@types/node':
@@ -694,7 +694,7 @@ importers:
 
   modules/state:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
       sp2:
@@ -720,34 +720,34 @@ importers:
 
   modules/ts-consumer-tests:
     devDependencies:
-      '@phenyl/api-explorer':
+      '@phenylene/api-explorer':
         specifier: workspace:^
         version: link:../api-explorer
-      '@phenyl/client':
-        specifier: workspace:^
-        version: link:../client
-      '@phenyl/devtools':
+      '@phenylene/devtools':
         specifier: workspace:^
         version: link:../devtools
-      '@phenyl/http-client':
+      '@phenylene/http-client':
         specifier: workspace:^
         version: link:../http-client
-      '@phenyl/http-server':
+      '@phenylene/http-server':
         specifier: workspace:^
         version: link:../http-server
-      '@phenyl/react':
+      '@phenylene/react':
         specifier: workspace:^
         version: link:../react
-      '@phenyl/redux':
+      '@phenylene/redux':
         specifier: workspace:^
         version: link:../redux
-      '@phenyl/rest-api':
+      '@phenylene/rest-api':
         specifier: workspace:^
         version: link:../rest-api
-      '@phenyl/sync-core':
+      '@phenylene/sync-client':
+        specifier: workspace:^
+        version: link:../client
+      '@phenylene/sync-core':
         specifier: workspace:^
         version: link:../sync-core
-      '@phenyl/websocket-client':
+      '@phenylene/websocket-client':
         specifier: workspace:^
         version: link:../websocket-client
       '@types/react':
@@ -762,7 +762,7 @@ importers:
 
   modules/utils:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
       sp2:
@@ -775,10 +775,10 @@ importers:
 
   modules/websocket-client:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       ws:
@@ -794,10 +794,10 @@ importers:
 
   modules/websocket-server:
     dependencies:
-      '@phenyl/interfaces':
+      '@phenylene/interfaces':
         specifier: workspace:^
         version: link:../interfaces
-      '@phenyl/utils':
+      '@phenylene/utils':
         specifier: workspace:^
         version: link:../utils
       ws:

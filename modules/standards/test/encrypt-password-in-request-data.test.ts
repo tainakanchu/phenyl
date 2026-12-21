@@ -4,7 +4,7 @@ import assert from "assert";
 import {
   GeneralRequestData,
   GeneralUserEntityRequestData,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 import { encryptPasswordInRequestData } from "../src/encrypt-password-in-request-data";
 
 describe("encryptPasswordInRequestData", () => {

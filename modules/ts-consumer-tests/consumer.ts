@@ -1,22 +1,22 @@
 // A consumer of the main entry points, compiled by check.mjs under each
 // moduleResolution. An entry point whose declarations do not resolve fails
 // to compile (or would be `any`, which the assertions below reject).
-import { createClient, SyncEngine } from "@phenyl/client";
-import { createInMemoryTransport } from "@phenyl/client/in-memory";
-import { createReduxPhenylClient, reducer } from "@phenyl/redux";
-import { PhenylProvider, usePhenylClient } from "@phenyl/react";
-import { createSyncRecorder } from "@phenyl/devtools";
-import { usePhenylDevtools } from "@phenyl/devtools/react";
-import { PhenylDevtoolsPanel } from "@phenyl/devtools/web";
-import { commit, planPush } from "@phenyl/sync-core";
+import { createClient, SyncEngine } from "@phenylene/sync-client";
+import { createInMemoryTransport } from "@phenylene/sync-client/in-memory";
+import { createReduxPhenylClient, reducer } from "@phenylene/redux";
+import { PhenylProvider, usePhenylClient } from "@phenylene/react";
+import { createSyncRecorder } from "@phenylene/devtools";
+import { usePhenylDevtools } from "@phenylene/devtools/react";
+import { PhenylDevtoolsPanel } from "@phenylene/devtools/web";
+import { commit, planPush } from "@phenylene/sync-core";
 // Default exports (in Node.js ES modules: the class itself).
-import PhenylApiExplorer from "@phenyl/api-explorer";
-import PhenylHttpClient from "@phenyl/http-client";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import PhenylWebSocketClient from "@phenyl/websocket-client";
+import PhenylApiExplorer from "@phenylene/api-explorer";
+import PhenylHttpClient from "@phenylene/http-client";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import PhenylWebSocketClient from "@phenylene/websocket-client";
 // A lib/* deep import (CommonJS build, with its declarations).
-import { createMiddleware } from "@phenyl/redux/lib/middleware";
+import { createMiddleware } from "@phenylene/redux/lib/middleware";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 type NotAny<T> = IsAny<T> extends true ? false : true;

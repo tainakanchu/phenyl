@@ -1,5 +1,5 @@
 /**
- * The sync-reliability scenarios of `@phenyl/redux` with a recorder on
+ * The sync-reliability scenarios of `@phenylene/redux` with a recorder on
  * every client front-end: outcomes identical to the uninstrumented Redux
  * leg (see harness-instrumentation.ts).
  */

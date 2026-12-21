@@ -10,7 +10,7 @@ import {
   GeneralRestApiHandler,
   RestApiClient,
   GeneralRestApiClient,
-} from "@phenyl/interfaces";
+} from "@phenylene/interfaces";
 
 import { PhenylRestApiClient } from "./phenyl-rest-api-client.js";
 

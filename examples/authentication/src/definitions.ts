@@ -1,4 +1,4 @@
-import { StandardUserDefinition } from "@phenyl/standards";
+import { StandardUserDefinition } from "@phenylene/standards";
 
 export type ThisEntityMap = {
   user: {

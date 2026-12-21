@@ -1,4 +1,4 @@
-import { ClientPathModifier, PathModifier } from "@phenyl/interfaces";
+import { ClientPathModifier, PathModifier } from "@phenylene/interfaces";
 
 type PathModifiers = {
   modifyPathInClient: ClientPathModifier;
