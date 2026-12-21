@@ -67,6 +67,40 @@ export type CommitAction<EN extends string> = {
   tag: string;
 };
 
+/**
+ * One commit of a `phenyl/commitBatch` (ADR-0020): a commit payload, with
+ * the operation id to record for it (ADR-0007). Without `operationId`, the
+ * engine generates one.
+ */
+export type CommitBatchCommit<EN extends string> = CommitActionPayload<EN> & {
+  operationId?: string;
+};
+
+/**
+ * The lineage a transaction was computed against (ADR-0020): the session
+ * (epoch) when it started and the generation of each entity it touched, as
+ * the engine reported them. The batch is refused when any of them changed.
+ */
+export type CommitBatchLineage<EN extends string> = {
+  session: number;
+  entities: { entityName: EN; id: string; generation: string }[];
+};
+
+export type CommitBatchActionPayload<EN extends string> = {
+  commits: CommitBatchCommit<EN>[];
+  lineage?: CommitBatchLineage<EN>;
+};
+
+/**
+ * Commits several operations, on one or several entities, in one write
+ * (one `phenyl/assign`), or none of them (ADR-0020).
+ */
+export type CommitBatchAction<EN extends string> = {
+  type: "phenyl/commitBatch";
+  payload: CommitBatchActionPayload<EN>;
+  tag: string;
+};
+
 export type PushActionPayload<
   EN extends string,
   EP extends ExtraParams = ExtraParams,
@@ -319,6 +353,7 @@ export type ActionWithTypeMap<
   | ReplaceActionOf<TM>
   | ResetAction
   | CommitAction<EN>
+  | CommitBatchAction<EN>
   | PushActionOf<TM, EN>
   | RePushAction
   | CommitAndPushActionOf<TM, EN>
@@ -344,6 +379,7 @@ export type GeneralAction =
   | ReplaceAction<Object>
   | ResetAction
   | CommitAction<string>
+  | CommitBatchAction<string>
   | PushAction<string>
   | RePushAction
   | CommitAndPushAction<string>
