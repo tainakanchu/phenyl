@@ -78,6 +78,7 @@ The `tag` of every action is `randomStringWithTimeStamp()` (`@phenylene/utils`).
 | `offline()` :238 | `{type:"phenyl/offline"}` | should keep |
 | `resolveError()` :244 | `{type:"phenyl/resolveError"}` | must keep |
 | `resolveUnknown({entityName, id}, mode)` (added in Phase 2) | `{type:"phenyl/resolveUnknown", payload:{entityName, id, mode}}` (no tag). `mode` is `"retry"` / `"discard"` (ADR-0009) | Added |
+| `commitBatch({commits, lineage?})` (added with ADR-0020) | `{type:"phenyl/commitBatch", payload:{commits:[{entityName, id, operation, operationId?}], lineage?}, tag}`. Written by the middleware as one `phenyl/assign` (none for an empty batch: the action is passed on); an older middleware passes it on and nothing is committed | Added |
 | (no method) | `{type:"phenyl/patch", payload: VersionDiff, tag}` — the `PatchAction` type (`interfaces/src/action.ts:148`) and middleware handling (`middleware.ts:88`) exist, but **ActionCreator has no `patch()`**. Users have to dispatch it by hand | should keep (type + handler) / adding it to ActionCreator is may |
 
 All types are `*ActionOf<TM, ...>` in `@phenylene/interfaces` (`interfaces/src/action.ts:220-300`). `ActionWithTypeMap` / `GeneralAction` are the union of all actions (`:302-352`).

@@ -241,8 +241,9 @@ ignored as before. This is the same kind of addition as `phenyl/resolveUnknown` 
   by sync-core's property tests.
 - **Redux parity:** the same scenarios through the Redux-backed client end in the same normalized state; exactly one
   `phenyl/assign` is dispatched per transaction; an older middleware (no `transactions`) rejects.
-- **React:** a component subscribed to two entities renders once for a transaction over both, against a control run
-  of two plain commits outside React's batching (which renders twice).
+- **React:** a component subscribed to two entities renders once for a transaction over both, and its selector never
+  sees an intermediate state; a control of two plain commits shows the intermediate state to the store's subscribers
+  (React itself may batch the two renders, so the control asserts the intermediate value, not a render count).
 - **Persistence:** the saver sees one change per transaction; a "crash" (snapshot taken) at every listener call never
   observes part of a batch.
 - **Devtools:** one `transaction` event per batch, `aborted` with its reason, operations only under `data`.

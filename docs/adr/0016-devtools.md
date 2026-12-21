@@ -37,6 +37,7 @@ nothing arrives and the snapshot is empty). Events (`DevtoolsEvent`):
 | `registry` | Recording of operation IDs known to have been applied by the server (ADR-0007) | `recordConfirmed` |
 | `outcome` | The outcome of an operation (including untracked tags) | `report` |
 | `sync` | The events of ADR-0015 (put into the same ordered stream) | `SyncEventHub` |
+| `transaction` (`applied` / `aborted`) | A local transaction's batch (ADR-0020): its commits (entity, operation ID), `reason` and `error` when refused, the operations only under `data`. Added later by ADR-0020 | `SyncEngine.commitBatch` |
 
 `getDevtoolsSnapshot()` is a read-only copy of the engine's in-memory records (unknown-result blocks, pushes being sent, the proof of deduplication).
 Blocks are not in LocalState, so per-Entity status is built from this copy rather than from the event history (which can drop out of the ring buffer, and a recorder attached later knows nothing of the past).
