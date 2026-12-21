@@ -8,17 +8,17 @@
 テスト状態は 2026-12-17 に各モジュールで `npx jest --runInBand --silent` を実行した結果 (mongodb 除く)。
 
 > 注: 本書は Phase 0 の調査時点で git 追跡済みだった 18 モジュールのみを扱う。
-> `modules/sync-core/`（`@phenyl/sync-core`）は Phase 1 で追加された純粋関数パッケージであり（commit 7792073）、
+> `modules/sync-core/`（`@phenylene/sync-core`）は Phase 1 で追加された純粋関数パッケージであり（commit 7792073）、
 > 本書の対象外。内容は `modules/sync-core/README.md` と `architecture.md` を参照。
 
 ---
 
 ## 1. モジュール一覧
 
-全モジュールは `@phenyl/<name>`、バージョンは 4.2.0 (`interfaces` / `rest-api` / `utils` のみ 4.1.0)。
+全モジュールは `@phenyl/<name>`（5.0.0 から `@phenylene/<name>`。ADR-0019）、バージョンは 4.2.0 (`interfaces` / `rest-api` / `utils` のみ 4.1.0)。
 出力は全て CommonJS (§5 参照)。
 
-| モジュール | 責務 | 主な export | 実行時 deps (外部) | 内部 deps (@phenyl/*, dependencies) | src LOC / test LOC | テスト状態 |
+| モジュール | 責務 | 主な export | 実行時 deps (外部) | 内部 deps (@phenylene/*, dependencies) | src LOC / test LOC | テスト状態 |
 |---|---|---|---|---|---|---|
 | interfaces | 全パッケージ共有の型定義のみ (実行時コードなし)。`GeneralTypeMap` 系、Request/Response、LocalState、Action、Definition、VersionDiff 等 | `modules/interfaces/src/index.ts` の `export *` 39 行 (自己 re-export `./index` を含む) | sp2 | なし | 4443 / 0 (type-test 3 ファイル) | `tsc -p tsconfig.type-test.json` で型テスト（type-test 配下の全ファイルを package の strict 設定で検査。D37） |
 | utils | エラー生成、`PhenylRestApiClient` 抽象基底、`PhenylRestApiDirectClient`、request 検証、ランダム ID | `createError/createServerError/createLocalError`, `PhenylRestApiClient`, `createDirectClient`, `PhenylRestApiDirectClient`, `switchByRequestMethod`, `randomString*`, `timeStampWithRandomString`, `visitEntitiesInResponseData`, `assert*` (request-assertion) (`utils/src/index.ts`) | sp2 | interfaces | 1372 / 205 | 14 tests pass |
@@ -41,14 +41,14 @@
 
 補足:
 
-- `@phenyl/redux` は `redux` を実行時依存/peerDependency として宣言していない (devDependency のみ, `redux/package.json:39`)。`middleware.ts:1` は型のみ import (`Middleware, Dispatch, AnyAction`) なので動くが、利用側に redux のバージョン制約を伝える手段がない。
-- `websocket-client`/`websocket-server` は `@phenyl/interfaces` を devDependency にしているが、公開 API の型 (`.d.ts`) が interfaces の型を参照する。型利用側は interfaces を別途入れる必要がある。
+- `@phenylene/redux` は `redux` を実行時依存/peerDependency として宣言していない (devDependency のみ, `redux/package.json:39`)。`middleware.ts:1` は型のみ import (`Middleware, Dispatch, AnyAction`) なので動くが、利用側に redux のバージョン制約を伝える手段がない。
+- `websocket-client`/`websocket-server` は `@phenylene/interfaces` を devDependency にしているが、公開 API の型 (`.d.ts`) が interfaces の型を参照する。型利用側は interfaces を別途入れる必要がある。
 
 ---
 
-## 2. 依存グラフ (@phenyl/* 内部依存)
+## 2. 依存グラフ (@phenylene/* 内部依存)
 
-実線 = `dependencies`、点線 = `devDependencies` (テスト/型のみ)。src の import は package.json 宣言と一致 (確認済み: `grep "from \"@phenyl/..."`)。
+実線 = `dependencies`、点線 = `devDependencies` (テスト/型のみ)。src の import は package.json 宣言と一致 (確認済み: `grep "from \"@phenylene/..."`)。
 循環依存はない。`interfaces` が唯一のルート。
 
 ```mermaid
@@ -130,15 +130,15 @@ graph TD
 
 ```
 [client app]
-  Redux dispatch(actions.xxx)                       (@phenyl/redux middleware.ts)
-     └─ RestApiClient.push / pull / login ...       (@phenyl/http-client: PhenylHttpClient extends utils.PhenylRestApiClient)
+  Redux dispatch(actions.xxx)                       (@phenylene/redux middleware.ts)
+     └─ RestApiClient.push / pull / login ...       (@phenylene/http-client: PhenylHttpClient extends utils.PhenylRestApiClient)
          └─ handleRequestData(reqData)              (http-client/src/index.ts:62-92)
-             └─ encodeRequest(reqData)              (@phenyl/http-rules encode-request.ts)  -> EncodedHttpRequest
+             └─ encodeRequest(reqData)              (@phenylene/http-rules encode-request.ts)  -> EncodedHttpRequest
                  └─ fetch(url + path + qs)          (cross-fetch; 失敗時 createLocalError(e,"NetworkFailed") :81)
 ==== HTTP ====
 [server]
   http-server (PhenylHttpServer.handleIncomingMessage) | express (createPhenylApiMiddleware) | lambda-adapter (createLambdaHandler)
-     └─ ServerLogic.handleRequest / decodeRequest      (@phenyl/http-rules server-logic.ts:80。クエリの値が文字列でなければ 400: D45)
+     └─ ServerLogic.handleRequest / decodeRequest      (@phenylene/http-rules server-logic.ts:80。クエリの値が文字列でなければ 400: D45)
          ├─ "/api/" で始まらない -> customRequestHandler (既定 404, :165-171)
          └─ decodeRequest -> GeneralRequestData -> restApiHandler.handleRequestData
              └─ PhenylRestApi.handleRequestData       (rest-api/src/phenyl-rest-api.ts:84-126)
@@ -287,8 +287,8 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 | tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |
 | sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^7.10.1`（2026-12-18 に 4.17.2 から段階的に更新。`bson` は直接依存しない。ADR-0013）。sp2 / ws は `pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
 
-- `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenyl/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
-- 内部依存は `workspace:^`（`modules/*/node_modules/@phenyl/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
+- `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenylene/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
+- 内部依存は `workspace:^`（`modules/*/node_modules/@phenylene/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
 - `allowBuilds`: `core-js`（バナー表示のみ）と `esbuild`（バイナリ検査のみ）の install script を拒否し、install は非対話。
 - 公開は Changesets（ADR-0017、手順は `docs/release.md`）。パッケージは `pnpm-workspace.yaml` から読む（除外の glob も効く）。`workspace:^` は `changeset publish` が実行する `pnpm publish` が置換する。
 - `nyc` / `npm-run-all` / `.nycrc` は引き続き未使用のまま残存。
@@ -303,7 +303,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
   - type-check: `tsc --noEmit`（`tsconfig.json` = `src` + `test`）
   - lint: `oxlint src [test|type-test]`（**`--fix` なし**。修正は `lint:fix`）。対象は ESLint 時代と同じ 10 モジュール・同じ範囲。それ以外のモジュール/ディレクトリは `oxlint -c ../../.oxlintrc.ts-comments.json ...`（`ban-ts-comment` のみ）
   - interfaces の test: `tsc -p tsconfig.type-test.json`（`tsconfig.json` を継承し `type-test/**/*` を include。以前の `tsc --ignoreConfig type-test/**/*.ts` は D37 のとおり helpers しか検査していなかった）
-- Vitest: ルート `vitest.shared.mts`（node 環境、`**/*.test.ts`、`@phenyl/*` は `exports` の `import` 条件で `lib/esm` に解決され、`modules/*/lib` を externalize して Node にそのまま読ませる。ADR-0018）＋ 各モジュール `vitest.config.mts`。ルート `vitest.config.mts` の `projects` で `pnpm exec vitest run` が全モジュールを 1 プールで並列実行する。テストは `describe`/`it`/`expect` 等を `"vitest"` から明示 import（globals なし）。central-state / mongodb は testTimeout 10 秒、mongodb は `fileParallelism: false`。
+- Vitest: ルート `vitest.shared.mts`（node 環境、`**/*.test.ts`、`@phenylene/*` は `exports` の `import` 条件で `lib/esm` に解決され、`modules/*/lib` を externalize して Node にそのまま読ませる。ADR-0018）＋ 各モジュール `vitest.config.mts`。ルート `vitest.config.mts` の `projects` で `pnpm exec vitest run` が全モジュールを 1 プールで並列実行する。テストは `describe`/`it`/`expect` 等を `"vitest"` から明示 import（globals なし）。central-state / mongodb は testTimeout 10 秒、mongodb は `fileParallelism: false`。
 - テストサーバーは全て OS 割り当てポート（`listen(0)`）。redux の `--runInBand` は不要になった。
 - oxlint（`.oxlintrc.json`）: ESLint 7 の `eslint:recommended` のうち oxlint にある 52/57 ルール + `no-unused-vars`（typescript-eslint 4 と同じ `caughtErrors: "none"`）+ `prefer-arrow-callback`。他カテゴリは無効。`typescript/ban-ts-comment` で `@ts-ignore` / `@ts-nocheck` を禁止し、`@ts-expect-error` は 3 文字以上の理由付きのみ許可（`modules/api-explorer-client/**` は override で除外）。全ルールの lint 対象外だったディレクトリ（lint script の無い central-state / http-client / memory-db / mongodb / redux / state / sync-core / websocket-server と、rest-api の `test`、api-explorer の `examples`）は、このルールだけを持つ `.oxlintrc.ts-comments.json` で検査する（全ルールを広げると既存の指摘が 9 件出て、うち `hasOwnProperty` は実行時コードの変更が要るため）。`@ts-nocheck` は理由付きのみ許可（redux の legacy 凍結コピー 1 件）。`typescript/no-explicit-any` は warn（失敗にしない。`test` / `type-test` / `examples` は override で無効）で、全ルールの 13 モジュールの src に 2026-12-19 時点で 149 件（client 57, utils 23, standards 22, devtools 11, react 9, interfaces 8, api-explorer 4, http-rules 4, websocket-client 4, lambda-adapter 3, rest-api 3, express 1）。
 
@@ -313,12 +313,12 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 例外: `interfaces`（Fetch の `Headers` 型のため `lib` に `DOM`、`types: []`）、`sync-core` / `lambda-adapter`（Node API を使わないため `types: []`）。
 
 - **出力は CommonJS と ES modules（どちらも ES2022。ADR-0018）**。各パッケージの `build` は `scripts/build-package.mjs` で、`tsc` を 2 回実行する: CommonJS は従来どおり `lib/`（`main` / `types`、`exports` の `require`）、ES modules は `lib/esm/`（`module: esnext` / `moduleResolution: bundler`、`lib/esm/package.json` が `{"type":"module"}`。`module`、`exports` の `import`）。宣言も形式ごとに出力し、`exports` の各条件に `types` を入れ子にする（`import` / `require` の後に、CommonJS 版を指す `default`）。モジュール単位の状態を持つ `client` / `react` / `redux`（`scripts/packages.mjs` の `SINGLE_INSTANCE`）は、`lib/esm` に CommonJS 版を再 export する entry だけを生成する（`import` と `require` で同じインスタンス）。`exports` を持たなかった 19 パッケージは `./lib/*` の deep import を CommonJS のまま残す。全パッケージ `"sideEffects": false`。ソースの相対 import は `.js` 拡張子付き。
-- 検証: `pnpm check:exports`（全 entry を `require()` / `import()` し、解決先・export 名・`SINGLE_INSTANCE` の同一性・shim / deep import・`lib/esm` の拡張子・power-crypt / api-explorer の interop・ESM 版 `@phenyl/utils` の値を `@phenyl/client` が扱えることを検査）、`pnpm check:pack`（`pnpm pack` の tarball に src / test が無く、マニフェストが名指しするパス〔`lib/esm/package.json` を含む〕がすべてあること。`@arethetypeswrong/cli` 0.18.6）、`@phenyl/ts-consumer-tests`（private。node10〔TypeScript 6.0.3〕/ node16 CJS・ESM / nodenext ESM / bundler で利用側をコンパイルし、node16 の出力を実行）。
+- 検証: `pnpm check:exports`（全 entry を `require()` / `import()` し、解決先・export 名・`SINGLE_INSTANCE` の同一性・shim / deep import・`lib/esm` の拡張子・power-crypt / api-explorer の interop・ESM 版 `@phenylene/utils` の値を `@phenylene/sync-client` が扱えることを検査）、`pnpm check:pack`（`pnpm pack` の tarball に src / test が無く、マニフェストが名指しするパス〔`lib/esm/package.json` を含む〕がすべてあること。`@arethetypeswrong/cli` 0.18.6）、`@phenylene/ts-consumer-tests`（private。node10〔TypeScript 6.0.3〕/ node16 CJS・ESM / nodenext ESM / bundler で利用側をコンパイルし、node16 の出力を実行）。
 - `.d.ts` は TS 4.3 時点と比べて表記のみ変化（`declare type` → `type`、`/// <reference types="node" />` / `"ws"` の自動付与なし、central-state の `export type { PhenylEntityClientOptions }`）。TS 6 と TS 7 の `.d.ts` はバイト単位で同一。
 - `websocket-client/package.json` の `types` は `lib/index.d.ts`（D15 は解消）。
 - `http-client`/`rest-api`/`http-server` 等は default export、`express`/`central-state` 等は named export と混在 (§1 参照)。
 
-CI (`.github/workflows/ci.yml`): `lint`, `type-check`（`pnpm type-check` の後に `pnpm check:dts`、`pnpm check:exports`、`pnpm check:pack`）, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop .#mongodb-<系列>`、flake の Node 26 / pnpm / mongodb-ce）で `@phenyl/mongodb` を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix で実行し、Nix store を系列ごとにキャッシュする（mongodb は Node 22 では実行しない）。
+CI (`.github/workflows/ci.yml`): `lint`, `type-check`（`pnpm type-check` の後に `pnpm check:dts`、`pnpm check:exports`、`pnpm check:pack`）, `test` の 3 ジョブ。`pnpm/action-setup` + `actions/setup-node`（`.node-version`, `cache: pnpm`）、`pnpm install --frozen-lockfile`。`test` は Node 26（`.node-version`）と Node 22 の matrix（mongodb 以外）。`test-mongodb` は Nix（`nix develop .#mongodb-<系列>`、flake の Node 26 / pnpm / mongodb-ce）で `@phenylene/mongodb` を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix で実行し、Nix store を系列ごとにキャッシュする（mongodb は Node 22 では実行しない）。
 `renovate.json` は `config:base` のみ。
 
 ---

@@ -14,21 +14,21 @@
 graph TD
   subgraph Shared
     sp2[sp2<br/>update operators]
-    interfaces["@phenyl/interfaces<br/>TypeMap / wire types"]
+    interfaces["@phenylene/interfaces<br/>TypeMap / wire types"]
   end
   subgraph Client side
-    core["✅ @phenyl/sync-core<br/>pure transitions"]
-    engine["✅ @phenyl/client SyncEngine<br/>per-entity queue / side effects"]
+    core["✅ @phenylene/sync-core<br/>pure transitions"]
+    engine["✅ @phenylene/sync-client SyncEngine<br/>per-entity queue / side effects"]
     store["✅ Store interface<br/>createLocalStore"]
     client["✅ createClient / entity()"]
-    react["✅ @phenyl/react hooks"]
-    devtools["✅ @phenyl/devtools<br/>recorder / DevTools bridge"]
-    redux["@phenyl/redux<br/>(adapter)"]
+    react["✅ @phenylene/react hooks"]
+    devtools["✅ @phenylene/devtools<br/>recorder / DevTools bridge"]
+    redux["@phenylene/redux<br/>(adapter)"]
     transport["🚧 Transport<br/>HTTP / WS / in-memory"]
   end
   subgraph Server side
-    restapi["@phenyl/rest-api"]
-    central["@phenyl/central-state"]
+    restapi["@phenylene/rest-api"]
+    central["@phenylene/central-state"]
     db["memory-db / mongodb"]
   end
 
@@ -47,7 +47,7 @@ graph TD
 
 依存方向の規則:
 
-1. `sync-core` は `sp2` と `fast-deep-equal` 以外に依存しない（Redux / React / HTTP / `@phenyl/interfaces` 非依存）。
+1. `sync-core` は `sp2` と `fast-deep-equal` 以外に依存しない（Redux / React / HTTP / `@phenylene/interfaces` 非依存）。
 2. 副作用（通信・時刻・ID 生成・永続化）は `sync engine` 以上の層にのみ存在する。
 3. Redux / React はアダプターであり、同期規則を持たない。
 
@@ -102,10 +102,10 @@ Core を使って副作用を実行する層。責務:
 - ✅ 開発用の観測（Phase 6、ADR-0016）: `onDevtoolsEvent` / `getDevtoolsSnapshot` で、キューで待った操作・request の送信と結果・タイムアウト・
   lineage の更新・結果不明のブロック・確定 ID・outcome・競合の事象を配る。観測だけで、request・書き込み・タイミングは変えない
   （listener が無ければ何も作らない。engine の流れに await を足さず、事象は engine が状態を読み取っていない時点で配る）。
-  セッション ID・資格情報は含めず、本文と操作は `data` の下だけ。利用者向けの道具は `@phenyl/devtools`（§6）。
+  セッション ID・資格情報は含めず、本文と操作は `data` の下だけ。利用者向けの道具は `@phenylene/devtools`（§6）。
 
-実装（Phase 2）: `@phenyl/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
-`@phenyl/client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
+実装（Phase 2）: `@phenylene/redux` の `MiddlewareHandler` にあった同期ロジックを、挙動を変えずに
+`@phenylene/sync-client` の `SyncEngine<TM, W>` へ移動した。Redux middleware はこれを呼ぶ薄いアダプターで、
 同期ロジックは二重に持たない。
 
 ```ts
@@ -125,7 +125,7 @@ new SyncEngine<TM, W>({ transport, getState, writer })
 - 状態の読み取りから書き込みまでの間に await を挟まない規則、per-entity キュー、lineage / epoch の規則は
   移動前と同一（`synchronization.md` §3, §7）。
 - セッション境界は logout / reset のみ（setSession / login は境界ではない。`synchronization.md` 参照）。
-- `LocalStateUpdater` / `LocalStateFinder` も `@phenyl/client` に移り、`@phenyl/redux` は同じ API で再 export する。
+- `LocalStateUpdater` / `LocalStateFinder` も `@phenylene/sync-client` に移り、`@phenylene/redux` は同じ API で再 export する。
 
 ## 4. Store（✅ Phase 2。Redux store を状態保持先とする client は ✅ Phase 3）
 
@@ -135,7 +135,7 @@ interface Store<S> {
   subscribe(listener: () => void): () => void
 }
 
-// ✅ engine が書き込む単体 Store（@phenyl/client の createLocalStore）
+// ✅ engine が書き込む単体 Store（@phenylene/sync-client の createLocalStore）
 interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
   apply(ops: GeneralUpdateOperation[]): LocalStateOf<TM> // sp2 update、同期
   reset(): LocalStateOf<TM>
@@ -144,7 +144,7 @@ interface LocalStore<TM> extends Store<LocalStateOf<TM>> {
 
 - 書き込み口は `setState(updater)` ではなく sp2 operation の `apply(ops)` とした（ADR-0008）。engine の書き込みは
   Redux（`phenyl/assign` → reducer の `update`）と単体 Store で同じ operation・同じ `update` を通る。
-  `createInitialState` も `@phenyl/client` に置き、`@phenyl/redux` は再 export する。
+  `createInitialState` も `@phenylene/sync-client` に置き、`@phenylene/redux` は再 export する。
 - ✅ `useSyncExternalStore` 互換: `getState` は同一状態に対して同一参照を返す。
 - ✅ 書き込みは同期的で、listener は状態設定後に呼ばれる。変化のない書き込み（operation なし・結果が deep equal）は
   同一参照のまま通知しない。書き込まれなかった部分は参照を保つ（structural sharing。sp2 の結果に対し deep equal な部分は前の参照を再利用する）。
@@ -198,9 +198,9 @@ await user.push()
   キュー待ちの空 push が dispatch した action そのもの（`next(action)`）で resolve することを確かめるもの。
   サーバーと制御可能な transport は `modules/client/test/sync-env.ts` にあり、両パッケージのテストが使う。
 - ✅ Transport は既存 `RestApiClient<TM>` の部分集合 `SyncTransport<TM>`（push / pull / login / logout / delete）。既存 REST API サーバーとの互換性を最優先する。
-  - `PhenylHttpClient`（`@phenyl/http-client`）はそのまま `SyncTransport` を満たす（`modules/redux/test/integration/transport-equivalence.test.ts` の型テスト）。
-  - ✅ `createInMemoryTransport(restApi, { latencyMs })`（`@phenyl/client/in-memory`。テスト・オフラインデモ用）: 同じプロセスの `PhenylRestApi` に、HTTP と同じ符号化
-    （`@phenyl/http-rules` の `encodeRequest` → JSON 往復 → `ServerLogic` → `decodeResponse`）で届ける。JSON にならない値・サーバーエラーは HTTP と同じ形になる。
+  - `PhenylHttpClient`（`@phenylene/http-client`）はそのまま `SyncTransport` を満たす（`modules/redux/test/integration/transport-equivalence.test.ts` の型テスト）。
+  - ✅ `createInMemoryTransport(restApi, { latencyMs })`（`@phenylene/sync-client/in-memory`。テスト・オフラインデモ用）: 同じプロセスの `PhenylRestApi` に、HTTP と同じ符号化
+    （`@phenylene/http-rules` の `encodeRequest` → JSON 往復 → `ServerLogic` → `decodeResponse`）で届ける。JSON にならない値・サーバーエラーは HTTP と同じ形になる。
     同じシナリオを `PhenylHttpClient` + 実 HTTP サーバーと流し、結果・エラー・サーバー状態が一致することを検証している（同テスト）。
   - ✅ opt-in のリクエストタイムアウト `requestTimeoutMs`（engine / `createClient` / `createRedux`）。応答の返らない request による head-of-line blocking を解消する。
     push のタイムアウトは「送信失敗」ではなく「結果不明」: commits を残し、`unreachedCommits` に入れず、遅れた応答を処理するまで（または follow し直すまで）
@@ -215,7 +215,7 @@ await user.push()
 - ✅ 競合の通知と解決の補助（ADR-0015）: `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict`、`keepLocal` / `discardLocal` / `retryPush`
   （既存の操作の組み合わせ。Redux-backed client も同じ API で、middleware の engine の事象を読む）。
 
-## 6. React Integration（✅ Phase 4 `@phenyl/react`。Redux-backed client 経由の利用も ✅ Phase 3）
+## 6. React Integration（✅ Phase 4 `@phenylene/react`。Redux-backed client 経由の利用も ✅ Phase 3）
 
 ```tsx
 const { PhenylProvider, useEntity, useQuery } = createPhenylHooks<TypeMap, PhenylClient<TypeMap>>()
@@ -239,9 +239,9 @@ if (!user.data) return <Loading />
 - ✅ `createPhenylHooks<TM, C>()` で Entity 名の検査と Entity 型の推論（型テストあり）。
 - ✅ React Native 互換: `src` は DOM API / `react-dom` を使わない（DOM 型なしの build、oxlint、テストで検査）。実機での確認は 🚧。
 - ✅ React 18 / 19 の両方でテストを実行する（`modules/react-react18`）。
-- ✅ DevTools（`@phenyl/devtools`、ADR-0016）: `createSyncRecorder`（engine の事象の timeline と Entity ごとの同期状態、整形済みの書き出し）、
-  `connectReduxDevtools`（`createClient` のアプリを Redux DevTools 拡張で見る。読み取り専用）、`usePhenylDevtools`（`@phenyl/devtools/react`、RN 可）、
-  Web 用の `PhenylDevtoolsPanel`（`@phenyl/devtools/web`）。React は任意の peer で、主 entry は React を読まない。
+- ✅ DevTools（`@phenylene/devtools`、ADR-0016）: `createSyncRecorder`（engine の事象の timeline と Entity ごとの同期状態、整形済みの書き出し）、
+  `connectReduxDevtools`（`createClient` のアプリを Redux DevTools 拡張で見る。読み取り専用）、`usePhenylDevtools`（`@phenylene/devtools/react`、RN 可）、
+  Web 用の `PhenylDevtoolsPanel`（`@phenylene/devtools/web`）。React は任意の peer で、主 entry は React を読まない。
 - 購読と取得を分けることで、オフライン時・Redux 併用時の挙動を単純に保つ。
 
 ## 7. Redux 互換（Phase 1 で着手、Phase 3 で完了）
@@ -263,7 +263,7 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
     後ろの middleware・reducer（と `applyMiddleware` の内側に置いた DevTools）は engine の書き込み `phenyl/assign` を見る。どちらも直接 dispatch した場合と同じ action 列（テストで比較）。
   - client は生成時に内部 action `phenyl/@@connect` を dispatch し、同じ storeKey の phenyl middleware がそれを `next` に渡さずに
     その store の engine の outcome 追跡（`trackOutcome` / `takeOutcome`）を返す。`*WithOutcome` は action の tag を追跡してから dispatch し、完了後に outcome を読む。
-  - `getState` / `subscribe` は §4。Entity の handle は `PhenylClient` と同じ `createEntityHandles`（`@phenyl/client`）。
+  - `getState` / `subscribe` は §4。Entity の handle は `PhenylClient` と同じ `createEntityHandles`（`@phenylene/sync-client`）。
   - 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない（追加のみ）。
 
 ## 8. Server（🟡 Phase 5）
@@ -272,7 +272,7 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
 認可・検証はサーバーの責務のまま。Phase 6 のプロトコル拡張（operation ID）はサーバー側の重複排除を伴う（✅ ADR-0012: `PushCommand.operationIds`、`_PhenylMeta.versions[].opId`）。
 
 - **wire プロトコルはゴールデンテストで固定する**（`modules/express/test/wire-protocol.golden.test.ts`、期待値は `wire-protocol/expected.ts`）。
-  3 つのフロント（express の 2 つの middleware、`@phenyl/http-server`）は同じ `PhenylRestApi` の応答を同じステータス・本文で返す
+  3 つのフロント（express の 2 つの middleware、`@phenylene/http-server`）は同じ `PhenylRestApi` の応答を同じステータス・本文で返す
   （ヘッダは異なる: express は content-type に `charset=utf-8` を付ける）。期待値の変更は wire の変更であり、`migration.md` に行を足す。
 - 層: フロント（HTTP ↔ `EncodedHttpRequest`）→ `http-rules`（decode / encode、`getStatusCode`）→ `PhenylRestApi`（session → executor の
   authorize → normalize → validate → `DefinitionExecutor#run`。失敗には `detail.writeResult` を付ける、ADR-0009）→ `PhenylEntityClient`

@@ -1,11 +1,11 @@
-# @phenyl/http-client
+# @phenylene/http-client
 
 Client to PhenylRestApi.
 you can handle data on server with MongoDB-like operations
 
 ## example
 ```
-import PhenylHttpClient from "@phenyl/http-client";
+import PhenylHttpClient from "@phenylene/http-client";
 
 const httpClient = new PhenylHttpClient({
   url: "localhost:8080",

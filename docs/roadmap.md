@@ -13,7 +13,7 @@
 
 ## Phase 1 — Core 抽出 🟡
 
-- ✅ `@phenyl/sync-core` パッケージ（純粋関数。依存は `sp2` と `fast-deep-equal` のみ）
+- ✅ `@phenylene/sync-core` パッケージ（純粋関数。依存は `sp2` と `fast-deep-equal` のみ）
 - ✅ ユニットテスト・Property-based テスト・型テスト
 - ✅ Redux middleware の計算を `sync-core` に置き換え（action / LocalState 形式は維持）
 - ✅ 旧実装との差分テスト（differential test）
@@ -44,7 +44,7 @@
 新しいエンジンを別に書くと「Redux と新 API で同期ロジックを重複させない」要件に反するため、middleware から**抽出**する。
 これにより当初 Phase 3 の中心だった「middleware を engine 上の薄い層へ」が前倒しで完了する。
 
-- ✅ `@phenyl/client` に `SyncEngine` を抽出（既存テスト無変更で全件 pass、テスト名・結果集合も一致）。Redux middleware は薄いアダプター
+- ✅ `@phenylene/sync-client` に `SyncEngine` を抽出（既存テスト無変更で全件 pass、テスト名・結果集合も一致）。Redux middleware は薄いアダプター
 - ✅ Store インターフェース（`getState` / `subscribe`）と単体 Store `createLocalStore`（sp2 で LocalState を更新、同期的に通知、再入可能、変化なしなら同一参照）。書き込み口は `apply(ops)`（ADR-0008）
 - ✅ `createClient` / `client.entity()`
 - ✅ 同じシナリオを Redux 経由と `createClient` 経由で流し、結果一致を検証（重複実装が無いことの確認）。118 件中 116 件が両経路、2 件は Redux 固有（`phenyl/replace` と `next(action)` の同一性）（Phase 2 完了時点。現在は 169 件中 129 件が全経路、40 件が Redux 固有。Phase 3 で Redux-backed client を 3 経路目に追加）
@@ -58,7 +58,7 @@
   - 同期ロジックは middleware の engine 一つ。操作は従来の action を `store.dispatch` する（phenyl middleware より前の middleware は `phenyl/commit` / `phenyl/push` を、後ろの middleware・reducer は `phenyl/assign` を見る。どちらの action 列も直接 dispatch と同じことをテスト）
   - engine へは probe action（`phenyl/@@connect`）で到達し、outcome は dispatch した action の tag で engine から読む
   - `getState` は phenyl の slice、`subscribe` は slice の参照が変わったときだけ通知（他の reducer の action で通知しない。slice の参照が保たれるので再 render もしない）
-- ✅ `@phenyl/react` のテストを `createClient` と Redux-backed client の両方で実行（React 18 でも）。`usePush` の confirmed / failed / unknown、`useResolveUnknown`、in-memory サーバーとの通しの流れを含む
+- ✅ `@phenylene/react` のテストを `createClient` と Redux-backed client の両方で実行（React 18 でも）。`usePush` の confirmed / failed / unknown、`useResolveUnknown`、in-memory サーバーとの通しの流れを含む
 - ✅ 既存の action 形式・dispatch 戻り値・LocalState は変更なし（API は追加のみ）
 - ✅ 互換性テストの拡充（action 形式・dispatch 戻り値・LocalState 構造・エラー格納。`compatibility-golden.test.ts`）
 - ✅ 同期シナリオを 3 経路目（Redux-backed client 経由）でも実行し、Redux 経由の結果（最終 LocalState・サーバー状態・リクエスト列）と一致を検証。
@@ -66,7 +66,7 @@
   Redux-backed client は 2 通りで流す: action の tag をシナリオの tag に置き換える経路と、client 自身の tag のまま流し、tag の対応表で
   LocalState・リクエスト列を読み替えて比較する経路（request や `state.error.actionTag` が別の action の tag になる不具合を検出できる）。これにより `setSession` が `versionId` を落としていた不具合を発見・修正（`ActionCreator.setSession` に `versionId` を追加）
 - ✅ 接続の頑健化: phenyl より前の middleware が `next` の戻り値を捨てる・async でも接続できる（`next` を遅らせる場合は原因を示して throw）、
-  reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenyl/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし。
+  reducer 未配置は生成時に throw、connection は `Symbol.for` の brand で判定（`@phenylene/redux` の二重読み込みでも可）、Redux Toolkit の既定 middleware で警告なし。
   dispatch の戻り値の connection を登録簿より優先（probe を別の store に転送する middleware があっても自分の engine に繋がる）、
   戻り値がなく登録が食い違えば「ambiguous connection」で throw、`globalThis` に書けない環境では戻り値だけで接続
 - ✅ 新旧 differential test の拡充（シナリオ・ランダム操作列。`redux/test/differential/random-operation-sequences.test.ts`）
@@ -83,7 +83,7 @@
 
 ## Phase 4 — React Integration 🟡
 
-- ✅ `@phenyl/react`: `PhenylProvider` / `usePhenylClient` / `createPhenylHooks<TM, C>()`（型付き。未知の Entity 名は型エラー）
+- ✅ `@phenylene/react`: `PhenylProvider` / `usePhenylClient` / `createPhenylHooks<TM, C>()`（型付き。未知の Entity 名は型エラー）
 - ✅ `useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`（購読のみ、`useSyncExternalStore`、キャッシュ済み snapshot と等価比較で余分な再 render なし）
 - ✅ `useQuery` / `useCommand`（通信は明示的。effect 内で実行、古い結果は捨てる）
 - ✅ Hooks は最小の client インターフェース `PhenylReactClient` に依存（ADR-0010）。Redux-backed client（Phase 3、ADR-0011）もこれを満たす
@@ -97,7 +97,7 @@
   - http-rules の全メソッド（find / findOne / get / getByIds / pull / insertOne / insertMulti / insertAndGet / insertAndGetMulti /
     updateById / updateMulti / updateAndGet / updateAndFetch / push / delete（単一・複数）/ runCustomQuery / runCustomCommand / login / logout）と、
     代表的なエラー（BadRequest / Unauthorized / Forbidden / NotFound / InternalServer、`detail.writeResult` の notApplied / unknown、デコード失敗・不正 JSON 本文、`sessionId` の無い logout）を 43 ケース
-  - 3 つのフロント（express の `createPhenylApiMiddleware` / `createPhenylMiddleware`、`@phenyl/http-server`）+ memory-db で実 HTTP サーバーを立て、
+  - 3 つのフロント（express の `createPhenylApiMiddleware` / `createPhenylMiddleware`、`@phenylene/http-server`）+ memory-db で実 HTTP サーバーを立て、
     ステータスと JSON 本文が全フロントで一致し、固定した期待値（`wire-protocol/expected.ts`）と一致することを検査。サーバーが生成する id と stack のみ正規化
   - `PhenylHttpClient` が送る request（method・URL・クエリ・全ヘッダ（fetch 実装の既定を除く）・本文）が期待値と一致することを記録サーバーで検査
   - 応答ヘッダ名（server / express 自身のものを除く）を POST・PUT・エラーで、いくつかの応答の本文を生のバイト列で固定。不正 JSON 本文・`/api` 以外のパスも固定
@@ -108,7 +108,7 @@
   単一 op push のロック解除 `$unset` が version の op に入り pull / push で返る（D36。旧サーバーが保存した version も読み出し時に除く）
 - 🟡 server 内部の整理（definition-executor / central-state）: Executor 生成の共通化、push の rollback の切り出し（挙動変更なし）。大きな再構成はしない
 - ✅ MongoDB adapter のテストを CI で実行（ローカルと同じ Nix flake の dev shell で mongod を起動。`CONTRIBUTING.md`）
-- ✅ MongoDB Node.js ドライバ 4.17 → 7.10.1 を 1 メジャーずつ更新（ADR-0013。Atlas の 8.0 移行に必要な 6.9 以上を満たす。`@phenyl/mongodb` は `engines.node >=20.19.0`）。テストと CI を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix に（flake の `.#mongodb-<系列>`）
+- ✅ MongoDB Node.js ドライバ 4.17 → 7.10.1 を 1 メジャーずつ更新（ADR-0013。Atlas の 8.0 移行に必要な 6.9 以上を満たす。`@phenylene/mongodb` は `engines.node >=20.19.0`）。テストと CI を MongoDB 6.0 / 7.0 / 8.0 / 8.3 の matrix に（flake の `.#mongodb-<系列>`）
 - ✅ 決定済み（変更しない。`migration.md`「Phase 5 で変えないと決めたもの」）: 複数 op push の中間 `prevVersionId`（D12。旧クライアントの D4 のため。Phase 6 で改めて検討し、現状維持と決定）、
   未知 session の logout が 200（冪等を意図した挙動とし、文書を修正）
 
@@ -133,9 +133,9 @@
 - ✅ DevTools（ADR-0016。追加のみ）: engine の観測チャネル `onDevtoolsEvent` / `getDevtoolsSnapshot`（キューで待った操作、request の送信・結果・タイムアウト、
   lineage の更新、結果不明のブロック、確定 ID のレジストリ、outcome、競合の事象。永続化の保存は `Persistence.onDevtoolsEvent`）。
   listener が無ければ何も作らず、engine の流れに await・書き込みを足さない（事象は書き込みの直後・操作の終わり・自身のマイクロタスクで配る）。
-  新パッケージ `@phenyl/devtools`: `createSyncRecorder`（リングバッファ、Entity ごとの同期状態、`export()` の `format: 1`、
+  新パッケージ `@phenylene/devtools`: `createSyncRecorder`（リングバッファ、Entity ごとの同期状態、`export()` の `format: 1`、
   セッション ID なし・本文は `includeData` のときだけ）、`connectReduxDevtools`（`createClient` のアプリ用、読み取り専用、拡張が無ければ何もしない）、
-  `usePhenylDevtools`（RN 可）、`PhenylDevtoolsPanel`（`@phenyl/devtools/web`）。
+  `usePhenylDevtools`（RN 可）、`PhenylDevtoolsPanel`（`@phenylene/devtools/web`）。
   同期シナリオとランダム差分テストを全 client front-end に recorder（と例外を投げる listener・購読者・拡張）を付けて流し、計測しない Redux 経路と一致することを確認
   （タイムアウトの経路は recorder の有無で各ステップを比較する別テスト）。React 18 でもテスト
 - ✅ 現状維持（決定済み）: 複数 op の push の中間 `prevVersionId`（D12。Phase 5 で Phase 6 に送ったもの: `compatibility.md` §5-10、`migration.md`「Phase 5 で変えないと決めたもの」）。

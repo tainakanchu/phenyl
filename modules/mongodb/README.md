@@ -1,4 +1,4 @@
-# @phenyl/mongodb
+# @phenylene/mongodb
 
 MongoDB client.
 
@@ -10,7 +10,7 @@ See [here](../rest-api/README.md) if you use phenylMongoDbClient on your server.
 `connect(url, dbName, options?)`: `options` are the driver's `MongoClientOptions`.
 
 ```js
-import { PhenylMongoDbClient, connect } from "@phenyl/mongodb"
+import { PhenylMongoDbClient, connect } from "@phenylene/mongodb"
 
 const connection = await connect("mongodb://localhost:27017", "mydb")
 

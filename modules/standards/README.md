@@ -1,4 +1,4 @@
-# phenyl/standards
+# @phenylene/standards
 
 Standards has templates for user definition.
 
@@ -7,8 +7,8 @@ You can define authentication and authorization by extending StandardUserDefinit
 See [here](../rest-api/README.md) for how to create a PhenylRestApi instance using the userDefinition.
 
 ```js
-import { StandardUserDefinition } from "@phenyl/standards";
-import { EntityDefinition } from "@phenyl/interfaces";
+import { StandardUserDefinition } from "@phenylene/standards";
+import { EntityDefinition } from "@phenylene/interfaces";
 
 class UserDefinition extends StandardUserDefinition {
   constructor(entityClient) {

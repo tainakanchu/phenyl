@@ -1,4 +1,4 @@
-# @phenyl/http-server
+# @phenylene/http-server
 
 Simple HTTP Server to host PhenylRestApi
 
@@ -8,9 +8,9 @@ To create a PhenylHttpServer instance, you need to create a PhenylRestApi instan
 
 ```js
 import { createServer } from "http";
-import PhenylHttpServer from "@phenyl/http-server";
-import PhenylRestApi from "@phenyl/rest-api";
-import { createEntityClient } from "@phenyl/memory-db";
+import PhenylHttpServer from "@phenylene/http-server";
+import PhenylRestApi from "@phenylene/rest-api";
+import { createEntityClient } from "@phenylene/memory-db";
 
 const entityClient = createEntityClient();
 

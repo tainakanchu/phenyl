@@ -1,4 +1,4 @@
-# @phenyl/redux
+# @phenylene/redux
 
 State synchronization among Phenyl CentralState(server) and LocalState(client) using Redux.
 
@@ -7,9 +7,9 @@ Apply phenyl middleware to redux middleware.
 PhenylHttpClient instance is required to create phenyl middleware for synchronization with CentralState(server).
 
 ```js
-import { createMiddleware, reducer } from "@phenyl/redux";
+import { createMiddleware, reducer } from "@phenylene/redux";
 import { createStore, applyMiddleware } from "redux";
-import PhenylHttpClient from "@phenyl/http-client";
+import PhenylHttpClient from "@phenylene/http-client";
 
 const httpClient = new PhenylHttpClient({ url: "localhost:8080" });
 const middleware = createMiddleware({ client: httpClient });
@@ -19,11 +19,11 @@ const store = createStore(reducer, enhancer);
 
 ## React Hooks と併用する（`createReduxPhenylClient`）
 
-Redux store を状態保持先にしたまま `@phenyl/react` の Hooks を使うには、store から client を作って `PhenylProvider` に渡す。
-client は `@phenyl/client` の `PhenylClient` と同じ API（`entity(name, id)`、`pushWithOutcome` / `deleteWithOutcome`、`resolveUnknown` など）を持つ。
+Redux store を状態保持先にしたまま `@phenylene/react` の Hooks を使うには、store から client を作って `PhenylProvider` に渡す。
+client は `@phenylene/sync-client` の `PhenylClient` と同じ API（`entity(name, id)`、`pushWithOutcome` / `deleteWithOutcome`、`resolveUnknown` など）を持つ。
 
 ```js
-import { createRedux } from "@phenyl/redux";
+import { createRedux } from "@phenylene/redux";
 import { createStore, combineReducers, applyMiddleware } from "redux";
 
 const phenylRedux = createRedux({ client: httpClient }); // storeKey 既定 "phenyl"
@@ -63,7 +63,7 @@ dispatch した `phenyl/push` / `phenyl/commitAndPush` / `phenyl/pushAndCommit` 
 ## 結果不明の push / delete（`phenyl/resolveUnknown`）
 
 push / delete の結果が不明な Entity（`state.error` が `isPushResultUnknownError` / `isDeleteResultUnknownError`。ADR-0009）は、
-結果が分かるまで push が拒否される。明示的に解くには次を dispatch する（`@phenyl/client` の `resolveUnknown` と同じ）。
+結果が分かるまで push が拒否される。明示的に解くには次を dispatch する（`@phenylene/sync-client` の `resolveUnknown` と同じ）。
 
 ```js
 store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "retry"));   // commit は残り、push し直せる（重複排除しないサーバーでは二重適用の危険を受け入れる）
@@ -73,19 +73,19 @@ store.dispatch(actions.resolveUnknown({ entityName: "memo", id }, "discard")); /
 ブロックはプロセス内のメモリだけにあり、アプリを再起動すると外れる。
 
 重複排除するサーバー（Phase 6、ADR-0012）では、push は commit の Operation ID を `operationIds` として送り、サーバーが重複排除することを確かめた後は
-結果不明の push を次の push が同じ ID で再送して確定する（`createRedux({ client, operationIdDedup })`。既定 `"auto"`、`"off"` で従来どおり。詳細は `@phenyl/client` の README）。
+結果不明の push を次の push が同じ ID で再送して確定する（`createRedux({ client, operationIdDedup })`。既定 `"auto"`、`"off"` で従来どおり。詳細は `@phenylene/sync-client` の README）。
 
 ## 競合の通知（ADR-0015）
 
 `createReduxPhenylClient(store)` の `onSyncEvent` / `getConflicts` / `subscribeConflicts` / `dismissConflict` と解決の補助
-`keepLocal` / `discardLocal` / `retryPush` は、middleware の engine の事象を読む（`@phenyl/client` README「競合の分類と通知」）。
+`keepLocal` / `discardLocal` / `retryPush` は、middleware の engine の事象を読む（`@phenylene/sync-client` README「競合の分類と通知」）。
 事象のための action は dispatch しない（Redux DevTools に流したい場合は `onSyncEvent` の中でアプリの action を dispatch する）。
-request 単位の事象（ADR-0016）は `onDevtoolsEvent` で読める。`@phenyl/devtools` の `createSyncRecorder(client)` や
+request 単位の事象（ADR-0016）は `onDevtoolsEvent` で読める。`@phenylene/devtools` の `createSyncRecorder(client)` や
 `connectReduxDevtools(client)` に Redux-backed client をそのまま渡せる（store の DevTools の `phenyl/*` action とは別のインスタンスで表示）。
 `discardLocal` は `phenyl/follow`（確定済みの origin）と `phenyl/pull`、`keepLocal` / `retryPush` は `phenyl/push`（`retryPush` は `acceptDoubleApply: true` のときだけ先に `phenyl/resolveUnknown`）を dispatch する。
 
 ## Installation
 
 ```sh
-npm install @phenyl/redux
+npm install @phenylene/redux
 ```

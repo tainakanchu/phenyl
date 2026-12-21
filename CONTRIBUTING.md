@@ -39,23 +39,23 @@ The published packages themselves support Node.js 20 and later (`engines.node` i
 > If you cannot install asdf to your environment, please ensure you use the same versions specified in `.tool-versions`.
 
 ### Using Nix (alternative to asdf)
-If you use [Nix](https://nixos.org/) with flakes enabled, `flake.nix` provides a development shell with Node.js 26, pnpm and MongoDB (`mongod` and `mongosh`, needed by the `@phenyl/mongodb` tests):
+If you use [Nix](https://nixos.org/) with flakes enabled, `flake.nix` provides a development shell with Node.js 26, pnpm and MongoDB (`mongod` and `mongosh`, needed by the `@phenylene/mongodb` tests):
 
 ```bash
 nix develop            # or `direnv allow` once, with nix-direnv (see .envrc)
 pnpm install && pnpm build
-pnpm test              # includes @phenyl/mongodb
+pnpm test              # includes @phenylene/mongodb
 ```
 
 MongoDB Community Server is SSPL-licensed, so it is unfree in nixpkgs; the flake allows only that package. It is not in the public binary cache, so the first `nix develop` downloads the official binaries from fastdl.mongodb.org.
 
-`nix develop` comes with the newest MongoDB in nixpkgs (8.3). To run the `@phenyl/mongodb` tests against the release series MongoDB Atlas runs, use the dev shell of that series (pinned official binaries, see `mongodbSeries` in `flake.nix` and [ADR-0013](docs/adr/0013-staged-mongodb-driver-upgrade.md)):
+`nix develop` comes with the newest MongoDB in nixpkgs (8.3). To run the `@phenylene/mongodb` tests against the release series MongoDB Atlas runs, use the dev shell of that series (pinned official binaries, see `mongodbSeries` in `flake.nix` and [ADR-0013](docs/adr/0013-staged-mongodb-driver-upgrade.md)):
 
 ```bash
-nix develop .#mongodb-6_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 6.0.x (Linux only)
-nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 7.0.x
-nix develop .#mongodb-8_0 --command pnpm turbo run test --filter=@phenyl/mongodb   # MongoDB 8.0.x
-nix develop .#mongodb-8_3 --command pnpm turbo run test --filter=@phenyl/mongodb   # same as `nix develop`
+nix develop .#mongodb-6_0 --command pnpm turbo run test --filter=@phenylene/mongodb   # MongoDB 6.0.x (Linux only)
+nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenylene/mongodb   # MongoDB 7.0.x
+nix develop .#mongodb-8_0 --command pnpm turbo run test --filter=@phenylene/mongodb   # MongoDB 8.0.x
+nix develop .#mongodb-8_3 --command pnpm turbo run test --filter=@phenylene/mongodb   # same as `nix develop`
 ```
 
 Each shell sets `PHENYL_EXPECTED_MONGODB_VERSION`, and the tests fail if the `mongod` they talk to is another version (e.g. one already listening on port 27017). To move a series to a newer patch release, take the version and the sha256 of each `fastdl.mongodb.org` tarball from <https://downloads.mongodb.org/full.json> and convert it with `nix hash convert --hash-algo sha256 --to sri <hex>`.
@@ -71,7 +71,7 @@ pnpm build
 `pnpm install` resolves all the external/internal dependencies of every module (internal ones are linked with the `workspace:` protocol).
 It no longer builds the modules; run `pnpm build` once afterwards, because modules import each other's compiled `lib/`.
 
-`modules/api-explorer-client` is frozen and excluded from the workspace; `@phenyl/api-explorer` uses the published `@phenyl/api-explorer-client@4.2.0`.
+`modules/api-explorer-client` is frozen and excluded from the workspace; `@phenylene/api-explorer` uses the published `@phenyl/api-explorer-client@4.2.0`.
 
 ## Testing
 
@@ -80,12 +80,12 @@ After preparing monorepo settings, run the test to make sure your environment is
 ```bash
 pnpm test
 ```
-`@phenyl/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead, set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`; the script then starts no `mongod`.
+`@phenylene/mongodb` starts a local `mongod` (single-node replica set on port 27017) for its tests and stops it afterwards (`modules/mongodb/test/scripts/run-tests.sh`). To use an already running MongoDB instead, set `MONGODB_URL`, e.g. `MONGODB_URL=mongodb://localhost:27017 pnpm test`; the script then starts no `mongod`.
 
-CI runs these tests the same way as the Nix dev shell: the `test (@phenyl/mongodb, MongoDB <series>, Nix)` jobs (a matrix over MongoDB 6.0, 7.0, 8.0 and 8.3) install Nix, enter the dev shell of their series (Node.js, pnpm and mongodb-ce pinned by `flake.nix` / `flake.lock`) and run
+CI runs these tests the same way as the Nix dev shell: the `test (@phenylene/mongodb, MongoDB <series>, Nix)` jobs (a matrix over MongoDB 6.0, 7.0, 8.0 and 8.3) install Nix, enter the dev shell of their series (Node.js, pnpm and mongodb-ce pinned by `flake.nix` / `flake.lock`) and run
 
 ```bash
-nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenyl/mongodb
+nix develop .#mongodb-7_0 --command pnpm turbo run test --filter=@phenylene/mongodb
 ```
 
 with `MONGODB_URL` unset, so the test script starts `mongod` from the flake. The Nix store is cached between runs, one cache per series (mongodb-ce is unfree and not in the public binary cache). The other packages are tested by the regular Node.js matrix jobs.
@@ -127,7 +127,7 @@ pnpm build
 This command generates, from `src/**/*.ts` (`scripts/build-package.mjs`, ADR-0018):
 
 - `lib/**/*.js` and `lib/**/*.d.ts`: CommonJS, loaded by `require` (`main`, `types`).
-- `lib/esm/**`: ES modules, loaded by `import` (`module`), with a `{"type":"module"}` `package.json`. For `@phenyl/client`, `@phenyl/react` and `@phenyl/redux`, which hold module-level state, `lib/esm` only has entry points that re-export the CommonJS build, so that both formats share one instance (`SINGLE_INSTANCE` in `scripts/packages.mjs`; add a package there if it starts holding module-level state).
+- `lib/esm/**`: ES modules, loaded by `import` (`module`), with a `{"type":"module"}` `package.json`. For `@phenylene/sync-client`, `@phenylene/react` and `@phenylene/redux`, which hold module-level state, `lib/esm` only has entry points that re-export the CommonJS build, so that both formats share one instance (`SINGLE_INSTANCE` in `scripts/packages.mjs`; add a package there if it starts holding module-level state).
 
 Relative imports in `src` name the emitted file (`./engine.js`, `./dir/index.js`), as ES modules require. A new entry point needs an `exports` entry of the same shape as the existing ones (`import` and `require` conditions, each with `types` and `default`).
 
@@ -139,7 +139,7 @@ pnpm check:exports  # every entry point loads with require() and import(), with 
 pnpm check:pack     # packed tarballs: no sources or tests, every declared path, @arethetypeswrong/cli
 ```
 
-`@phenyl/ts-consumer-tests` (run by `pnpm test`) compiles a TypeScript consumer under the node10, node16 and bundler module resolutions.
+`@phenylene/ts-consumer-tests` (run by `pnpm test`) compiles a TypeScript consumer under the node10, node16 and bundler module resolutions.
 
 ## Changesets
 
@@ -151,11 +151,11 @@ pnpm changeset
 
 Pick the packages and the bump type (major / minor / patch) and describe the change for users, in English; it becomes their `CHANGELOG.md` entry. Commit the generated `.changeset/*.md` file with your change. For breaking changes, say what changed and what users have to do, and put the details in `docs/migration.md`. Changes to tests, docs or CI only need no changeset. CI (the `changeset` job, on pull requests) fails when a pull request changes a package's published sources (`changedFilePatterns` in `.changeset/config.json`: `src/**` and the `*.js` / `*.d.ts` files at the package root) without a changeset; add an empty one with `pnpm changeset add --empty` if the change needs no release. Dependency changes in `package.json` are not checked, so add a changeset yourself when they affect users. Check locally with `pnpm changeset status --since=origin/phenylene-master`.
 
-All published `@phenyl/*` packages form one `fixed` group and are always released with the same version (see [ADR-0017](docs/adr/0017-changesets-fixed-versioning.md)), so a major changeset for one package makes the next release a major for all of them.
+All published `@phenylene/*` packages form one `fixed` group and are always released with the same version (see [ADR-0017](docs/adr/0017-changesets-fixed-versioning.md)), so a major changeset for one package makes the next release a major for all of them.
 
 ## Release
 
-**Must be a member of the npm organization's `phenyl-release-members` team.** Publishing is done by hand; there is no automated release workflow. The full procedure (in Japanese) is in [docs/release.md](docs/release.md).
+**Must be a member of the release team (`<release-team>` below; the maintainer names it) of the `phenylene` npm organization.** The packages are published under the `@phenylene` scope; the `@phenyl` scope belongs to the upstream maintainers ([ADR-0019](docs/adr/0019-phenylene-npm-scope.md)). Before the first publish, the maintainer must create the `phenylene` npm organization (it does not exist yet) and the release team. Publishing is done by hand; there is no automated release workflow. The full procedure (in Japanese) is in [docs/release.md](docs/release.md).
 
 1. Version the packages in a pull request:
    ```bash
@@ -170,19 +170,19 @@ All published `@phenyl/*` packages form one `fixed` group and are always release
    npm whoami                        # an account in the npm organization, with 2FA
    pnpm changeset publish-plan       # what will be published (read-only)
    pnpm release                      # check:release, pnpm clean, turbo build --force, changeset publish
-   git push --follow-tags            # the @phenyl/<name>@<version> tags created by changeset publish
+   git push --follow-tags            # the @phenylene/<name>@<version> tags created by changeset publish
    ```
-   **Publishing cannot be undone** (an unpublished version number can never be reused). `pnpm release` therefore starts with `scripts/check-release.mjs` (also `pnpm check:release`), which stops before building or publishing anything if changesets are still pending in `.changeset/` (skipped in pre mode, `.changeset/pre.json`) or if the non-private packages do not all have the same version. Running it before the version pull request is merged would otherwise publish the never-released packages (such as `@phenyl/client`) as their current 4.2.0. Do not run `changeset publish` directly to get around the check.
+   **Publishing cannot be undone** (an unpublished version number can never be reused). `pnpm release` therefore starts with `scripts/check-release.mjs` (also `pnpm check:release`), which stops before building or publishing anything if changesets are still pending in `.changeset/` (skipped in pre mode, `.changeset/pre.json`) or if the non-private packages do not all have the same version. Running it before the version pull request is merged would otherwise publish the never-released packages (before 5.0.0, every `@phenylene/*` package) at their current 4.x versions. Do not run `changeset publish` directly to get around the check.
    `pnpm release` removes `lib/` and rebuilds without the turbo cache, because `tsc` does not delete the output of deleted sources. `changeset publish` runs `pnpm publish` in each package, which replaces `workspace:^` with the released version range, and skips versions that are already on npm, so it can be re-run after a partial failure. Pass an OTP with `pnpm release --otp <code>`.
 
 To inspect the tarballs without publishing, run `pnpm clean && pnpm turbo run build --force` and then `pnpm changeset pack --out-dir <dir>` or `pnpm publish -r --dry-run --no-git-checks`.
 
 ### Publishing a package for the first time
 
-Packages that are not on npm yet (with 5.0.0: `@phenyl/client`, `@phenyl/sync-core`, `@phenyl/react` and `@phenyl/devtools`) are published by the same `pnpm release`, but:
+Packages that are not on npm yet (with 5.0.0: every `@phenylene/*` package, including those renamed from `@phenyl/*` 4.x) are published by the same `pnpm release`, but:
 
-- the publisher needs permission to create packages in the `@phenyl` scope (a member of the npm organization);
+- the publisher needs permission to create packages in the `@phenylene` scope (a member of the `phenylene` npm organization);
 - the package must have `"publishConfig": { "access": "public" }` (scoped packages are private by default); a workspace package that must not be published needs `"private": true`;
-- after the first publish, give the release team write access: `npm access grant read-write phenyl:phenyl-release-members @phenyl/<name>`.
+- after the first publish, give the release team write access: `npm access grant read-write phenylene:<release-team> @phenylene/<name>`.
 
 npm provenance can only be generated when publishing from a CI with OIDC (such as GitHub Actions), not from a local machine, so it is not enabled. See docs/release.md if publishing moves to CI.

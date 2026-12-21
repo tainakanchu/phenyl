@@ -2,7 +2,7 @@
 
 > **このドキュメントは Phase 1 着手前（v4.2.0, commit 3cbcd16）のスナップショットである。Phase 1 での変更は synchronization.md §7 と migration.md を参照。**
 
-調査日: 2026-12-17 / 対象バージョン: `@phenyl/*` 4.2.0 (`interfaces`/`rest-api`/`utils` は 4.1.0)。
+調査日: 2026-12-17 / 対象バージョン: `@phenyl/*` 4.2.0（5.0.0 から `@phenylene/*`。ADR-0019） (`interfaces`/`rest-api`/`utils` は 4.1.0)。
 ソースは変更していない。挙動の記述は「コード読解」に加え、`modules/redux/lib` をビルド済みのまま Node で実行して確認したものを **(実行確認)** と明記している。行番号は `modules/` 配下の相対パス。
 
 ## 0. 凡例
@@ -15,7 +15,7 @@
 
 ---
 
-## 1. @phenyl/redux
+## 1. @phenylene/redux
 
 ### 1.1 公開 export (`redux/src/index.ts:7-17`)
 
@@ -52,7 +52,7 @@
 middleware に dispatch した各操作の戻り値の形（Promise か、resolve する action の type・キー・ops 数、reject）、代表的な流れ（commit → push →
 通信失敗 → 再接続 → push → pull）の後の LocalState（`state.error` の格納を含む）を固定する。
 
-全アクションの `tag` は `randomStringWithTimeStamp()` (`@phenyl/utils`)。**例外: `online`/`offline`/`resolveError` は tag 無し**。tag は `network.requests` と `error.actionTag` の相関キーとして使われる。
+全アクションの `tag` は `randomStringWithTimeStamp()` (`@phenylene/utils`)。**例外: `online`/`offline`/`resolveError` は tag 無し**。tag は `network.requests` と `error.actionTag` の相関キーとして使われる。
 
 | メソッド (`action-creator.ts`) | 生成されるアクション | 要否 |
 |---|---|---|
@@ -80,7 +80,7 @@ middleware に dispatch した各操作の戻り値の形（Promise か、resolv
 | `resolveUnknown({entityName, id}, mode)`（Phase 2 で追加） | `{type:"phenyl/resolveUnknown", payload:{entityName, id, mode}}`（tag 無し）。`mode` は `"retry"` / `"discard"`（ADR-0009） | 追加 |
 | (メソッド無し) | `{type:"phenyl/patch", payload: VersionDiff, tag}` — `PatchAction` 型 (`interfaces/src/action.ts:148`) とミドルウェア処理 (`middleware.ts:88`) は存在するが **ActionCreator に `patch()` が無い**。利用者が手書き dispatch する必要がある | should keep (型+ハンドラ) / ActionCreator 追加は may |
 
-型は全て `@phenyl/interfaces` の `*ActionOf<TM, ...>` (`interfaces/src/action.ts:220-300`)。`ActionWithTypeMap` / `GeneralAction` が全アクションの union (`:302-352`)。
+型は全て `@phenylene/interfaces` の `*ActionOf<TM, ...>` (`interfaces/src/action.ts:220-300`)。`ActionWithTypeMap` / `GeneralAction` が全アクションの union (`:302-352`)。
 
 ### 1.5 ミドルウェアの dispatch の戻り値・完了タイミング
 
@@ -182,9 +182,9 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 ---
 
-## 2. @phenyl/interfaces の主要型
+## 2. @phenylene/interfaces の主要型
 
-`@phenyl/interfaces` は実行時コードを持たず (`lib/index.js` は空相当)、型のみ。`src/index.ts` は 39 本の `export *` (自己参照の `./index` を含む)。**ここでの型変更は全パッケージ + 全利用者のコンパイルに波及するため基本的に must keep**。
+`@phenylene/interfaces` は実行時コードを持たず (`lib/index.js` は空相当)、型のみ。`src/index.ts` は 39 本の `export *` (自己参照の `./index` を含む)。**ここでの型変更は全パッケージ + 全利用者のコンパイルに波及するため基本的に must keep**。
 
 | 型 | 定義 | 形 / 役割 | 要否 |
 |---|---|---|---|
@@ -216,7 +216,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 ## 3. その他パッケージの公開 export
 
-### 3.1 @phenyl/http-client
+### 3.1 @phenylene/http-client
 
 | export | 内容 | 要否 |
 |---|---|---|
@@ -225,7 +225,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 **named export は無い** (default のみ)。
 
-### 3.2 @phenyl/rest-api
+### 3.2 @phenylene/rest-api
 
 | export | 内容 | 要否 |
 |---|---|---|
@@ -234,7 +234,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 エラー応答の形: authorize false → `{type:"error", payload: ServerError(type:"Unauthorized")}` (HTTP 401)、validate 失敗 → `BadRequest` (400) だがメッセージにタイポ (`validationError.mesage`, `:109-112`。**Phase 5 で修正 (D7)**: `"Validation Failed. <message>"`)、Definition 未登録 → `NotFound` (404)。**must keep** (ステータスコードとエラー型は利用者が分岐に使う)。
 
-### 3.3 @phenyl/central-state
+### 3.3 @phenylene/central-state
 
 `central-state/src/index.ts`:
 
@@ -248,7 +248,7 @@ Phase 2 の変更: push / delete が結果を示さないサーバーの error�
 
 DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`, `versioning.ts:176`)、`op` は `JSON.stringify(operation)`。push 中は `_PhenylMeta.locked` が付く。**must keep (永続データ)**。
 
-### 3.4 @phenyl/mongodb
+### 3.4 @phenylene/mongodb
 
 > 2026-12-18 追記（スナップショット後の変更）: MongoDB Node.js ドライバを 4.17 → 7.10 に更新（ADR-0013、`migration.md`）。
 
@@ -266,7 +266,7 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 
 > **Phase 5 以降、この節の取り決めはゴールデンテストで固定している**: `modules/express/test/wire-protocol.golden.test.ts`
 > （ケースは `wire-protocol/cases.ts`、期待値は `wire-protocol/expected.ts`）。全メソッドと代表的なエラーについて、
-> `PhenylHttpClient` が送る request と、express の 2 つの middleware・`@phenyl/http-server` が返すステータス・JSON 本文を固定する（3 フロントで一致）。
+> `PhenylHttpClient` が送る request と、express の 2 つの middleware・`@phenylene/http-server` が返すステータス・JSON 本文を固定する（3 フロントで一致）。
 > 期待値の変更は wire の変更であり、`migration.md` に行を足す。Phase 5 で変えたのは D7・D9・D35・D36 の 4 点（`migration.md`「Phase 5」）。5.0.0 ではほかに D45（クエリ文字列の非文字列値を 400 で拒否。`migration.md`「クエリ文字列の非文字列値の拒否」）を変えた。
 > テストで確認した事実（この節の推測を置き換える）:
 >
@@ -282,14 +282,14 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 >   重複排除できない ID の並びは 400 `BadRequest`（`writeResult: "unknown"`）、不正な `operationIds` は 400（`"notApplied"`）。`operationIds` の無い push は従来と同じ（既存ケースは無変更）。
 > - updateMulti / updateAndFetch では、更新された全 Entity が同じ新 versionId を持つ。
 > - 単一 DELETE（本文なし）にも `Content-Type: application/json` が付く。`?sessionId=` は `authorization` ヘッダより優先される。
-> - content-type: express の 2 つの middleware は `application/json; charset=utf-8`、`@phenyl/http-server` は `application/json`。
+> - content-type: express の 2 つの middleware は `application/json; charset=utf-8`、`@phenylene/http-server` は `application/json`。
 >   Phenyl が付ける応答ヘッダは 3 フロントとも `content-type` と `content-length` だけ（`date`・`connection`・`keep-alive`・express の `etag`・`x-powered-by` を除く。POST・PUT・エラーで確認）。
 >   `PhenylHttpClient` が付ける request ヘッダは `encodeRequest` のもの（`Content-Type`・`authorization`）だけ（fetch 実装の既定ヘッダを除く）。
 > - 本文が JSON として不正な POST は `InternalServer`（500。`SyntaxError` は素の `Error` ではないため）で、デコード失敗なので `writeResult` を持たない。
-> - `/api/` 以外のパス: express の 2 つの middleware は `next()`（express 既定の 404 HTML）、`@phenyl/http-server` は `ServerLogic` 既定の 404 テキスト。
+> - `/api/` 以外のパス: express の 2 つの middleware は `next()`（express 既定の 404 HTML）、`@phenylene/http-server` は `ServerLogic` 既定の 404 テキスト。
 > - クエリ文字列の値はすべて単一の文字列でなければならない（D45。5.0.0 で変更、ワイヤの破壊的変更。`migration.md`「クエリ文字列の非文字列値の拒否」）。
->   同じキーの繰り返し（`?sessionId=a&sessionId=b`。3 フロントと `@phenyl/lambda-adapter` で配列になる）は、どのキーでも 400 `BadRequest`（デコード失敗なので `writeResult` を持たない）。
->   express の qs が入れ子にする括弧付きキー（`?d[x]=1`、Phenyl が読まない `?x[]=1` も。繰り返していなくても）も express の 2 つの middleware では 400。`@phenyl/http-server`（Node の querystring）と API Gateway は入れ子にしないため、`"d[x]"` という名前の未知のキーとして無視される。
+>   同じキーの繰り返し（`?sessionId=a&sessionId=b`。3 フロントと `@phenylene/lambda-adapter` で配列になる）は、どのキーでも 400 `BadRequest`（デコード失敗なので `writeResult` を持たない）。
+>   express の qs が入れ子にする括弧付きキー（`?d[x]=1`、Phenyl が読まない `?x[]=1` も。繰り返していなくても）も express の 2 つの middleware では 400。`@phenylene/http-server`（Node の querystring）と API Gateway は入れ子にしないため、`"d[x]"` という名前の未知のキーとして無視される。
 >   `ServerLogic` 経由（`createPhenylMiddleware`・http-server・lambda-adapter）では `/api/` 以外のパスでも同じ 400 になる。`PhenylHttpClient` が送るクエリは `d` の 1 キーだけ（ゴールデンテストで確認）。
 
 エンコード: `http-rules/src/encode-request.ts`、デコード: `decode-request.ts`、ステータス: `get-status-code.ts`。全 API パスは `/api` 始まり (`isApiRequest` = `path.slice(0,5) === "/api/"`, `encode-request.ts:219-221`)。`ServerLogic`/`PhenylHttpClient` は `modifyPath` でプレフィックスを変換可能。パス深さは最大 `/api/<a>/<b>` (3 セグメント以上は throw, `decode-request.ts:374-378`)。
@@ -348,5 +348,5 @@ DB 側の保存形式: `_PhenylMeta.versions` は直近 100 件 (`$slice: -100`,
 7. 永続データ形式 (`_PhenylMeta.versions` 100 件・`op` の JSON 文字列・`_PhenylMeta.locked`・`_PhenylSession` entity) とワイヤ形式 (§4) は、型定義よりも変更コストが高い。
 8. `websocket-client` の `package.json` `types` は存在しないパス (`lib/esm/index.d.ts`) を指しているので、TypeScript 利用者は現状型を得られない可能性が高い (確認済み: ファイル不在。TS の解決結果は未実行のため 推測)。 **ADR-0018 で修正 (D15)**: `types` は `lib/index.d.ts`、`exports` の条件ごとの宣言を `@arethetypeswrong/cli` で検査する。
 9. サーバーは単一 op の push で、マージ済み op (ロック解除の `$unset: {"_PhenylMeta.locked": ""}` を含む) をそのまま `_PhenylMeta.versions[].op` に保存する (`central-state/src/entity-client.ts:293-304`)。以後の `pull`/`push` の `hasEntity: 0` / `pulled: 1` 応答で、その op が `operations` としてクライアントへ返る (実行確認: `{"$set":{"name":"y"},"$unset":{"_PhenylMeta.locked":""}}`)。つまり内部メタデータ操作がワイヤに漏れる。クライアントは origin に適用するため `_PhenylMeta.locked` の `$unset` が走るが、origin に `_PhenylMeta` が無ければ実質無害 (確認済み: sp2 の `$unset` は存在しないパスに対して何もしない。`_PhenylMeta` を持つ origin (D9 の経路) でも `locked` は既に無いので変化しない)。新規クライアント/サーバー実装は、この op を受け取っても壊れないこと (または送らないこと) を取り決める必要がある。 **Phase 5 で修正 (D36)**: 新しい version には push された op だけを保存し、修正前に保存された version も読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す。
-10. 複数 op の push では結果の `prevVersionId` が「push 前のバージョン」ではなく中間バージョンになる (実行確認)。`VersionDiff.prevVersionId` も同様のため、`phenyl/patch` の `prevVersionId` 一致判定が外れ得る。 **Phase 5 では変更せず、ゴールデンテストで固定した**: 現行の `@phenyl/client` は push の `prevVersionId` を使わず、push の VersionDiff は operation を持たないため `patch` で適用されない。一方 v4.2.0 の `@phenyl/redux` は `prevVersionId` が一致すると versionId だけを進める (D4) ため、push 前の version に直すと旧クライアントで origin と versionId の乖離が複数 op の push でも起きるようになる。 **変更しないと決定 (Phase 5)**: (1) v4.2.0 クライアントの D4 が発動して状態がずれる、(2) push の VersionDiff は operation を持たないため、正しい `prevVersionId` を受け取っても新旧どちらのクライアントも差分を適用できない（versionId を進めるだけでは正しくならない）、(3) 1 push = 1 version にするかを含め Phase 6 の新プロトコル（operation ID）で扱う。
+10. 複数 op の push では結果の `prevVersionId` が「push 前のバージョン」ではなく中間バージョンになる (実行確認)。`VersionDiff.prevVersionId` も同様のため、`phenyl/patch` の `prevVersionId` 一致判定が外れ得る。 **Phase 5 では変更せず、ゴールデンテストで固定した**: 現行の `@phenylene/sync-client` は push の `prevVersionId` を使わず、push の VersionDiff は operation を持たないため `patch` で適用されない。一方 v4.2.0 の `@phenyl/redux` は `prevVersionId` が一致すると versionId だけを進める (D4) ため、push 前の version に直すと旧クライアントで origin と versionId の乖離が複数 op の push でも起きるようになる。 **変更しないと決定 (Phase 5)**: (1) v4.2.0 クライアントの D4 が発動して状態がずれる、(2) push の VersionDiff は operation を持たないため、正しい `prevVersionId` を受け取っても新旧どちらのクライアントも差分を適用できない（versionId を進めるだけでは正しくならない）、(3) 1 push = 1 version にするかを含め Phase 6 の新プロトコル（operation ID）で扱う。
 11. `getStatusCode` は `type` が `"insert"` / `"insertAndGet"` / `"insertAndGetMulti"` のときだけ 201 を返していた。実際の type は `insertOne`/`insertMulti` なので 200 (実行確認: `getStatusCode({type:"insertOne"})` → 200、`insertAndGet` → 201)。 **Phase 5 で 4 つの insert メソッドすべてを 201 に修正 (D35)**。ワイヤの破壊的変更なのでメジャーバージョンでリリースする (`migration.md`「Phase 5」)。

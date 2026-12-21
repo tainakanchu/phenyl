@@ -44,7 +44,7 @@ entities[entityName][id] = {
 - **VersionDiff**（WebSocket 配信）: `updateById` / `push` 由来のものは `operation` を持たない。`updateMulti` 由来のみ持つ。
   push の `prevVersionId` は複数 operation の場合、中間のバージョンになる。
 
-## 3. クライアント側の規則（`@phenyl/sync-core`）
+## 3. クライアント側の規則（`@phenylene/sync-core`）
 
 送信時に `sent = { baseVersionId, operations }` を記録し、応答到着時に照合する。
 
@@ -84,7 +84,7 @@ JSON 化できない操作（BigInt・循環参照）では JSON による比較
 
 **ID の無い比較での制約**: 送信中に follow / reset 等で commits が置き換わり、同一内容の操作が再度 commit された場合、
 deep equal ではそれを確定済みと誤認し得る（`sync-core` のユニットテストで固定）。
-このため **呼び出し側が系譜（lineage）を保証する** ことを sync-core の前提として残す。`@phenyl/client` の engine は Entity ごとの
+このため **呼び出し側が系譜（lineage）を保証する** ことを sync-core の前提として残す。`@phenylene/sync-client` の engine は Entity ごとの
 generation を持ち、送信後に generation が変わった応答は sync-core に渡さずに破棄する（§7）。
 stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingMatches`）は、同一系譜内で versionId が pull / VersionDiff により進んだ場合のために残している。
 
@@ -221,7 +221,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
   （送信中に `phenyl/replace` で tag の無い状態に置き換えた等）は適用されなかったものとして push の tag で記録する
   （以前は「tag が無い」だけで適用済みとしていたため、着地しなかった書き込みが記録されなかった）。
   このとき記録する error の `message` は `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`（`"Push succeeded, but whether its result was written to the LocalState is unknown: "`、
-  `@phenyl/client` と `@phenyl/redux/middleware` から export）に writer の例外の message を続けたもの（`type` / `at` は writer の例外のもの）。
+  `@phenylene/sync-client` と `@phenylene/redux/middleware` から export）に writer の例外の message を続けたもの（`type` / `at` は writer の例外のもの）。
   実際に着地していて subscriber が投げた場合も区別できないので同じ error になる（ID レビュー N3。以前は writer の例外の message のままで、push の失敗と区別できなかった）。
   どちらの場合も push 自体はサーバーで適用済み: 着地していれば commit は除かれており、着地していなければ残った commit の ID は確定済み ID レジストリにあり、
   その commit が信頼できる（engine が生成した）ID を持ったままなら（下記の F1 の条件）次の push は送らずに除去して pull する。**アプリはこの error で再 commit してはならない**（二重適用になる。未確定の commit が残っていれば `push` する）。
@@ -265,7 +265,7 @@ stale 経路の「先頭一致分を確定とみなす」規則（`countLeadingM
       writer の例外（上記の「適用前の例外」）なら適用済み）。`pushAndCommit` の operation が適用されたかは、Entity の `versionId`（サーバーが適用すれば進む）で分かる。
   - `repush` では、あるエントリが reject（上記の例外）しても残りのエントリを続行し、最後の書き込みの後で最初の例外で reject する
     （適用前の例外で送信しなかったエントリは unreachedCommits に残る）。
-  - `@phenyl/client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
+  - `@phenylene/sync-client` の `createLocalStore` は listener の例外を書き込み側に伝えないため、この経路は Redux（または独自の `SyncWriter`）でのみ起きる。
 - **確定済み Operation ID レジストリ**（Phase 2、ADR-0007）: engine は、サーバーが適用したことが分かっている push の（legacy でない）ID をメモリに保持する
   （Entity ごとに直近 1000 件。下記）。記録するのは、形の正しい成功応答を受けた時点（書き込みの前なので、書き込みが着地しなくても残る）と、
   系譜規則で破棄した成功応答（reset / logout をまたいだ場合を含む）。

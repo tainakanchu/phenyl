@@ -1,6 +1,6 @@
-# @phenyl/devtools
+# @phenylene/devtools
 
-`@phenyl/client` の同期の挙動を調べるための開発用ツール（ADR-0016）。`createClient` と Redux-backed client
+`@phenylene/sync-client` の同期の挙動を調べるための開発用ツール（ADR-0016）。`createClient` と Redux-backed client
 （`createReduxPhenylClient`）の両方で使える。
 
 - **recorder**（`createSyncRecorder`）: engine の事象（Entity のキューで待った操作、request の送信と結果・所要時間、
@@ -8,15 +8,15 @@
   リングバッファに記録する。Entity ごとの同期状態と JSON の書き出し（`format: 1`）もある。
 - **Redux DevTools への橋渡し**（`connectReduxDevtools`）: Redux store の無い `createClient` のアプリでも、
   ブラウザの Redux DevTools 拡張で LocalState と事象を見られる（読み取り専用）。
-- **React**: `usePhenylDevtools`（`@phenyl/devtools/react`。React Native 可）と、Web 用の小さなパネル
-  `PhenylDevtoolsPanel`（`@phenyl/devtools/web`）。
+- **React**: `usePhenylDevtools`（`@phenylene/devtools/react`。React Native 可）と、Web 用の小さなパネル
+  `PhenylDevtoolsPanel`（`@phenylene/devtools/web`）。
 
 観測するだけで、同期の挙動（request・書き込み・タイミング）は変わらない。アプリが呼ばない限り何も動かない。
 
 ## インストール
 
 ```sh
-npm install --save-dev @phenyl/devtools
+npm install --save-dev @phenylene/devtools
 ```
 
 React の Hook / パネルを使う場合は React 18 以上が必要（任意の peer dependency）。
@@ -24,8 +24,8 @@ React の Hook / パネルを使う場合は React 18 以上が必要（任意�
 ## recorder
 
 ```ts
-import { createClient } from "@phenyl/client";
-import { createSyncRecorder } from "@phenyl/devtools";
+import { createClient } from "@phenylene/sync-client";
+import { createSyncRecorder } from "@phenylene/devtools";
 
 const client = createClient<TypeMap>({ transport });
 // 起動時に作る（作った時点からの事象を記録する）
@@ -72,7 +72,7 @@ const recorder = createSyncRecorder(client, { persistence, restoreReport: report
 ### `createClient` のアプリ
 
 ```ts
-import { connectReduxDevtools } from "@phenyl/devtools";
+import { connectReduxDevtools } from "@phenylene/devtools";
 
 if (process.env.NODE_ENV !== "production") {
   connectReduxDevtools(client, { name: "phenyl" });
@@ -106,7 +106,7 @@ phenyl は事象のための action を store に dispatch しない。store の
 ### アプリ内のデバッグ画面（React Native 可）
 
 ```tsx
-import { usePhenylDevtools } from "@phenyl/devtools/react";
+import { usePhenylDevtools } from "@phenylene/devtools/react";
 import { FlatList, Text } from "react-native";
 
 function SyncDebugScreen({ recorder }: { recorder: SyncRecorder }) {
@@ -129,12 +129,12 @@ function SyncDebugScreen({ recorder }: { recorder: SyncRecorder }) {
 }
 ```
 
-`@phenyl/devtools` と `@phenyl/devtools/react` は DOM API と `react-dom` を使わない。
+`@phenylene/devtools` と `@phenylene/devtools/react` は DOM API と `react-dom` を使わない。
 
 ### Web のパネル
 
 ```tsx
-import { PhenylDevtoolsPanel } from "@phenyl/devtools/web";
+import { PhenylDevtoolsPanel } from "@phenylene/devtools/web";
 
 <PhenylDevtoolsPanel recorder={recorder} maxEvents={50} />
 ```
@@ -143,6 +143,6 @@ Entity ごとの状態（versionId・commits・unreachedCommits・送信中・�
 
 ## 低レベルの API
 
-`client.onDevtoolsEvent(listener)` / `client.getDevtoolsSnapshot()`（`@phenyl/client`、Redux-backed client にもある）が
+`client.onDevtoolsEvent(listener)` / `client.getDevtoolsSnapshot()`（`@phenylene/sync-client`、Redux-backed client にもある）が
 recorder の元になる。生の事象では Entity の本文と操作が `data` の下に参照で渡る（保持するならコピーする）。
 listener の例外は `onSyncListenerError` に報告され、同期は続く。

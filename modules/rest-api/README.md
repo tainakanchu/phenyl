@@ -1,4 +1,4 @@
-# @phenyl/rest-api
+# @phenylene/rest-api
 
 REST API logic. Core part of Phenyl.
 
@@ -13,8 +13,8 @@ See [here](../standards/README.md) for how to create userDefinition and nonUserD
 import {
   createEntityClient as createMongoDBClient,
   connect,
-} from "@phenyl/mongodb";
-import PhenylRestApi from "@phenyl/rest-api";
+} from "@phenylene/mongodb";
+import PhenylRestApi from "@phenylene/rest-api";
 
 const connection = await connect({
   url: "mongodb://localhost:27017",

@@ -1,11 +1,11 @@
-# @phenyl/memory-db
+# @phenylene/memory-db
 
 volatile memory DB for local mocking
 
 ## usage
 
 ```js
-import { createEntityClient } from '@phenyl/memory-db'
+import { createEntityClient } from '@phenylene/memory-db'
 
 const entityClient = createEntityClient()
 
@@ -27,5 +27,5 @@ const { entity: user } = entityClient.get({
 
 ## Installation
 ```sh
-npm install @phenyl/memory-db
+npm install @phenylene/memory-db
 ```

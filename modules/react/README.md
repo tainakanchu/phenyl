@@ -1,6 +1,6 @@
-# @phenyl/react
+# @phenylene/react
 
-`@phenyl/client` の LocalState を React から使うための Hooks。React 18 以上（`useSyncExternalStore`）。
+`@phenylene/sync-client` の LocalState を React から使うための Hooks。React 18 以上（`useSyncExternalStore`）。
 React Native でも動く（`src` は DOM API と `react-dom` を使わない。後述）。
 
 - **ローカル状態の購読**（`useEntity` / `useEntities` / `useSelector` / `useSession` / `useSyncStatus`）は
@@ -11,8 +11,8 @@ React Native でも動く（`src` は DOM API と `react-dom` を使わない。
 ## 使い方
 
 ```tsx
-import { createClient, PhenylClient } from "@phenyl/client";
-import { createPhenylHooks } from "@phenyl/react";
+import { createClient, PhenylClient } from "@phenylene/sync-client";
+import { createPhenylHooks } from "@phenylene/react";
 
 // TypeMap に合わせて型付けした Hooks（Entity 名の検査と Entity 型の推論）
 export const { PhenylProvider, useEntity, useEntities, useQuery, useCommand, useSyncStatus } =
@@ -73,13 +73,13 @@ function UserEditor({ userId }: { userId: string }) {
 | `useSyncStatus()` / `useSyncStatus(name)` / `useSyncStatus(name, id)` | `{ pendingCommits, unreachedCommits, requests, isSyncing, isOnline, error, errorKind, pushSucceeded, mustNotRecommit }`。`pendingCommits` / `unreachedCommits` は指定の範囲（全体 / Entity 名 / Entity）。`id` には Entity 名が必須（`id` は Entity 名ごとにしか一意でないため。`useSyncStatus(undefined, id)` は型エラー・実行時も throw）。`id: null` は `useEntity` と同じく「Entity なし」（件数は 0）。**`requests` と `error` は範囲を指定しても client 全体の値**（LocalState が Entity ごとに持たないため。別の Entity の失敗も見える） |
 | `useQuery(fn, deps, { enabled? })` | `fn(client)` をマウント後と `deps` の変化時に実行。`{ status, data, error, isLoading, refetch }`。結果は現在の `deps` / `enabled` のもの: `deps` が変わった最初の render から `loading`（無効なら `idle`）で、前の `deps` の `data` / `error` は見せない。`data` を残すのは同じ `deps` の `refetch` 中だけ |
 | `useCommand(fn)` | `[run, state]`。`run(...args)` が `fn(client, ...args)` を実行し `{ ok, data \| error }` で resolve（reject しない）。`state` は最新の呼び出しの `{ status, data, error, isRunning, reset }`。`fn` が reject したときだけ `error`（**push の失敗は `success` になる。push / delete には `usePush` / `useDelete` を使う。次節**） |
-| `usePush(name, id)` / `useDelete(name, id)` | `[run, state]`。client の `pushWithOutcome` / `deleteWithOutcome` を呼ぶ `useCommand`。`state.status` は `idle` / `running` と、終わった呼び出しの結果 `confirmed` / `failed` / `unknown` / `nothing`（`OperationOutcome`。`@phenyl/client` README）、reject した場合（未 follow の Entity、これらのメソッドの無い client）は `error`。`state.outcome` は結果、`state.error` は `failed` / `unknown` の error か reject の値。`run` は `{ ok: true, data: outcome }` か `{ ok: false, error }` で resolve |
+| `usePush(name, id)` / `useDelete(name, id)` | `[run, state]`。client の `pushWithOutcome` / `deleteWithOutcome` を呼ぶ `useCommand`。`state.status` は `idle` / `running` と、終わった呼び出しの結果 `confirmed` / `failed` / `unknown` / `nothing`（`OperationOutcome`。`@phenylene/sync-client` README）、reject した場合（未 follow の Entity、これらのメソッドの無い client）は `error`。`state.outcome` は結果、`state.error` は `failed` / `unknown` の error か reject の値。`run` は `{ ok: true, data: outcome }` か `{ ok: false, error }` で resolve |
 | `useResolveUnknown(name, id)` | `[resolve, state]`。client の `resolveUnknown` を呼ぶ `useCommand`。`resolve("retry")` は結果不明のブロックと error を消す（commit は残り、push し直せる。二重適用の危険を受け入れる）、`resolve("discard")` は加えて送った commit を除いてから pull する（ADR-0009）。`resolveUnknown` の無い client では `error`。ブロックはプロセス内のメモリだけにあり、再起動で外れる |
 | `useConflicts()` / `useConflicts(name)` / `useConflicts(name, id)` | 現在の競合（ADR-0015。`samePath` / `deleted` / `unauthorized` / `invalid` / `unknown`）。client の `subscribeConflicts` / `getConflicts` の `useSyncExternalStore` で、競合が変わったときだけ再 render する。各要素は `kind`・Entity・`paths`・整形したエラー・`resolutions` を持ち、client の `keepLocal` / `discardLocal` / `retryPush` / `resolveUnknown` / `dismissConflict` で解く。`id` には Entity 名が必須、`id: null` は空。競合の API の無い client では常に空。勝者は決めない（サーバーの受信順がそのまま結果）。`rebased` は競合ではないので含まない（client の `onSyncEvent` で受け取る） |
 
 ### 注意: push / delete / login の失敗は `useCommand` では `success` になる（`usePush` / `useDelete` を使う）
 
-`@phenyl/client` の `push` / `commitAndPush` / `repush` / `delete` / `login` は、通信の失敗で **reject しない**。失敗は
+`@phenylene/sync-client` の `push` / `commitAndPush` / `repush` / `delete` / `login` は、通信の失敗で **reject しない**。失敗は
 LocalState の `state.error`（`actionTag` はその操作の request tag）に記録され、promise は resolve する（push なら commit は残る）。
 そのため `useCommand((c) => c.entity("user", id).push())` は push が失敗しても `{ ok: true }` / `status: "success"` になる。
 
@@ -97,7 +97,7 @@ const [push, pushState] = usePush("memo", id)
 
 ### `errorKind` / `pushSucceeded` / `mustNotRecommit`
 
-`state.error` の種類（`@phenyl/client` の判定関数 `isFollowUpPullError` などで判定。メッセージの接頭辞による。`syncErrorKind(error)` でも判定できる）:
+`state.error` の種類（`@phenylene/sync-client` の判定関数 `isFollowUpPullError` などで判定。メッセージの接頭辞による。`syncErrorKind(error)` でも判定できる）:
 
 - `"followUpPull"`: push は成功し、その後の pull が失敗した（`FOLLOW_UP_PULL_ERROR_PREFIX`）。pull すればよく、再 commit してはならない。
 - `"pushResultWriteUnknown"`: push はサーバーで適用済みだが、結果が LocalState に書けたか不明（`PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`）。再 commit してはならない。
@@ -143,7 +143,7 @@ interface PhenylReactClient<TM> {
 }
 ```
 
-`@phenyl/client` の `PhenylClient` はこれを満たす。Redux store を状態保持先にしたまま Hooks を使うには、`@phenyl/redux` の
+`@phenylene/sync-client` の `PhenylClient` はこれを満たす。Redux store を状態保持先にしたまま Hooks を使うには、`@phenylene/redux` の
 `createReduxPhenylClient`（または `createRedux(...).connect(store)`）を渡す。`PhenylClient` と同じ公開 API を持ち、
 `usePush` / `useDelete` / `useResolveUnknown` も使える（`docs/adr/0011-redux-backed-client.md`、移行手順は `docs/migration.md`）。
 
@@ -171,12 +171,12 @@ Hooks の操作は従来の action（`phenyl/commit` / `phenyl/push` ...）と�
 - `src` は DOM API（`window` / `document` / `navigator` / `localStorage` 等）と `react-dom` を使わない。
   build は `lib: ["ES2022"]`（DOM 型なし）で行い、oxlint（`src/**/*.{ts,tsx}` に `no-restricted-imports`（`react-dom` と `react-dom/*`）/
   `no-restricted-globals`）と `test/rn-compat.test.ts`（`src` 以下を再帰的に走査。副作用 import・動的 import・`require` も検出）でも検査している。
-- 依存は `react`（peer）、`@phenyl/client`、`@phenyl/interfaces`、`sp2` のみ。
+- 依存は `react`（peer）、`@phenylene/sync-client`、`@phenylene/interfaces`、`sp2` のみ。
 - テストは React DOM（`@testing-library/react` + happy-dom）で行っている。React Native 実機・`react-native` renderer での確認は未実施。
 
 ### 永続化（React Native の例）
 
-LocalState の永続化と再起動後の復帰は `@phenyl/client` の `createPersistedClient` / `resume()`（ADR-0014。adapter の例は `@phenyl/client` の README）。
+LocalState の永続化と再起動後の復帰は `@phenylene/sync-client` の `createPersistedClient` / `resume()`（ADR-0014。adapter の例は `@phenylene/sync-client` の README）。
 client を作り終えてから `PhenylProvider` に渡す:
 
 ```tsx
@@ -226,9 +226,9 @@ function Root() {
 ## 開発
 
 ```sh
-pnpm --filter "@phenyl/react^..." build   # 依存パッケージ（devDependencies の @phenyl/redux を含む）の lib を作る
-pnpm --filter @phenyl/react test          # createClient と Redux-backed client の 2 回。console.error / console.warn を出したテストは失敗する
-pnpm --filter @phenyl/react test:react18  # 同じテストを React 18（サポートする下限）で実行（modules/react-react18）
-pnpm --filter @phenyl/react type-check    # type-test/ の型テストを含む
-pnpm --filter @phenyl/react lint
+pnpm --filter "@phenylene/react^..." build   # 依存パッケージ（devDependencies の @phenylene/redux を含む）の lib を作る
+pnpm --filter @phenylene/react test          # createClient と Redux-backed client の 2 回。console.error / console.warn を出したテストは失敗する
+pnpm --filter @phenylene/react test:react18  # 同じテストを React 18（サポートする下限）で実行（modules/react-react18）
+pnpm --filter @phenylene/react type-check    # type-test/ の型テストを含む
+pnpm --filter @phenylene/react lint
 ```

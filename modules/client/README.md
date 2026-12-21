@@ -1,15 +1,15 @@
-# @phenyl/client
+# @phenylene/sync-client
 
 Phenyl サーバーとローカル状態（`LocalState`）を同期する、フレームワーク非依存のクライアント。
-純粋な状態遷移は `@phenyl/sync-core` が持ち、このパッケージは通信・per-entity キュー・
+純粋な状態遷移は `@phenylene/sync-core` が持ち、このパッケージは通信・per-entity キュー・
 lineage（世代）管理などの副作用側（`SyncEngine`）と、単体で使える Store / client API を持つ。
-`@phenyl/redux` の middleware も同じ `SyncEngine` の薄いアダプターで、同期ロジックは一つしかない。
+`@phenylene/redux` の middleware も同じ `SyncEngine` の薄いアダプターで、同期ロジックは一つしかない。
 
 ## 使い方
 
 ```ts
-import { createClient, createLocalStore } from "@phenyl/client";
-import PhenylHttpClient from "@phenyl/http-client";
+import { createClient, createLocalStore } from "@phenylene/sync-client";
+import PhenylHttpClient from "@phenylene/http-client";
 
 const client = createClient<TypeMap>({
   transport: new PhenylHttpClient<TypeMap>({ url }), // push / pull / login / logout / delete を使う
@@ -36,7 +36,7 @@ const unsubscribe = user.subscribe(() => {
 
 `follow` / `followAll` / `unfollow` / `commit` / `push` / `pull` / `commitAndPush` / `pushAndCommit` /
 `repush` / `delete` / `login` / `logout` / `setSession` / `unsetSession` / `patch` / `resolveError` /
-`online` / `offline` / `useEntities` は `@phenyl/redux` の同名 action の payload をそのまま引数に取る
+`online` / `offline` / `useEntities` は `@phenylene/redux` の同名 action の payload をそのまま引数に取る
 （network request の tag は内部で生成する）。加えて `reset()`（同期）、`getState()`、`subscribe()`、`entity()`、`resume()`（下記「永続化と再起動後の復帰」）。
 
 - 戻り値はすべて操作の完了（通信・追従 pull を含む）で resolve する `Promise<void>`。ローカルへの書き込みはメソッドが戻る前に同期的に終わっている。
@@ -61,7 +61,7 @@ const unsubscribe = user.subscribe(() => {
 
 `pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome` は、
 同名の操作と同じことをし（LocalState への書き込み・`state.error` への記録も同じ）、`Promise<void>` の代わりに結果 `OperationOutcome` で resolve する
-（追加の API。`push()` などの戻り値と、`@phenyl/redux` の dispatch の戻り値は変わらない）。reject する条件は同名の操作と同じ。
+（追加の API。`push()` などの戻り値と、`@phenylene/redux` の dispatch の戻り値は変わらない）。reject する条件は同名の操作と同じ。
 
 ```ts
 const { status, error, followUpError, tag } = await client.pushWithOutcome({ entityName: "memo", id })
@@ -76,7 +76,7 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 
 - 結果を決めるのはその操作自身の request だけ。タイムアウトの後に届いた遅れた応答は、返した結果（`unknown`）を変えない（LocalState には従来どおり反映される）。
 - engine は、操作が分岐した場所で結果を記録する（`SyncEngine.trackOutcome(tag)` / `takeOutcome(tag)`）。`state.error` を後から読む方式ではないので、
-  並行する操作の error を取り違えない。tag を追跡しない操作（`@phenyl/redux` の action など）は何も記録しない。
+  並行する操作の error を取り違えない。tag を追跡しない操作（`@phenylene/redux` の action など）は何も記録しない。
 - `repush` には無い（一つの tag で複数のエントリを送るため）。
 - 独自の `SyncWriter` の例外で操作が reject した場合は結果を返さない（`reject` の扱いは上記のとおり）。
 
@@ -85,7 +85,7 @@ const { status, error, followUpError, tag } = await client.pushWithOutcome({ ent
 `client.onDevtoolsEvent(listener)` は engine の事象（キューで待った操作、request の送信・結果・タイムアウト、lineage の更新、
 結果不明のブロック、確定した Operation ID、outcome、競合の事象）を、`client.getDevtoolsSnapshot()` は engine のメモリ上の記録の
 写しを返す。観測だけで、同期の挙動は変わらない。セッション ID・資格情報は含まず、Entity の本文と操作は `data` の下に参照で入る。
-通常は `@phenyl/devtools` の `createSyncRecorder` / `connectReduxDevtools` / `usePhenylDevtools` から使う（整形とコピーをする）。
+通常は `@phenylene/devtools` の `createSyncRecorder` / `connectReduxDevtools` / `usePhenylDevtools` から使う（整形とコピーをする）。
 
 ### 競合の分類と通知（ADR-0015）
 
@@ -154,7 +154,7 @@ commit ごとにクライアント内部の ID を生成し、`LocalEntityInfo.c
 ### サーバー側重複排除（`operationIdDedup`、ADR-0012）
 
 push は、送るすべての commit が信頼できる ID（legacy ID でない）を持つとき、その ID を `PushCommand.operationIds` として送る（全部か無し）。
-重複排除するサーバー（Phase 6 の `@phenyl/central-state`）は、既に適用した ID の操作を飛ばす。
+重複排除するサーバー（Phase 6 の `@phenylene/central-state`）は、既に適用した ID の操作を飛ばす。
 
 - 応答が失われた push の repush（H7）、アプリ再起動後の再送（ID は LocalState に永続化される）、`resolveUnknown(..., "retry")` の後の push は、1 回だけ適用される。
 - 応答の `appliedOperationIds` でサーバーが重複排除することを確かめた後は、結果不明の push で Entity を止めず、次の push が同じ ID で再送して確定する
@@ -205,7 +205,7 @@ LocalState のうち永続化するのは `entities`（`origin` / `versionId` / 
 選んだ場合の `session` だけ。`network.requests`（送信中の tag）・`network.isOnline`・`error`・engine のメモリ上の記録は次のプロセスに引き継がない。
 
 ```ts
-import { createPersistedClient } from "@phenyl/client";
+import { createPersistedClient } from "@phenylene/sync-client";
 
 const { client, persistence, report } = await createPersistedClient<TypeMap>({
   transport,
@@ -282,7 +282,7 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
 ### adapter の例（依存ではない。アプリに書く）
 
 ```ts
-import type { PersistenceAdapter } from "@phenyl/client";
+import type { PersistenceAdapter } from "@phenylene/sync-client";
 
 // 壊れた JSON は例外にせず、オブジェクトでない値を返す（復元は "rejected" と報告し、createPersistedClient は上書きせずに reject する）
 const parse = (json: string): unknown => {
@@ -360,7 +360,7 @@ document.addEventListener("visibilitychange", () => {
 
 ### Redux
 
-`@phenyl/redux` は redux-persist に依存しない。preloaded state に `{ phenyl: restoreLocalState(raw, { session }).state }` を渡し
+`@phenylene/redux` は redux-persist に依存しない。preloaded state に `{ phenyl: restoreLocalState(raw, { session }).state }` を渡し
 （`report` も上と同じに確かめる）、`createPersistence({ store: createReduxPhenylClient(store), adapter, session })` で保存して、`reduxClient.resume()` を呼ぶ。
 `ReduxPhenylClient` には `resumeOnOnline` が無いので、オンラインになったら `online()` を dispatch した後に `reduxClient.resume()` を呼ぶ。
 redux-persist を使う場合はルートの reducer を `persistReducer` で包み、`phenyl` キーに transform を付ける
@@ -389,15 +389,15 @@ createTransform(
 ただし、クライアント側で作られた reject（`NetworkFailed` など）は、応答だけが失われた場合もある（H7）。タイムアウト後の遅れた応答では、
 サーバーが返した error（`isServerError`）だけを「適用していない」とみなす（下記）。
 
-- `new PhenylHttpClient<TM>({ url })`（`@phenyl/http-client`）はそのまま `SyncTransport` を満たす。
-- `createInMemoryTransport<TM>(restApi, { latencyMs })`（**`@phenyl/client/in-memory`** から import する）は同じプロセスの `PhenylRestApi`（`handleRequestData` を持つもの）に届く
-  `RestApiClient` で、テストとオフラインデモ用。request / response は HTTP と同じ符号化（`@phenyl/http-rules`）で JSON を往復するので、
+- `new PhenylHttpClient<TM>({ url })`（`@phenylene/http-client`）はそのまま `SyncTransport` を満たす。
+- `createInMemoryTransport<TM>(restApi, { latencyMs })`（**`@phenylene/sync-client/in-memory`** から import する）は同じプロセスの `PhenylRestApi`（`handleRequestData` を持つもの）に届く
+  `RestApiClient` で、テストとオフラインデモ用。request / response は HTTP と同じ符号化（`@phenylene/http-rules`）で JSON を往復するので、
   Date や `undefined` を含む操作、サーバーエラー（同じ error オブジェクトで reject）は `PhenylHttpClient` と同じ形になる。
   クライアントとサーバーがオブジェクトを参照で共有することもない。`NetworkFailed` にはならない。`latencyMs` は request と response をそれぞれ遅らせる。
-  別エントリにしているのは、`@phenyl/client` 本体が `@phenyl/http-rules` を読み込まないようにするため（本体だけを使うアプリのバンドルに入らない）。
+  別エントリにしているのは、`@phenylene/sync-client` 本体が `@phenylene/http-rules` を読み込まないようにするため（本体だけを使うアプリのバンドルに入らない）。
 
 ```ts
-import { createInMemoryTransport } from "@phenyl/client/in-memory";
+import { createInMemoryTransport } from "@phenylene/sync-client/in-memory";
 
 const client = createClient<TypeMap>({
   transport: createInMemoryTransport<TypeMap>(new PhenylRestApi(functionalGroup, { entityClient })),
@@ -420,7 +420,7 @@ Entity ごとのキューに入る request（push 系・pull・delete・push 後
   `state.error` に残っていれば消える（時間内に処理した push の応答の後も同じ）。
 - 遅れた応答が **クライアント側で作られた失敗**（`NetworkFailed`、502 / 504 の HTML を JSON として読めなかった `SyntaxError` など）、
   結果を示さないサーバーの error、形の不正な応答なら、結果は不明のまま。ブロックは続き、`unreachedCommits` にも入れない（結果不明の error を記録する）。
-- **サーバーの印**: サーバー（`@phenyl/rest-api` / `@phenyl/central-state`）は、失敗した request の error の `detail.writeResult` に
+- **サーバーの印**: サーバー（`@phenylene/rest-api` / `@phenylene/central-state`）は、失敗した request の error の `detail.writeResult` に
   `"notApplied"`（書き込む前の失敗・ロールバックできた失敗）か `"unknown"`（書き込んだ後の失敗）を付ける（`writeResultOf(error)` で読める）。
   `"notApplied"` は型が `InternalServer` でも失敗（再び push できる）。
 - **`"unknown"` の印、印の無い `InternalServer`（旧サーバー）、形の不正な応答は `requestTimeoutMs` が無くても結果不明**。結果不明の error を記録して
@@ -464,7 +464,7 @@ pull 中に届いた diff は、終了後に高々 1 回の pull にまとめる
 ## SyncEngine を直接使う
 
 ```ts
-import { SyncEngine } from "@phenyl/client";
+import { SyncEngine } from "@phenylene/sync-client";
 
 const engine = new SyncEngine<TypeMap, W>({
   transport, // RestApiClient<TM> の push / pull / login / logout / delete

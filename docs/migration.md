@@ -6,8 +6,50 @@
 `StandardUserDefinition` のユーザー Entity で、パスワードを `$set` 以外の方法で書く update / push の 400 での拒否（D48。下記「パスワードの暗号化の修正」）。メジャーバージョン（5.0.0）でリリースする。
 ほかに配布物の動作要件が変わる（ES2022 出力、`engines.node >=20`。下記「ツールチェーン刷新で変わる配布物」）。
 配布物の形も変わる（ES modules 版の追加と全パッケージの `exports`。deep import の範囲と、Node.js の ESM からの default import が変わる。下記「ES modules と CommonJS の両方の出力」）。
-`@phenyl/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenyl/mongodb`: MongoDB ドライバの更新」）。
-`@phenyl/standards` のセキュリティ修正で、`.` を含む（入れ子の）`passwordPropName` のパスワードの保存位置が変わり、パスワードを `$set` 以外で書く update / push は 400 で拒否される。ユーザー Entity の `updateMulti` の VersionDiff は operation を含まなくなる。既存データの確認と修復が要る場合がある（下記「パスワードの暗号化の修正」）。
+`@phenylene/mongodb` は MongoDB Node.js ドライバのメジャーが 4 → 7 に変わり、公開しているドライバの型と動作要件（`engines.node >=20.19.0`）が変わる（下記「`@phenylene/mongodb`: MongoDB ドライバの更新」）。
+`@phenylene/standards` のセキュリティ修正で、`.` を含む（入れ子の）`passwordPropName` のパスワードの保存位置が変わり、パスワードを `$set` 以外で書く update / push は 400 で拒否される。ユーザー Entity の `updateMulti` の VersionDiff は operation を含まなくなる。既存データの確認と修復が要る場合がある（下記「パスワードの暗号化の修正」）。
+
+5.0.0 から、パッケージは npm の `@phenylene` スコープで公開する（`@phenyl/*` からの名前の変更。下記「パッケージ名の変更（npm スコープ）」）。
+
+## パッケージ名の変更（npm スコープ）（ADR-0019）
+
+5.0.0 から、すべてのパッケージを npm の `@phenylene` スコープで公開する。`@phenyl` スコープの npm org は上流のメンテナーのもので、
+このリポジトリからは公開できないため。名前は接尾辞をそのまま残す（`@phenyl/<name>` → `@phenylene/<name>`）。
+例外は、`@phenyl` では公開していなかった Redux を使わない同期エンジンで、`@phenylene/sync-client` とする
+（`http-client` / `websocket-client` のような通信手段の名前と区別するため）。
+
+| 旧（4.x まで） | 新（5.0.0 から） | 備考 |
+|---|---|---|
+| `@phenyl/api-explorer` | `@phenylene/api-explorer` | |
+| `@phenyl/central-state` | `@phenylene/central-state` | |
+| `@phenyl/express` | `@phenylene/express` | |
+| `@phenyl/http-client` | `@phenylene/http-client` | |
+| `@phenyl/http-rules` | `@phenylene/http-rules` | |
+| `@phenyl/http-server` | `@phenylene/http-server` | |
+| `@phenyl/interfaces` | `@phenylene/interfaces` | |
+| `@phenyl/lambda-adapter` | `@phenylene/lambda-adapter` | |
+| `@phenyl/memory-db` | `@phenylene/memory-db` | |
+| `@phenyl/mongodb` | `@phenylene/mongodb` | |
+| `@phenyl/redux` | `@phenylene/redux` | |
+| `@phenyl/rest-api` | `@phenylene/rest-api` | |
+| `@phenyl/standards` | `@phenylene/standards` | |
+| `@phenyl/state` | `@phenylene/state` | |
+| `@phenyl/utils` | `@phenylene/utils` | |
+| `@phenyl/websocket-client` | `@phenylene/websocket-client` | |
+| `@phenyl/websocket-server` | `@phenylene/websocket-server` | |
+| （未公開。開発中の名前は `@phenyl/client`） | `@phenylene/sync-client` | 新パッケージ。subpath は `@phenylene/sync-client/in-memory` |
+| （未公開。開発中の名前は `@phenyl/sync-core`） | `@phenylene/sync-core` | 新パッケージ |
+| （未公開。開発中の名前は `@phenyl/react`） | `@phenylene/react` | 新パッケージ |
+| （未公開。開発中の名前は `@phenyl/devtools`） | `@phenylene/devtools` | 新パッケージ。subpath は `@phenylene/devtools/react` / `@phenylene/devtools/web` |
+| `@phenyl/api-explorer-client` | （変更なし） | 凍結（下記「ツールチェーン刷新で変わる配布物」）。`@phenylene/api-explorer` は公開済みの `@phenyl/api-explorer-client` 4.2.0 に依存する |
+
+- 移行: `package.json` の依存と import / require のパッケージ名を置き換え、すべてのパッケージを同じバージョンで入れる。
+  `@phenyl/*` と `@phenylene/*` を混ぜない（`@phenylene/redux` などは `@phenylene/*` にだけ依存し、`@phenyl/*` の型やクラスとは別物として読み込まれる）。
+  Babel / Metro で `node_modules/@phenyl/*` を変換対象に入れていた場合は `node_modules/@phenylene/*` に変える。
+- バージョンは 4.x から続けて 5.0.0 とする。`@phenyl/*` の npm 上のパッケージはこのリポジトリからは更新されない（最後の版は 4.x のまま）。
+- 実行時の識別子は変えない。保存形式（`_PhenylMeta`）、HTTP / WebSocket のワイヤ、Redux の action type（`phenyl/...`）、
+  エラーの `type`、`Symbol.for` のキー（`@phenylene/utils` の `"@phenyl/utils/markedServerErrorJSON/error"` を含む）は従来どおりで、
+  4.x のサーバー・クライアントと通信でき、既存のデータをそのまま読める。
 
 ## 方針
 
@@ -21,11 +63,11 @@
 
 | 項目 | 旧 | 新 | 利用者への影響 |
 |---|---|---|---|
-| 出力 JS | ES5 + CommonJS | **ES2022** + CommonJS と ES modules（下記「ES modules と CommonJS の両方の出力」） | ES2022 を実行できない環境（古いブラウザ、古い React Native / Hermes の構成など）ではアプリ側でトランスパイルが必要。Babel / Metro で `node_modules/@phenyl/*` を変換対象に含める |
-| クラス | ES5 の関数として出力 | **native `class`** | `StandardUserDefinition` / `PhenylRestApiClient` などを継承するアプリが ES5 ターゲット（TS `target: es5` や Babel の class 変換）でコンパイルされていると、`Class constructor X cannot be invoked without 'new'` で失敗する。アプリ側を ES2015 以上のターゲットにするか、`@phenyl/*` もアプリと同じ変換に通すこと（継承元も ES5 の関数になれば動く） |
+| 出力 JS | ES5 + CommonJS | **ES2022** + CommonJS と ES modules（下記「ES modules と CommonJS の両方の出力」） | ES2022 を実行できない環境（古いブラウザ、古い React Native / Hermes の構成など）ではアプリ側でトランスパイルが必要。Babel / Metro で `node_modules/@phenylene/*` を変換対象に含める |
+| クラス | ES5 の関数として出力 | **native `class`** | `StandardUserDefinition` / `PhenylRestApiClient` などを継承するアプリが ES5 ターゲット（TS `target: es5` や Babel の class 変換）でコンパイルされていると、`Class constructor X cannot be invoked without 'new'` で失敗する。アプリ側を ES2015 以上のターゲットにするか、`@phenylene/*` もアプリと同じ変換に通すこと（継承元も ES5 の関数になれば動く） |
 | `engines.node` | 未指定 | **`>=20`** | Node 18 以前はサポート外 |
 | 型定義 (`.d.ts`) | TS 4.3 で生成 | TS 7 で生成 | 内容は同じ（`declare type` → `type` などの表記のみ）。`/// <reference types="node" />` が付かなくなったため、`http-server` 等の型を使う場合は利用側に `@types/node` が必要（以前も実質必要だった） |
-| `@phenyl/api-explorer-client` | ソースからビルド | **凍結**（ビルド不能な CRA のため。公開済み 4.2.0 をそのまま利用） | `@phenyl/api-explorer` は従来どおり動作（4.2.0 の `build/index.html` を配信） |
+| `@phenyl/api-explorer-client` | ソースからビルド | **凍結**（ビルド不能な CRA のため。公開済み 4.2.0 をそのまま利用） | `@phenylene/api-explorer` は従来どおり動作（4.2.0 の `build/index.html` を配信） |
 
 クラスフィールドは `useDefineForClassFields: false` で出力しており、ES5 出力時と同じ初期化順序を保つ。
 
@@ -37,28 +79,28 @@ ES modules 版（`lib/esm/`）を読む。型は形式ごとの宣言を読む�
 
 | 項目 | 旧 | 新 | 利用者への影響 |
 |---|---|---|---|
-| `exports` | `client` / `devtools` のみ | **全パッケージ**（`import` / `require` / 最後の `default` = CommonJS） | `exports` を持たなかったパッケージは `lib/*` の deep import（例: `@phenyl/redux/lib/middleware`）を残す。読み込まれるのは CommonJS 版（`import` しても）。それ以外のパッケージ内のパスは解決できなくなる（`src/` などはもともと配布していない）。ディレクトリとしての `require("@phenyl/x/lib")` も解決できなくなる（`@phenyl/x` を使う）。パターンなので `@phenyl/x/lib/esm/...` も解決できるが、ESM 版の内部ファイルで公開 API ではない。`@phenyl/api-explorer/lib/utils` の `pkgDir` は引き続き使える（`lib/package-dir.cjs` から再 export）。deep import は公開 API ではないので、index から import できるものはそちらに移すこと |
-| Node.js の ESM からの default import（`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`） | `module.exports` オブジェクト（`.default` にクラス） | **クラスそのもの** | `(await import("@phenyl/http-client")).default.default` や `X.default` のように取り出していたコードは `.default` を外す。CommonJS とバンドラ経由の利用は変わらない |
+| `exports` | `client` / `devtools` のみ | **全パッケージ**（`import` / `require` / 最後の `default` = CommonJS） | `exports` を持たなかったパッケージは `lib/*` の deep import（例: `@phenylene/redux/lib/middleware`）を残す。読み込まれるのは CommonJS 版（`import` しても）。それ以外のパッケージ内のパスは解決できなくなる（`src/` などはもともと配布していない）。ディレクトリとしての `require("@phenylene/x/lib")` も解決できなくなる（`@phenylene/x` を使う）。パターンなので `@phenylene/x/lib/esm/...` も解決できるが、ESM 版の内部ファイルで公開 API ではない。`@phenylene/api-explorer/lib/utils` の `pkgDir` は引き続き使える（`lib/package-dir.cjs` から再 export）。deep import は公開 API ではないので、index から import できるものはそちらに移すこと |
+| Node.js の ESM からの default import（`http-client` / `http-server` / `rest-api` / `websocket-client` / `api-explorer`） | `module.exports` オブジェクト（`.default` にクラス） | **クラスそのもの** | `(await import("@phenylene/http-client")).default.default` や `X.default` のように取り出していたコードは `.default` を外す。CommonJS とバンドラ経由の利用は変わらない |
 | `module` フィールド | CommonJS のファイル | ES modules 版 | `exports` を読まず `module` を読むバンドラは ES modules 版を使う |
 | `client` / `react` / `redux` | CommonJS | ES modules の entry は CommonJS 版を再 export する | `import` と `require` が混在しても engine・React context・エラークラス（`UnreadablePersistedStateError` など）は一つ。ES modules として読んでも tree-shaking は効かない |
 | その他のパッケージ | CommonJS | ES modules 版を別にコンパイル | 同じプロセスで `require` と `import` を混ぜると 2 つのコピーになる。状態は持たないので動作は変わらないが、クラスの `instanceof` 判定（例: `PhenylSessionClient`）は外れることがある。混ぜないこと。なお `client` / `react` / `redux` は依存（`utils` / `sync-core` / `http-rules` / `interfaces`）の CommonJS 版を読み、ESM 配布のパッケージ（`http-client` / `websocket-client` / `devtools` など）は ESM 版を読む。両方を `import` する ESM のアプリではこれらの依存が 2 つ読み込まれ、バンドルが大きくなる（状態は持たず、受け渡す値はコピーをまたいで通じるので動作は変わらない。ADR-0018） |
 | `"sideEffects"` | `devtools` のみ `false` | 全パッケージ `false` | バンドラが未使用のモジュールを除ける |
 | `websocket-client` の `types` / `browser` | 存在しないパス（D15） | `lib/index.d.ts`、両方の出力の `websocket.browser.js` | TypeScript で型が得られる。ブラウザ向けバンドルはグローバルの `WebSocket` を使う |
 
-`client` の `@phenyl/client/in-memory`、`devtools` の `@phenyl/devtools/react` / `@phenyl/devtools/web` は従来どおり使える
+`client` の `@phenylene/sync-client/in-memory`、`devtools` の `@phenylene/devtools/react` / `@phenylene/devtools/web` は従来どおり使える
 （ルートの shim も残す）。
 
-## `@phenyl/mongodb`: MongoDB ドライバの更新（ADR-0013）
+## `@phenylene/mongodb`: MongoDB ドライバの更新（ADR-0013）
 
-保存形式（`_id` の扱い、`_PhenylMeta`）と DbClient としての挙動は変わらない（MongoDB 6.0 / 7.0 / 8.0 / 8.3 で同じテストが通る）。変わるのは依存と、`@phenyl/mongodb` が公開しているドライバの型。
+保存形式（`_id` の扱い、`_PhenylMeta`）と DbClient としての挙動は変わらない（MongoDB 6.0 / 7.0 / 8.0 / 8.3 で同じテストが通る）。変わるのは依存と、`@phenylene/mongodb` が公開しているドライバの型。
 
 | 項目 | 旧 | 新 | 利用者への影響 |
 |---|---|---|---|
 | `mongodb`（ドライバ） | `^4.0.0`（4.17.2） | **`^7.10.1`** | `connect()` の `MongoClientOptions`、`MongoDbConnection#collection` の `Collection`、`watch()` の `ChangeStream` がドライバ 7 の型になる。**削除されたオプションは無視されず、`connect()` が `MongoParseError` で reject する（アプリが起動時に落ちる。JS や `as any` では型の警告も無い）**: 6.22 から `keepAlive`、`sslValidate`、`sslCA` / `sslCert` / `sslKey` / `sslPass` / `sslCRL`（options と接続文字列のどちらでも）、7.10 から `useNewUrlParser`、`useUnifiedTopology`（6.22 では警告のみ）。デプロイ前に `connect()` に渡すオプションと接続文字列を grep し、削除・置き換えする（各段階の挙動の表、grep の例、置き換え先は ADR-0013「接続オプションの各段階の挙動」）。アプリが自分でも `mongodb` に依存している場合は 7.x に揃える |
-| `bson` | `^4.4.0` | **依存しない**（`ObjectId` はドライバの再 export を使う） | アプリが `bson` の `ObjectId` を `@phenyl/mongodb` に渡す場合は bson 7.x（ドライバと同じメジャー）にする。`mongodb` から import するのが確実 |
+| `bson` | `^4.4.0` | **依存しない**（`ObjectId` はドライバの再 export を使う） | アプリが `bson` の `ObjectId` を `@phenylene/mongodb` に渡す場合は bson 7.x（ドライバと同じメジャー）にする。`mongodb` から import するのが確実 |
 | `@types/mongodb` | `^4.0.0`（devDependency、空の stub） | 削除 | なし |
 | `MongoDbConnection#collection` の型 | `Collection`（= `Collection<Document>`） | `Collection<PhenylMongoDocument>`（`_id?: string \| ObjectId`） | 文字列の `_id` でフィルタしても型エラーにならない |
-| `engines.node`（`@phenyl/mongodb` のみ） | `>=20` | **`>=20.19.0`**（ドライバ 7 の要件） | Node 20.0–20.18 はサポート外 |
+| `engines.node`（`@phenylene/mongodb` のみ） | `>=20` | **`>=20.19.0`**（ドライバ 7 の要件） | Node 20.0–20.18 はサポート外 |
 | 接続文字列（ドライバ 6 から） | 真偽値に `1` / `yes` / `TRUE` などを受け付け（`1` / `yes` は警告）、繰り返したオプションは最初の値を採用 | 真偽値は小文字の `true` / `false` のみ（`?retryWrites=1`、`?retryWrites=TRUE` は `MongoParseError`）。オプションの重複（`?w=majority&w=1`、`?appName=a&appName=b`）は `MongoInvalidArgumentError`。どちらも `MongoClient` 生成時＝`connect()` が reject し、アプリ起動時に失敗する。`?keepAliveInitialDelay=1000` は server selection timeout（既定 30 秒）まで待ってから接続失敗する（options に数値で渡す） | 本番・staging の接続文字列を確認する（Atlas が発行する `mongodb+srv://...?retryWrites=true&w=majority` はそのままでよい） |
 | `find` / `findOne` の `sort` に `id` を指定（バグ修正。ドライバと無関係） | `id` が保存先の `_id` に変換されず、存在しないフィールドでの並べ替え＝**並べ替えなし**（自然順）になっていた | `_id` で並べ替える（`{ id: -1 }` は id の降順。キーの順序＝優先順位は保つ） | `sort: { id: ... }` を使っていた場合、結果の順序と `skip` / `limit` で取れる範囲が変わる。ObjectId の id と文字列 id が混在する場合は MongoDB の型順（文字列が ObjectId より前）になる |
 | `find` / `findOne` の `sort` に括弧記法のパス（`items[0].n` など）を指定（バグ修正。ドライバと無関係） | `where` と違ってドット記法に変換されず、**並べ替えなし**（自然順）になっていた | `items.0.n` に変換して並べ替える | 括弧記法の `sort` を使っていた場合、結果の順序と `skip` / `limit` で取れる範囲が変わる |
@@ -68,7 +110,7 @@ ES modules 版（`lib/esm/`）を読む。型は形式ごとの宣言を読む�
 
 ## Phase 1 で変わる挙動（バグ修正）
 
-`@phenyl/redux` の middleware が `@phenyl/sync-core` を使うようになり、以下の挙動が変わる。
+`@phenylene/redux` の middleware が `@phenylene/sync-core` を使うようになり、以下の挙動が変わる。
 多くは以前データ消失・二重適用・サーバーとの恒久的な乖離を起こしていたもの。action の形式、LocalState の形状、HTTP プロトコルは変わらない。
 詳細と根拠となるテストは `synchronization.md`（§4, §7）を参照。
 
@@ -130,21 +172,21 @@ ES modules 版（`lib/esm/`）を読む。型は形式ごとの宣言を読む�
 
 ## Phase 2: sync engine の抽出（挙動変更なし）
 
-- `@phenyl/redux` の middleware が持っていた同期ロジックを新パッケージ `@phenyl/client` の `SyncEngine` に移動した
+- `@phenylene/redux` の middleware が持っていた同期ロジックを新パッケージ `@phenylene/sync-client` の `SyncEngine` に移動した
   （`architecture.md` §3）。dispatch の戻り値・action の形式・LocalState の形式・タイミングは変わらない。
-- `@phenyl/redux` の公開 API（`index.ts` の export）は変わらない。`LocalStateUpdater` / `LocalStateFinder` は
-  `@phenyl/client` からの再 export になり、`@phenyl/redux` は `@phenyl/client` に依存する。
-- deep import の注意: `@phenyl/redux/lib/keyed-queue`、`lib/sync-core-adapter`、`lib/utils` は無くなった
+- `@phenylene/redux` の公開 API（`index.ts` の export）は変わらない。`LocalStateUpdater` / `LocalStateFinder` は
+  `@phenylene/sync-client` からの再 export になり、`@phenylene/redux` は `@phenylene/sync-client` に依存する。
+- deep import の注意: `@phenylene/redux/lib/keyed-queue`、`lib/sync-core-adapter`、`lib/utils` は無くなった
   （内部モジュール。`lib/local-state-updater`、`lib/local-state-finder`、`lib/middleware` は残る）。
-- deep import の注意（`@phenyl/redux/lib/middleware` の `MiddlewareHandler`）: `MiddlewareHandler` は index から export されていないため、
+- deep import の注意（`@phenylene/redux/lib/middleware` の `MiddlewareHandler`）: `MiddlewareHandler` は index から export されていないため、
   影響を受けるのは deep import して使っている場合だけである。
   - 各メソッドの戻り値の型が `Promise<AnyAction>` に広がった（値は従来どおり）。
   - private メンバー（`pushNow`、`runPush`、`generations` など）は `SyncEngine` に移り、handler には無い。
   - 内部の書き込みは handler の `assignToState` / `resetState` / `sessionId` を経由しなくなった（engine が直接 `next` に dispatch する）。
     サブクラスでのオーバーライドや spy は、アプリケーションから直接呼んだ場合しか観測できない。
-- `createInitialState` は `@phenyl/client` に移り、`@phenyl/redux` は再 export する（`@phenyl/redux` の export と `lib/reducer` からの import は従来どおり使える）。
-- `@phenyl/sync-core` と `fast-deep-equal` は `@phenyl/redux` の実行時依存ではなくなった（`@phenyl/client` 経由で使われる）。
-- 新 API: `@phenyl/client` の `createClient` / `createLocalStore`（Redux を使わない front-end。同じ `SyncEngine` を使う）。
+- `createInitialState` は `@phenylene/sync-client` に移り、`@phenylene/redux` は再 export する（`@phenylene/redux` の export と `lib/reducer` からの import は従来どおり使える）。
+- `@phenylene/sync-core` と `fast-deep-equal` は `@phenylene/redux` の実行時依存ではなくなった（`@phenylene/sync-client` 経由で使われる）。
+- 新 API: `@phenylene/sync-client` の `createClient` / `createLocalStore`（Redux を使わない front-end。同じ `SyncEngine` を使う）。
   使い方は `modules/client/README.md`、設計は `architecture.md` §4–§5 と ADR-0008。
 
 ## Phase 2: クライアント内部の Operation ID（ADR-0007）
@@ -209,14 +251,14 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
   `SyncTransport.push` を自作する場合、resolve は「サーバーが適用した」ことを意味する（適用していなければ reject すること）。
 - push 応答の書き込み時に tag が既に無かった（送信中に `phenyl/replace` で置き換えた）場合、書き込みの例外は tag で `state.error` に記録する
   （以前は着地したものとして push が reject していた）。着地したかは分からないため、`message` は `PUSH_RESULT_WRITE_UNKNOWN_ERROR_PREFIX`
-  （`@phenyl/client`・`@phenyl/redux/middleware` から export）で始まり、writer の例外の message が続く。push 自体はサーバーで適用済みなので、
+  （`@phenylene/sync-client`・`@phenylene/redux/middleware` から export）で始まり、writer の例外の message が続く。push 自体はサーバーで適用済みなので、
   この error で再 commit してはならない（未確定の commit が残っていれば `push` する）。logout / reset をまたいだ場合は従来どおり push が reject する。
 - 除去の pull が失敗して記録された「Push succeeded, but the follow-up pull failed」の error は、同じ tag・同じ Entity の push が適用されると消える（以前は残っていた）。
 
 ### リリース時の注意
 
-- `@phenyl/client` と `@phenyl/sync-core` は未公開のパッケージである。次に `@phenyl/redux` を公開するときは、
-  同じ公開でこの二つも公開する（`@phenyl/redux` が `workspace:^` で依存しているため）。全パッケージが Changesets の一つの `fixed` グループなので、
+- `@phenylene/sync-client` と `@phenylene/sync-core` は未公開のパッケージである。次に `@phenylene/redux` を公開するときは、
+  同じ公開でこの二つも公開する（`@phenylene/redux` が `workspace:^` で依存しているため）。全パッケージが Changesets の一つの `fixed` グループなので、
   `pnpm release` は常に全パッケージを同じバージョンで公開する（ADR-0017、`docs/release.md`）。
 - 公開前に `pnpm clean` を実行してから build する（`pnpm release` が行う）。`tsc` は削除済みのソースに対応する出力を消さないため、
   そのままでは `modules/redux/lib` に古い `keyed-queue.js`、`utils.js`、`sync-core-adapter.js` が残って公開されてしまう。
@@ -237,10 +279,10 @@ opt-in の `requestTimeoutMs`（`createClient` / `SyncEngine` / `createRedux`）
 | （`requestTimeoutMs` あり）タイムアウトした push / delete の遅れた応答が、結果を示さないサーバーの error | 結果が分かったとしてブロックを解除 | 結果不明のまま（ブロックを残す）。その後 pull で確認する |
 | 結果不明の error の消去 | 最初にブロックしていた記録の、最後の tag だけで判定（複数の記録があると、拒否の error が残り得た） | Entity ごとの最新の結果不明の error の tag で判定し、その Entity をブロックするものが無くなったら消す。時間内に処理した push の応答の後、pull による解除の後、follow / followAll の後も判定する（例: follow していない id の delete がタイムアウトした後、follow して push が成功すると delete の結果不明の error が消える） |
 | follow していない id の delete がタイムアウトし、遅れた応答がクライアント側の失敗 | 記録しない | 結果不明の error を記録する（時間内の失敗と同じ） |
-| サーバー（`@phenyl/rest-api` / `@phenyl/central-state`）: 失敗した request の error | 印なし | `detail.writeResult`（`"notApplied"` / `"unknown"`）を付ける（type と message は変えない。ADR-0009「サーバーの印と InternalServer」）。操作を書き始めた後の push の失敗（トランザクション終了・ロールバックの失敗）は `InternalServer` で `"unknown"`。`wrapExecution` が実行を呼ばずに失敗した場合は `"notApplied"`。push / delete 以外の method では、実行の error に付いた `"notApplied"` の印は信用しない（`"unknown"`）。push の `wrapExecution` が別の method（`updateById` など）の実行を呼んだ場合も、その呼び出しの印は信用しない |
-| サーバー（`@phenyl/rest-api`）: error 応答の payload | 投げられた error のインスタンス（`PhenylRestApiDirectClient` は同じインスタンスを投げ直した） | 印を付けた wire 形式の plain object（`markedServerErrorJSON`）。投げられた error には印を付けない（`createServerError` が従来どおり `ok` / `at` / `type` / `toJSON` を設定する）。direct client（`ServerLogic.restApiClient`、`createDirectClient`）が投げるのは、元の error と同じクラス（`instanceof` が成り立つ）で独自のプロパティ（`code` など）を持つ、印を付けた複製（同じインスタンスではない。`errorOfResponsePayload`）。複製の制約: `stack` は元の値をそのまま持つ。`#private` フィールドに触れるメソッド・getter は複製では例外になり、`Error.isError` / `util.types.isNativeError` は false。`DOMException` など内部スロットを持つホストのエラーは複製できないため、payload から作った `Error` を投げる。HTTP 経由は従来どおり payload から作った `Error` |
-| サーバー（`@phenyl/rest-api`）: push / delete の `wrapExecution` が実行を待たずに失敗した（実行はまだ続いている） | すぐに error 応答を返す | **実行が終わるまで応答を返さない**（終わる前に答えると、確認の pull が書き込みより先に届いて二重適用になるため）。タイムアウトを実装する `wrapExecution` は、そのタイムアウトでは応答を早められない。それ以外の method（読み取り、updateById・insertOne などの書き込み、custom query / command）は従来どおりすぐに答える（書き込みは `"unknown"`） |
-| サーバー（`@phenyl/rest-api`）: request の実行後に `versionDiffPublisher.publishVersionDiff` が投げた（または reject した） | 投げた error の型のまま（素の `Error` は `BadRequest`。クライアントは「適用していない」と読み、再送して二重適用） | request は成功する（失敗はログに出す） |
+| サーバー（`@phenylene/rest-api` / `@phenylene/central-state`）: 失敗した request の error | 印なし | `detail.writeResult`（`"notApplied"` / `"unknown"`）を付ける（type と message は変えない。ADR-0009「サーバーの印と InternalServer」）。操作を書き始めた後の push の失敗（トランザクション終了・ロールバックの失敗）は `InternalServer` で `"unknown"`。`wrapExecution` が実行を呼ばずに失敗した場合は `"notApplied"`。push / delete 以外の method では、実行の error に付いた `"notApplied"` の印は信用しない（`"unknown"`）。push の `wrapExecution` が別の method（`updateById` など）の実行を呼んだ場合も、その呼び出しの印は信用しない |
+| サーバー（`@phenylene/rest-api`）: error 応答の payload | 投げられた error のインスタンス（`PhenylRestApiDirectClient` は同じインスタンスを投げ直した） | 印を付けた wire 形式の plain object（`markedServerErrorJSON`）。投げられた error には印を付けない（`createServerError` が従来どおり `ok` / `at` / `type` / `toJSON` を設定する）。direct client（`ServerLogic.restApiClient`、`createDirectClient`）が投げるのは、元の error と同じクラス（`instanceof` が成り立つ）で独自のプロパティ（`code` など）を持つ、印を付けた複製（同じインスタンスではない。`errorOfResponsePayload`）。複製の制約: `stack` は元の値をそのまま持つ。`#private` フィールドに触れるメソッド・getter は複製では例外になり、`Error.isError` / `util.types.isNativeError` は false。`DOMException` など内部スロットを持つホストのエラーは複製できないため、payload から作った `Error` を投げる。HTTP 経由は従来どおり payload から作った `Error` |
+| サーバー（`@phenylene/rest-api`）: push / delete の `wrapExecution` が実行を待たずに失敗した（実行はまだ続いている） | すぐに error 応答を返す | **実行が終わるまで応答を返さない**（終わる前に答えると、確認の pull が書き込みより先に届いて二重適用になるため）。タイムアウトを実装する `wrapExecution` は、そのタイムアウトでは応答を早められない。それ以外の method（読み取り、updateById・insertOne などの書き込み、custom query / command）は従来どおりすぐに答える（書き込みは `"unknown"`） |
+| サーバー（`@phenylene/rest-api`）: request の実行後に `versionDiffPublisher.publishVersionDiff` が投げた（または reject した） | 投げた error の型のまま（素の `Error` は `BadRequest`。クライアントは「適用していない」と読み、再送して二重適用） | request は成功する（失敗はログに出す） |
 | サーバー: filter の不一致を `NotFound` で返す DbClient（以前の memory-db / mongodb、独自の DbClient）でのロック競合 | 競合した push が即座に `NotFound` で失敗 | `dbClient.get` で存在を確かめ、存在すればロック競合として再試行する |
 
 新しいサーバーと組み合わせれば、既定の経路の挙動変更は、サーバーが `"unknown"` と印を付けた場合（と形の不正な応答）に限られる。
@@ -253,27 +295,27 @@ DbClient が読み取りをセカンダリに送る設定（mongodb の `readPre
 
 追加の API（既存の戻り値は変わらない）:
 
-- `@phenyl/client`: `pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome`
+- `@phenylene/sync-client`: `pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome`
   （`OperationOutcome`: `confirmed` / `failed` / `unknown` / `nothing`。`modules/client/README.md`）。`SyncEngine.trackOutcome` / `takeOutcome`。
-  `@phenyl/redux` の dispatch の戻り値は従来どおり action。
-- `@phenyl/client`: `resolveUnknown({ entityName, id }, "retry" | "discard")`（結果不明からの明示的な出口）、`isNotAppliedError` / `writeResultOf`。
-- `@phenyl/redux`: 新しい action type `phenyl/resolveUnknown`（`ActionCreator#resolveUnknown`。実行時は追加のみ。`ResolveUnknownAction` を
-  `@phenyl/interfaces` の `ActionWithTypeMap` / `GeneralAction` の union に加えた。型の上では、action type で網羅的に switch するアプリのコード
+  `@phenylene/redux` の dispatch の戻り値は従来どおり action。
+- `@phenylene/sync-client`: `resolveUnknown({ entityName, id }, "retry" | "discard")`（結果不明からの明示的な出口）、`isNotAppliedError` / `writeResultOf`。
+- `@phenylene/redux`: 新しい action type `phenyl/resolveUnknown`（`ActionCreator#resolveUnknown`。実行時は追加のみ。`ResolveUnknownAction` を
+  `@phenylene/interfaces` の `ActionWithTypeMap` / `GeneralAction` の union に加えた。型の上では、action type で網羅的に switch するアプリのコード
   （`never` で網羅性を検査するもの）がこの型を扱うまで型検査に失敗し得る）。
-- `@phenyl/utils`: `markWriteResult` / `markedServerErrorJSON` / `writeResultOf`。
-- `@phenyl/react`: `usePush(name, id)` / `useDelete(name, id)` / `useResolveUnknown(name, id)`（`createPhenylHooks` の戻り値にも含む）。`@phenyl/client` の同じリリースが必要
+- `@phenylene/utils`: `markWriteResult` / `markedServerErrorJSON` / `writeResultOf`。
+- `@phenylene/react`: `usePush(name, id)` / `useDelete(name, id)` / `useResolveUnknown(name, id)`（`createPhenylHooks` の戻り値にも含む）。`@phenylene/sync-client` の同じリリースが必要
   （Changesets の `fixed` グループで同じバージョンを公開する）。
-- 配布物: `@phenyl/client/in-memory` を package exports を読まない解決（TypeScript `moduleResolution: node`、package exports 無しの Metro）でも解決できるよう、
+- 配布物: `@phenylene/sync-client/in-memory` を package exports を読まない解決（TypeScript `moduleResolution: node`、package exports 無しの Metro）でも解決できるよう、
   パッケージ直下に `in-memory.js` / `in-memory.d.ts` を加えた。公開されないファイルを指していた `./test/*` の export を削除した。
 
 ## Phase 3: Redux store を状態保持先とする client（追加のみ）
 
-`@phenyl/redux` に `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）、
-`ActionCreator.patch`、`MiddlewareHandler.trackOutcome` / `takeOutcome`、`@phenyl/client` に `createEntityHandles` を追加した。
+`@phenylene/redux` に `createReduxPhenylClient(store, { storeKey })` / `createRedux(...).connect(store)`（ADR-0011）、
+`ActionCreator.patch`、`MiddlewareHandler.trackOutcome` / `takeOutcome`、`@phenylene/sync-client` に `createEntityHandles` を追加した。
 既存の action 形式・dispatch の戻り値・LocalState・reducer は変わらない。phenyl middleware は内部 action `phenyl/@@connect` に応答する
 （`next` に渡さない）が、この action は client を作ったときにしか dispatch されない。使い方は下の「Redux からの段階的移行」。
 
-## Phase 4: React Hooks（`@phenyl/react`）
+## Phase 4: React Hooks（`@phenylene/react`）
 
 新パッケージ。既存パッケージの挙動は変わらない。使い方は `modules/react/README.md`、設計は `architecture.md` §6 と ADR-0010。
 
@@ -293,8 +335,8 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 1. **Redux-backed client を作り、`PhenylProvider` を追加する。** middleware と reducer はそのまま。
 
    ```tsx
-   import { createRedux, ReduxPhenylClient } from "@phenyl/redux";
-   import { createPhenylHooks } from "@phenyl/react";
+   import { createRedux, ReduxPhenylClient } from "@phenylene/redux";
+   import { createPhenylHooks } from "@phenylene/react";
 
    const phenylRedux = createRedux<TypeMap>({ client: httpClient }); // storeKey 既定 "phenyl"
    const store = createStore(
@@ -342,7 +384,7 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
    `createLocalStore` に差し替え、Hooks の型も `PhenylClient<TypeMap>` に変える。Hooks を使うコードは変更不要（API は同じ）。
 
    ```tsx
-   import { createClient, createLocalStore } from "@phenyl/client";
+   import { createClient, createLocalStore } from "@phenylene/sync-client";
 
    const persisted = await loadPersistedLocalState(); // redux-persist 等で保存していた state.phenyl
    const store = createLocalStore<TypeMap>(persisted);
@@ -368,20 +410,20 @@ Redux store を状態保持先にしたまま、Hooks を併用しながら画�
 
 ## Phase 5: サーバー（HTTP 応答が変わるバグ修正）
 
-サーバー（`@phenyl/rest-api` / `@phenyl/central-state` / `@phenyl/http-rules`）のバグ修正のうち、HTTP 応答の内容が変わるもの。
+サーバー（`@phenylene/rest-api` / `@phenylene/central-state` / `@phenylene/http-rules`）のバグ修正のうち、HTTP 応答の内容が変わるもの。
 成功応答の形（キー）は変わらない。ステータスコードは **insertOne / insertMulti の成功（200 → 201、D35）** と、D7 の object 以外を throw した場合（500 → 400）が変わる。
 エラーの `type` は D7 の後者を除き変わらない。現行の HTTP 応答は
 `modules/express/test/wire-protocol.golden.test.ts`（`compatibility.md` §4）で固定しており、下表の変化はそのテストの期待値の変更として現れる。
 
 > **ワイヤの破壊的変更（D35）: メジャーバージョンとしてリリースする。** `POST /api/<entity>/insertOne` と `/insertMulti` の成功応答が
 > **201 Created** になる（insertAndGet / insertAndGetMulti は従来から 201）。`PhenylHttpClient`（`decodeResponse` は本文だけを読む）・
-> `@phenyl/redux`・`@phenyl/client` はステータスを見ないので影響を受けない。`PhenylHttpClient` を使わずに HTTP で直接呼び出し、
+> `@phenylene/redux`・`@phenylene/sync-client` はステータスを見ないので影響を受けない。`PhenylHttpClient` を使わずに HTTP で直接呼び出し、
 > `status === 200`（`fetch` の `ok` や `2xx` 判定なら問題ない）で成功を判定している第三者のコード・プロキシ・監視は壊れるため、
 > `201` も成功として扱うよう直す。
 
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
-| **insertOne / insertMulti の成功ステータス（D35）** | 200（`getStatusCode` が存在しない type `"insert"` を見ていたため） | **201**。4 つの insert メソッドすべてが 201 で揃う。express の 2 つの middleware・`@phenyl/http-server`・`@phenyl/lambda-adapter` のいずれも `getStatusCode` を使うので同じ | 本文は変わらない。HTTP を直接呼び `status === 200` で判定している場合は 201 も成功として扱う（上の注意） |
+| **insertOne / insertMulti の成功ステータス（D35）** | 200（`getStatusCode` が存在しない type `"insert"` を見ていたため） | **201**。4 つの insert メソッドすべてが 201 で揃う。express の 2 つの middleware・`@phenylene/http-server`・`@phenylene/lambda-adapter` のいずれも `getStatusCode` を使うので同じ | 本文は変わらない。HTTP を直接呼び `status === 200` で判定している場合は 201 も成功として扱う（上の注意） |
 | `validate` が throw したリクエストのエラーメッセージ（D7） | 常に `"Validation Failed. undefined"`（`mesage` の typo）。throw した Error の `message` を書き換えていた。文字列など object 以外を throw すると `TypeError` になり、`InternalServer`（500）で応答 | `"Validation Failed. " + String(投げた値の message)`（message の無い値・object 以外は `String(値)`）。投げた Error は書き換えない（同じ instance を再度投げても接頭辞は重ならない）。object 以外を投げた場合も `BadRequest`（400） | メッセージ文字列 `"Validation Failed. undefined"` で分岐していた場合は見直す。`type`・ステータス・`detail`（`writeResult` を含む）・`stack` は従来どおり。投げた Error は、それを prototype とし接頭辞付きの `message` を持つ object として応答する: authorize / execute の error と同じく、独自の `toJSON` が出すフィールドは HTTP 応答に含まれ、direct client が投げる error は元のクラス（`instanceof`）と独自のプロパティ（`code` など）を持つ |
 | push 応答 `hasEntity: 1` の `entity`（D9。既定の `validatePushCommand` では到達せず、独自の検証関数を渡した場合のみ） | サーバー内部の `_PhenylMeta`（versions・op の JSON 文字列）を含む | 他の応答と同じく `_PhenylMeta` を除く | クライアントはこの `entity` を origin にするため、以前は LocalState に `_PhenylMeta` が入っていた。それを読んでいたコードは無くなる前提で直す |
 | 単一 operation の push が保存する version の op と、それを返す pull / push 応答の `operations`（D36） | push のロック解除 `$unset: {"_PhenylMeta.locked": ""}` を合成した op を保存し、以後の `pull`（`pulled: 1`）/ push（`hasEntity: 0`）がその op をそのまま返す | push された operation だけを保存する（ロック解除は同じ書き込みで行う）。修正前のサーバーが保存した version（Entity ごとに直近 100 件まで残る）も、読み出し時に `$unset` の `"_PhenylMeta.locked"` を除いて返す（`$unset` が空になれば `$unset` ごと除く） | クライアントは origin に `_PhenylMeta` を持たないため、従来も実害はなかった（確認済み: sp2 の `$unset` は存在しないパスに対して何もしない）。DB に保存済みの op 文字列は書き換えない（保存形式は変わらない）。独自の `validatePushCommand` に渡る `masterOperations` も同じく除かれる。また、保存する op は push された operation **そのもの**になる（以前は `mergeUpdateOperations` で正規化された op。例: `{title: "x"}` は `{$set: {title: "x"}}` として保存・返却されていたが、今は `{title: "x"}` のまま。複数 op の push・`updateById` と同じ）。operation を受け取る側は、演算子なしの形も扱えること（sp2 の `update` は扱える） |
@@ -405,7 +447,7 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 | 重複排除の拒否（wire、新しいエラー） | 既知の ID が先頭部分でない・順序が違う・同じ ID で別の操作・（version の切り捨て後に）窓の外の base: `BadRequest` 400、`detail.writeResult: "unknown"`。何も適用しない |
 | 全部が重複だった push の VersionDiff | 配信しない（その version は適用した request が配信済み） |
 | `_PhenylMeta.versions[].opId?: string`（保存形式、追加） | `operationIds` 付きで push された操作の ID。旧サーバーはこのフィールドを読まない（`id` / `op` だけを読む）ので、新サーバーで書いたデータを旧サーバーに戻しても動く（その場合 ID は使われない） |
-| クライアントの既定（`@phenyl/client` / `@phenyl/redux`） | `operationIdDedup: "auto"`: 送るすべての commit が信頼できる ID を持ち、Web Crypto の既定の生成器なら `operationIds` を送る。`createOperationId` を指定している場合は送らない（`"on"` で送る）。`"off"` で従来どおり |
+| クライアントの既定（`@phenylene/sync-client` / `@phenylene/redux`） | `operationIdDedup: "auto"`: 送るすべての commit が信頼できる ID を持ち、Web Crypto の既定の生成器なら `operationIds` を送る。`createOperationId` を指定している場合は送らない（`"on"` で送る）。`"off"` で従来どおり |
 | 結果不明の push（ADR-0009） | サーバーが重複排除することを応答で確かめた後に送った push は、次の push が同じ base から同じ ID で再送して解消する（以前は `resolveUnknown` か follow し直すまで push を拒否）。証明の前に送った push・versionId が動いた後・旧サーバー・記録モードのサーバーでは従来どおり |
 | `PhenylRestApi` の `respondWithOperationIds?: boolean`（サーバー設定、追加） | 既定 `true`。`false`（記録モード）は ID を記録して重複排除するが、push の応答に ID を載せない（クライアントは結果不明の push を再送しない）。ローリングデプロイ中に使う（下記） |
 | `Math.random` の fallback の Operation ID | `weak-` の接頭辞が付く（LocalState の `commitIds` に現れる）。`"auto"` では送らない |
@@ -433,7 +475,7 @@ request・応答・保存形式は変わらない（golden テストの既存ケ
 
 | 追加 | 内容 |
 |---|---|
-| `toPersistedState(state, { session })` / `restoreLocalState(snapshot)`（`@phenyl/client`） | 版つきのスナップショット（`{ format: 1, state }`）と、検証つきの復元。復元は LocalState 全体（従来どおり redux-persist 等で保存したもの）も読む |
+| `toPersistedState(state, { session })` / `restoreLocalState(snapshot)`（`@phenylene/sync-client`） | 版つきのスナップショット（`{ format: 1, state }`）と、検証つきの復元。復元は LocalState 全体（従来どおり redux-persist 等で保存したもの）も読む |
 | `createPersistence({ adapter, store, session, throttleMs, onError })` / `PersistenceAdapter` / `createInMemoryPersistenceAdapter` | throttle して保存する。adapter はアプリが用意する（README に例） |
 | `createPersistedClient(...)` / `UnreadablePersistedStateError` / `PersistedCommitsDroppedError` | load → 復元 → client → 保存開始。読めない・commit を捨てたスナップショットは既定で reject（上書きしない） |
 | `client.resume()` / `resumePendingPushes(client)` / `ClientOptions.resumeOnOnline` | commits のある Entity をすべて push する。`ReduxPhenylClient` にも `resume()` |
@@ -467,15 +509,15 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 | 追加 | 内容 |
 |---|---|
-| `changedPaths` / `pathsOverlap` / `overlappingPaths` / `removeOwnOperations` / `classifyRebase`（`@phenyl/sync-core`） | 更新操作の変更パスと重なりの純関数 |
+| `changedPaths` / `pathsOverlap` / `overlappingPaths` / `removeOwnOperations` / `classifyRebase`（`@phenylene/sync-core`） | 更新操作の変更パスと重なりの純関数 |
 | `client.onSyncEvent(listener)` | 事象（`samePath` / `rebased` / `deleted` / `unauthorized` / `invalid` / `unknown`）を書き込みの直後に受け取る |
 | `client.getConflicts(entityName?, id?)` / `subscribeConflicts` / `dismissConflict` | 現在の競合（メモリのみ。永続化しない） |
 | `client.keepLocal` / `discardLocal` / `retryPush` | 解決の補助（既存の操作の組み合わせ。アプリが明示的に呼ぶ） |
-| `classifySyncFailure` / `summarizeSyncError` / `resolutionsOf`（`@phenyl/client`） | 失敗の分類（outcome の `error` にも使える） |
+| `classifySyncFailure` / `summarizeSyncError` / `resolutionsOf`（`@phenylene/sync-client`） | 失敗の分類（outcome の `error` にも使える） |
 | `ClientOptions.onSyncListenerError` / `SyncEngineOptions.onSyncListenerError` / `createRedux({ onSyncListenerError })` | listener の例外の報告先（既定は `console.error`） |
-| `useConflicts(entityName?, id?)`（`@phenyl/react`、`createPhenylHooks` にも） | 競合の購読 |
+| `useConflicts(entityName?, id?)`（`@phenylene/react`、`createPhenylHooks` にも） | 競合の購読 |
 
-`ReduxPhenylClient` も同じメソッドを持つ（middleware の engine の事象を読む）。古い版の `@phenyl/redux` の middleware に接続した場合は、
+`ReduxPhenylClient` も同じメソッドを持つ（middleware の engine の事象を読む）。古い版（4.x、`@phenyl/redux`）の middleware に接続した場合は、
 事象が来ず、競合は常に空になる。
 
 - 既存の分岐（`state.error` の述語、`useSyncStatus` の `errorKind`、`*WithOutcome`）はそのまま使える。Entity ごとに理由を出し分けたい画面から
@@ -491,9 +533,9 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 | `client.onDevtoolsEvent(listener)` / `client.getDevtoolsSnapshot()`（`PhenylClient`・`ReduxPhenylClient`） | engine の観測事象と、メモリ上の記録（結果不明のブロック・送信中の push・重複排除の証明）の写し |
 | `SyncEngine.onDevtoolsEvent` / `getDevtoolsSnapshot` | 同上（engine を直接使う場合） |
 | `Persistence.onDevtoolsEvent`（`createPersistence` の戻り値。インターフェースでは任意） | 保存・削除の開始と結果 |
-| `@phenyl/devtools`（新パッケージ） | `createSyncRecorder` / `connectReduxDevtools`、`@phenyl/devtools/react` の `usePhenylDevtools`、`@phenyl/devtools/web` の `PhenylDevtoolsPanel` |
+| `@phenylene/devtools`（新パッケージ） | `createSyncRecorder` / `connectReduxDevtools`、`@phenylene/devtools/react` の `usePhenylDevtools`、`@phenylene/devtools/web` の `PhenylDevtoolsPanel` |
 
-- 古い版の `@phenyl/redux` の middleware に接続した Redux-backed client では、事象が来ず snapshot は空になる（recorder はそのまま動く）。
+- 古い版（4.x、`@phenyl/redux`）の middleware に接続した Redux-backed client では、事象が来ず snapshot は空になる（recorder はそのまま動く）。
 - 独自の `Persistence` 実装は変更不要（`onDevtoolsEvent` は任意。無ければ保存の事象を記録しないだけ）。
 - Redux DevTools へは読み取り専用で送る（time travel は使えない）。拡張の無い環境では何もしない（本番ビルドでは呼ばないことを勧める）。
 - 記録・送信する値はセッション ID を含まず、Entity の本文は `includeData: true` のときだけ含む。
@@ -504,17 +546,17 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
-| `switchByRequestMethod`（`@phenyl/utils`）の `notMatch`（D39） | 未知の method で `notMatch(reqData.payload)` | 型（`RequestDataHandlers.notMatch(reqData)`）どおり `notMatch(reqData)` | `notMatch` を実装して payload を読んでいた場合は `reqData.payload` を読む |
-| `@phenyl/mongodb` の `delete` で id が空文字・null・undefined（D41） | `where` が無ければ `TypeError`、あれば `where` で削除 | 空文字の id は id として削除（該当が無ければ 0）。id が null / undefined なら何も削除せず 0 | id に空文字や null を入れ、`where` で削除させていた呼び出しは、何も削除しなくなる（`id` キーを付けない） |
+| `switchByRequestMethod`（`@phenylene/utils`）の `notMatch`（D39） | 未知の method で `notMatch(reqData.payload)` | 型（`RequestDataHandlers.notMatch(reqData)`）どおり `notMatch(reqData)` | `notMatch` を実装して payload を読んでいた場合は `reqData.payload` を読む |
+| `@phenylene/mongodb` の `delete` で id が空文字・null・undefined（D41） | `where` が無ければ `TypeError`、あれば `where` で削除 | 空文字の id は id として削除（該当が無ければ 0）。id が null / undefined なら何も削除せず 0 | id に空文字や null を入れ、`where` で削除させていた呼び出しは、何も削除しなくなる（`id` キーを付けない） |
 | `delete` で `id` と `where` の両方を持つコマンド（D44。memory-db / mongodb） | mongodb: 空文字でない id なら id で 1 件削除、memory-db: `where` で削除 | 両実装とも `id` キーがあれば id による削除（`where` は無視）。`id` キーが無いときだけ `where` で削除 | memory-db で両方を渡していた場合は id による削除になる |
 | memory-db の `.` / `[n]` を含む id の `delete`（D44） | パスとして解釈し、その位置の値を消す（`"a.name"` は Entity `a` のフィールド `name` を消していた） | insertOne が保存した位置にあるオブジェクトの `id` が指定した id と一致するときだけ削除 | Entity でない値を id による削除で消すことはなくなる。ただし別 Entity の入れ子オブジェクトが同じ `id` を持つ場合（例: `{id:"a", child:{id:"a.child"}}` に対する `delete({id:"a.child"})`）はそれを消す（以前は無条件に消していた）。`.` を含む id の保存方法自体は未修正 |
-| `@phenyl/memory-db` の id による `delete` の件数（D42） | Entity の有無にかかわらず 1 | 削除した件数（無ければ 0）。`DeleteCommandResult.n`（REST の `delete` 応答の `n`）も同じ | mongodb と同じ値になる。memory-db で `n === 1` を前提にしていたテスト等は見直す |
+| `@phenylene/memory-db` の id による `delete` の件数（D42） | Entity の有無にかかわらず 1 | 削除した件数（無ければ 0）。`DeleteCommandResult.n`（REST の `delete` 応答の `n`）も同じ | mongodb と同じ値になる。memory-db で `n === 1` を前提にしていたテスト等は見直す |
 
 型だけの変更（出力される JavaScript は変わらない）: 公開する宣言の `any` のうち、利用者が値を渡す側のものを `unknown` や具体的な型にした。
 
-- `@phenyl/utils`: `assertValid*` / `assertNonEmptyString` / `assertStringOrNull` の引数が `unknown`（どんな値も従来どおり渡せる）。
-- `@phenyl/client`: `ResumeTarget`（`getState(): LocalStateOf<GeneralTypeMap>`、`pushWithOutcome` の `entityName: string`）、`VersionDiffTarget`（`patch(versionDiff: VersionDiff)`、`pull` の `entityName: string`）、`ConflictResolutionTarget`（`follow` の `entity: ResponseEntityOf<TM, EntityNameOf<TM>>`）。`PhenylClient`・`SyncEngine`・`ReduxPhenylClient` は従来どおり渡せる（`modules/react/type-test/client-helper-targets.ts`）。**コンパイルエラーになりうる例**: `ConflictResolutionTarget<TM>` 型の値の `follow` を、Entity の型を満たさない `entity`（例: 必須プロパティの欠けた object）で呼ぶコードは TS2741 になる（以前は `any`）。これらの型の変数から `getState()` の戻り値を `any` として読んでいたコードは型が付く。
-- `@phenyl/devtools`: `RecordableClient.getState(): unknown`、`sanitizeState(state: unknown, ...)`、`ReduxDevtoolsConnectionLike.subscribe` の listener の引数が `unknown`。**コンパイルエラーになりうる例**: `RecordableClient` 型の変数から `client.getState().entities` のように読むコードは TS2571（`unknown` のプロパティ参照）になる。読む前に型を付ける（`LocalStateOf<TM>` など）。
+- `@phenylene/utils`: `assertValid*` / `assertNonEmptyString` / `assertStringOrNull` の引数が `unknown`（どんな値も従来どおり渡せる）。
+- `@phenylene/sync-client`: `ResumeTarget`（`getState(): LocalStateOf<GeneralTypeMap>`、`pushWithOutcome` の `entityName: string`）、`VersionDiffTarget`（`patch(versionDiff: VersionDiff)`、`pull` の `entityName: string`）、`ConflictResolutionTarget`（`follow` の `entity: ResponseEntityOf<TM, EntityNameOf<TM>>`）。`PhenylClient`・`SyncEngine`・`ReduxPhenylClient` は従来どおり渡せる（`modules/react/type-test/client-helper-targets.ts`）。**コンパイルエラーになりうる例**: `ConflictResolutionTarget<TM>` 型の値の `follow` を、Entity の型を満たさない `entity`（例: 必須プロパティの欠けた object）で呼ぶコードは TS2741 になる（以前は `any`）。これらの型の変数から `getState()` の戻り値を `any` として読んでいたコードは型が付く。
+- `@phenylene/devtools`: `RecordableClient.getState(): unknown`、`sanitizeState(state: unknown, ...)`、`ReduxDevtoolsConnectionLike.subscribe` の listener の引数が `unknown`。**コンパイルエラーになりうる例**: `RecordableClient` 型の変数から `client.getState().entities` のように読むコードは TS2571（`unknown` のプロパティ参照）になる。読む前に型を付ける（`LocalStateOf<TM>` など）。
 
 ## クエリ文字列の非文字列値の拒否（D45。ワイヤの破壊的変更）
 
@@ -522,27 +564,27 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 同じキーの繰り返し（`?sessionId=a&sessionId=b`）は express（qs）と Node の querystring で配列に、express の括弧付きキー（`?d[x]=1`）は object になり、
 それが `decodeRequest` と `PhenylRestApi` まで届いていた（express は `@ts-expect-error` で型の不一致を黙らせていた）。
 5.0.0 では、値が 1 つでも文字列でないクエリを **400 `BadRequest`** で拒否する。エラー本文は他のデコード失敗と同じ形（`{type:"error", payload:{ok:0, at:"server", type:"BadRequest", message, stack}}`、`writeResult` なし）で、何も実行・書き込みしない。
-検査は `@phenyl/http-rules` の `toQueryStringParams` に一本化し、`decodeRequest` と `ServerLogic#handleRequest` が呼ぶ。現行の応答はゴールデンテスト（`compatibility.md` §4）で固定している。
+検査は `@phenylene/http-rules` の `toQueryStringParams` に一本化し、`decodeRequest` と `ServerLogic#handleRequest` が呼ぶ。現行の応答はゴールデンテスト（`compatibility.md` §4）で固定している。
 
 | ケース | 旧挙動 | 新挙動 | 利用者への影響 |
 |---|---|---|---|
-| 繰り返した `sessionId`（express の 2 つの middleware・`@phenyl/http-server`） | 配列のまま `PhenylRestApi` に届き 400（`"RequestData.sessionId must be null or string."`、`writeResult: "notApplied"`） | 400 `BadRequest`（クエリの検査で失敗。`writeResult` なし） | ステータスは同じ。メッセージと `detail` が変わる |
+| 繰り返した `sessionId`（express の 2 つの middleware・`@phenylene/http-server`） | 配列のまま `PhenylRestApi` に届き 400（`"RequestData.sessionId must be null or string."`、`writeResult: "notApplied"`） | 400 `BadRequest`（クエリの検査で失敗。`writeResult` なし） | ステータスは同じ。メッセージと `detail` が変わる |
 | 繰り返した `d`（同上） | 値が `,` で連結されて `JSON.parse` に失敗し 500 `InternalServer` | 400 `BadRequest` | 500 を前提にした監視・リトライは見直す |
 | Phenyl が読まないキーの繰り返し（`?x=1&x=2`。同上） | 無視して通常どおり処理 | 400 `BadRequest` | 独自のクエリパラメータを繰り返して付けている呼び出し（プロキシや計測タグを含む）は 1 つにする |
-| express の括弧付きキー（`?d[x]=1`、`?sessionId[a]=1`、Phenyl が読まないキーの `?x[]=1`・`?filter[a]=1` も。繰り返していなくても） | object（`x[]` は配列）が届き、`d` は `JSON.parse` に失敗して 500、`sessionId` は 400（`PhenylRestApi` の検証）。Phenyl が読まないキーは無視して通常どおり 200 など | 400 `BadRequest`（キーが 1 つだけでも） | express の 2 つの middleware で、独自の括弧付きクエリパラメータ（フィルタ・計測タグなど）を付けている呼び出しは失敗するようになる。括弧を使わない名前にするか付けない。`@phenyl/http-server` と `@phenyl/lambda-adapter` では括弧付きキーは入れ子にならず、`"d[x]"` という名前の文字列キーとして従来どおり無視される |
-| `@phenyl/lambda-adapter` の繰り返したキー（API Gateway REST API のプロキシ統合） | `queryStringParameters` の**最後の値**だけを黙って使用 | キーごとに `multiValueQueryStringParameters` に値があればそこから取り（無い・null・空なら `queryStringParameters` の値）、繰り返しは 400 `BadRequest` | このアダプタが読むのはペイロード形式 1.0（REST API、または `payloadFormatVersion` 1.0 の HTTP API）のイベント。形式 2.0 は `httpMethod` / `path` を持たず、繰り返したキーを `,` で連結した 1 つの文字列にする（`multiValueQueryStringParameters` が無い）ため、従来どおり扱えない |
+| express の括弧付きキー（`?d[x]=1`、`?sessionId[a]=1`、Phenyl が読まないキーの `?x[]=1`・`?filter[a]=1` も。繰り返していなくても） | object（`x[]` は配列）が届き、`d` は `JSON.parse` に失敗して 500、`sessionId` は 400（`PhenylRestApi` の検証）。Phenyl が読まないキーは無視して通常どおり 200 など | 400 `BadRequest`（キーが 1 つだけでも） | express の 2 つの middleware で、独自の括弧付きクエリパラメータ（フィルタ・計測タグなど）を付けている呼び出しは失敗するようになる。括弧を使わない名前にするか付けない。`@phenylene/http-server` と `@phenylene/lambda-adapter` では括弧付きキーは入れ子にならず、`"d[x]"` という名前の文字列キーとして従来どおり無視される |
+| `@phenylene/lambda-adapter` の繰り返したキー（API Gateway REST API のプロキシ統合） | `queryStringParameters` の**最後の値**だけを黙って使用 | キーごとに `multiValueQueryStringParameters` に値があればそこから取り（無い・null・空なら `queryStringParameters` の値）、繰り返しは 400 `BadRequest` | このアダプタが読むのはペイロード形式 1.0（REST API、または `payloadFormatVersion` 1.0 の HTTP API）のイベント。形式 2.0 は `httpMethod` / `path` を持たず、繰り返したキーを `,` で連結した 1 つの文字列にする（`multiValueQueryStringParameters` が無い）ため、従来どおり扱えない |
 | `ServerLogic` 経由の `/api/` 以外のパス（`createPhenylMiddleware` の `/explorer`、`customRequestHandler`） | 配列・object が `customRequestHandler` に届く | 同じ 400 `BadRequest` の JSON 応答。`customRequestHandler` は呼ばれない | `customRequestHandler` が受け取る `qsParams` は型どおり文字列値だけになる |
 
-`PhenylHttpClient` が送るクエリは `d` の 1 キーだけなので、`PhenylHttpClient`・`@phenyl/redux`・`@phenyl/client` は影響を受けない。
+`PhenylHttpClient` が送るクエリは `d` の 1 キーだけなので、`PhenylHttpClient`・`@phenylene/redux`・`@phenylene/sync-client` は影響を受けない。
 
 型の変更:
 
-- `@phenyl/http-rules`: `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined`（文字列でない値で BadRequest の `ServerError` を投げる）と `UncheckedHttpRequest`（`qsParams: unknown` の `EncodedHttpRequest`）を追加。`ServerLogic#handleRequest` の引数は `UncheckedHttpRequest`（`EncodedHttpRequest` はそのまま渡せる）。**コンパイルエラーになりうる例**: `Parameters<ServerLogic["handleRequest"]>[0]` 型の値を `EncodedHttpRequest` に代入するコードは、`qsParams` が `unknown` になったため TS2322 になる。`handleRequest` は受け取った request object を書き換えなくなった（以前は API リクエストの `path` を `modifyPath` 後の値で上書きしていた）。`customRequestHandler` は受け取った request の浅い複製（`qsParams` は検査済み、`headers` などは同じ object）を受け取る。
-- `@phenyl/lambda-adapter`: `LambdaEvent.queryStringParameters` が `QueryStringParams | null`（API Gateway はクエリが無いと `null` を送る）、`multiValueQueryStringParameters?: { [key: string]: string[] } | null` を追加。**コンパイルエラーになりうる例**: `event.queryStringParameters.d` を null 検査なしで読むコードは TS18047 になる。
+- `@phenylene/http-rules`: `toQueryStringParams(qsParams: unknown): QueryStringParams | undefined`（文字列でない値で BadRequest の `ServerError` を投げる）と `UncheckedHttpRequest`（`qsParams: unknown` の `EncodedHttpRequest`）を追加。`ServerLogic#handleRequest` の引数は `UncheckedHttpRequest`（`EncodedHttpRequest` はそのまま渡せる）。**コンパイルエラーになりうる例**: `Parameters<ServerLogic["handleRequest"]>[0]` 型の値を `EncodedHttpRequest` に代入するコードは、`qsParams` が `unknown` になったため TS2322 になる。`handleRequest` は受け取った request object を書き換えなくなった（以前は API リクエストの `path` を `modifyPath` 後の値で上書きしていた）。`customRequestHandler` は受け取った request の浅い複製（`qsParams` は検査済み、`headers` などは同じ object）を受け取る。
+- `@phenylene/lambda-adapter`: `LambdaEvent.queryStringParameters` が `QueryStringParams | null`（API Gateway はクエリが無いと `null` を送る）、`multiValueQueryStringParameters?: { [key: string]: string[] } | null` を追加。**コンパイルエラーになりうる例**: `event.queryStringParameters.d` を null 検査なしで読むコードは TS18047 になる。
 
 ## パスワードの暗号化の修正（D46–D48。セキュリティ修正）
 
-`StandardUserDefinition`（`@phenyl/standards`）はリクエストのパスワード（`passwordPropName` の位置の値）を暗号化して保存し、応答から除去する。
+`StandardUserDefinition`（`@phenylene/standards`）はリクエストのパスワード（`passwordPropName` の位置の値）を暗号化して保存し、応答から除去する。
 次の経路で**平文のパスワードが保存される**、または応答・配信に含まれることがあった。
 
 - `.` や `[n]` を含む（入れ子の）`passwordPropName`（例: `"auth.password"`）では、暗号化した値が `.` をエスケープした別のキーに書かれ、平文がそのパスに残った（D46）。
@@ -576,7 +618,7 @@ await client.resume(); // repush と違い、送信中に終わった commit も
 `$unset` はパスワードかその親を指す場合は従来どおり適用する（パスワードの下を指すものは上表のとおり拒否）。パスワード自身への `$pull` / `$pullAll` / `$pop` もそのまま適用する（値は暗号化しない）。
 
 **拒否されるリクエストの扱い**: 400 `BadRequest`（`writeResult: "notApplied"`）。メッセージは、パスワードは `$set` でパスかその親のパスをキーにして設定するよう案内する。パスワードの変更は、パスワードだけを `$set` する update（または push）として送る。
-`@phenyl/redux` で拒否される operation を `commitAndPush` すると、commit はローカルに残り、その Entity の以後の push は毎回その commit から送られて失敗し続ける（`state.error` に BadRequest）。Entity を（サーバーの値で）`follow` し直すと commit は破棄される。`pushAndCommit` は push が成功したときだけ commit するため、拒否された operation は残らない（`redux/test/integration/password-push.test.ts`）。パスワードの変更には、上記の形の operation を使う。
+`@phenylene/redux` で拒否される operation を `commitAndPush` すると、commit はローカルに残り、その Entity の以後の push は毎回その commit から送られて失敗し続ける（`state.error` に BadRequest）。Entity を（サーバーの値で）`follow` し直すと commit は破棄される。`pushAndCommit` は push が成功したときだけ commit するため、拒否された operation は残らない（`redux/test/integration/password-push.test.ts`）。パスワードの変更には、上記の形の operation を使う。
 
 **同期への影響**（push の暗号化と応答の operation からの除去）:
 

@@ -1,8 +1,8 @@
-# @phenyl/sync-core
+# @phenylene/sync-core
 
 Framework-independent, pure state transitions for keeping a local copy of an
 entity in sync with a Phenyl server. No dependency on Redux, React or HTTP;
-adapters (e.g. `@phenyl/redux`) call these functions and perform the I/O.
+adapters (e.g. `@phenylene/redux`) call these functions and perform the I/O.
 
 All updates are done with [sp2](https://github.com/phenyl/sp2)'s `update`.
 Functions never mutate their input and return the same object reference when
@@ -22,7 +22,7 @@ type EntitySyncState<E> = {
 Invariant: `head === null` iff `commits.length === 0`, otherwise
 `head` deep-equals `update(origin, ...commits)`.
 
-The shape is identical to `LocalEntityInfo` of `@phenyl/interfaces`.
+The shape is identical to `LocalEntityInfo` of `@phenylene/interfaces`.
 
 ## API
 
@@ -94,7 +94,7 @@ adapter should pull from the current `versionId`.
   the request was in flight (re-follow, reset, logout), discard the response
   instead of calling `applyPushResult`: its stale path would match the sent
   operations against unrelated new commits (deep equality) and could drop a
-  new commit that equals a sent one. `@phenyl/redux` enforces this with a
+  new commit that equals a sent one. `@phenylene/redux` enforces this with a
   per-entity generation counter; the stale path (matching leading commits) is
   kept for the remaining in-lineage cases, e.g. when the versionId moved
   because of a pull or a version diff.

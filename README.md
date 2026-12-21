@@ -100,26 +100,33 @@ You can acquire server side entity by `pull` and update by `push`.
 This allows us to handle offline oepration easily.
 
 # Phenyl Family
+
+The packages are published under the `@phenylene` npm scope from 5.0.0 (they were `@phenyl/*` up to 4.x). See the old → new name mapping in [docs/migration.md](./docs/migration.md).
+
 ## ServerSide Libraries
-- [@phenyl/rest-api](https://github.com/phenyl/phenyl/tree/master/modules/rest-api): REST API logic. Core part of Phenyl.
-- [@phenyl/http-server](https://github.com/phenyl/phenyl/tree/master/modules/http-server): Simple HTTP Server to host PhenylRestApi.
-- [@phenyl/express](https://github.com/phenyl/phenyl/tree/master/modules/express): Express middleware to run PhenylRestApi on it.
-- [@phenyl/websocket-server](https://github.com/phenyl/phenyl/tree/master/modules/websocket-server): WebSocket server to emit update operations of entities.
-- [@phenyl/mongodb](https://github.com/phenyl/phenyl/tree/master/modules/mongodb): MongoDB client.
-- [@phenyl/lambda-adapter](https://github.com/phenyl/phenyl/tree/master/modules/lambda-adapter): Helper to run PhenylRestApi on AWS Lambda.
-- [@phenyl/memory-db](https://github.com/phenyl/phenyl/tree/master/modules/memory-db): volatile memory DB for local mocking.
+- [@phenylene/rest-api](./modules/rest-api): REST API logic. Core part of Phenyl.
+- [@phenylene/http-server](./modules/http-server): Simple HTTP Server to host PhenylRestApi.
+- [@phenylene/express](./modules/express): Express middleware to run PhenylRestApi on it.
+- [@phenylene/websocket-server](./modules/websocket-server): WebSocket server to emit update operations of entities.
+- [@phenylene/mongodb](./modules/mongodb): MongoDB client.
+- [@phenylene/lambda-adapter](./modules/lambda-adapter): Helper to run PhenylRestApi on AWS Lambda.
+- [@phenylene/memory-db](./modules/memory-db): volatile memory DB for local mocking.
 
 ## ClientSide Libraries
-- [@phenyl/http-client](https://github.com/phenyl/phenyl/tree/master/modules/http-client): Client to PhenylRestApi.
-- [@phenyl/redux](https://github.com/phenyl/phenyl/tree/master/modules/redux): State synchronization among Phenyl CentralState(server) and LocalState(client) using Redux.
-- [@phenyl/websocket-client](https://github.com/phenyl/phenyl/tree/master/modules/websocket-client): WebSocket client to listen to entities's update.
+- [@phenylene/http-client](./modules/http-client): Client to PhenylRestApi.
+- [@phenylene/redux](./modules/redux): State synchronization among Phenyl CentralState(server) and LocalState(client) using Redux.
+- [@phenylene/websocket-client](./modules/websocket-client): WebSocket client to listen to entities's update.
+- [@phenylene/sync-client](./modules/client): Framework-independent sync engine that keeps a local state in sync with a Phenyl server (no Redux needed).
+- [@phenylene/react](./modules/react): React hooks for `@phenylene/sync-client` and `@phenylene/redux`.
+- [@phenylene/devtools](./modules/devtools): Developer tools for the sync engine (recorder, Redux DevTools bridge, React hook, web panel).
 
 ## Common Libraries
-- [@phenyl/interfaces](https://github.com/phenyl/phenyl/tree/master/modules/interfaces): All types of Phenyl family are defined here.
-- [@phenyl/standards](https://github.com/phenyl/phenyl/tree/master/modules/standards): Provides advanced features.
-- [@phenyl/utils](https://github.com/phenyl/phenyl/tree/master/modules/utils): (Almost internal) Utility functions in Phenyl family.
-- [@phenyl/state](https://github.com/phenyl/phenyl/tree/master/modules/state): (Almost internal) Entity state Reader/Writer.
-- [@phenyl/http-rules](https://github.com/phenyl/phenyl/tree/master/modules/http-rules): (Almost internal) Set of rules that translates HTTP Request/Response into Phenyl RequestData/ResponseData.
+- [@phenylene/interfaces](./modules/interfaces): All types of Phenyl family are defined here.
+- [@phenylene/standards](./modules/standards): Provides advanced features.
+- [@phenylene/utils](./modules/utils): (Almost internal) Utility functions in Phenyl family.
+- [@phenylene/state](./modules/state): (Almost internal) Entity state Reader/Writer.
+- [@phenylene/sync-core](./modules/sync-core): Pure state transitions of the synchronization (used by `@phenylene/sync-client`).
+- [@phenylene/http-rules](./modules/http-rules): (Almost internal) Set of rules that translates HTTP Request/Response into Phenyl RequestData/ResponseData.
 
 # sp2
 

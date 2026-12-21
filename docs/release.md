@@ -1,6 +1,6 @@
 # リリース手順
 
-バージョン付けと公開は [Changesets](https://changesets.dev) で行う（ADR-0017）。公開されるすべての `@phenyl/*` パッケージは
+バージョン付けと公開は [Changesets](https://changesets.dev) で行う（ADR-0017）。公開されるすべての `@phenylene/*` パッケージは
 一つの `fixed` グループで、常に同じバージョンで公開される。公開は手動（GitHub Actions からの自動公開は無い）。
 
 ## 変更を入れる PR: changeset を書く
@@ -29,17 +29,22 @@ pnpm changeset status --since=origin/phenylene-master --verbose
 
 ## 公開の権限（初回のみの確認を含む）
 
-- npm の org `phenyl` のメンバーで、`phenyl-release-members` チームに入っていること。npm アカウントは 2FA を有効にする
+- **最初の公開の前に、メンテナーが npm の org `phenylene` を作成する**（`@phenylene` スコープは org の名前で決まる。2026-12 時点で
+  npm に `phenylene` の org もユーザーも無い）。作成した人が org の owner になる。公開する人を org に招待し、リリース用のチーム
+  （以下 `<release-team>`。名前は org で決める）を作ってメンバーに加える。`@phenyl` スコープの org は上流のメンテナーのもので、
+  このリポジトリからは公開しない（ADR-0019）。
+- npm の org `phenylene` のメンバーで、`<release-team>` チームに入っていること。npm アカウントは 2FA を有効にする
   （公開時に OTP を求められる）。
   ```bash
   npm whoami
-  npm team ls phenyl:phenyl-release-members
+  npm team ls phenylene:<release-team>
   ```
-- **まだ npm に無いパッケージ**（例: 5.0.0 で初めて公開する `@phenyl/client` / `@phenyl/sync-core` / `@phenyl/react` / `@phenyl/devtools`）は、
-  公開する人が `@phenyl` スコープにパッケージを作成できる権限（org の member 以上）を持つ必要がある。最初の公開の後、チームに書き込み権限を与える。
+- **まだ npm に無いパッケージ**（5.0.0 では `@phenylene/*` のすべて。`@phenyl/*` の 4.x から名前が変わったものも、新しいパッケージとして公開する）は、
+  公開する人が `@phenylene` スコープにパッケージを作成できる権限（org の member 以上）を持つ必要がある。最初の公開の後、チームに書き込み権限を与える
+  （パッケージごと）。
   ```bash
-  npm access grant read-write phenyl:phenyl-release-members @phenyl/client
-  npm access list collaborators @phenyl/client
+  npm access grant read-write phenylene:<release-team> @phenylene/sync-client
+  npm access list collaborators @phenylene/sync-client
   ```
 - スコープ付きパッケージの初回公開は既定で restricted（有料の private）になる。各 `package.json` の `publishConfig.access: "public"` と
   `.changeset/config.json` の `access: "public"` で public として公開する。新しいパッケージを追加するときは `publishConfig.access` を必ず書く。
@@ -75,13 +80,13 @@ pnpm release                           # check:release → pnpm clean → turbo 
 - **npm への公開は取り消せない**（unpublish しても同じバージョンは二度と使えない）。`pnpm release` は最初に `scripts/check-release.mjs`
   （`pnpm check:release` でも実行できる）で、未消費の changeset（`.changeset/*.md`。プレリリースモード `.changeset/pre.json` の間は検査しない）が
   残っていないこと、`private` でない全パッケージが同じバージョンであることを確かめ、満たさなければ何もせずに止まる。
-  `pnpm version-packages` の結果をマージする前に実行すると、未公開のパッケージ（`@phenyl/client` など）が現在の 4.2.0 のまま公開されてしまうため。
+  `pnpm version-packages` の結果をマージする前に実行すると、未公開のパッケージ（5.0.0 の前は `@phenylene/*` のすべて）が現在の 4.x のバージョンのまま公開されてしまうため。
   この検査を迂回して `changeset publish` を直接実行しないこと。
 - `pnpm release` は `lib/` を消してから turbo のキャッシュを使わずにビルドする（`tsc` は削除済みソースの出力を消さないため）。
 - `changeset publish` は各パッケージで `pnpm publish` を実行し、`workspace:^` を `^<公開するバージョン>` に置き換える。npm に既にある
   バージョンは飛ばすので、途中で失敗した場合は同じコマンドをもう一度実行すればよい。
 - OTP は対話で聞かれる。先に渡す場合は `pnpm release --otp <code>`（最後の `changeset publish` に渡る）。
-- 公開に成功したパッケージごとに git tag（`@phenyl/<name>@<version>`）がローカルに作られる。`git push --follow-tags` で push し、
+- 公開に成功したパッケージごとに git tag（`@phenylene/<name>@<version>`）がローカルに作られる。`git push --follow-tags` で push し、
   必要なら GitHub Release を作る。
 
 ### 公開前の確認（dry run）
@@ -91,7 +96,7 @@ npm に何も送らずに tarball の中身を確かめるには:
 ```bash
 pnpm clean && pnpm turbo run build --force
 pnpm changeset pack --out-dir /tmp/phenyl-pack   # 公開予定のパッケージを pnpm pack で tarball にする
-tar -xOf /tmp/phenyl-pack/packages/phenyl-redux-<version>.tgz package/package.json   # workspace:^ が置き換わっているか
+tar -xOf /tmp/phenyl-pack/packages/phenylene-redux-<version>.tgz package/package.json   # workspace:^ が置き換わっているか
 pnpm publish -r --dry-run --no-git-checks          # pnpm の公開対象ファイル一覧
 ```
 
