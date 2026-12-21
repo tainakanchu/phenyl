@@ -134,6 +134,6 @@ and `waitedMs` (for `run` of an operation: time spent waiting in the queue). Whe
 - A request's `settled` may be delivered before the engine processes the response (it records the arrival of the response). The result of processing is visible from the subsequent
   `outcome` / `registry` / `unknownBlock` / `sync` events and LocalState.
 - Late responses to timed-out requests are also recorded as `settled` (after `timeout`).
-- No `settled` is recorded for requests of a transport that returns a thenable that is not a native promise or a subclass of `Promise` (including lazily evaluated ones).
+- No `settled` is recorded for requests of a transport that returns anything other than a native `Promise` instance: neither other thenables nor subclasses of `Promise` (including lazily evaluated ones).
 - Raw listeners (`onDevtoolsEvent`) receive `data` by reference. Copy it if you keep it (the recorder copies).
 - Internal catch-up and verification pulls also appear as `request`s (`operation` is per public operation).

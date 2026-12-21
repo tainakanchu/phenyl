@@ -53,4 +53,4 @@
 
   `@phenylene/interfaces` adds `ResolveUnknownAction` to `ActionWithTypeMap` / `GeneralAction`, which can break exhaustive `switch` statements over action types.
 
-  See "Phase 1" to "Phase 6" in the migration guide (`docs/migration.md` in the repository).
+  See the sections from "Behavior changes in Phase 1" to the "Phase 6" ones in the migration guide (`docs/migration.md` in the repository).

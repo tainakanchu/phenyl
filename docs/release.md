@@ -1,6 +1,6 @@
 # Release procedure
 
-Versioning and publishing are done with [Changesets](https://changesets.dev) (ADR-0017). All published `@phenylene/*` packages are
+Versioning and publishing are done with [Changesets](https://changesets.dev) (ADR-0017). All public (non-private) `@phenylene/*` packages are
 in one `fixed` group and are always published with the same version. Publishing is manual (there is no automatic publishing from GitHub Actions).
 
 ## PRs that make changes: write a changeset

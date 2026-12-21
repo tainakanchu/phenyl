@@ -104,7 +104,7 @@ As a result, "turn the middleware into a thin layer on top of the engine", which
   - Existing odd behaviours are pinned as they are and annotated `ODDITY` (Content-Type on single DELETE, the same versionId for all Entities in updateMulti,
     the intermediate prevVersionId of a multi-op push (D12), 500 for an invalid JSON body, differences in the charset of content-type between front ends)
 - ✅ Bug fixes that change wire responses (`migration.md` "Phase 5"): the validation error message (D7; keeps the class, properties and `toJSON` of the thrown error),
-  the `_PhenylMeta` leak with `hasEntity: 1` (D9), 201 for insertOne / insertMulti (D35. **A breaking change that changes the status: released in a major version**),
+  the `_PhenylMeta` leak with `hasEntity: 1` (D9), 201 for insertOne / insertMulti (D35. **A breaking change that changes the status: to be released in a major version**),
   the lock release `$unset` of a single-op push going into the version's op and being returned by pull / push (D36; it is also removed on read from versions stored by old servers)
 - 🟡 Internal cleanup of the server (definition-executor / central-state): sharing Executor creation, extracting push's rollback (no behaviour change). No large restructuring
 - ✅ Run the MongoDB adapter tests in CI (starts mongod in the same Nix flake dev shell as locally; `CONTRIBUTING.md`)

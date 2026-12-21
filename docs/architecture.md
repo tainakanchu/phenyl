@@ -271,7 +271,7 @@ const client = phenylRedux.connect(store) // = createReduxPhenylClient<TypeMap>(
 Existing concepts (EntityDefinition, UserDefinition, CustomQuery, CustomCommand, FunctionalGroup, Authorization, VersionDiff) are kept.
 Authorization and validation remain the server's responsibility. The Phase 6 protocol extension (operation ID) comes with server-side deduplication (✅ ADR-0012: `PushCommand.operationIds`, `_PhenylMeta.versions[].opId`).
 
-- **The wire protocol is fixed by golden tests** (`modules/express/test/wire-protocol.golden.test.ts`, expected values in `wire-protocol/expected.ts`).
+- **The wire protocol is pinned by golden tests** (`modules/express/test/wire-protocol.golden.test.ts`, expected values in `wire-protocol/expected.ts`).
   The 3 fronts (the 2 express middlewares and `@phenylene/http-server`) return the same `PhenylRestApi` response with the same status and body
   (headers differ: express adds `charset=utf-8` to content-type). A change in expected values is a change in the wire, and a row is added to `migration.md`.
 - Layers: front (HTTP ↔ `EncodedHttpRequest`) → `http-rules` (decode / encode, `getStatusCode`) → `PhenylRestApi` (session → executor's

@@ -269,7 +269,7 @@ const persistence = createPersistence<TypeMap>({ adapter, store: client, session
 ### `resume()`
 
 `client.resume()` sends a normal push for each entity that has commits, and resolves with the per-entity results (`{ entityName, id, outcome | error }[]`) (it does not reject).
-Unlike `repush`, it also sends commits whose process ended while they were in flight (not in `unreachedCommits`). With `createClient({ resumeOnOnline: true })`, `online()` calls it next.
+Unlike `repush`, it also sends commits that were in flight when the process ended (not in `unreachedCommits`). With `createClient({ resumeOnOnline: true })`, `online()` calls it next.
 
 - Commits with trusted operation IDs are sent with their IDs. On a **deduplicating server** (ADR-0012), a push that crashed while in flight is applied only once.
   However, the server can check IDs only within the window of the entity's latest 100 versions (ADR-0012). If the base of the resend (the restored `versionId`) is outside the window

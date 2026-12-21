@@ -61,7 +61,7 @@ At send time, `sent = { baseVersionId, operations }` is recorded and checked whe
 Commit identity is determined by **Operation ID** (ADR-0007): each commit has a client-generated ID in `LocalEntityInfo.commitIds` (same length and order as `commits`),
 and `ids` are also recorded in `sent` at send time. If both the state and `sent` have IDs, matching is done by ID
 (the front match is determined by ID. On the stale path, in addition to the front-matching ones, commits that have a sent ID are removed regardless of position).
-Even if an operation with identical content is committed again, its ID differs, so it is not mistaken for a confirmed one (fixed by sync-core unit tests and property tests).
+Even if an operation with identical content is committed again, its ID differs, so it is not mistaken for a confirmed one (pinned by sync-core unit tests and property tests).
 When there are no IDs (state written by an older version, or state where the length of `commitIds` differs from `commits`), matching is done as before by "reference equality → deep equal".
 In that case the engine fills in IDs starting with `"legacy-"`, but a legacy ID is never used as grounds for deciding two commits are "different" (because filling in the same commit twice gives different IDs).
 The public `LocalStateUpdater.commit` / `revert` keep the alignment when that Entity's `commitIds` are complete (present and the same length as `commits`) (ID review ID-F1):
@@ -73,7 +73,7 @@ After `$unset`, the engine reassigns legacy IDs to the commits and matches them 
 If the application rewrites the LocalState itself (e.g. changing only commits with `phenyl/replace` / `phenyl/assign`), the alignment can break even if the length is the same. So, as defense in depth,
 if the same ID as a sent ID (or an ID in the confirmed ID registry) is attached to a commit of a different operation, the IDs in that state are considered misaligned and are not used at all
 (nothing is confirmed by ID; matching is done by "reference equality → deep equal", and `commitIds` is dropped from the transition result). A commit that was not sent is never discarded as confirmed because of shifted IDs
-(fixed by sync-core unit tests and property tests, and by redux's sync-reliability-8 [R1] and sync-reliability-9).
+(pinned by sync-core unit tests and property tests, and by redux's sync-reliability-8 [R1] and sync-reliability-9).
 An operation is judged "different" only if it is not equal by any of reference equality, deep equal, or **deep equal between JSON copies** (`JSON.parse(JSON.stringify(op))`).
 A JSON copy of the LocalState (persisting and restoring with redux-persist etc., `phenyl/replace(JSON.parse(JSON.stringify(state)))`) keeps the IDs, but does not fully reproduce the operations
 (keys whose value is `undefined` disappear, and Dates become strings). Previously the judgment used deep equal only, so such a copy "contradicted" its own IDs,
@@ -83,7 +83,7 @@ Wrongly deciding "contradiction" only falls back to comparison without IDs (the 
 by ID alone, a commit that was not sent as confirmed (loss). Operations that cannot be turned into JSON also never arise from a JSON copy, so the safe side, "contradiction", was chosen.
 
 **Constraint of comparison without IDs**: if commits are replaced by follow / reset etc. while a push is in flight, and an operation with identical content is committed again,
-deep equal can mistake it for a confirmed one (fixed by `sync-core` unit tests).
+deep equal can mistake it for a confirmed one (pinned by `sync-core` unit tests).
 For this reason, **the caller guarantees the lineage** remains a precondition of sync-core. The engine of `@phenylene/sync-client` keeps a
 generation per Entity, and discards, without passing it to sync-core, any response whose generation changed after sending (§7).
 The rule on the stale path "treat the front-matching ones as confirmed" (`countLeadingMatches`) is kept for the case where versionId advanced by pull / VersionDiff within the same lineage.

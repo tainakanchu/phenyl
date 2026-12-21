@@ -75,7 +75,7 @@ Adopt option 1.
   Before deciding what to send, push / commitAndPush / pushAndCommit / repush remove commits whose IDs are in the registry and pull that Entity
   (with the same `pullUntilApplied` as after a stale response, in a single assign. Even if the pull fails, the removal is done, and a "push succeeded, follow-up pull failed" error is recorded under the tag).
   If the write of the removal does not land, nothing is sent. The public pull also removes commits in the registry when applying its response (so head does not count them twice).
-  The `until` of a push after removal is counted from the head of the commits remaining after removal (at most `until` commits are sent).
+  The `until` of a push after removal is counted from the front of the commits remaining after removal (at most `until` commits are sent).
   The "push succeeded, follow-up pull failed" error recorded when the removal pull fails is cleared when a push of the same Entity by the same operation (same tag) is applied (only if the tag of that error also matches; an entry for a different Entity in repush does not clear it).
   That mapping (tag → Entity) is forgotten when the operation finishes for that Entity (for repush, when all entries finish) and on logout / reset (verification review N4).
   - If the writer throws while the effect of writing the push response cannot be observed (the tag is already gone due to `phenyl/replace`), the error message is prefixed with

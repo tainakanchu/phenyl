@@ -50,7 +50,7 @@ and do not cause head-of-line blocking, so they are out of scope.
 - Until the result is known (1 above), the Entity is not pushed. push / commitAndPush / pushAndCommit / repush send no request and
   record an error with the same prefix ("an earlier push of this entity timed out ..."). The commit of commitAndPush stays local, and the operation of pushAndCommit is not committed.
   repush entries are kept. The blocking condition is either "the same lineage (generation)" or "the current `commitIds` contain an ID that was sent".
-  - The lineage is checked because a push always sends from the head of commits. Also, the operation of pushAndCommit does not go into commits, so it cannot be caught by ID.
+  - The lineage is checked because a push always sends from the front of commits. Also, the operation of pushAndCommit does not go into commits, so it cannot be caught by ID.
   - The ID is also checked so that nothing is re-sent when a saved state is restored after a reset (the lineage changes, but the same commit comes back with the same ID).
 - pull is not stopped (because the purpose is to remove head-of-line blocking). However, pull does not resolve the unknown result. If the server had applied it,
   the operation is in the pulled origin and also remains in commits. So **until the late response arrives, the operation appears twice in head** (local display only; once on the server).

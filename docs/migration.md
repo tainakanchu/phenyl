@@ -9,11 +9,11 @@ The shape of the distributed artifacts also changes (an ES modules build is adde
 In `@phenylene/mongodb`, the major version of the MongoDB Node.js driver goes from 4 → 7, and the exposed driver types and the runtime requirement (`engines.node >=20.19.0`) change (see "`@phenylene/mongodb`: MongoDB driver update" below).
 Because of a security fix in `@phenylene/standards`, the storage location of the password for a (nested) `passwordPropName` containing `.` changes, and updates / pushes that write the password other than with `$set` are rejected with 400. The VersionDiff of `updateMulti` on a user Entity no longer includes the operation. Existing data may need to be checked and repaired (see "Password encryption fixes" below).
 
-From 5.0.0, the packages are published under the npm `@phenylene` scope (a rename from `@phenyl/*`; see "Package renames (npm scope)" below).
+From 5.0.0, the packages will be published under the npm `@phenylene` scope (a rename from `@phenyl/*`; see "Package renames (npm scope)" below).
 
 ## Package renames (npm scope) (ADR-0019)
 
-From 5.0.0, all packages are published under the npm `@phenylene` scope, because the npm org of the `@phenyl` scope belongs to the upstream maintainers
+From 5.0.0, all packages will be published under the npm `@phenylene` scope, because the npm org of the `@phenyl` scope belongs to the upstream maintainers
 and this repository cannot publish to it. Names keep their suffix as is (`@phenyl/<name>` → `@phenylene/<name>`).
 The exception is the sync engine that does not use Redux, which was never published under `@phenyl`; it becomes `@phenylene/sync-client`
 (to distinguish it from names of transports such as `http-client` / `websocket-client`).
@@ -500,7 +500,7 @@ const { client, persistence, report } = await createPersistedClient<TypeMap>({
   persistence: { adapter, session: true }, // state explicitly whether to save the session (ADR-0014 "session")
 });
 if (report.status === "repaired") handleRestoreIssues(report); // the discarded parts (may include Entity contents and the session id)
-await client.resume(); // unlike repush, also sends commits whose send ended while in flight
+await client.resume(); // unlike repush, also sends commits that were in flight when the process ended
 ```
 
 - The restored state does not keep the previous process's `network.requests` and `error` (previously tags remained and the sync status stayed "sending").
@@ -631,7 +631,7 @@ If you `commitAndPush` an operation that is rejected with `@phenylene/redux`, th
 - Encryption of pushes happens on the server, before applying and recording in the change history. The client keeps the operation it committed (plaintext) applied to its local Entity (the server does not return it). This is the same as sending plaintext with updateById. versionId, `appliedOperationIds` / `duplicateOperationIds` and `writeResult` do not change.
 - A resend of a push with `operationIds` is treated as a duplicate because it is encrypted to the same operation (the encryption function must be deterministic. Login matches by equality of the encrypted values, so this has always been a precondition).
 - Resends across the update: if a push that a server before the update recorded in plaintext is resent to a server after the update, the recorded operation (plaintext) and the resent operation (encrypted) do not match. `planDeduplicatedPush` rejects it with "the operation id ... was applied with another operation" (BadRequest, `writeResult: "unknown"`; it is not applied twice. Based on reading the code).
-- Operations received through other clients' pushes and pulls do not include the password, so the password is not in that client's Entity (the same as Entity responses). `modules/redux/test/integration/password-push.test.ts` confirms that two clients keep matching in all fields except versionId and the password.
+- Operations received through other clients' pushes and pulls do not include the password, so the password is not in that client's Entity (the same as Entity responses). `modules/redux/test/integration/password-push.test.ts` confirms that two clients keep matching in versionId and in every field except the password.
 
 ### Checking and repairing existing data
 
@@ -676,7 +676,7 @@ Notes:
 
 - **Entities whose password changed after the hash**: if the password was changed before the fix with `$set: {"auth.password": ...}` etc., the plaintext of the new password is saved at the path position, and the hash of the old password remains under the top-level key. In this case the value at the path does not match the old hash, so the example above removes both (it does not revive the old password). Whether the value at the path may be encrypted as the new password cannot be decided from the value alone (it might be a hash), so ask for the password to be reset.
 - **Entities that have only the top-level key** (where the value at the path was deleted): moving the hash back to the path would revive a deleted password. The example above only removes the key, and there is still no password (a reset is needed).
-- **Entities that have only the value at the path** (where plaintext was saved by push or an operation without operators; including the default `"password"`) are not covered by the example above. If operations that set the password remain in the change history (`op` of `_PhenylMeta.versions`), they can be used to identify the targets (the history keeps up to the latest 100). For values that cannot be distinguished from plaintext, ask for the password to be reset.
+- **Entities that have only the value at the path** (where plaintext was saved by push or an operation without operators; including the default `"password"`) are not covered by the example above. If operations that set the password remain in the change history (`op` of `_PhenylMeta.versions`), they can be used to identify the targets (the history keeps up to the latest 100). For values that cannot be identified as plaintext, ask for the password to be reset.
 - Plaintext may also remain in the change history (`op` of `_PhenylMeta.versions`), backups, logs, replicas, and the destinations of VersionDiff deliveries, so handle them according to your operational policy. If you delete the change history, clients that synchronize from an earlier versionId refetch the whole Entity.
 
 Whether users need to be informed of the impact is up to each operator.

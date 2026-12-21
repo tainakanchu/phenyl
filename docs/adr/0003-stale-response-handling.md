@@ -15,7 +15,7 @@ If they are left as unconfirmed commits, they are re-sent with the next push and
 
 ## Decision
 
-When a response arrives and `state.versionId !== sent.baseVersionId` (or the operations sent do not match the head of commits):
+When a response arrives and `state.versionId !== sent.baseVersionId` (or the operations sent do not match the front of commits):
 
 - Remove the sent operations from commits (because the server has applied them).
 - Do not change `origin` or `versionId`.

@@ -44,6 +44,6 @@
   Mixing `@phenyl/*` and `@phenylene/*` loads the same classes and React context twice, as separate packages.
 - The `@phenyl/*` packages on npm are not updated from this repository. We cannot show users a deprecation message either
   (only the upstream maintainers can).
-- All 21 are published on npm for the first time. ADR-0017's cautions for "packages published for the first time" (`publishConfig.access: public`,
+- All 21 will be published on npm for the first time. ADR-0017's cautions for "packages published for the first time" (`publishConfig.access: public`,
   granting the team permissions after publishing) apply to every package.
 - The text of ADR-0001 to 0018 keeps the names of the time (`@phenyl/*`, `@phenyl/client`).

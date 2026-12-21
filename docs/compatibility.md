@@ -264,7 +264,7 @@ Because the driver's types (`MongoClientOptions`, `Collection`, `ChangeStream`) 
 
 ## 4. HTTP wire protocol (http-rules)
 
-> **From Phase 5 on, the conventions in this section are fixed by a golden test**: `modules/express/test/wire-protocol.golden.test.ts`
+> **From Phase 5 on, the conventions in this section are pinned by a golden test**: `modules/express/test/wire-protocol.golden.test.ts`
 > (cases in `wire-protocol/cases.ts`, expected values in `wire-protocol/expected.ts`). For all methods and representative errors, it fixes
 > the request that `PhenylHttpClient` sends and the status and JSON body returned by the 2 express middlewares and `@phenylene/http-server` (identical across the 3 fronts).
 > A change in expected values is a change in the wire, and a row is added to `migration.md`. Phase 5 changed 4 things: D7, D9, D35 and D36 (`migration.md` "Phase 5"). In 5.0.0, D45 was also changed (non-string values in the query string are rejected with 400; `migration.md` "Rejecting non-string query string values").
@@ -341,7 +341,7 @@ Other conventions:
 
 1. The public name is `createRedux` (`createPhenylRedux` is private). Neither the README nor the docs explain either, and the README usage example puts the reducer at the root, so it **does not work as is** (confirmed by running).
 2. Dispatch return values are of two mixed kinds: `assign/replace/reset` return an action synchronously; other `phenyl/*` return Promise<assign action>. Only `logout` and `pull` reject on failure; the other communicating actions put the failure in `state.error` (and resolve). Users who judge success only by `await dispatch(...)` resolving will miss failures of `push` etc. (they need to look at state.error).
-3. `VersionDiff` has no op, and `patch` advances only the versionId without updating origin (fixed by tests). Only the server-side `updateMulti` family adds an extra `operation` property at runtime. The type and the reality do not match.
+3. `VersionDiff` has no op, and `patch` advances only the versionId without updating origin (pinned by tests). Only the server-side `updateMulti` family adds an extra `operation` property at runtime. The type and the reality do not match.
 4. The server's default push validation rejects `versionId: null` / a versionId that is too old. `PushCommandResult.hasEntity: 1` (returning the full entity) is reachable only with a custom validator, and `_PhenylMeta` leaks into it (confirmed by running). **The `_PhenylMeta` leak was fixed in Phase 5 (D9).**
 5. `ActionCreator.setSession(session, user)` does not register the user in the state (confirmed by running). `ActionCreator.patch` does not exist.
 6. `HttpClientParams.sessionId` is in the type but the implementation ignores it.
