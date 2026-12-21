@@ -101,7 +101,9 @@ function shape(events: readonly TimelineEntry[]): string[] {
                 ? e.status
                 : e.type === "persistence"
                   ? `${e.action}:${e.phase}`
-                  : "";
+                  : e.type === "transaction"
+                    ? e.phase
+                    : "";
     return detail ? `${e.type} ${detail}` : e.type;
   });
 }
@@ -413,6 +415,36 @@ describe("createSyncRecorder: sanitization", () => {
         if (includeData) expect(exported).toContain("canary-body");
         else expect(exported).not.toContain("canary-body");
         expect(env.recorder.getState().hasSession).toBe(true);
+      }
+    }
+  );
+
+  it.each(FRONT_ENDS)(
+    "%s: a local transaction is one event; its operations only with includeData (ADR-0020)",
+    async (frontEnd) => {
+      for (const includeData of [false, true]) {
+        const env = await createEnv(frontEnd, { recorder: { includeData } });
+        const result = await env.client.transaction((tx: any) => {
+          tx.commit({
+            ...env.ref,
+            operation: { $set: { tags: ["canary-tx"] } },
+          });
+          tx.commit({ ...env.ref, operation: A });
+        });
+        await flush();
+        const entries = env.recorder
+          .getEvents()
+          .filter((e) => e.type === "transaction");
+        expect(entries).toEqual([
+          expect.objectContaining({
+            type: "transaction",
+            phase: "applied",
+            commits: result.commits,
+          }),
+        ]);
+        const exported = JSON.stringify(env.recorder.export());
+        if (includeData) expect(exported).toContain("canary-tx");
+        else expect(exported).not.toContain("canary-tx");
       }
     }
   );

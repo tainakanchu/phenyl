@@ -413,6 +413,15 @@ export function sanitizeEvent(
     }
     return { type: "sync", event: copy };
   }
+  if (event.type === "transaction") {
+    // The operations of a local transaction (ADR-0020) are only under
+    // `data`: kept with `includeData` only.
+    const { data, ...rest } = event;
+    const copy = copyJSON(rest) as typeof event;
+    if (rest.error) copy.error = errorView(rest.error, includeData);
+    if (includeData && data !== undefined) copy.data = copyJSON(data);
+    return copy;
+  }
   const copy = copyJSON(event) as RecordedEvent & {
     error?: SyncErrorSummary;
     followUpError?: SyncErrorSummary;
