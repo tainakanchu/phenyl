@@ -4,6 +4,8 @@
 - Date: 2026-12-19
 - Related: ADR-0005（ツールチェーン刷新の分離）、ADR-0006（ES2022 / CommonJS 出力。「ESM 対応は別 PR」）、ADR-0007（Operation ID）、ADR-0010（React Hooks）、ADR-0011（Redux）、ADR-0016（DevTools）、ADR-0017（固定バージョン、5.0.0）
 
+> 注記（2026-12-21）: 本文の `@phenyl/*` は当時の名前。5.0.0 から `@phenylene/*` で、`@phenyl/client` は `@phenylene/sync-client`（ADR-0019）。
+
 ## Context
 
 - 公開する 21 パッケージ（Changesets の `fixed` グループ）は、どれも `tsc -p tsconfig.build.json` で `lib/` に **CommonJS（ES2022）だけ**を出力していた。

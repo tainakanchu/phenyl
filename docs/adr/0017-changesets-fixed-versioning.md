@@ -4,6 +4,8 @@
 - Date: 2026-12-19
 - Related: ADR-0005（ツールチェーン刷新の分離。項目 5「Changesets」）、ADR-0006（pnpm workspace）
 
+> 注記（2026-12-21）: パッケージは 5.0.0 から `@phenylene` スコープで公開する（ADR-0019）。本文の `@phenyl/*` は当時の名前で、現在の `fixed` グループは `["@phenylene/*"]`、`@phenyl/client` は `@phenylene/sync-client`。公開の権限は npm の org `phenylene`（`docs/release.md`）。
+
 ## Context
 
 - バージョン付けと公開は lerna-lite（`lerna publish`）で行っていた。`lerna.json` は fixed mode（`"version": "4.2.0"`）で、
