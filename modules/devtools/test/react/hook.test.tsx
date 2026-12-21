@@ -157,3 +157,28 @@ describe("PhenylDevtoolsPanel", () => {
     expect(screen.queryByText(/"origin"/)).toBeNull();
   });
 });
+
+describe("PhenylDevtoolsPanel: local transactions (ADR-0020)", () => {
+  it("describes a transaction event", async () => {
+    const env = await setUp();
+    await act(async () => {
+      await env.client.transaction((tx: any) => {
+        tx.commit({
+          entityName: ENTITY,
+          id: env.id,
+          operation: { $inc: { n: 1 } },
+        });
+        tx.commit({
+          entityName: ENTITY,
+          id: env.id,
+          operation: { $inc: { n: 2 } },
+        });
+      });
+      await flush();
+    });
+    render(<PhenylDevtoolsPanel recorder={env.recorder} />);
+    expect(
+      screen.getByText(new RegExp(`applied 2 commits on ${ENTITY}/${env.id}`))
+    ).toBeTruthy();
+  });
+});

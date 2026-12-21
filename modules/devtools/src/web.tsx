@@ -116,6 +116,16 @@ function describe(entry: TimelineEntry): string {
     );
   }
   if (entry.type === "outcome") parts.push(entry.status);
+  if (entry.type === "transaction") {
+    const entities = new Set(
+      entry.commits.map((c) => `${c.entityName}/${c.id}`)
+    );
+    parts.push(
+      entry.phase,
+      `${entry.commits.length} commits on ${[...entities].join(", ")}`
+    );
+    if (entry.reason) parts.push(`reason=${entry.reason}`);
+  }
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs}ms`);
   if (entry.waitedMs !== undefined) parts.push(`waited ${entry.waitedMs}ms`);
   return parts.join(" ");
