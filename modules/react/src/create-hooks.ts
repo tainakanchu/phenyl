@@ -21,7 +21,14 @@ import {
   useQuery,
   useResolveUnknown,
 } from "./network-hooks.js";
-import type { OperationOutcome, SyncConflict } from "@phenylene/sync-client";
+import type {
+  OperationOutcome,
+  SyncConflict,
+  Transaction,
+  TransactionOptions,
+  TransactionResult,
+} from "@phenylene/sync-client";
+import { useTransaction } from "./transaction-hooks.js";
 import { useConflicts } from "./conflict-hooks.js";
 import type {
   CommandResult,
@@ -88,6 +95,14 @@ export interface PhenylHooks<
     entityName: EN,
     id?: string | null
   ): readonly SyncConflict[];
+  /** See `useTransaction` (ADR-0020); `tx` typed with the TypeMap. */
+  useTransaction<A extends unknown[], R>(
+    fn: (tx: Transaction<TM>, ...args: A) => R | PromiseLike<R>,
+    options?: TransactionOptions
+  ): [
+    (...args: A) => Promise<CommandResult<TransactionResult<TM, R>>>,
+    CommandState<TransactionResult<TM, R>>,
+  ];
 }
 
 /**
@@ -121,5 +136,6 @@ export function createPhenylHooks<
     useDelete,
     useResolveUnknown,
     useConflicts,
+    useTransaction: useTransaction as PhenylHooks<TM, C>["useTransaction"],
   };
 }

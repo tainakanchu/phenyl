@@ -6,6 +6,7 @@ import type {
   EntityHandle,
   PhenylClient,
   SyncTransport,
+  TransactionResult,
 } from "@phenylene/sync-client";
 import type { GeneralTypeMap, LocalStateOf } from "@phenylene/interfaces";
 import { createReduxPhenylClient } from "@phenylene/redux";
@@ -15,7 +16,7 @@ import {
   PhenylProvider,
   useEntity as useGenericEntity,
 } from "../src";
-import type { PhenylReactClient } from "../src";
+import type { PhenylReactClient, PhenylTransactionClient } from "../src";
 
 type User = { id: string; name: string };
 type Memo = { id: string; body: string };
@@ -114,6 +115,38 @@ export function Typed() {
   void run("Bob");
   // @ts-expect-error: wrong argument type
   void run(1);
+
+  // useTransaction (ADR-0020): tx typed with the TypeMap, the value and the
+  // arguments inferred.
+  const [runTx, txState] = hooks.useTransaction((tx, userId: string) => {
+    const u = tx.get("user", userId);
+    assertType<Equals<typeof u, User | undefined>>();
+    const opId = tx.commit({
+      entityName: "memo",
+      id: "m1",
+      operation: { $set: { body: "x" } },
+    });
+    assertType<Equals<typeof opId, string>>();
+    // @ts-expect-error: "unknown" is not an entity name
+    tx.get("unknown", "x");
+    return 1 as const;
+  });
+  void runTx("u1").then((r) => {
+    if (r.ok) assertType<Equals<typeof r.data.value, 1>>();
+  });
+  // @ts-expect-error: wrong argument type
+  void runTx(1);
+  assertType<
+    Equals<typeof txState.data, TransactionResult<TM, 1> | undefined>
+  >();
+  // The reserved push values are not accepted by the type.
+  // @ts-expect-error: only "none" for now
+  hooks.useTransaction(() => {}, { push: "atomic" });
+  // Both clients have transaction().
+  const asTxClient: PhenylTransactionClient<TM> = client;
+  const reduxAsTxClient: PhenylTransactionClient<TM> = reduxClient;
+  void asTxClient;
+  void reduxAsTxClient;
 
   // @ts-expect-error: the provider of these hooks takes PhenylClient<TM>
   void (<hooks.PhenylProvider client={{} as PhenylReactClient<TM>} />);

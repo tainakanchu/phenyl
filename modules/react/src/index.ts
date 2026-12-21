@@ -32,6 +32,8 @@ export type {
   UseQueryOptions,
 } from "./network-hooks.js";
 export { useConflicts } from "./conflict-hooks.js";
+export { useTransaction } from "./transaction-hooks.js";
+export type { PhenylTransactionClient } from "./transaction-hooks.js";
 export { shallowEqual, shallowEqualArrays } from "./use-store-selector.js";
 export { createPhenylHooks } from "./create-hooks.js";
 export type { PhenylHooks } from "./create-hooks.js";
