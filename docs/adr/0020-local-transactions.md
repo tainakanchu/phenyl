@@ -1,6 +1,6 @@
 # ADR-0020: Local transactions (batched commits with all-or-nothing local application)
 
-- Status: Accepted (local transactions); Proposed (server-side atomic push, follow-up)
+- Status: Implemented (local transactions); Proposed (server-side atomic push, follow-up)
 - Date: 2026-12-21
 - Related: ADR-0002 (pure sync core), ADR-0007 (operation IDs in LocalState), ADR-0008 (the engine writes sp2 operations),
   ADR-0009 (unknown push results), ADR-0011 (Redux-backed client), ADR-0012 (operation IDs on the wire, deduplication),
@@ -57,7 +57,7 @@ result.commits;   // [{ entityName, id, operationId }, ...] in commit order
 result.entities;  // the distinct entities committed to, in first-commit order (e.g. to push them)
 ```
 
-- `transaction<R>(fn: (tx: Transaction<TM>) => R | Promise<R>, options?: TransactionOptions): Promise<TransactionResult<R>>`.
+- `transaction<R>(fn: (tx: Transaction<TM>) => R | PromiseLike<R>, options?: TransactionOptions): Promise<TransactionResult<TM, R>>`.
   A callback, not a builder: the callback can read the in-transaction view between commits and decide what to commit
   next (a builder that only collects payloads is the same as the data-level primitive below, which Redux exposes as an
   action). Sync and async callbacks are both accepted (see §2 for what an await inside the callback means). A
@@ -69,7 +69,9 @@ result.entities;  // the distinct entities committed to, in first-commit order (
 - `tx.get(entityName, id)` returns the in-transaction head (`ResponseEntityOf<TM, EN> | undefined`): the entity's current
   head with this transaction's commits applied. It reads the store at each call: it does not freeze a snapshot.
 - `tx` is closed once the callback has settled: `tx.commit` / `tx.get` then throw (a `tx` leaked to a timer cannot add
-  commits to a transaction that has already been applied or abandoned).
+  commits to a transaction that has already been applied or abandoned). They also throw `TransactionAbortedError`
+  (`"lineage"`) as soon as the lineage guard of §3 fails, rather than an unrelated error (e.g. "No entity found" after a
+  reset).
 - `TransactionOptions = { push?: "none" }`. Only `"none"` (the default: nothing is pushed) is accepted now. The option is
   reserved for the follow-up: `"perEntity"` (push each entity after the batch, as `resume` does) and `"atomic"` (the
   server-side atomic push below). Any other value rejects with a `RangeError` before the callback runs, so adding values
@@ -129,7 +131,8 @@ sufficient because nothing was computed earlier.
   never writes a `head` computed before it (a pull or VersionDiff applied meanwhile is kept: the result is the same as N
   `commit` calls made at the end of the callback).
 - **Failure** (nothing is applied, the state keeps its reference, no listener is called, nothing is persisted):
-  - the callback throws or its promise rejects: `transaction` rejects with that error;
+  - the callback throws or its promise rejects: `transaction` rejects with that error (when it rethrows the lineage
+    abort thrown by `tx`, with that `TransactionAbortedError`);
   - a commit fails validation at the end (the entity was unfollowed meanwhile, or sp2 now throws on the operation):
     rejects with `TransactionAbortedError` (`reason: "invalid"`);
   - the lineage guard fails (§3): rejects with `TransactionAbortedError` (`reason: "lineage"`);
@@ -200,10 +203,14 @@ sufficient because nothing was computed earlier.
 
 ### 6. Compatibility
 
-Additions only. New: `PhenylClient.transaction`, `SyncEngine.commitBatch`, `runTransaction` and the transaction types and
-errors of `@phenylene/sync-client`; `CommitBatchAction` in `@phenylene/interfaces`; `phenyl/commitBatch`,
+Additions only. New: `PhenylClient.transaction`, `SyncEngine.commitBatch` (with `transactionSession` / `lineageOf`, the
+marks a transaction captures), `runTransaction`, the transaction types (`Transaction`, `TransactionResult`,
+`TransactionOptions`, `TransactionCommit`, `TransactionTarget`, `TransactionSupport`) and errors
+(`TransactionAbortedError`, `TransactionWriteError`, `isTransactionAbortedError`, `isTransactionWriteError`) of
+`@phenylene/sync-client`; `CommitBatchAction` in `@phenylene/interfaces`; `phenyl/commitBatch`,
 `actions.commitBatch`, `ReduxPhenylClient.transaction` and the optional `transactions` connection member of
-`@phenylene/redux`; `useTransaction` of `@phenylene/react`; the `transaction` devtools event. No existing call changes
+`@phenylene/redux`; `useTransaction` and the `PhenylTransactionClient` type of `@phenylene/react`; the `transaction` devtools event (recorded
+without its operations unless `includeData`, and described in the web panel). No existing call changes
 behaviour, the LocalState format and the persisted format are unchanged, and the wire is unchanged.
 
 Two unions widen: `ActionWithTypeMap` / `GeneralAction` (a new action type) and `DevtoolsEvent` (a new event type). Code
@@ -218,11 +225,15 @@ ignored as before. This is the same kind of addition as `phenyl/resolveUnknown` 
   aborts leave the same state reference and notify nobody; closed `tx`; empty transaction; operation ids returned,
   unique and present in `commitIds`; reserved `push` values; nested transactions are independent.
 - **Property-based (fast-check, real in-memory server with controlled delivery):** random interleavings of
-  transactions (sync and async, with awaits in the callback) with pushes in flight, pull responses, VersionDiffs, follow
-  again, unfollow, logout and reset. Oracle: after each successful transaction, the state equals the N-commit result
-  computed on the state just before it; an aborted transaction leaves the state reference unchanged; a transaction
-  whose epoch or touched generation changed never applies; at the end, after delivering everything and pushing, the
-  server state equals a reference run of plain commits (no commit lost or applied twice).
+  transactions (sync and async, held open across other events) with plain commits, pushes in flight, pull responses,
+  deliveries in any order, follow again, unfollow, logout (held in flight, then answered) and reset. Oracle: after each
+  successful transaction, its single write (one notification) equals the N-commit result computed with `commit` on the
+  state just before it; a transaction whose epoch or touched generation changed never applies and rejects with the
+  lineage abort; one whose lineage did not change applies; at the end, after delivering everything and pushing, each
+  entity's local state equals the server's, and in runs without lineage changes the server holds every committed
+  operation exactly once (operation ids are not sent, so a double send would show). VersionDiffs are not in this
+  generator: a transaction's commits are ordinary commits once written, and their VersionDiff transitions are covered
+  by sync-core's property tests.
 - **Redux parity:** the same scenarios through the Redux-backed client end in the same normalized state; exactly one
   `phenyl/assign` is dispatched per transaction; an older middleware (no `transactions`) rejects.
 - **React:** a component subscribed to two entities renders once for a transaction over both, against a control run
@@ -248,9 +259,15 @@ its entities or for **none**. Nothing here is implemented; the local API above r
 - Errors: one error for the whole batch, marked `writeResult: "notApplied"` (nothing written) or `"unknown"`, with the
   failing entity in `detail` (`{ entityName, id }`) when one entity caused it.
 - Old servers: `assertValidRequestData` throws "Invalid method name." for an unknown method, and `PhenylRestApi` answers
-  it as `notApplied` (verified in `utils/src/request-assertion.ts` / `rest-api/src/phenyl-rest-api.ts`). The HTTP front
-  ends (`http-rules` decode, express / lambda adapters) must be checked to keep that mark for an unknown path; the client
-  takes a `notApplied` answer to `pushBatch` as "not supported or refused" and never as applied.
+  it as `notApplied` (verified in `utils/src/request-assertion.ts` / `rest-api/src/phenyl-rest-api.ts`). Over HTTP an
+  unknown path fails earlier, in `http-rules`' `decodeRequest` ("Could not decode the given POST request"), which
+  `ServerLogic` and the express front end answer with `createServerError(error)`: a plain `Error`, so `BadRequest`,
+  **without** a `writeResult` mark (verified in `http-rules/src/server-logic.ts`, `express/src/index.ts`,
+  `utils/src/create-error.ts`). The client already classifies an unmarked server error other than `InternalServer` as
+  not applied, so this is safe, but it cannot be told from a real `BadRequest`, and a proxy or another front end may
+  answer an unknown path with a 404 page or a 5xx (`InternalServer`, classified `unknown`, which would block every entity
+  of the batch). So the client must not infer support from the answer: support is declared (an explicit option, or a
+  capability the server reports), and `pushBatch` is sent only to a server known to have it.
 
 ### Server implementation
 
