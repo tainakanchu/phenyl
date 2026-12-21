@@ -202,6 +202,24 @@ const GOLDEN_ACTIONS: Record<string, [() => any, unknown]> = {
       payload: { entityName: ENTITY, id: "c1", mode: "retry" },
     },
   ],
+  // Added by ADR-0020 (a new action type; the existing ones are unchanged).
+  commitBatch: [
+    () =>
+      actions.commitBatch({
+        commits: [
+          { entityName: ENTITY, id: "c1", operation: { $inc: { n: 1 } } },
+        ],
+      }),
+    {
+      type: "phenyl/commitBatch",
+      payload: {
+        commits: [
+          { entityName: ENTITY, id: "c1", operation: { $inc: { n: 1 } } },
+        ],
+      },
+      tag: "<tag>",
+    },
+  ],
 };
 
 /** The action with a string `tag` replaced by "<tag>". */

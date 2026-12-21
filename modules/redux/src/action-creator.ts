@@ -3,6 +3,8 @@ import { randomStringWithTimeStamp } from "@phenylene/utils";
 import {
   AssignAction,
   CommitAction,
+  CommitBatchAction,
+  CommitBatchActionPayload,
   RePushAction,
   CommitAndPushAction,
   ResolveErrorAction,
@@ -262,6 +264,24 @@ export class ActionCreator<TM extends GeneralTypeMap> {
   resolveError(): ResolveErrorAction {
     return {
       type: "phenyl/resolveError",
+    };
+  }
+
+  /**
+   * A batch of commits applied in one write (one `phenyl/assign`) or not at
+   * all (a local transaction, ADR-0020; see `SyncEngine.commitBatch` of
+   * `@phenylene/sync-client`). `lineage` is normally left out when
+   * dispatching it by hand: it is filled in by the Redux-backed client's
+   * `transaction`. Needs the middleware of this version: an older one
+   * passes the action on and nothing is committed.
+   */
+  commitBatch<EN extends EntityNameOf<TM>>(
+    payload: CommitBatchActionPayload<EN>
+  ): CommitBatchAction<EN> {
+    return {
+      type: "phenyl/commitBatch",
+      payload,
+      tag: randomStringWithTimeStamp(),
     };
   }
 

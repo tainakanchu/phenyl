@@ -1,6 +1,7 @@
 import { Middleware, Dispatch, AnyAction } from "redux";
 import {
   CommitAction,
+  CommitBatchAction,
   RePushAction,
   PatchAction,
   GeneralAction,
@@ -38,7 +39,10 @@ import {
   registerConnection,
   resolveStoreKey,
 } from "./connection.js";
-import type { PhenylReduxSyncEvents } from "./connection.js";
+import type {
+  PhenylReduxSyncEvents,
+  PhenylReduxTransactions,
+} from "./connection.js";
 
 // Moved to @phenylene/sync-client with the sync engine; re-exported from this module
 // path, where they were defined before.
@@ -111,7 +115,8 @@ export function createMiddleware<TM extends GeneralTypeMap>(
     const connection = new PhenylReduxConnection(
       storeKey,
       handler,
-      handler.syncEvents
+      handler.syncEvents,
+      handler.transactions
     );
     return <EN extends EntityNameOf<TM>, UN extends UserEntityNameOf<TM>>(
       action: ActionWithTypeMap<TM, EN, UN>
@@ -136,6 +141,9 @@ export function createMiddleware<TM extends GeneralTypeMap>(
 
         case "phenyl/commit":
           return handler.commit(action);
+
+        case "phenyl/commitBatch":
+          return handler.commitBatch(action);
 
         case "phenyl/push":
           return handler.push(action);
@@ -297,6 +305,19 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
   }
 
   /**
+   * The engine's operation id generator and lineage marks, for the
+   * Redux-backed client's `transaction` (ADR-0020).
+   */
+  get transactions(): PhenylReduxTransactions {
+    const engine = this.engine;
+    return {
+      createOperationId: () => engine.createOperationId(),
+      session: () => engine.transactionSession(),
+      lineageOf: (entityName, id) => engine.lineageOf(entityName, id),
+    };
+  }
+
+  /**
    * Invoke reducer 1: Assign operation(s) to state.
    */
   assignToState(...ops: GeneralUpdateOperation[]): Promise<AnyAction> {
@@ -326,6 +347,14 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
   commit<EN extends EntityNameOf<TM>>(action: CommitAction<EN>) {
     return this.engine.commit(action.payload);
+  }
+
+  /**
+   * A local transaction's batch (ADR-0020): one `phenyl/assign` with every
+   * commit, or none (rejects with `TransactionAbortedError`).
+   */
+  commitBatch<EN extends EntityNameOf<TM>>(action: CommitBatchAction<EN>) {
+    return this.engine.commitBatch(action.payload);
   }
 
   /** With nothing to push, the action is forwarded to `next`. */

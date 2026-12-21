@@ -23,6 +23,7 @@ import {
   keepLocal,
   resumePendingPushes,
   retryPush,
+  runTransaction,
 } from "@phenylene/sync-client";
 import type {
   DevtoolsEvent,
@@ -35,6 +36,9 @@ import type {
   Store,
   SyncConflict,
   SyncEvent,
+  Transaction,
+  TransactionOptions,
+  TransactionResult,
 } from "@phenylene/sync-client";
 import { ActionCreator } from "./action-creator.js";
 import {
@@ -253,6 +257,27 @@ export class ReduxPhenylClient<
     payload: PushAndCommitActionPayloadOf<TM, EN>
   ): Promise<void> {
     return this.run(this.actions.pushAndCommit(payload));
+  }
+
+  /**
+   * See `PhenylClient.transaction` (ADR-0020): the batch is dispatched as
+   * one `phenyl/commitBatch`, which the middleware writes as one
+   * `phenyl/assign`. Rejects before running `fn` with a middleware of an
+   * older `@phenylene/redux` (which would drop the batch).
+   */
+  transaction<R>(
+    fn: (tx: Transaction<TM>) => R | PromiseLike<R>,
+    options?: TransactionOptions
+  ): Promise<TransactionResult<TM, R>> {
+    return runTransaction<TM, R>(
+      {
+        getState: () => this.getState(),
+        transactionSupport: () => this.connection.transactions,
+        commitBatch: (payload) => this.run(this.actions.commitBatch(payload)),
+      },
+      fn,
+      options
+    );
   }
 
   /** `push` with the outcome of the push (see `PhenylClient.pushWithOutcome`). */

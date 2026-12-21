@@ -4,6 +4,7 @@ import type {
   DevtoolsSnapshot,
   SyncConflict,
   SyncEvent,
+  TransactionSupport,
 } from "@phenylene/sync-client";
 
 /**
@@ -26,6 +27,14 @@ export interface PhenylReduxSyncEvents {
   onDevtoolsEvent?(listener: (event: DevtoolsEvent) => void): () => void;
   getDevtoolsSnapshot?(): DevtoolsSnapshot;
 }
+
+/**
+ * What the Redux-backed client's `transaction` needs of the middleware's
+ * engine (ADR-0020): its operation id generator and lineage marks. Absent
+ * from the connection of an older `@phenylene/redux`, whose middleware does
+ * not handle `phenyl/commitBatch`.
+ */
+export type PhenylReduxTransactions = TransactionSupport;
 
 /**
  * The type of the internal action with which `createReduxPhenylClient`
@@ -159,6 +168,8 @@ export interface PhenylReduxConnectionLike {
   takeOutcome(tag: string): OperationOutcome;
   /** See `PhenylReduxSyncEvents` (absent in older copies). */
   readonly syncEvents?: PhenylReduxSyncEvents;
+  /** See `PhenylReduxTransactions` (absent in older copies). */
+  readonly transactions?: PhenylReduxTransactions;
 }
 
 /** Whether `value` is a `PhenylReduxConnection` (of any copy of `@phenylene/redux`). */
@@ -190,7 +201,8 @@ export class PhenylReduxConnection implements PhenylReduxConnectionLike {
       trackOutcome(tag: string): void;
       takeOutcome(tag: string): OperationOutcome;
     },
-    readonly syncEvents?: PhenylReduxSyncEvents
+    readonly syncEvents?: PhenylReduxSyncEvents,
+    readonly transactions?: PhenylReduxTransactions
   ) {}
 
   trackOutcome(tag: string): void {
