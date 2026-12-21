@@ -82,7 +82,9 @@ Both use the same React context.
 
 `useTransaction((tx, ...args) => ..., options?)` returns `[run, state]` like `useCommand`: `run(...args)` runs
 `client.transaction((tx) => fn(tx, ...args), options)` and resolves with `{ ok: true, data: { value, commits, entities } }`, or
-`{ ok: false, error }` when nothing was applied (never rejects). The commits are applied in one write, so a component subscribed to
+`{ ok: false, error }` (never rejects). `ok: false` means nothing was applied, **except** for a `TransactionWriteError` with `applied: true`
+(the store's writer threw after the batch landed, e.g. a throwing Redux subscriber): check `isTransactionWriteError(error) && error.applied`
+before retrying, or the commits are applied twice. The commits are applied in one write, so a component subscribed to
 several of the entities re-renders once and never sees part of the batch. Nothing is pushed (use `usePush` per entity), and there
 is no atomicity on the server. A client without `transaction()` (a minimal `PhenylReactClient`) gives `{ ok: false }`.
 

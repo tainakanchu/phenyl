@@ -27,8 +27,11 @@ export interface PhenylTransactionClient<TM extends GeneralTypeMap> {
  *
  * `run(...args)` runs `client.transaction((tx) => fn(tx, ...args), options)`
  * and resolves with `{ ok: true, data: { value, commits, entities } }`, or
- * `{ ok: false, error }` when nothing was applied (`fn` threw, the batch
- * was refused) or the client has no `transaction`; it never rejects. The
+ * `{ ok: false, error }`; it never rejects. `ok: false` means nothing was
+ * applied (`fn` threw, the batch was refused, the client has no
+ * `transaction`), except for a `TransactionWriteError` whose `applied` is
+ * `true`: the writer threw after the batch landed (e.g. a throwing Redux
+ * subscriber), so do not retry it. The
  * commits are applied in one write, so subscribed components re-render
  * once and never see part of the batch. Nothing is pushed (ADR-0020).
  * `fn` and `options` are read at each call (the latest render's).
