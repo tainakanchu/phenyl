@@ -7,7 +7,7 @@ Why don't you make Phenyl better with your issue reports and pull requests? We'r
 - questions
 
 Currently, you can post any types of issues.
-Please check [Issue tracker](https://github.com/phenyl-js/phenyl/issues) first to make sure your issue hasn't already been reported.
+Please check [Issue tracker](https://github.com/tainakanchu/phenyl/issues) first to make sure your issue hasn't already been reported.
 
 # Development
 ## Preparing environment for development

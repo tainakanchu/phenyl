@@ -17,6 +17,6 @@
     "@phenylene/standards": "^5.0.0"
   },
   "author": "Shin Suzuki <shinout310@gmail.com>",
-  "repository": "https://github.com/phenyl-js/phenyl/tree/master/examples/express",
+  "repository": "https://github.com/tainakanchu/phenyl/tree/HEAD/examples/express",
   "license": "Apache License 2.0"
 }

@@ -1,4 +1,4 @@
-# Phenyl - State Synchronization over Environments [![CircleCI](https://circleci.com/gh/phenyl/phenyl.svg?style=shield&circle-token=e5b0170cf6df4acd73f13c66cc37e0cb1a56948c)](https://circleci.com/gh/phenyl/phenyl)
+# Phenyl - State Synchronization over Environments [![CI](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml/badge.svg)](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml)
 **WORK IN PROGRESS**
 
 Phenyl is a **series of JavaScript libraries** for both client-side and server-side, which focuses on **State Synchronization over Environments(SSoE)**.
