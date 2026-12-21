@@ -283,31 +283,59 @@ its entities or for **none**. Nothing here is implemented; the local API above r
 - **Executor.** `pushBatch` is split into per-entity `push` request data for `authorize`, `normalize` and `validate`
   of each entity's definition (so `standards`' password encryption of push operations, D46–D48, and every
   application hook run per entity as today). Any refusal refuses the whole batch (`notApplied`) before anything is
-  written. Custom definitions see ordinary `push` request data; a definition that wraps `execution` cannot see the
-  batch, which is a documented limitation.
-- **Locks.** The per-entity `_PhenylMeta.locked` lock of `central-state` is kept (other clients still push per entity
-  concurrently) and taken for every entity of the batch **in sorted (entityName, id) order**, so two batches over
-  overlapping entities cannot deadlock; a lock timeout on any entity releases the ones held and answers `notApplied`.
-- **MongoDB (driver 7).** With a `DbClient` that offers an optional new capability `runInTransaction(fn)`, the writes of
-  every entity run in one `session.withTransaction` (multi-document transaction). This needs a replica set (or
-  sharded cluster): the Nix test setup already starts a single-node replica set (`modules/mongodb/test/scripts/
-  init-mongodb.sh`, `--replSet`), but an external `MONGODB_URL` or a production standalone may not have one, so the
-  capability must be detected at run time (`hello.setName` / a failing `startTransaction`) and `pushBatch` refused
-  (`notApplied`) without it, never silently degraded. Transient transaction errors are retried by
-  `withTransaction`; an error at commit with `UnknownTransactionCommitResult` marks the batch `unknown`.
+  written. A definition that wraps `execution` (or otherwise replaces how its push is run) would be skipped by a
+  batched write, which could break what the wrapper guarantees (auditing, side writes, extra checks): a batch that
+  contains such an entity is **refused** (`notApplied`, a recognizable "not batchable" error), not run without it.
+- **Size cap.** A batch has at most a fixed number of entities and of operations in total (configurable, e.g. 100
+  entities / 1,000 operations), refused as `notApplied` beyond it, and the client refuses a larger atomic push
+  before sending. MongoDB transactions are bounded in time (`transactionLifetimeLimitSeconds`, 60 s by default) and
+  hold their writes' locks until commit; an unbounded batch would stall the single-entity pushes of the same entities.
+- **MongoDB (driver 7).** A `DbClient` may offer an optional capability, e.g. `withTransaction(fn: (db: DbClient) =>
+  Promise<T>)`, where the `DbClient` given to `fn` is bound to the driver's `ClientSession`: the session has to be
+  threaded through every `DbClient` call the push makes (`updateAndGet`, `updateById`, `replaceOne`, `get`), which today
+  have no session parameter, so the binding is the main change of `@phenylene/mongodb`. The capability uses
+  `session.withTransaction` with `readConcern: "snapshot"` and **`writeConcern: { w: "majority" }`**: with `w: 1` an
+  acknowledged batch can be rolled back by a failover, after the client recorded it as confirmed.
+  - `withTransaction` **re-runs its callback** on transient errors (`TransientTransactionError`, write conflicts with
+    concurrent pushes). The callback must therefore be idempotent: it re-reads the entities (and their locks) through
+    the session on every run, recomputes the versioning and deduplication plans from what it read, and has no side
+    effect outside the transaction (no VersionDiff publishing, no in-memory state). The executor's normalization
+    (password encryption) runs once, before the callback, on the request data.
+  - Locks. Inside a transaction, the `_PhenylMeta.locked` lock of every entity (taken in sorted (entityName, id)
+    order, so two batches over overlapping entities cannot deadlock) is taken and released by writes of the same
+    transaction: concurrent single-entity pushes that hold it make the batch's filtered update fail (retried with the
+    existing backoff, then `notApplied`), and once committed no lock is left. If the commit fails with
+    `UnknownTransactionCommitResult` (retried by the driver, then reported), either the whole transaction committed
+    (locks set and released together) or none of it did (the locks were never visible), so no lock can be left held;
+    the batch is answered `unknown`.
+  - Standalone servers have no transactions. `startTransaction` is client-side only (it sends nothing), so it cannot
+    detect them: the capability is decided from the server's `hello` response at connection (`setName` present: a
+    replica set; `msg: "isdbgrid"`: a mongos) and re-checked when the topology changes; without it, `pushBatch` is
+    refused (`notApplied`), never silently degraded. The Nix test setup already starts a single-node replica set
+    (`modules/mongodb/test/scripts/init-mongodb.sh`, `--replSet`), but an external `MONGODB_URL` may be a standalone.
 - **memory-db.** The equivalent is copy-on-write of the touched entities: the batch works on copies and swaps them in at
   the end, without an await between the swaps; an error before the swap writes nothing.
-- **DbClients without the capability.** Today's manual rollback (`rollBack` restores the locked snapshot) per entity in
-  reverse order. This is all-or-nothing only while the process does not crash between two entities; a failed rollback
-  marks the whole batch `unknown`. Whether to accept that, or to refuse `pushBatch` on such DbClients, is the main open
-  decision.
+- **DbClients without the capability.** Today's manual rollback (`rollBack` restores the locked snapshot) is
+  all-or-nothing only while the process does not crash between two entities, and a failed rollback can leave locks held
+  (there is no stale-lock recovery today). Recommended: refuse `pushBatch` on such DbClients rather than offer a weaker
+  guarantee under the same name.
 - **Versioning (D12).** Unchanged per entity: each operation is still one version, and the result's `prevVersionId`
   keeps D12's intermediate value. The batch adds no cross-entity version.
-- **Deduplication (ADR-0012).** Per entity, on the locked snapshot, as today (`planDeduplicatedPush`). A batch resent
-  after an unknown result is deduplicated entity by entity; since the batch was all-or-nothing, either every entity
-  reports its ids as duplicates or none does. A mix means the first attempt was not atomic and is reported as
-  `unknown`.
-- **VersionDiffs** are published per entity after the batch is committed, as for single pushes.
+- **Deduplication (ADR-0012).** Per entity and independently, on the snapshot read in the transaction, as today
+  (`planDeduplicatedPush`): each entity's sub-push skips its already-applied prefix and the batch applies **the rest of
+  every entity together, or nothing**. Atomicity is a property of each request's own writes, not of the history: a mix
+  of entities reporting duplicates and entities applying their operations is legitimate and is not an error. It arises
+  from ADR-0012's window (only the latest 100 versions keep their ids), from `resolveUnknown` on one entity, from
+  `resume` pushing per entity after a restart, and from commits appended between two attempts. The server cannot tell
+  these apart from anything else, so it reports each entity's `appliedOperationIds` / `duplicateOperationIds` and draws
+  no conclusion. A sub-push that cannot be deduplicated (`refuse`) refuses the whole batch with ADR-0012's mark
+  (`unknown`: it is no proof that the earlier operations were not applied), writing nothing.
+- **Reads are not atomic.** Only the write is. VersionDiffs are published per entity after the commit, and pulls stay per
+  entity, so another client can observe one entity of the batch updated and another not yet (a pull of A after the
+  commit and of B before it, or VersionDiffs delivered in turn). An application that needs a consistent view of several
+  entities must read them together (a query) or tolerate the intermediate view.
+- **VersionDiffs** are published per entity after the batch is committed, as for single pushes, never from inside the
+  (re-runnable) transaction callback.
 
 ### Client side
 
@@ -329,9 +357,11 @@ its entities or for **none**. Nothing here is implemented; the local API above r
 
 ### Risks and size
 
-- Risks: MongoDB deployments without a replica set; partial application on DbClients without transactions; lock
-  ordering bugs (deadlocks, starvation of single-entity pushes); `unknown` now spanning several entities; definitions
-  that wrap `execution` cannot see the batch; the HTTP and Lambda front ends must route and mark the new method
+- Risks: MongoDB deployments without a replica set (refused, so atomic push is unavailable there); threading a session
+  through `DbClient` (every call of the push path, and third-party DbClients); a non-idempotent transaction callback
+  re-run by `withTransaction`; lock ordering and contention with single-entity pushes (bounded by the size cap);
+  `unknown` now spanning several entities; entities with a wrapped `execution` cannot be batched; readers can still
+  observe a batch half-way (reads are per entity); the HTTP and Lambda front ends must route and mark the new method
   correctly; the grouping does not survive a restart.
 - Rough size: server (executor split, central-state `pushBatch`, Mongo / memory-db capability, HTTP routing) about
   1,500–2,000 lines with tests; client (multi-key queue, batch settle, unknown blocks across entities, outcomes,
