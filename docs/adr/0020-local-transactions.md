@@ -1,0 +1,320 @@
+# ADR-0020: Local transactions (batched commits with all-or-nothing local application)
+
+- Status: Accepted (local transactions); Proposed (server-side atomic push, follow-up)
+- Date: 2026-12-21
+- Related: ADR-0002 (pure sync core), ADR-0007 (operation IDs in LocalState), ADR-0008 (the engine writes sp2 operations),
+  ADR-0009 (unknown push results), ADR-0011 (Redux-backed client), ADR-0012 (operation IDs on the wire, deduplication),
+  ADR-0014 (persistence), ADR-0015 (conflicts), ADR-0016 (devtools)
+
+## Context
+
+Applications often change several entities (or one entity several times) for one user action: e.g. move an item from one
+list to another, or update an order and its lines. Today each `commit` is its own write:
+
+- each `commit` is one `writer.apply` (one `phenyl/assign` in Redux, one `LocalStore` notification), so N commits notify
+  subscribers N times. React batches synchronous updates in event handlers, but a `useSyncExternalStore` subscriber outside
+  React, a Redux subscriber, the persistence saver (ADR-0014) and Redux DevTools all see the N-1 intermediate states;
+- when the third of three commits fails (the entity is not followed, or sp2 throws on the operation), the first two are
+  already applied. The application has to undo them by hand (`LocalStateUpdater.revert` is unsafe while a push is in
+  flight, `docs/synchronization.md`).
+
+The maintainers asked for a client-side "transaction": a **local batch with rollback**. Several commits, possibly on several
+entities, are applied to the LocalState together (one state update, one notification), or not at all. No server or wire
+change. A server-side atomic push (the server applies all the entities' commits or none) is a possible follow-up and is
+designed, but not decided, in the last section.
+
+What the code gives us (read for this ADR):
+
+- `SyncEngine.commit` is `writer.apply([commitWithId(state, payload, id)])`: a `$push` of the operation and its id
+  (`commitIds`, ADR-0007) and a `$set` of `head`, computed from the state read in the same synchronous stretch (the engine's
+  rule: no await between reading the state and the write). `commit` is not queued: it is allowed while a push of the
+  entity is in flight or blocked as unknown (ADR-0009); sync-core keeps the sent prefix (`sent`, `inFlight.commitCount`)
+  apart from commits appended later.
+- `writer.apply(ops)` is one `update(state, ...ops)` (sp2 applies the operations in order) both in `createLocalStore` and in
+  the Redux reducer (`phenyl/assign`, ADR-0008). `createLocalStore` notifies once per `apply`.
+- `Lineages` (lineage.ts): a generation per entity (renewed by follow / unfollow / delete / session user replacement) and
+  an epoch (renewed by logout / reset). `generationOf` is `"<epoch>:<generation>"`.
+- The persistence saver (ADR-0014) subscribes to the store and saves `toPersistedState(getState())`, throttled; every
+  save is the whole durable state of one moment.
+- Redux: every write of the engine is a `phenyl/assign`; the Redux-backed client reaches the middleware's engine only
+  through the connection (ADR-0011), whose members are optional so that older middleware copies are detected.
+
+## Decision
+
+### 1. API
+
+#### `@phenylene/sync-client`
+
+```ts
+const result = await client.transaction((tx) => {
+  const from = tx.get("list", "a");            // the in-transaction view (head + this transaction's commits)
+  tx.commit({ entityName: "list", id: "a", operation: { $pull: { items: { $eq: itemId } } } });
+  tx.commit({ entityName: "list", id: "b", operation: { $push: { items: itemId } } });
+  return from?.items.length;                   // the callback's value
+});
+result.value;     // what the callback returned
+result.commits;   // [{ entityName, id, operationId }, ...] in commit order
+result.entities;  // the distinct entities committed to, in first-commit order (e.g. to push them)
+```
+
+- `transaction<R>(fn: (tx: Transaction<TM>) => R | Promise<R>, options?: TransactionOptions): Promise<TransactionResult<R>>`.
+  A callback, not a builder: the callback can read the in-transaction view between commits and decide what to commit
+  next (a builder that only collects payloads is the same as the data-level primitive below, which Redux exposes as an
+  action). Sync and async callbacks are both accepted (see §2 for what an await inside the callback means). A
+  synchronous callback is applied before `transaction` returns, as `commit` is applied before it returns.
+- `tx.commit(payload)` takes the same `CommitActionPayload` as `client.commit`, with `entityName` checked against the
+  TypeMap, and returns the operation id of the commit (ADR-0007). It is validated on the spot against the
+  in-transaction view: an entity that is not followed, or an sp2 operation that throws, throws from `tx.commit` and
+  records nothing (the callback may catch it and go on).
+- `tx.get(entityName, id)` returns the in-transaction head (`ResponseEntityOf<TM, EN> | undefined`): the entity's current
+  head with this transaction's commits applied. It reads the store at each call: it does not freeze a snapshot.
+- `tx` is closed once the callback has settled: `tx.commit` / `tx.get` then throw (a `tx` leaked to a timer cannot add
+  commits to a transaction that has already been applied or abandoned).
+- `TransactionOptions = { push?: "none" }`. Only `"none"` (the default: nothing is pushed) is accepted now. The option is
+  reserved for the follow-up: `"perEntity"` (push each entity after the batch, as `resume` does) and `"atomic"` (the
+  server-side atomic push below). Any other value rejects with a `RangeError` before the callback runs, so adding values
+  later is not a behaviour change for valid calls.
+- **No nesting.** `tx` has no `transaction` method. A `client.transaction` called inside a callback is another,
+  independent transaction (applied when its own callback ends, possibly before the outer one); `client.commit` inside a
+  callback is an ordinary commit, applied immediately. Flattening would need to know which transaction is "current",
+  which JavaScript cannot tell across awaits (no async context), so it is not attempted; rejecting nested calls has the
+  same problem. Documented instead.
+- An empty transaction (no commit) writes nothing and resolves with empty `commits`.
+
+#### Data-level primitive: `SyncEngine.commitBatch`
+
+`client.transaction` is sugar over one engine operation that takes the batch as data (Operations as Data):
+
+```ts
+engine.commitBatch({
+  commits: [{ entityName, id, operation, operationId? }, ...],
+  lineage?: { session: number; entities: { entityName; id; generation }[] },
+}): Promise<W>
+```
+
+It plans and writes the batch in one synchronous stretch (§4). `lineage` is the guard of §3: the transaction captured the
+session (epoch) when it started and the generation of each entity when it first touched it. Without `lineage` (an
+application dispatching the Redux action itself), only the state at the time of the call is checked, which is
+sufficient because nothing was computed earlier.
+
+#### `@phenylene/redux`
+
+- A new request action `phenyl/commitBatch` (`CommitBatchAction`, `actions.commitBatch(payload)`), whose payload is the
+  `commitBatch` payload above: strings, numbers and sp2 operations only, so it is serializable and visible to middleware
+  before phenyl and Redux DevTools like the other request actions. The middleware handles it with `engine.commitBatch`,
+  whose single write is **one existing `phenyl/assign`** with all the operations. The reducer is unchanged and no new
+  write action exists: reducers, redux-persist and everything after the middleware see one `phenyl/assign`.
+- `ReduxPhenylClient.transaction(fn, options)`: the same API as `PhenylClient.transaction` (one implementation,
+  `runTransaction` of `@phenylene/sync-client`, shared by both clients). The callback's view reads the Redux state. The
+  lineage marks and operation ids come from the middleware's engine through a new **optional** connection member
+  (`transactions`: `createOperationId`, `session`, `lineageOf`).
+- With a middleware of an older `@phenylene/redux` (no `transactions` member) `transaction` rejects before the callback
+  runs: an older middleware would pass `phenyl/commitBatch` to `next`, where no reducer handles it, so the batch would be
+  silently dropped. An application dispatching `phenyl/commitBatch` itself to an older middleware gets that silent drop;
+  this is documented.
+
+#### `@phenylene/react`
+
+- `useTransaction(fn, options?)` returns `[run, state]` exactly like `useCommand`: `run(...args)` runs
+  `client.transaction((tx) => fn(tx, ...args), options)` and resolves with `CommandResult<TransactionResult<R>>`
+  (never rejects). The client type parameter `C` of the hooks is used: `PhenylReactClient` is **not** widened (a client
+  without `transaction` still satisfies it; `useTransaction` on such a client resolves `{ ok: false }`).
+- `createPhenylHooks` adds `useTransaction` typed with the TypeMap.
+
+### 2. Semantics
+
+- **When.** The batch is applied **exactly once, when the callback has settled** (returned, or its promise fulfilled).
+  Nothing is written before. The commits recorded by `tx.commit` are *intents* (entity, operation, operation id); the
+  sp2 operations written to the LocalState are planned again from the state at the end, so an await inside the callback
+  never writes a `head` computed before it (a pull or VersionDiff applied meanwhile is kept: the result is the same as N
+  `commit` calls made at the end of the callback).
+- **Failure** (nothing is applied, the state keeps its reference, no listener is called, nothing is persisted):
+  - the callback throws or its promise rejects: `transaction` rejects with that error;
+  - a commit fails validation at the end (the entity was unfollowed meanwhile, or sp2 now throws on the operation):
+    rejects with `TransactionAbortedError` (`reason: "invalid"`);
+  - the lineage guard fails (§3): rejects with `TransactionAbortedError` (`reason: "lineage"`);
+  - the writer throws (§4): rejects with `TransactionWriteError`, whose `applied` tells whether the write landed.
+- **Push.** Not automatic. A transaction is a batch of `commit`s, and `commit` never pushes. The application pushes the
+  `result.entities` (`client.push` per entity, or `resume()`), or keeps working offline. The reserved `push` option is the
+  place for an automatic push later.
+- **Equivalence (the test oracle).** A transaction that succeeds leaves the LocalState deep-equal to the N `commit` calls
+  made at the time it is applied, with the same operation ids, in one write and one notification. Everything the engine
+  does with commits afterwards (push, pull, rebase, conflicts) is unchanged, because the result *is* N ordinary commits.
+
+### 3. Interaction with network operations on the same entities
+
+- **Push in flight.** Allowed, as for `commit`: the commits are appended after the commits being sent. The push's `sent`
+  prefix and `inFlight.commitCount` are untouched; sync-core removes the sent ones by id when the response arrives and
+  keeps the transaction's commits, rebased on the new origin. Not queued: a transaction never waits for the network.
+- **Operation ids.** One per commit, generated by the engine's `createOperationId` when `tx.commit` is called (returned
+  to the caller, listed in `result.commits`), validated at the end (unique in the batch, not already among the entity's
+  `commitIds`). The ids are ordinary trusted ids: they are sent with pushes and deduplicated as any other (ADR-0012).
+- **Lineage / epoch.** The transaction captures the session (epoch) when it starts and `generationOf` of each entity the
+  first time `tx.commit` or `tx.get` touches it. At the end, a different epoch (logout or reset meanwhile) or a different
+  generation of a touched entity (followed again, unfollowed, deleted, user replaced by setSession / login) aborts the
+  whole transaction (`reason: "lineage"`): its commits were based on a LocalState that no longer exists, and applying
+  them to the new one could, for example, commit a previous user's changes into the next user's session.
+- **Unknown push blocks (ADR-0009).** Not a reason to abort: `commit` is allowed on a blocked entity, and so is a
+  transaction. The block keeps refusing pushes of the entity, exactly as for ordinary commits.
+- **Conflicts (ADR-0015).** Untouched. A transaction neither creates nor clears conflicts; the conflicts of an entity
+  are about its pushes and pulls, which the transaction does not change.
+
+### 4. State-level atomicity, persistence, devtools
+
+- **One write.** `commitBatch` plans every commit against a scratch state (`update(scratch, op)` after each: two commits
+  on the same entity each see the head left by the previous one) and then calls `writer.apply(allOps)` **once**:
+  `createLocalStore` notifies once, Redux dispatches one `phenyl/assign`, and `update(state, ...ops)` applies the same
+  operations in the same order as the scratch planning did. If planning fails, `writer.apply` is not called.
+- **Writer exceptions.** A Redux subscriber that throws makes `dispatch` throw after the reducer ran (the engine's
+  existing rule, `SyncEngine` comment). The transaction tells the two cases apart by the write's own effect: whether
+  the batch's operation ids are in the entities' `commitIds` afterwards. It rejects with `TransactionWriteError`
+  (`applied`, `cause`, `commits`), so that an application never retries an applied batch by committing it again.
+  `createLocalStore` never throws for its listeners.
+- **Persistence.** Unchanged. A snapshot is `toPersistedState(getState())` of one moment, and the state never holds a
+  half-applied batch, so no snapshot can hold one: a crash before the save keeps the previous snapshot (no commit of
+  the batch), after it the new one (all of them). The save itself is atomic only as far as the storage adapter's
+  `save` is (ADR-0014; unchanged).
+- **Devtools.** One new event `{ type: "transaction", phase: "applied" | "aborted", commits, reason?, error?, data? }`
+  per `commitBatch` (the operations only under `data`, dropped by the recorder unless `includeData`). The callback's own
+  errors happen outside the engine and emit nothing (no batch reached the engine).
+
+### 5. What is NOT covered
+
+- **No atomicity on the server.** Pushes stay per entity, on the per-entity queue. After a transaction's entities are
+  pushed, one entity may be accepted and another rejected (unauthorized, invalid, conflicting, timed out). The
+  application sees what it sees for any push: the push outcome (`pushWithOutcome`, `usePush`), `state.error`, the
+  conflicts (`samePath`, `unauthorized`, `invalid`, `unknown`, ADR-0015), and the server's `writeResult` marks
+  (`notApplied` / `unknown`, ADR-0009). The transaction's commits on the rejected entity stay local, as any rejected
+  commit does, and the resolutions of ADR-0015 apply (`discardLocal`, `keepLocal`, `retryPush`).
+- **No "local rollback" helper** to remove a transaction's still-unpushed commits after the fact. Decided against for
+  now: removing commits from the middle of an entity's list while a push of it is in flight, or after a push of unknown
+  result, is the unsafe `revert` case (`docs/synchronization.md`); a helper that is safe only when nothing has been sent
+  would refuse in exactly the cases where an application would want it; and the entity-level exit already exists
+  (`discardLocal`, which takes the server's state). An application that wants to undo its own change commits the
+  inverse operation. It can be added later from `result.commits` (the ids identify the commits) without changing this
+  API.
+- No isolation from other writers: commits made by other code while an async callback awaits are not seen as
+  conflicts; they are simply before the transaction's commits.
+- No nesting (§1), no automatic push (§2), and the transaction does not survive a restart while its callback runs (nothing
+  was written yet).
+
+### 6. Compatibility
+
+Additions only. New: `PhenylClient.transaction`, `SyncEngine.commitBatch`, `runTransaction` and the transaction types and
+errors of `@phenylene/sync-client`; `CommitBatchAction` in `@phenylene/interfaces`; `phenyl/commitBatch`,
+`actions.commitBatch`, `ReduxPhenylClient.transaction` and the optional `transactions` connection member of
+`@phenylene/redux`; `useTransaction` of `@phenylene/react`; the `transaction` devtools event. No existing call changes
+behaviour, the LocalState format and the persisted format are unchanged, and the wire is unchanged.
+
+Two unions widen: `ActionWithTypeMap` / `GeneralAction` (a new action type) and `DevtoolsEvent` (a new event type). Code
+that switches over them exhaustively (`never` checks) gets a type error; at run time an unknown action or event is
+ignored as before. This is the same kind of addition as `phenyl/resolveUnknown` (ADR-0009) and the devtools events
+(ADR-0016), and is listed in `migration.md`.
+
+### 7. Test plan
+
+- **Unit (sync-client):** one write and one notification for N commits on several entities and on the same entity;
+  callback throw / reject, failing `tx.commit` (caught and not caught), end-of-callback validation failure, and lineage
+  aborts leave the same state reference and notify nobody; closed `tx`; empty transaction; operation ids returned,
+  unique and present in `commitIds`; reserved `push` values; nested transactions are independent.
+- **Property-based (fast-check, real in-memory server with controlled delivery):** random interleavings of
+  transactions (sync and async, with awaits in the callback) with pushes in flight, pull responses, VersionDiffs, follow
+  again, unfollow, logout and reset. Oracle: after each successful transaction, the state equals the N-commit result
+  computed on the state just before it; an aborted transaction leaves the state reference unchanged; a transaction
+  whose epoch or touched generation changed never applies; at the end, after delivering everything and pushing, the
+  server state equals a reference run of plain commits (no commit lost or applied twice).
+- **Redux parity:** the same scenarios through the Redux-backed client end in the same normalized state; exactly one
+  `phenyl/assign` is dispatched per transaction; an older middleware (no `transactions`) rejects.
+- **React:** a component subscribed to two entities renders once for a transaction over both, against a control run
+  of two plain commits outside React's batching (which renders twice).
+- **Persistence:** the saver sees one change per transaction; a "crash" (snapshot taken) at every listener call never
+  observes part of a batch.
+- **Devtools:** one `transaction` event per batch, `aborted` with its reason, operations only under `data`.
+- **Types:** `tx.commit` rejects an entity name outside the TypeMap; `tx.get` returns the TypeMap's entity type;
+  `result.value` has the callback's type.
+
+## Server-side atomic push of a transaction (follow-up; proposed, not implemented)
+
+This section designs, for a later decision, a push of a transaction's commits that the server applies for **all** of
+its entities or for **none**. Nothing here is implemented; the local API above reserves `push: "atomic"` for it.
+
+### Wire shape (additions only)
+
+- A new request method `pushBatch` (HTTP: `POST /api/pushBatch`), payload
+  `{ pushes: PushCommand[] }`: one `PushCommand` per entity (`entityName`, `id`, `versionId` = the base, `operations`,
+  `operationIds` per ADR-0012), at most one per entity, plus the existing `sessionId`.
+- Result `{ results: PushCommandResult[] }` in the same order (each exactly what `push` returns today, including
+  `appliedOperationIds` / `duplicateOperationIds`).
+- Errors: one error for the whole batch, marked `writeResult: "notApplied"` (nothing written) or `"unknown"`, with the
+  failing entity in `detail` (`{ entityName, id }`) when one entity caused it.
+- Old servers: `assertValidRequestData` throws "Invalid method name." for an unknown method, and `PhenylRestApi` answers
+  it as `notApplied` (verified in `utils/src/request-assertion.ts` / `rest-api/src/phenyl-rest-api.ts`). The HTTP front
+  ends (`http-rules` decode, express / lambda adapters) must be checked to keep that mark for an unknown path; the client
+  takes a `notApplied` answer to `pushBatch` as "not supported or refused" and never as applied.
+
+### Server implementation
+
+- **Executor.** `pushBatch` is split into per-entity `push` request data for `authorize`, `normalize` and `validate`
+  of each entity's definition (so `standards`' password encryption of push operations, D46–D48, and every
+  application hook run per entity as today). Any refusal refuses the whole batch (`notApplied`) before anything is
+  written. Custom definitions see ordinary `push` request data; a definition that wraps `execution` cannot see the
+  batch, which is a documented limitation.
+- **Locks.** The per-entity `_PhenylMeta.locked` lock of `central-state` is kept (other clients still push per entity
+  concurrently) and taken for every entity of the batch **in sorted (entityName, id) order**, so two batches over
+  overlapping entities cannot deadlock; a lock timeout on any entity releases the ones held and answers `notApplied`.
+- **MongoDB (driver 7).** With a `DbClient` that offers an optional new capability `runInTransaction(fn)`, the writes of
+  every entity run in one `session.withTransaction` (multi-document transaction). This needs a replica set (or
+  sharded cluster): the Nix test setup already starts a single-node replica set (`modules/mongodb/test/scripts/
+  init-mongodb.sh`, `--replSet`), but an external `MONGODB_URL` or a production standalone may not have one, so the
+  capability must be detected at run time (`hello.setName` / a failing `startTransaction`) and `pushBatch` refused
+  (`notApplied`) without it, never silently degraded. Transient transaction errors are retried by
+  `withTransaction`; an error at commit with `UnknownTransactionCommitResult` marks the batch `unknown`.
+- **memory-db.** The equivalent is copy-on-write of the touched entities: the batch works on copies and swaps them in at
+  the end, without an await between the swaps; an error before the swap writes nothing.
+- **DbClients without the capability.** Today's manual rollback (`rollBack` restores the locked snapshot) per entity in
+  reverse order. This is all-or-nothing only while the process does not crash between two entities; a failed rollback
+  marks the whole batch `unknown`. Whether to accept that, or to refuse `pushBatch` on such DbClients, is the main open
+  decision.
+- **Versioning (D12).** Unchanged per entity: each operation is still one version, and the result's `prevVersionId`
+  keeps D12's intermediate value. The batch adds no cross-entity version.
+- **Deduplication (ADR-0012).** Per entity, on the locked snapshot, as today (`planDeduplicatedPush`). A batch resent
+  after an unknown result is deduplicated entity by entity; since the batch was all-or-nothing, either every entity
+  reports its ids as duplicates or none does. A mix means the first attempt was not atomic and is reported as
+  `unknown`.
+- **VersionDiffs** are published per entity after the batch is committed, as for single pushes.
+
+### Client side
+
+- **Queue.** The per-entity `KeyedQueue` needs a multi-key acquisition: the batch task starts when every entity's
+  queue is free, and holds all of them (keys acquired in sorted order, as on the server). Per-entity operations on those
+  entities wait for it.
+- **Settling.** A success applies each entity's `PushCommandResult` through the existing sync-core transitions, in one
+  write. `notApplied` keeps every entity's commits and records one error; `unknown` (timeout, unknown commit result)
+  registers an unknown block on **every** entity of the batch, resolved together (a pull of one entity proves nothing
+  about the others; a resend with ids, when the server deduplicates, resolves all of them). A stale result for one
+  entity is handled per entity (follow-up pull), since the server applied it.
+- **Lineage.** The batch is guarded like a transaction: an epoch change discards the whole response; a generation
+  change of one entity discards that entity's part only, as today (the server did apply it).
+- **Fallback.** No silent fallback to per-entity pushes: an application that asked for `"atomic"` gets `notApplied`
+  (with a recognizable "unsupported" error) and decides itself whether to push per entity.
+- **Restart.** The grouping of commits into a batch exists only in memory. After a restart, `resume` pushes per
+  entity. Keeping the grouping across restarts needs a new LocalState field (a persisted-format change, ADR-0014),
+  which is out of scope for a first version.
+
+### Risks and size
+
+- Risks: MongoDB deployments without a replica set; partial application on DbClients without transactions; lock
+  ordering bugs (deadlocks, starvation of single-entity pushes); `unknown` now spanning several entities; definitions
+  that wrap `execution` cannot see the batch; the HTTP and Lambda front ends must route and mark the new method
+  correctly; the grouping does not survive a restart.
+- Rough size: server (executor split, central-state `pushBatch`, Mongo / memory-db capability, HTTP routing) about
+  1,500–2,000 lines with tests; client (multi-key queue, batch settle, unknown blocks across entities, outcomes,
+  devtools) about 1,500 lines with tests; docs and migration. Several weeks of review-heavy work; the MongoDB part needs
+  the replica-set test matrix (6.0 / 7.0 / 8.0 / 8.3 shells).
+
+## Consequences
+
+- Applications get one-notification, all-or-nothing local writes over several entities with the operations still
+  being ordinary commits, so every sync rule (sync-core transitions, ids, dedup, conflicts, persistence) applies unchanged.
+- A transaction gives no guarantee about the server. The docs say so wherever transactions are introduced.
+- The server-side atomic push remains open; the local API does not need to change to add it.
