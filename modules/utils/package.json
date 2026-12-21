@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/utils",
   "version": "4.1.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "(Mostly internal) Utility functions shared by the Phenyl packages.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/utils"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/utils#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

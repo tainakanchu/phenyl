@@ -2,7 +2,15 @@
   "name": "@phenylene/api-explorer",
   "version": "4.2.0",
   "description": "Automatically renders API explorer pages like swagger",
-  "repository": "https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-api-explorer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/api-explorer"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/api-explorer#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

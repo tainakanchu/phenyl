@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/state",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "(Mostly internal) Reader and writer of the Phenyl entity state.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/state"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/state#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

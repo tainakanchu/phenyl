@@ -2,7 +2,15 @@
   "name": "@phenylene/sync-core",
   "version": "4.2.0",
   "description": "Framework-independent, pure state transitions for syncing entities with a Phenyl server.",
-  "repository": "phenyl-js/phenyl",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/sync-core"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/sync-core#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

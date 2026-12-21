@@ -2,7 +2,15 @@
   "name": "@phenylene/sync-client",
   "version": "4.2.0",
   "description": "Framework-independent sync engine that keeps a local state in sync with a Phenyl server.",
-  "repository": "phenyl-js/phenyl",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/client"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/client#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

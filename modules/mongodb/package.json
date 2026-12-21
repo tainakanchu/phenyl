@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/mongodb",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "MongoDB database client for Phenyl.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/mongodb"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/mongodb#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20.19.0"

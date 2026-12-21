@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/rest-api",
   "version": "4.1.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "Server-side request handling of Phenyl: the PhenylRestApi and its functional groups.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/rest-api"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/rest-api#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

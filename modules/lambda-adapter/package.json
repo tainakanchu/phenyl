@@ -2,7 +2,15 @@
   "name": "@phenylene/lambda-adapter",
   "version": "4.2.0",
   "description": "Adapter for AWS lambda",
-  "repository": "phenyl-js/phenyl",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/lambda-adapter"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/lambda-adapter#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

@@ -2,7 +2,15 @@
   "name": "@phenylene/express",
   "version": "4.2.0",
   "description": "Express middleware to use Phenyl in it.",
-  "repository": "phenyl-js/phenyl",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/express"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/express#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

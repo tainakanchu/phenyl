@@ -2,7 +2,15 @@
   "name": "@phenylene/devtools",
   "version": "4.2.0",
   "description": "Developer tools for @phenylene/sync-client: a recorder of sync events, a Redux DevTools bridge, a React hook and a web panel.",
-  "repository": "phenyl-js/phenyl",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/devtools"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/devtools#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/http-rules",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "(Mostly internal) Rules that translate HTTP requests and responses to and from Phenyl RequestData / ResponseData.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/http-rules"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/http-rules#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

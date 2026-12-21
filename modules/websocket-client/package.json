@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/websocket-client",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "WebSocket client that subscribes to entity updates from a Phenyl WebSocket server.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/websocket-client"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/websocket-client#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

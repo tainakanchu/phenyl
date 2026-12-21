@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/http-server",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "Minimal Node.js HTTP server that hosts a PhenylRestApi.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/http-server"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/http-server#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

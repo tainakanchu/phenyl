@@ -1,9 +1,17 @@
 {
   "name": "@phenylene/central-state",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
-  "license": "Apache License 2.0",
+  "description": "Database-independent base classes of the Phenyl entity and session clients, with versioning (used by memory-db and mongodb).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/central-state"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/central-state#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=20"
   },

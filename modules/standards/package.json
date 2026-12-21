@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/standards",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "Standard definitions for Phenyl, e.g. StandardUserDefinition for authentication and password handling.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/standards"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/standards#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

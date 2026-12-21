@@ -1,8 +1,16 @@
 {
   "name": "@phenylene/http-client",
   "version": "4.2.0",
-  "description": "",
-  "repository": "phenyl-js/phenyl",
+  "description": "HTTP client of a Phenyl REST API: entity reads and MongoDB-like update operations.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tainakanchu/phenyl.git",
+    "directory": "modules/http-client"
+  },
+  "homepage": "https://github.com/tainakanchu/phenyl/tree/HEAD/modules/http-client#readme",
+  "bugs": {
+    "url": "https://github.com/tainakanchu/phenyl/issues"
+  },
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"
