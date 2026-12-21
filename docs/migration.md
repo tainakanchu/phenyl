@@ -262,8 +262,9 @@ LocalState に **追加のみ** の変更が入る。wire（`PushCommand`）と 
 
 ### リリース時の注意
 
-- `@phenylene/sync-client` と `@phenylene/sync-core` は未公開のパッケージである。次に `@phenylene/redux` を公開するときは、
-  同じ公開でこの二つも公開する（`@phenylene/redux` が `workspace:^` で依存しているため）。全パッケージが Changesets の一つの `fixed` グループなので、
+- `@phenylene/redux` は `@phenylene/sync-client` に依存する（`@phenylene/sync-client` は `@phenylene/sync-core` に依存する）。5.0.0 では、
+  初めて公開する `@phenylene/sync-client` / `@phenylene/sync-core` を含むすべてのパッケージを同じ公開で 5.0.0 として出す（`@phenylene/*` は
+  すべて npm 上では新しいパッケージ。ADR-0019）。全パッケージが Changesets の一つの `fixed` グループなので、
   `pnpm release` は常に全パッケージを同じバージョンで公開する（ADR-0017、`docs/release.md`）。
 - 公開前に `pnpm clean` を実行してから build する（`pnpm release` が行う）。`tsc` は削除済みのソースに対応する出力を消さないため、
   そのままでは `modules/redux/lib` に古い `keyed-queue.js`、`utils.js`、`sync-core-adapter.js` が残って公開されてしまう。
