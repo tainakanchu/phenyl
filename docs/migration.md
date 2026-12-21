@@ -45,6 +45,9 @@
 
 - 移行: `package.json` の依存と import / require のパッケージ名を置き換え、すべてのパッケージを同じバージョンで入れる。
   `@phenyl/*` と `@phenylene/*` を混ぜない（`@phenylene/redux` などは `@phenylene/*` にだけ依存し、`@phenyl/*` の型やクラスとは別物として読み込まれる）。
+  **一つのアプリに `@phenyl/*`（4.x）と `@phenylene/*`（5.x）を両方入れず、すべてのパッケージを一度に移行する。** 例えば `@phenyl/redux` と
+  `@phenylene/redux` を同じ store に組み込むと、両方の middleware / reducer が同じ `phenyl/*` の action と既定の storeKey `"phenyl"` を扱い、
+  クラスや React context も 2 つずつ読み込まれる。
   Babel / Metro で `node_modules/@phenyl/*` を変換対象に入れていた場合は `node_modules/@phenylene/*` に変える。
 - バージョンは 4.x から続けて 5.0.0 とする。`@phenyl/*` の npm 上のパッケージはこのリポジトリからは更新されない（最後の版は 4.x のまま）。
 - 実行時の識別子は変えない。保存形式（`_PhenylMeta`）、HTTP / WebSocket のワイヤ、Redux の action type（`phenyl/...`）、
