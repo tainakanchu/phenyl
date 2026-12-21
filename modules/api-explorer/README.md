@@ -1,16 +1,16 @@
-# phenyl-api-explorer
+# @phenylene/api-explorer
 Automatically renders API explorer pages like [swagger UI](https://github.com/swagger-api/swagger-ui).
 
-![screenshot.png](https://github.com/phenyl-js/phenyl/raw/master/modules/phenyl-api-explorer/examples/screenshot.png)
+![screenshot.png](https://github.com/tainakanchu/phenyl/raw/HEAD/modules/api-explorer/examples/screenshot.png)
 
 ## Install
 ```
-npm install phenyl-api-explorer
+npm install @phenylene/api-explorer
 ```
 
 ## Usage
 ```js
-const PhenylApiExplorer = require('phenyl-api-explorer').default
+const PhenylApiExplorer = require('@phenylene/api-explorer').default
 
 const server = new PhenylHttpServer(http.createServer(), {
   // ...
@@ -21,12 +21,12 @@ const server = new PhenylHttpServer(http.createServer(), {
 Or ES6:
 
 ```js
-import PhenylApiExplorer from 'phenyl-api-explorer'
+import PhenylApiExplorer from '@phenylene/api-explorer'
 
 // ...
 ```
 
-For more details, please refer [our example](https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-api-explorer/examples).
+For more details, please refer [our example](https://github.com/tainakanchu/phenyl/tree/HEAD/modules/api-explorer/examples).
 
 ## LICENSE
 Apache License 2.0

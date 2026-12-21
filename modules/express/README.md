@@ -1,12 +1,12 @@
-# phenyl-express[![CircleCI](https://circleci.com/gh/phenyl-js/phenyl.svg?style=shield&circle-token=e5b0170cf6df4acd73f13c66cc37e0cb1a56948c)](https://circleci.com/gh/phenyl-js/phenyl)
+# @phenylene/express
 
-[Express](http://expressjs.com/) middleware to use [Phenyl](https://github.com/phenyl-js/phenyl) in it.
+[Express](http://expressjs.com/) middleware to use [Phenyl](https://github.com/tainakanchu/phenyl) in it.
 
 ```js
 import express from 'express'
-import { createPhenylApiMiddleware } from 'phenyl-express'
+import { createPhenylApiMiddleware } from '@phenylene/express'
 
-// instance of PhenylRestApi (see [phenyl-rest-api](https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-rest-api).)
+// instance of PhenylRestApi (see [@phenylene/rest-api](https://github.com/tainakanchu/phenyl/tree/HEAD/modules/rest-api).)
 const phenylRestApi = ...
 const app = express()
 app.use(createPhenylApiMiddleware(phenylRestApi))
@@ -15,7 +15,7 @@ app.listen(3000)
 
 ## Installation
 ```sh
-npm install phenyl-express
+npm install @phenylene/express
 ```
 
 # API Documentation
@@ -35,7 +35,7 @@ createPhenylApiMiddleware(
 ### Parameters
 #### restApiHandler
 Object, which has a method `handleRequestData(reqData: RequestData): Promise<ResponseData>`.
-Instance of [PhenylRestApi](https://github.com/phenyl-js/phenyl/tree/master/modules/phenyl-rest-api) are compatible with `restApiHandler`.
+Instance of [PhenylRestApi](https://github.com/tainakanchu/phenyl/tree/HEAD/modules/rest-api) are compatible with `restApiHandler`.
 
 #### pathRegex
 RegExp. Optional.
@@ -45,9 +45,9 @@ By default, it's `/\^/api\/.*$/`; paths start with "/api/" are passed.
 ### Example
 ```js
 import express from 'express'
-import { createPhenylApiMiddleware } from 'phenyl-express'
-import PhenylRestApi from 'phenyl-rest-api'
-import { createEntityClient } from 'phenyl-memory-db' // create DB Client used in Phenyl REST API
+import { createPhenylApiMiddleware } from '@phenylene/express'
+import PhenylRestApi from '@phenylene/rest-api'
+import { createEntityClient } from '@phenylene/memory-db' // create DB Client used in Phenyl REST API
 
 const getVersion = async (customQuery) => ({ version: '1.2.3' })
 
@@ -62,7 +62,7 @@ app.listen(3000)
 
 Client-side code will be like the following.
 ```js
-import PhenylHttpClient from 'phenyl-http-client'
+import PhenylHttpClient from '@phenylene/http-client'
 const client = new PhenylHttpClient({ url: 'http://localhost:3000' })
 const result = await client.runCustomQuery({ name: 'getVersion' })
 console.log(result.version) // 1.2.3
@@ -82,7 +82,7 @@ createPhenylMiddleware(
 
 ### Why this?
 It's true that Express can be easier to set your custom pages than Phenyl's `customRequestHandler`.
-Some non-rest entrypoints, however, are offered by Phenyl Family (like [phenyl-api-explorer](https://github.com/phenyl-js/phenyl/blob/master/modules/phenyl-api-explorer)) and this function will be suitable for using them.
+Some non-rest entrypoints, however, are offered by Phenyl Family (like [@phenylene/api-explorer](https://github.com/tainakanchu/phenyl/tree/HEAD/modules/api-explorer)) and this function will be suitable for using them.
 
 ### Parameters
 #### params: GeneralServerParams
@@ -129,14 +129,14 @@ RegExp. Optional.
 Paths which match the `pathRegex` are handled by Phenyl.
 By default, it's /^\/api\/.*$|^\/explorer($|\/.*$)/; paths start with "/api/" or "/explorer" are passed.
 
-`/explorer` is redirected because [phenyl-api-explorer](https://github.com/phenyl-js/phenyl/blob/master/modules/phenyl-api-explorer) use the URL.
+`/explorer` is redirected because [@phenylene/api-explorer](https://github.com/tainakanchu/phenyl/tree/HEAD/modules/api-explorer) use the URL.
 
 ### Example
 ```js
 import express from 'express'
-import { createPhenylApiMiddleware } from 'phenyl-express'
-import PhenylRestApi from 'phenyl-rest-api'
-import { createEntityClient } from 'phenyl-memory-db' // create DB Client used in Phenyl REST API
+import { createPhenylApiMiddleware } from '@phenylene/express'
+import PhenylRestApi from '@phenylene/rest-api'
+import { createEntityClient } from '@phenylene/memory-db' // create DB Client used in Phenyl REST API
 
 // Settings of Phenyl REST API
 const fg = { users: {}, nonUsers: {}, customQueries: {}, customCommands: {} }
@@ -160,7 +160,7 @@ app.listen(3000)
 
 Client-side code will be like the following.
 ```js
-import PhenylHttpClient from 'phenyl-http-client'
+import PhenylHttpClient from '@phenylene/http-client'
 const client = new PhenylHttpClient({ url: 'http://localhost:3000' })
 const { result } = await client.runCustomQuery({ name: 'getVersion' })
 console.log(result.version) // 1.2.3
