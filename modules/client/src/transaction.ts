@@ -89,13 +89,16 @@ export interface Transaction<TM extends GeneralTypeMap> {
    * Records a commit of the transaction and returns its operation id
    * (ADR-0007). Checked at once against the in-transaction view: throws
    * (and records nothing) when the entity is not followed or sp2 throws on
-   * the operation. Throws once the callback has settled.
+   * the operation. Throws once the callback has settled, and throws
+   * `TransactionAbortedError` (`"lineage"`) once a logout / reset happened
+   * or a touched entity's lineage was renewed since the transaction began.
    */
   commit<EN extends EntityNameOf<TM>>(payload: CommitActionPayload<EN>): string;
   /**
    * The entity as the transaction sees it: its current head with this
    * transaction's commits applied, or `undefined` when it is not followed.
-   * Read from the store at each call. Throws once the callback has settled.
+   * Read from the store at each call. Throws as `commit` does (closed, or
+   * the lineage abort).
    */
   get<EN extends EntityNameOf<TM>>(
     entityName: EN,
@@ -206,6 +209,12 @@ export function runTransaction<TM extends GeneralTypeMap, R>(
       );
     }
   };
+  /**
+   * Captures the entity's lineage on first touch. Throws the lineage abort
+   * as soon as the session or a touched entity's lineage has changed: the
+   * transaction can no longer be applied, so `tx` says so at once rather
+   * than with an unrelated error (e.g. "No entity found" after a reset).
+   */
   const touch = (entityName: EntityNameOf<TM>, id: string) => {
     const key = entityKey(entityName, id);
     if (!lineage.has(key)) {
@@ -214,6 +223,17 @@ export function runTransaction<TM extends GeneralTypeMap, R>(
         id,
         generation: support.lineageOf(entityName, id),
       });
+    }
+    const renewed =
+      support.session() !== session ||
+      [...lineage.values()].some(
+        (e) => support.lineageOf(e.entityName, e.id) !== e.generation
+      );
+    if (renewed) {
+      throw new TransactionAbortedError(
+        "lineage",
+        "transaction: the LocalState was reset, or an entity of the transaction was followed again, unfollowed or deleted, since the transaction started; nothing will be committed"
+      );
     }
   };
   /** The head with this transaction's commits; undefined when not followed. */

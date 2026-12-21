@@ -314,6 +314,32 @@ describe("transaction", () => {
     expect(counts.notifications).toBe(notifications);
   });
 
+  it("tx throws the lineage abort once the lineage has changed (not a misleading error)", async () => {
+    const client = await setUp();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let thrown: unknown;
+    const pending = client.transaction(async (tx) => {
+      tx.commit({ entityName: "note", id: "n", operation: { $inc: { n: 1 } } });
+      await gate;
+      try {
+        // The entity is gone after the reset.
+        tx.commit({
+          entityName: "note",
+          id: "n",
+          operation: { $inc: { n: 1 } },
+        });
+      } catch (e) {
+        thrown = e;
+        throw e;
+      }
+    });
+    client.reset();
+    release();
+    await expect(pending).rejects.toBeInstanceOf(TransactionAbortedError);
+    expect(thrown).toMatchObject({ reason: "lineage" });
+  });
+
   it("is refused (lineage) when a touched entity is followed again, not for an untouched one", async () => {
     const client = await setUp();
     let release!: () => void;
