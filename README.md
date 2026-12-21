@@ -1,12 +1,12 @@
-# Phenyl - State Synchronization over Environments [![CI](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml/badge.svg)](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml)
+# Phenylene - State Synchronization over Environments [![CI](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml/badge.svg)](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml)
 
 > **Fork notice**
 >
-> This repository is a fork of [phenyl/phenyl](https://github.com/phenyl/phenyl), the original Phenyl, and is maintained separately from it.
+> Phenylene is a fork of [phenyl/phenyl](https://github.com/phenyl/phenyl), the original Phenyl, and is maintained separately from it. It is not an official release of the Phenyl project. Phenylene keeps Phenyl's concepts and API; in this document, "Phenyl" refers to the framework and its concepts.
 >
 > The packages of this fork are not published to npm yet. They are planned to be published under the `@phenylene` npm scope (for example `@phenylene/redux`), not as the original `@phenyl/*` packages. The `@phenyl/*` packages on npm come from the original project and are not updated from this fork.
 >
-> The changes from the original 4.x line are listed in [docs/migration.md](docs/migration.md).
+> The changes from the original 4.x line are summarised in [Changes from Phenyl](#changes-from-phenyl) below and listed in detail in [docs/migration.md](docs/migration.md).
 
 **WORK IN PROGRESS**
 
@@ -108,6 +108,21 @@ Phenyl synchronizes between server and client by using git-like command.
 You can acquire server side entity by `pull` and update by `push`.
 This allows us to handle offline oepration easily.
 
+# Changes from Phenyl
+
+This fork modifies the original Phenyl 4.x source. The main changes are listed below; every change, with the old and new behaviour, is in [docs/migration.md](./docs/migration.md), and the design decisions are in [docs/adr/](./docs/adr). The release that contains them (5.0.0) has not been published yet.
+
+- **Package names**: the packages are to be published as `@phenylene/*` instead of `@phenyl/*`, and the new framework-independent client is `@phenylene/sync-client` (ADR-0019).
+- **Synchronization engine**: the synchronization logic was extracted from the Redux middleware into `@phenylene/sync-core` (pure state transitions) and `@phenylene/sync-client` (a framework-independent client); `@phenylene/redux` now runs on it (ADR-0002, ADR-0011).
+- **Synchronization fixes**: commits made during a push or pull are no longer lost, a stale push is no longer applied twice, and stale responses no longer move `versionId` backwards.
+- **New synchronization features**: operation IDs and server-side deduplication of resent pushes (ADR-0007, ADR-0012), request timeouts and handling of pushes whose result is unknown (ADR-0009), persisting the local state and resuming after a restart (ADR-0014), conflict classification and notification (ADR-0015).
+- **New packages**: React hooks (`@phenylene/react`, ADR-0010) and developer tools (`@phenylene/devtools`, ADR-0016).
+- **Server**: `insertOne` / `insertMulti` respond with 201, `_PhenylMeta` is no longer included in responses, query string values that are not strings are rejected with 400, and `delete` results and precedence were fixed.
+- **Security**: fixes to password encryption, including passwords sent through `push` and nested password paths. Existing data may need repair; see "Password encryption fixes" in [docs/migration.md](./docs/migration.md).
+- **MongoDB**: the MongoDB Node.js driver was upgraded from 4.x to 7.x (ADR-0013).
+- **Distribution and toolchain**: ES2022 output, both ES modules and CommonJS, Node.js 20 or later; TypeScript 7, pnpm, Vitest, oxlint and Changesets for development (ADR-0006, ADR-0017, ADR-0018).
+- **Documentation**: design and migration documents were added (`docs/`), and the documentation is in English.
+
 # Phenyl Family
 
 Starting with 5.0.0, which has not been released yet, the packages of this fork are to be published under the `@phenylene` npm scope (the original packages up to 4.x are `@phenyl/*`). See the old → new name mapping in [docs/migration.md](./docs/migration.md).
@@ -139,7 +154,7 @@ Starting with 5.0.0, which has not been released yet, the packages of this fork 
 
 # sp2
 
-Phenyl is powered by [sp2](https://github.com/phenyl/sp2), a set of JavaScript modules used for state operations.
+Phenyl is powered by [sp2](https://github.com/phenyl/sp2), a set of JavaScript modules used for state operations. This fork currently uses sp2 1.6 from npm; switching to the fork [tainakanchu/sp2](https://github.com/tainakanchu/sp2) (planned to be published as `@phenylene/sp2`) is planned and not done yet.
 
 # Usage
 
@@ -149,4 +164,5 @@ Phenyl needs you to implement 2 features, one is **GeneralTypeMap** and the othe
 If you want to know more details, see [example](./examples/README.md).
 
 # License
-Apache License 2.0
+
+Apache License 2.0 (see [LICENSE](./LICENSE)). Phenylene is a modified version of Phenyl, the original work of the Phenyl authors; the modifications are described in [Changes from Phenyl](#changes-from-phenyl) and in the git history.
