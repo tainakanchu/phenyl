@@ -75,7 +75,23 @@ Both use the same React context.
 | `useCommand(fn)` | `[run, state]`. `run(...args)` runs `fn(client, ...args)` and resolves with `{ ok, data \| error }` (never rejects). `state` is `{ status, data, error, isRunning, reset }` of the latest call. `error` only when `fn` rejects (**a failed push becomes `success`. Use `usePush` / `useDelete` for push / delete; see the next section**) |
 | `usePush(name, id)` / `useDelete(name, id)` | `[run, state]`. A `useCommand` that calls the client's `pushWithOutcome` / `deleteWithOutcome`. `state.status` is `idle` / `running`, or the result of a finished call: `confirmed` / `failed` / `unknown` / `nothing` (`OperationOutcome`; see the `@phenylene/sync-client` README), or `error` if it rejected (entity not followed, or a client without these methods). `state.outcome` is the result; `state.error` is the error of `failed` / `unknown` or the rejection value. `run` resolves with `{ ok: true, data: outcome }` or `{ ok: false, error }` |
 | `useResolveUnknown(name, id)` | `[resolve, state]`. A `useCommand` that calls the client's `resolveUnknown`. `resolve("retry")` clears the "unknown" result block and the error (commits remain and can be pushed again; this accepts the risk of double application); `resolve("discard")` additionally removes the sent commits and then pulls (ADR-0009). `error` on a client without `resolveUnknown`. The block exists only in in-process memory and is lifted on restart |
+| `useTransaction(fn, options?)` | `[run, state]`. A `useCommand` that runs a local transaction (see below) |
 | `useConflicts()` / `useConflicts(name)` / `useConflicts(name, id)` | Current conflicts (ADR-0015; `samePath` / `deleted` / `unauthorized` / `invalid` / `unknown`). Uses `useSyncExternalStore` over the client's `subscribeConflicts` / `getConflicts` and re-renders only when conflicts change. Each element has `kind`, the entity, `paths`, a formatted error and `resolutions`, and is resolved with the client's `keepLocal` / `discardLocal` / `retryPush` / `resolveUnknown` / `dismissConflict`. `id` requires an entity name; `id: null` gives an empty list. Always empty on a client without the conflict API. No winner is decided (the order in which the server receives operations is the result). `rebased` is not a conflict and is not included (receive it through the client's `onSyncEvent`) |
+
+### Local transactions (`useTransaction`, ADR-0020)
+
+`useTransaction((tx, ...args) => ..., options?)` returns `[run, state]` like `useCommand`: `run(...args)` runs
+`client.transaction((tx) => fn(tx, ...args), options)` and resolves with `{ ok: true, data: { value, commits, entities } }`, or
+`{ ok: false, error }` when nothing was applied (never rejects). The commits are applied in one write, so a component subscribed to
+several of the entities re-renders once and never sees part of the batch. Nothing is pushed (use `usePush` per entity), and there
+is no atomicity on the server. A client without `transaction()` (a minimal `PhenylReactClient`) gives `{ ok: false }`.
+
+```tsx
+const [move] = useTransaction((tx, itemId: string) => {
+  tx.commit({ entityName: "list", id: "a", operation: { $pull: { items: { $eq: itemId } } } })
+  tx.commit({ entityName: "list", id: "b", operation: { $push: { items: itemId } } })
+})
+```
 
 ### Caution: failures of push / delete / login become `success` in `useCommand` (use `usePush` / `useDelete`)
 

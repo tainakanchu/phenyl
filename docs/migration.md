@@ -546,6 +546,25 @@ The wire protocol, LocalState, actions, `state.error`, outcomes and the timing o
 - Data is sent to Redux DevTools read-only (time travel cannot be used). In environments without the extension it does nothing (we recommend not calling it in production builds).
 - The recorded and sent values do not include the session ID, and Entity bodies are included only with `includeData: true`.
 
+## Local transactions (ADR-0020; additions only)
+
+The wire protocol, the LocalState format, the persisted format, `state.error`, outcomes and the behavior of every existing call do not change.
+If you do not use transactions, nothing changes. Added APIs:
+
+| Added | Description |
+|---|---|
+| `client.transaction(fn, options?)` (`PhenylClient`, `ReduxPhenylClient`) | Commits recorded with `tx.commit` (on any followed entities) are applied in one write, once `fn` has settled, or none of them. Resolves with `{ value, commits, entities }`. Nothing is pushed |
+| `SyncEngine.commitBatch(payload)`, `runTransaction`, `TransactionAbortedError` / `TransactionWriteError` (+ `is*` predicates) and the `Transaction*` types (`@phenylene/sync-client`) | The data-level primitive, the shared implementation, and the errors |
+| `phenyl/commitBatch` action, `actions.commitBatch(payload)` (`@phenylene/redux`), `CommitBatchAction` (`@phenylene/interfaces`) | The batch as an action; the middleware writes it as one `phenyl/assign` |
+| `useTransaction(fn, options?)` (`@phenylene/react`, also in `createPhenylHooks`) | `useCommand` for a transaction |
+| `transaction` developer-tool event (`DevtoolsTransactionEvent`) | One per batch (`applied` / `aborted`); its operations only under `data` |
+
+- Two unions get a new member: `ActionWithTypeMap` / `GeneralAction` (`phenyl/commitBatch`) and `DevtoolsEvent` (`transaction`). Code that switches over them
+  exhaustively with a `never` check gets a type error and needs a case (or a default). At run time an unknown action or event is ignored as before.
+- `phenyl/commitBatch` needs the middleware of this version. An older middleware passes it to `next`, no reducer handles it, and nothing is committed;
+  `ReduxPhenylClient.transaction` detects an older middleware and rejects instead.
+- There is no atomicity on the server: after pushing a transaction's entities, one push may be accepted and another rejected (see the `@phenylene/sync-client` README).
+
 ## Small bug fixes and stricter public types (D39–D43)
 
 The following bug fixes change runtime behavior. The public type changes (below) may cause compile errors in loosely typed consumer code.

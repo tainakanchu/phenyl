@@ -40,7 +40,7 @@ recorder.dispose();
 ```
 
 Each timeline element is an event (`type`: `operation` / `request` / `lineage` / `unknownBlock` / `registry` / `outcome` / `sync` /
-`persistence` / `restore`) with `seq`, `time`, `durationMs` (for a request's `settled` / `timeout` and an operation's `end`) and
+`persistence` / `restore` / `transaction`; a local transaction's batch, ADR-0020, whose operations are kept only with `includeData`) with `seq`, `time`, `durationMs` (for a request's `settled` / `timeout` and an operation's `end`) and
 `waitedMs` (how long the operation waited in the queue) added.
 
 ```ts

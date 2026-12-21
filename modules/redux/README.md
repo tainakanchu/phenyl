@@ -60,6 +60,27 @@ Committing the same operation again in `.catch(() => retry)` applies it twice. A
 decide whether to retry from the LocalState (unconfirmed commits remain in the entity's `commits`; use push rather than committing again).
 For details, see `docs/synchronization.md` §7.
 
+## Local transactions (`phenyl/commitBatch`, ADR-0020)
+
+`createReduxPhenylClient(store).transaction(fn)` is the same as `transaction` of `@phenylene/sync-client` (see its README): the commits
+recorded with `tx.commit` are dispatched as **one** `phenyl/commitBatch` action, which the middleware writes as **one** `phenyl/assign`
+with every operation (one reducer run, one notification of the store's subscribers), or not at all. The batch can also be dispatched as data:
+
+```js
+await store.dispatch(actions.commitBatch({
+  commits: [
+    { entityName: "list", id: "a", operation: { $pull: { items: { $eq: itemId } } } },
+    { entityName: "list", id: "b", operation: { $push: { items: itemId } } },
+  ],
+}));
+// Rejects with TransactionAbortedError (nothing written) when a commit cannot be applied.
+```
+
+- The payload is serializable (commits, optional operation IDs, and the `lineage` the client adds for async transactions).
+- Nothing is pushed, and there is no atomicity on the server (pushes stay per entity).
+- Needs the middleware of this version: an older middleware passes `phenyl/commitBatch` on and nothing is committed. The Redux-backed
+  client detects an older middleware and rejects `transaction` instead.
+
 ## Push / delete with an unknown result (`phenyl/resolveUnknown`)
 
 For an entity whose push / delete result is unknown (`state.error` satisfies `isPushResultUnknownError` / `isDeleteResultUnknownError`; ADR-0009),

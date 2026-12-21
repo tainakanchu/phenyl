@@ -57,6 +57,36 @@ const unsubscribe = user.subscribe(() => {
   not the `LocalStore` you passed. All writes go through the client; to reset the LocalState, use `client.reset()`.
   Do not write to the `LocalStore` passed with the `store` option from anywhere other than the client either (it would bypass the engine's lineage management).
 
+### Local transactions (`transaction`, ADR-0020)
+
+`client.transaction(fn)` applies several commits, on one or several entities, to the LocalState **together** (one write, one
+notification of the subscribers, one persisted snapshot), or none of them:
+
+```ts
+const { value, commits, entities } = await client.transaction((tx) => {
+  tx.commit({ entityName: "list", id: "a", operation: { $pull: { items: { $eq: itemId } } } });
+  tx.commit({ entityName: "list", id: "b", operation: { $push: { items: itemId } } });
+  return tx.get("list", "b")?.items.length; // the entity with this transaction's commits applied
+});
+// Nothing is pushed: push the entities yourself when you want.
+await Promise.all(entities.map((e) => client.push(e)));
+```
+
+- The commits are applied once, when `fn` has settled. `fn` may be synchronous (applied before `transaction` returns) or async; the commits
+  are planned again on the state at that time, so changes made meanwhile (a pull, another commit) are kept, as if the commits were made at the end.
+- `tx.commit(payload)` takes the payload of `commit` and returns the commit's operation ID; it throws (and records nothing) when the entity is
+  not followed or the operation does not apply. `tx.get(name, id)` reads the in-transaction view. `tx` is closed once `fn` has settled.
+- Nothing is applied (the state keeps its reference, nobody is notified) when `fn` throws or rejects (the transaction rejects with that error),
+  or with `TransactionAbortedError` when a commit no longer applies at the end (`reason: "invalid"`) or when a logout / reset happened, or an
+  entity the transaction touched was followed again / unfollowed / deleted, while it was open (`reason: "lineage"`).
+  A writer exception (e.g. a throwing Redux subscriber) rejects with `TransactionWriteError`, whose `applied` tells whether the batch landed.
+- Allowed while a push of the entity is in flight or blocked as unknown, as `commit` is: the commits are queued behind the sent ones.
+- **No atomicity on the server**: pushes stay per entity. One entity's push may be accepted and another's rejected; you get the usual outcome,
+  `state.error` and conflicts for each (`pushWithOutcome`, `getConflicts`, `discardLocal` / `keepLocal` / `retryPush`).
+- No nesting: a `transaction` called inside `fn` is another, independent transaction. `options.push` is reserved (only `"none"` for now).
+- `SyncEngine.commitBatch({ commits, lineage? })` is the data-level primitive (the payload of `@phenylene/redux`'s `phenyl/commitBatch`).
+  Developer tools receive one `transaction` event per batch (`applied` / `aborted`).
+
 ### Operation results (`pushWithOutcome`, etc.)
 
 `pushWithOutcome` / `commitAndPushWithOutcome` / `pushAndCommitWithOutcome` / `deleteWithOutcome` / `loginWithOutcome`

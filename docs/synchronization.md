@@ -368,6 +368,24 @@ the order in which the server received operations is the result as is, and the e
   `retryPush` (when there is an unknown result: push as a safe resend if deduplication has been proven, otherwise refuse. Only when `acceptDoubleApply: true`,
   push after `resolveUnknown("retry")`).
 
+### 8.3 Local transactions (ADR-0020)
+
+Rules (pinned by `@phenylene/sync-client`'s `transaction.test.ts` / `transaction.property.test.ts`, `@phenylene/redux`'s `spec/transaction.test.ts`
+and `@phenylene/react`'s `transaction-hooks.test.tsx`):
+
+- A transaction is N commits written in **one** write: `SyncEngine.commitBatch` plans each commit on the state left by the previous ones and calls
+  `writer.apply` once (one `phenyl/assign` in Redux, one `LocalStore` notification, one persisted snapshot). The result equals the N commits made one by
+  one at that time, with the same operation IDs. Every later rule (§3, the push / pull transitions, IDs, deduplication, conflicts) is that of ordinary commits.
+- Applied exactly once, when the callback has settled; nothing is written before. The commits recorded during an async callback are re-planned on the state
+  at the end (no head computed before an await is ever written).
+- All or nothing: a callback that throws or rejects, a commit that no longer applies, or a renewed lineage writes nothing (same state reference, no notification).
+- Lineage guard: the session (epoch) is captured when the transaction starts and each entity's generation when the transaction first touches it
+  (`tx.commit` / `tx.get`). A logout / reset, or a follow again / unfollow / delete of a touched entity, before the end refuses the whole transaction.
+- Not queued, as `commit`: allowed while a push of the entity is in flight (the commits go behind the sent ones) or blocked as unknown (ADR-0009, the block
+  still refuses pushes). Conflicts are neither created nor cleared.
+- No server atomicity: pushes stay per entity (one may be accepted and another rejected; each gets the usual outcome, `state.error` and conflicts).
+  A server-side atomic push is designed as a follow-up in ADR-0020, not implemented.
+
 ## 9. Open items found in the second review (candidates for the next implementation)
 
 | ID | Severity | Description | Proposed response |
