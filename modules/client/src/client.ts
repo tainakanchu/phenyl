@@ -27,6 +27,13 @@ import { resumePendingPushes, ResumedPush } from "./resume.js";
 import { SyncConflict, SyncEvent } from "./sync-events.js";
 import { DevtoolsEvent, DevtoolsSnapshot } from "./devtools-events.js";
 import {
+  runTransaction,
+  Transaction,
+  TransactionOptions,
+  TransactionResult,
+  TransactionTarget,
+} from "./transaction.js";
+import {
   discardLocal,
   keepLocal,
   retryPush,
@@ -124,6 +131,7 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     entityName: EN,
     id: string
   ) => EntityHandle<TM, EN>;
+  private readonly transactionTarget: TransactionTarget<TM>;
 
   constructor(options: ClientOptions<TM>) {
     const store = options.store ?? createLocalStore<TM>();
@@ -150,6 +158,16 @@ export class PhenylClient<TM extends GeneralTypeMap> {
       },
     });
     this.handles = createEntityHandles<TM>(this);
+    const engine = this.engine;
+    this.transactionTarget = {
+      getState: () => store.getState(),
+      transactionSupport: () => ({
+        createOperationId: () => engine.createOperationId(),
+        session: () => engine.transactionSession(),
+        lineageOf: (entityName, id) => engine.lineageOf(entityName, id),
+      }),
+      commitBatch: (payload) => engine.commitBatch(payload),
+    };
   }
 
   getState = (): LocalStateOf<TM> => this.store.getState();
@@ -198,6 +216,32 @@ export class PhenylClient<TM extends GeneralTypeMap> {
     payload: CommitActionPayload<EN>
   ): Promise<void> {
     return this.engine.commit(payload);
+  }
+
+  /**
+   * A local transaction (ADR-0020): the commits recorded with `tx.commit`
+   * (on any followed entities) are applied together, in one write (one
+   * notification), once `fn` has settled; or none of them is applied.
+   *
+   * - `fn` may be synchronous (applied before `transaction` returns) or
+   *   async. `tx.get(entityName, id)` reads the entity with the
+   *   transaction's commits applied. `tx` is closed once `fn` has settled.
+   * - Resolves with `{ value, commits, entities }`: `fn`'s value, the
+   *   commits with their operation ids, and the entities committed to.
+   * - Nothing is applied when `fn` throws / rejects (rejects with its
+   *   error), when a commit no longer applies at the end, or when a logout /
+   *   reset happened, or an entity it touched was followed again /
+   *   unfollowed / deleted, meanwhile (`TransactionAbortedError`). A writer
+   *   exception rejects with `TransactionWriteError` (see `applied`).
+   * - Nothing is pushed (push `result.entities` yourself); the server gives
+   *   no atomicity across entities. No nesting: a `transaction` called
+   *   inside `fn` is another, independent transaction.
+   */
+  transaction<R>(
+    fn: (tx: Transaction<TM>) => R | PromiseLike<R>,
+    options?: TransactionOptions
+  ): Promise<TransactionResult<TM, R>> {
+    return runTransaction<TM, R>(this.transactionTarget, fn, options);
   }
 
   /**

@@ -98,9 +98,25 @@ export type {
   DevtoolsResultSummary,
   DevtoolsSnapshot,
   DevtoolsSyncEvent,
+  DevtoolsTransactionEvent,
   DevtoolsUnknownBlockEvent,
 } from "./devtools-events.js";
 export { discardLocal, keepLocal, retryPush } from "./conflict-resolution.js";
+export {
+  isTransactionAbortedError,
+  isTransactionWriteError,
+  runTransaction,
+  TransactionAbortedError,
+  TransactionWriteError,
+} from "./transaction.js";
+export type {
+  Transaction,
+  TransactionCommit,
+  TransactionOptions,
+  TransactionResult,
+  TransactionSupport,
+  TransactionTarget,
+} from "./transaction.js";
 export type {
   ConflictResolutionTarget,
   RetryPushOptions,

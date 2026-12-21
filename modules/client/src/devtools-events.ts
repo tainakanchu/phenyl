@@ -20,7 +20,8 @@ export type DevtoolsEvent =
   | DevtoolsUnknownBlockEvent
   | DevtoolsRegistryEvent
   | DevtoolsOutcomeEvent
-  | DevtoolsSyncEvent;
+  | DevtoolsSyncEvent
+  | DevtoolsTransactionEvent;
 
 /** The queued network operations of the engine (one entity each). */
 export type DevtoolsOperationName =
@@ -164,6 +165,25 @@ export type DevtoolsOutcomeEvent = {
   status: "confirmed" | "failed" | "unknown" | "nothing";
   error?: SyncErrorSummary;
   followUpError?: SyncErrorSummary;
+};
+
+/**
+ * A batch of commits (`commitBatch`, a local transaction; ADR-0020):
+ * - `applied`: written in one write (delivered right after it);
+ * - `aborted`: refused, nothing written (`reason`: `"lineage"`, a logout /
+ *   reset or a renewed lineage of a touched entity since the transaction
+ *   started; `"invalid"`, a commit could not be planned, see `error`).
+ * The operations are only under `data` (by reference), in commit order.
+ */
+export type DevtoolsTransactionEvent = {
+  type: "transaction";
+  phase: "applied" | "aborted";
+  /** The commits, in order (no operation). */
+  commits: { entityName: string; id: string; operationId?: string }[];
+  reason?: "lineage" | "invalid";
+  error?: SyncErrorSummary;
+  /** The operations of the commits, in order, by reference. */
+  data?: unknown;
 };
 
 /** A sync event (ADR-0015), in order with the other events. */

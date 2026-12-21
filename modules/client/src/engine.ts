@@ -1,5 +1,7 @@
 import {
   CommitAction,
+  CommitBatchActionPayload,
+  CommitBatchCommit,
   PatchAction,
   GeneralTypeMap,
   UnfollowAction,
@@ -21,7 +23,7 @@ import {
   Session,
   UnreachedCommit,
 } from "@phenylene/interfaces";
-import { GeneralUpdateOperation } from "sp2";
+import { GeneralUpdateOperation, update } from "sp2";
 import { createError } from "@phenylene/utils";
 import {
   applyPullResult,
@@ -95,6 +97,10 @@ import {
   isWeakOperationId,
 } from "./operation-id-generator.js";
 import { OperationOutcome } from "./outcome.js";
+import {
+  TransactionAbortedError,
+  TransactionWriteError,
+} from "./transaction.js";
 import {
   failureEvent,
   rebaseEvent,
@@ -1529,6 +1535,181 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
     payload: CommitAction<EN>["payload"]
   ) {
     return this.assignToState(this.commitOperation(payload));
+  }
+
+  /**
+   * Commits a batch (a local transaction, ADR-0020): every commit of
+   * `payload.commits`, in order, in **one** write, or none of them.
+   *
+   * Planned and written in one synchronous stretch: each commit is planned
+   * on the state left by the previous ones (`commitWithId` on a scratch
+   * state), then all their operations go to one `writer.apply` (one
+   * `phenyl/assign` in Redux, one notification of a `LocalStore`).
+   * Refused (rejects with `TransactionAbortedError`, nothing written) when
+   * `payload.lineage` does not match (a logout / reset since it was
+   * captured, or a renewed lineage of an entity in it: `"lineage"`), or a
+   * commit cannot be planned (entity not followed, sp2 throws, an operation
+   * id that is not a non-empty string, repeated, or already among the
+   * entity's ids: `"invalid"`). A writer exception rejects with
+   * `TransactionWriteError` (`applied`: whether the write landed, decided
+   * by the batch's operation ids in the state afterwards).
+   *
+   * Like `commit`: not queued, allowed while a push of the entity is in
+   * flight or blocked as unknown; nothing is pushed.
+   */
+  async commitBatch<EN extends EntityNameOf<TM>>(
+    payload: CommitBatchActionPayload<EN>
+  ): Promise<W> {
+    const commits = payload?.commits;
+    if (!Array.isArray(commits)) {
+      throw this.abortBatch(
+        [],
+        new TransactionAbortedError(
+          "invalid",
+          "commitBatch: payload.commits must be an array"
+        )
+      );
+    }
+    const lineage = payload.lineage;
+    if (lineage !== undefined) {
+      const renewed =
+        !this.lineages.isSameSession(lineage.session) ||
+        !Array.isArray(lineage.entities) ||
+        lineage.entities.some(
+          ({ entityName, id, generation }) =>
+            this.lineages.generationOf(entityName, id) !== generation
+        );
+      if (renewed) {
+        throw this.abortBatch(
+          commits,
+          new TransactionAbortedError(
+            "lineage",
+            "commitBatch: the LocalState was reset, or an entity of the transaction was followed again, unfollowed or deleted, since the transaction started; nothing was committed"
+          )
+        );
+      }
+    }
+    let scratch = this.state;
+    const ops: GeneralUpdateOperation[] = [];
+    const planned: { entityName: EN; id: string; operationId: string }[] = [];
+    const used = new Set<string>();
+    try {
+      for (const commit of commits) {
+        const { entityName, id, operation } = commit;
+        const operationId =
+          commit.operationId === undefined
+            ? this.createOperationId()
+            : commit.operationId;
+        if (typeof operationId !== "string" || operationId === "") {
+          throw new Error("an operation id must be a non-empty string");
+        }
+        if (used.has(operationId)) {
+          throw new Error(`the operation id "${operationId}" is repeated`);
+        }
+        const info = LocalStateFinder.findEntityInfo(scratch, {
+          entityName,
+          id,
+        });
+        if (info?.commitIds?.includes(operationId)) {
+          throw new Error(
+            `the operation id "${operationId}" is already in the entity's commits`
+          );
+        }
+        used.add(operationId);
+        const op = commitWithId(
+          scratch,
+          { entityName, id, operation },
+          operationId,
+          this.createOperationId
+        );
+        scratch = update(scratch, op) as LocalStateOf<TM>;
+        ops.push(op);
+        planned.push({ entityName, id, operationId });
+      }
+    } catch (error) {
+      throw this.abortBatch(
+        commits,
+        new TransactionAbortedError(
+          "invalid",
+          `commitBatch: a commit cannot be applied (${
+            error instanceof Error ? error.message : String(error)
+          }); nothing was committed`,
+          error
+        )
+      );
+    }
+    let written: W;
+    try {
+      written = this.writer.apply(ops);
+    } catch (error) {
+      const state = this.state;
+      const applied =
+        planned.length > 0 &&
+        planned.every(({ entityName, id, operationId }) =>
+          (
+            LocalStateFinder.findEntityInfo(state, { entityName, id })
+              ?.commitIds ?? []
+          ).includes(operationId)
+        );
+      throw new TransactionWriteError(applied, error, planned);
+    }
+    if (this.devtools.active) {
+      this.instrument(() => {
+        this.devtools.queue({
+          type: "transaction",
+          phase: "applied",
+          commits: planned,
+          data: commits.map((c) => c.operation),
+        });
+        this.devtools.flush();
+      });
+    }
+    return written;
+  }
+
+  /** Reports a refused batch to the devtools and returns `error`. */
+  private abortBatch(
+    commits: readonly CommitBatchCommit<string>[],
+    error: TransactionAbortedError
+  ): TransactionAbortedError {
+    if (this.devtools.active) {
+      this.instrument(() => {
+        const summary = summarizeSyncError(error.cause ?? error);
+        this.devtools.queue({
+          type: "transaction",
+          phase: "aborted",
+          reason: error.reason,
+          commits: (Array.isArray(commits) ? commits : []).map(
+            ({ entityName, id, operationId }) => ({
+              entityName,
+              id,
+              ...(operationId === undefined ? {} : { operationId }),
+            })
+          ),
+          ...(summary ? { error: summary } : {}),
+          data: (Array.isArray(commits) ? commits : []).map((c) => c.operation),
+        });
+        this.devtools.flush();
+      });
+    }
+    return error;
+  }
+
+  /**
+   * The current session (epoch), captured by a transaction when it starts
+   * (ADR-0020; `commitBatch`'s `lineage.session`).
+   */
+  transactionSession(): number {
+    return this.lineages.currentSession();
+  }
+
+  /**
+   * The current lineage (generation) of the entity, captured by a
+   * transaction when it first touches the entity (ADR-0020;
+   * `commitBatch`'s `lineage.entities`).
+   */
+  lineageOf(entityName: string, id: string): string {
+    return this.lineages.generationOf(entityName, id);
   }
 
   /**

@@ -50,6 +50,14 @@ export class Lineages {
   }
 
   /**
+   * The current session (epoch): a transaction (ADR-0020) captures it when
+   * it starts and is refused if it changed (`isSameSession`).
+   */
+  currentSession(): SessionMark {
+    return this.epoch;
+  }
+
+  /**
    * The session (epoch) a lineage key from `generationOf` belongs to. Taking
    * it from the key, rather than reading the epoch later, keeps the two
    * consistent even if a store subscriber dispatches logout / reset between
