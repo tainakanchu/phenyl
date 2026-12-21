@@ -65,7 +65,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@phenyl/api-explorer-client": "^4.2.0",
+    "@phenyl/api-explorer-client": "4.2.0",
     "@phenylene/interfaces": "workspace:^",
     "ejs": "^3.1.10"
   },

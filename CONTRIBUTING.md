@@ -71,7 +71,7 @@ pnpm build
 `pnpm install` resolves all the external/internal dependencies of every module (internal ones are linked with the `workspace:` protocol).
 It no longer builds the modules; run `pnpm build` once afterwards, because modules import each other's compiled `lib/`.
 
-`modules/api-explorer-client` is frozen and excluded from the workspace; `@phenylene/api-explorer` uses the published `@phenyl/api-explorer-client@4.2.0`.
+`modules/api-explorer-client` is frozen and excluded from the workspace; `@phenylene/api-explorer` uses the published `@phenyl/api-explorer-client`, pinned to 4.2.0 (we do not control the `@phenyl` scope).
 
 ## Testing
 

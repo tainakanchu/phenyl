@@ -287,7 +287,7 @@ sp2 のパス表記は `createDocumentPath("entities", entityName, id, "commits"
 | tsx | `4.23.16`（api-explorer の `start` のみ。ts-node / nodemon を置換） | `modules/api-explorer/package.json` |
 | sp2 / ws / mongodb | `^1.6.3` / `^7.5.0` / `^7.10.1`（2026-12-18 に 4.17.2 から段階的に更新。`bson` は直接依存しない。ADR-0013）。sp2 / ws は `pnpm import` で yarn.lock の解決バージョンを引き継いだ | `pnpm-lock.yaml` |
 
-- `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenylene/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（`build/index.html` を含む）を使う。
+- `pnpm-workspace.yaml`: `modules/*`。**`modules/api-explorer-client` は除外（凍結）**。`@phenylene/api-explorer` は npm 公開済みの `@phenyl/api-explorer-client@4.2.0`（4.2.0 に固定。`@phenyl` スコープはこのリポジトリの管理外）（`build/index.html` を含む）を使う。
 - 内部依存は `workspace:^`（`modules/*/node_modules/@phenylene/*` はワークスペースへの symlink）。shamefully-hoist なし。`@types/node` と `@types/express`（express）は利用パッケージで宣言。
 - `allowBuilds`: `core-js`（バナー表示のみ）と `esbuild`（バイナリ検査のみ）の install script を拒否し、install は非対話。
 - 公開は Changesets（ADR-0017、手順は `docs/release.md`）。パッケージは `pnpm-workspace.yaml` から読む（除外の glob も効く）。`workspace:^` は `changeset publish` が実行する `pnpm publish` が置換する。

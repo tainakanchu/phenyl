@@ -33,7 +33,7 @@
   （`Symbol.for("@phenyl/utils/markedServerErrorJSON/error")` も。5.x の CommonJS 版と ES modules 版のコピーが同じキーで通じるため。
   コードにその理由を書く）。
 - `@phenyl/api-explorer-client` は改名しない（凍結中で、このリポジトリから公開しない）。`@phenylene/api-explorer` は公開済みの
-  `@phenyl/api-explorer-client` 4.2.0 に依存し続ける。公開される manifest に残る `@phenyl/` はこの依存だけである。
+  `@phenyl/api-explorer-client` 4.2.0 に依存し続ける。`@phenyl` スコープは管理できないので、範囲（`^4.2.0`）ではなく `4.2.0` に固定する。公開される manifest に残る `@phenyl/` はこの依存だけである。
 - `package.json` の `repository`（`directory` 付き）/ `homepage` / `bugs` は fork（`github.com/tainakanchu/phenyl`）を指す。
   `author` / `contributors` は変えない。
 - 公開には npm の org `phenylene` が要る。最初の公開の前にメンテナーが作成し、リリース用のチームを作る（`docs/release.md`）。

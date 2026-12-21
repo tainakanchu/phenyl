@@ -210,7 +210,7 @@ importers:
   modules/api-explorer:
     dependencies:
       '@phenyl/api-explorer-client':
-        specifier: ^4.2.0
+        specifier: 4.2.0
         version: 4.2.0
       '@phenylene/interfaces':
         specifier: workspace:^

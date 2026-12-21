@@ -41,7 +41,7 @@
 | （未公開。開発中の名前は `@phenyl/sync-core`） | `@phenylene/sync-core` | 新パッケージ |
 | （未公開。開発中の名前は `@phenyl/react`） | `@phenylene/react` | 新パッケージ |
 | （未公開。開発中の名前は `@phenyl/devtools`） | `@phenylene/devtools` | 新パッケージ。subpath は `@phenylene/devtools/react` / `@phenylene/devtools/web` |
-| `@phenyl/api-explorer-client` | （変更なし） | 凍結（下記「ツールチェーン刷新で変わる配布物」）。`@phenylene/api-explorer` は公開済みの `@phenyl/api-explorer-client` 4.2.0 に依存する |
+| `@phenyl/api-explorer-client` | （変更なし） | 凍結（下記「ツールチェーン刷新で変わる配布物」）。`@phenylene/api-explorer` は公開済みの `@phenyl/api-explorer-client` に 4.2.0 に固定して依存する |
 
 - 移行: `package.json` の依存と import / require のパッケージ名を置き換え、すべてのパッケージを同じバージョンで入れる。
   `@phenyl/*` と `@phenylene/*` を混ぜない（`@phenylene/redux` などは `@phenylene/*` にだけ依存し、`@phenyl/*` の型やクラスとは別物として読み込まれる）。
