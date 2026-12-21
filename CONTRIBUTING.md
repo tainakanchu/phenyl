@@ -155,7 +155,7 @@ All published `@phenylene/*` packages form one `fixed` group and are always rele
 
 ## Release
 
-**Must be a member of the release team (`<release-team>` below; the maintainer names it) of the `phenylene` npm organization.** The packages are published under the `@phenylene` scope; the `@phenyl` scope belongs to the upstream maintainers ([ADR-0019](docs/adr/0019-phenylene-npm-scope.md)). Before the first publish, the maintainer must create the `phenylene` npm organization (it does not exist yet) and the release team. Publishing is done by hand; there is no automated release workflow. The full procedure (in Japanese) is in [docs/release.md](docs/release.md).
+**Must be a member of the release team (`<release-team>` below; the maintainer names it) of the `phenylene` npm organization.** This fork publishes its packages under the `@phenylene` scope (nothing has been published there yet); the `@phenyl` scope belongs to the upstream maintainers ([ADR-0019](docs/adr/0019-phenylene-npm-scope.md)). Before the first publish, the maintainer must create the `phenylene` npm organization (it does not exist yet) and the release team. Publishing is done by hand; there is no automated release workflow. The full procedure (in Japanese) is in [docs/release.md](docs/release.md).
 
 1. Version the packages in a pull request:
    ```bash

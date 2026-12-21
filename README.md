@@ -1,4 +1,13 @@
 # Phenyl - State Synchronization over Environments [![CI](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml/badge.svg)](https://github.com/tainakanchu/phenyl/actions/workflows/ci.yml)
+
+> **Fork notice**
+>
+> This repository is a fork of [phenyl/phenyl](https://github.com/phenyl/phenyl), the original Phenyl, and is maintained separately from it.
+>
+> The packages of this fork are not published to npm yet. They are planned to be published under the `@phenylene` npm scope (for example `@phenylene/redux`), not as the original `@phenyl/*` packages. The `@phenyl/*` packages on npm come from the original project and are not updated from this fork.
+>
+> The changes from the original 4.x line are listed in [docs/migration.md](docs/migration.md).
+
 **WORK IN PROGRESS**
 
 Phenyl is a **series of JavaScript libraries** for both client-side and server-side, which focuses on **State Synchronization over Environments(SSoE)**.
@@ -101,7 +110,7 @@ This allows us to handle offline oepration easily.
 
 # Phenyl Family
 
-The packages are published under the `@phenylene` npm scope from 5.0.0 (they were `@phenyl/*` up to 4.x). See the old → new name mapping in [docs/migration.md](./docs/migration.md).
+Starting with 5.0.0, which has not been released yet, the packages of this fork are to be published under the `@phenylene` npm scope (the original packages up to 4.x are `@phenyl/*`). See the old → new name mapping in [docs/migration.md](./docs/migration.md).
 
 ## ServerSide Libraries
 - [@phenylene/rest-api](./modules/rest-api): REST API logic. Core part of Phenyl.
