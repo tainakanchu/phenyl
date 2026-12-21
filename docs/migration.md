@@ -48,8 +48,10 @@
   Babel / Metro で `node_modules/@phenyl/*` を変換対象に入れていた場合は `node_modules/@phenylene/*` に変える。
 - バージョンは 4.x から続けて 5.0.0 とする。`@phenyl/*` の npm 上のパッケージはこのリポジトリからは更新されない（最後の版は 4.x のまま）。
 - 実行時の識別子は変えない。保存形式（`_PhenylMeta`）、HTTP / WebSocket のワイヤ、Redux の action type（`phenyl/...`）、
-  エラーの `type`、`Symbol.for` のキー（`@phenylene/utils` の `"@phenyl/utils/markedServerErrorJSON/error"` を含む）は従来どおりで、
-  4.x のサーバー・クライアントと通信でき、既存のデータをそのまま読める。
+  エラーの `type` は従来どおりで、4.x のサーバー・クライアントと通信でき、既存のデータをそのまま読める。
+- `Symbol.for` のキー（`@phenylene/utils` の `"@phenyl/utils/markedServerErrorJSON/error"`、`@phenylene/redux` の
+  `"phenyl.reduxConnection"` / `"phenyl.reduxConnectRegistry"` / `"phenyl.reduxConnectAmbiguous"`）は 5.0.0 で加えたもので、4.x には無い。
+  スコープの変更後も文字列はそのまま残す（5.x の CommonJS 版と ES modules 版のコピーが同じキーを使うため）。
 
 ## 方針
 

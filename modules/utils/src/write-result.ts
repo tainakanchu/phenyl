@@ -17,11 +17,11 @@ import { createServerError } from "./create-error.js";
 /**
  * The thrown Error kept on a payload by `markedServerErrorJSON`.
  *
- * The key keeps the former package name `@phenyl/utils` on purpose (the
- * package is now `@phenylene/utils`): `Symbol.for` keys are shared by every
- * copy and version loaded in the process, so renaming it would hide the
- * error from a copy that still uses the old key. It is a registry key, not a
- * module specifier.
+ * The key keeps the former package name `@phenyl/utils` as it is (the
+ * package is now `@phenylene/utils`); it is a registry key, not a module
+ * specifier. It was added in 5.0.0 (no 4.x release has it), and the
+ * CommonJS and ES module copies of this package must use the same key so
+ * that one copy finds the error that the other kept.
  */
 const ORIGINAL_ERROR = Symbol.for("@phenyl/utils/markedServerErrorJSON/error");
 

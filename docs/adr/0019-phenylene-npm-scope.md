@@ -16,6 +16,8 @@
 - `@phenyl/api-explorer` は、凍結してワークスペースから外した `@phenyl/api-explorer-client` の公開済み 4.2.0 に依存している（ADR-0005）。
 - 実行時の識別子には、パッケージ名と同じ文字列を含むものがある: `@phenyl/utils` の `Symbol.for("@phenyl/utils/markedServerErrorJSON/error")`。
   ほかの識別子（`_PhenylMeta`、action type の `phenyl/...`、エラーの `type`、`Symbol.for("phenyl.reduxConnection")` など）はスコープを含まない。
+  `Symbol.for` の 4 つのキー（utils の 1 つと redux の `phenyl.reduxConnection` / `phenyl.reduxConnectRegistry` / `phenyl.reduxConnectAmbiguous`）は
+  未公開の今回の作業で加えたもので、公開済みの 4.x には無い。
 
 ## Decision
 
@@ -26,9 +28,10 @@
   subpath は `@phenylene/sync-client/in-memory`、`exports` を読まない解決のためのルートの shim も `in-memory.js` / `in-memory.d.ts` のまま。
 - バージョンは 4.x から続けて 5.0.0 とする（`fixed` グループ、ADR-0017）。npm 上では新しいパッケージだが、`@phenyl/*` 4.x からの
   移行であることをバージョンで示す。`.changeset/config.json` は `fixed: [["@phenylene/*"]]`。
-- 実行時の識別子は変えない。`Symbol.for("@phenyl/utils/markedServerErrorJSON/error")` も旧名のまま残し、コードにその理由を書く
-  （`Symbol.for` のキーはプロセス内のすべてのコピー・バージョンで共有されるので、変えると古いコピーとの間で元の error が見えなくなる）。
-  保存形式・ワイヤ・action type も変わらないので、4.x のサーバー・クライアント・データとそのまま組み合わせられる。
+- 実行時の識別子は変えない。保存形式・ワイヤ・action type・エラーの `type` は 4.x と同じなので、4.x のサーバー・クライアント・データと
+  そのまま組み合わせられる。`Symbol.for` のキーは 4.x に対応するものが無く、互換の対象ではないが、文字列はそのまま残す
+  （`Symbol.for("@phenyl/utils/markedServerErrorJSON/error")` も。5.x の CommonJS 版と ES modules 版のコピーが同じキーで通じるため。
+  コードにその理由を書く）。
 - `@phenyl/api-explorer-client` は改名しない（凍結中で、このリポジトリから公開しない）。`@phenylene/api-explorer` は公開済みの
   `@phenyl/api-explorer-client` 4.2.0 に依存し続ける。公開される manifest に残る `@phenyl/` はこの依存だけである。
 - `package.json` の `repository`（`directory` 付き）/ `homepage` / `bugs` は fork（`github.com/tainakanchu/phenyl`）を指す。
