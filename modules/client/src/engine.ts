@@ -1555,7 +1555,8 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * by the batch's operation ids in the state afterwards).
    *
    * An empty batch writes nothing and returns `nothing()` (the Redux
-   * adapter passes the action on).
+   * adapter passes the action on). A given `operationId` must also not be
+   * among the ids the server is known to have applied (`confirmedOf`).
    *
    * Like `commit`: not queued, allowed while a push of the entity is in
    * flight or blocked as unknown; nothing is pushed.
@@ -1621,6 +1622,14 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
         if (info?.commitIds?.includes(operationId)) {
           throw new Error(
             `the operation id "${operationId}" is already in the entity's commits`
+          );
+        }
+        // An id the server is known to have applied (ADR-0007) would make
+        // the next push drop this commit as confirmed, or the server skip
+        // it as a duplicate (ADR-0012).
+        if (this.confirmedOf(entityName, id).has(operationId)) {
+          throw new Error(
+            `the operation id "${operationId}" was already applied by the server`
           );
         }
         used.add(operationId);
