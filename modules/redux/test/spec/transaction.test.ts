@@ -230,6 +230,22 @@ describe("transaction through Redux", () => {
     }
   });
 
+  it("an empty phenyl/commitBatch writes nothing (no phenyl/assign)", async () => {
+    const env = await createEnv("reduxClient");
+    const store = env.client.reduxStore;
+    const state = store.getState().phenyl;
+    env.after.actions.length = 0;
+    await store.dispatch({
+      type: "phenyl/commitBatch",
+      payload: { commits: [] },
+      tag: "t",
+    });
+    expect(env.after.actions.map((a) => a.type)).toEqual([
+      "phenyl/commitBatch",
+    ]);
+    expect(store.getState().phenyl).toBe(state);
+  });
+
   it("is refused (lineage) after a reset during an async callback", async () => {
     const env = await createEnv("reduxClient");
     const { client, ids } = env;

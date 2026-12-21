@@ -1554,11 +1554,15 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
    * `TransactionWriteError` (`applied`: whether the write landed, decided
    * by the batch's operation ids in the state afterwards).
    *
+   * An empty batch writes nothing and returns `nothing()` (the Redux
+   * adapter passes the action on).
+   *
    * Like `commit`: not queued, allowed while a push of the entity is in
    * flight or blocked as unknown; nothing is pushed.
    */
   async commitBatch<EN extends EntityNameOf<TM>>(
-    payload: CommitBatchActionPayload<EN>
+    payload: CommitBatchActionPayload<EN>,
+    nothing: () => W = () => undefined as W
   ): Promise<W> {
     const commits = payload?.commits;
     if (!Array.isArray(commits)) {
@@ -1588,6 +1592,10 @@ export class SyncEngine<TM extends GeneralTypeMap, W> {
           )
         );
       }
+    }
+    if (commits.length === 0) {
+      // Nothing to commit: no write (Redux: the action is passed on).
+      return nothing();
     }
     let scratch = this.state;
     const ops: GeneralUpdateOperation[] = [];

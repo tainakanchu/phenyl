@@ -351,10 +351,12 @@ export class MiddlewareHandler<TM extends GeneralTypeMap> {
 
   /**
    * A local transaction's batch (ADR-0020): one `phenyl/assign` with every
-   * commit, or none (rejects with `TransactionAbortedError`).
+   * commit, or none (rejects with `TransactionAbortedError`). An empty
+   * batch writes nothing: the action is forwarded to `next` (no reducer
+   * changes the state for it).
    */
   commitBatch<EN extends EntityNameOf<TM>>(action: CommitBatchAction<EN>) {
-    return this.engine.commitBatch(action.payload);
+    return this.engine.commitBatch(action.payload, () => this.next(action));
   }
 
   /** With nothing to push, the action is forwarded to `next`. */
