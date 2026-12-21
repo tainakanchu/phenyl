@@ -1,20 +1,25 @@
 /**
  * Property-based tests of local transactions (ADR-0020) interleaved with the
  * network: random sequences of transactions (synchronous, or async ones held
- * open across other events), pushes in flight, pull responses, deliveries
- * in any order, follows again and resets (logout's LocalState effect) over
- * the real in-memory server with controlled delivery (`./sync-env`).
+ * open across other events), plain commits, pushes in flight, pull
+ * responses, deliveries in any order, logouts (in flight, then answered),
+ * resets, unfollows and follows again, over the real in-memory server with
+ * controlled delivery (`./sync-env`).
  *
  * Properties:
  * - a transaction is applied in exactly one write (one notification), and
  *   that write equals the same commits made one by one with `commit` on the
  *   state just before it (with the same operation ids);
- * - a transaction whose session or touched lineage changed while it was
- *   open is never applied (it rejects and no write carries its ids);
- *   one whose lineage did not change is applied;
+ * - a transaction whose session (logout / reset) or touched lineage
+ *   (follow again / unfollow) changed while it was open is never applied
+ *   and rejects with the lineage abort; one whose lineage did not change is
+ *   applied;
  * - at the end, once everything is delivered and pushed, each entity's
- *   local head equals the server's entity, and no operation id was applied
- *   twice by the server.
+ *   local state equals the server's; and in runs where nothing dropped
+ *   local commits (no logout / reset / unfollow / follow again), the
+ *   server's counter is the sum of every committed `$inc` and its tags are
+ *   every committed `$push` (no commit lost or applied twice; operation
+ *   ids are not sent, so a double send would show).
  */
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
@@ -37,6 +42,8 @@ type Command =
   | { kind: "pull"; target: 0 | 1 }
   | { kind: "deliver"; index: number }
   | { kind: "followAgain"; target: 0 | 1 }
+  | { kind: "unfollow"; target: 0 | 1 }
+  | { kind: "logout" }
   | { kind: "reset" };
 
 const target = fc.constantFrom<0 | 1>(0, 1);
@@ -47,41 +54,35 @@ const op: fc.Arbitrary<Op> = fc.record({
     fc.constantFrom("a", "b", "c").map((t) => ({ $push: { tags: t } }))
   ),
 });
-const command: fc.Arbitrary<Command> = fc.oneof(
-  {
-    weight: 4,
-    arbitrary: fc.record({
-      kind: fc.constant("tx" as const),
-      ops: fc.array(op, { minLength: 1, maxLength: 4 }),
-      async: fc.boolean(),
-    }),
-  },
-  { weight: 3, arbitrary: fc.constant({ kind: "release" as const }) },
-  {
-    weight: 1,
-    arbitrary: fc.record({ kind: fc.constant("commit" as const), op }),
-  },
-  {
-    weight: 3,
-    arbitrary: fc.record({ kind: fc.constant("push" as const), target }),
-  },
-  {
-    weight: 1,
-    arbitrary: fc.record({ kind: fc.constant("pull" as const), target }),
-  },
-  {
-    weight: 4,
-    arbitrary: fc.record({
-      kind: fc.constant("deliver" as const),
-      index: fc.nat(3),
-    }),
-  },
-  {
-    weight: 1,
-    arbitrary: fc.record({ kind: fc.constant("followAgain" as const), target }),
-  },
-  { weight: 1, arbitrary: fc.constant({ kind: "reset" as const }) }
+const network: fc.Arbitrary<Command>[] = [
+  fc.record({
+    kind: fc.constant("tx" as const),
+    ops: fc.array(op, { minLength: 1, maxLength: 4 }),
+    async: fc.boolean(),
+  }),
+  fc.constant({ kind: "release" as const }),
+  fc.record({ kind: fc.constant("commit" as const), op }),
+  fc.record({ kind: fc.constant("push" as const), target }),
+  fc.record({ kind: fc.constant("pull" as const), target }),
+  fc.record({ kind: fc.constant("deliver" as const), index: fc.nat(3) }),
+];
+const lineageChanges: fc.Arbitrary<Command>[] = [
+  fc.record({ kind: fc.constant("followAgain" as const), target }),
+  fc.record({ kind: fc.constant("unfollow" as const), target }),
+  fc.constant({ kind: "logout" as const }),
+  fc.constant({ kind: "reset" as const }),
+];
+const weighted = (arbitraries: fc.Arbitrary<Command>[], weights: number[]) =>
+  fc.oneof(
+    ...arbitraries.map((arbitrary, i) => ({ weight: weights[i], arbitrary }))
+  );
+/** Every command (lineage changes are rarer). */
+const anyCommand = weighted(
+  [...network, ...lineageChanges],
+  [4, 3, 1, 3, 1, 4, 1, 1, 1, 1]
 );
+/** No command that drops local commits (for the arithmetic oracle). */
+const networkCommand = weighted(network, [4, 3, 1, 3, 1, 4]);
 
 type Write = {
   before: unknown;
@@ -89,15 +90,24 @@ type Write = {
   notifications: number;
 };
 
+const stats = { applied: 0, aborted: 0, arithmetic: 0 };
+
 async function run(commands: Command[]) {
-  const env = await createSyncServer({ respondWithOperationIds: true });
+  const env = await createSyncServer();
   const second = await env.server.insertAndGet({
     entityName: ENTITY,
     value: { n: 0, tags: [] },
   });
   const ids = [env.id, second.entity.id as string];
 
-  // A store that records every write with the state before it.
+  // The model of the lineages: a session counter (every reset of the
+  // store: logout, reset) and a generation per entity (follow, unfollow).
+  let session = 0;
+  const generations = [0, 0];
+  const followed = [false, false];
+
+  // A store that records every write with the state before it, and counts
+  // the resets as the engine performs them.
   const inner = createLocalStore<any>();
   let notifications = 0;
   inner.subscribe(() => notifications++);
@@ -112,36 +122,41 @@ async function run(commands: Command[]) {
       writes.push({ before, ops, notifications: notifications - n });
       return after;
     },
-    reset: () => inner.reset(),
+    reset: () => {
+      session++;
+      followed[0] = followed[1] = false;
+      return inner.reset();
+    },
   };
   let opCount = 0;
+  // A custom generator: operation ids are not sent (`"auto"`), so the
+  // server would apply a resent push twice.
   const client = createClient<any>({
     transport: env.controllable.client,
     store,
     createOperationId: () => `op-${++opCount}-${"x".repeat(16)}`,
   });
 
-  // The model of the lineages: a session counter (reset) and a generation
-  // per entity (follow again).
-  let session = 0;
-  const generations = [0, 0];
   const followFromServer = async (t: 0 | 1) => {
     const { entity, versionId } = await env.server.get({
       entityName: ENTITY,
       id: ids[t],
     });
-    await client.follow({ entityName: ENTITY, entity, versionId });
+    // The engine renews the lineage synchronously in follow.
     generations[t]++;
+    followed[t] = true;
+    await client.follow({ entityName: ENTITY, entity, versionId });
   };
-  await client.useEntities([ENTITY]);
-  await followFromServer(0);
-  await followFromServer(1);
+  const followMissing = async () => {
+    await client.useEntities([ENTITY]);
+    for (const t of [0, 1] as const) {
+      if (!followed[t]) await followFromServer(t);
+    }
+  };
+  await followMissing();
 
-  type Open = {
-    release: () => void;
-    done: Promise<void>;
-  };
-  const open: Open[] = [];
+  const committed: Op[] = [];
+  const open: (() => void)[] = [];
   const settled: Promise<unknown>[] = [];
   const checks: (() => void)[] = [];
 
@@ -154,8 +169,6 @@ async function run(commands: Command[]) {
       ? new Promise<void>((r) => (release = r))
       : Promise.resolve();
     const half = Math.ceil(c.ops.length / 2);
-    const firstHalf = c.ops.slice(0, half);
-    const secondHalf = c.ops.slice(half);
     const commitAll = (tx: any, list: Op[]) => {
       for (const o of list) {
         tx.commit({
@@ -165,14 +178,15 @@ async function run(commands: Command[]) {
         });
       }
     };
+    const startedFollowed = [...touched].every((t) => followed[t]);
     const outcome = client
       .transaction(
         c.async
           ? async (tx: any) => {
               for (const t of touched) tx.get(ENTITY, ids[t]);
-              commitAll(tx, firstHalf);
+              commitAll(tx, c.ops.slice(0, half));
               await gate;
-              commitAll(tx, secondHalf);
+              commitAll(tx, c.ops.slice(half));
             }
           : (tx: any) => {
               for (const t of touched) tx.get(ENTITY, ids[t]);
@@ -187,17 +201,21 @@ async function run(commands: Command[]) {
       const changed =
         session !== startSession ||
         [...touched].some((t) => generations[t] !== startGenerations[t]);
+      if (o.ok) committed.push(...c.ops);
       checks.push(() => {
-        if (!o.ok) {
-          // Only a renewed lineage refuses these transactions: either the
-          // end-of-callback guard, or tx.commit on an entity a reset
-          // removed.
-          expect(changed).toBe(true);
-          if (!isTransactionAbortedError(o.error)) {
-            expect(String(o.error)).toMatch(/No entity found/);
-          }
+        if (!startedFollowed) {
+          // Started on an unfollowed entity: the first tx.commit throws.
+          expect(o.ok).toBe(false);
           return;
         }
+        if (!o.ok) {
+          stats.aborted++;
+          expect(changed).toBe(true);
+          expect(isTransactionAbortedError(o.error)).toBe(true);
+          expect(o.error.reason).toBe("lineage");
+          return;
+        }
+        stats.applied++;
         expect(changed).toBe(false);
         const opIds = o.result.commits.map((x) => x.operationId);
         // The ids are new: the first write that carries one is the
@@ -229,45 +247,48 @@ async function run(commands: Command[]) {
         after.apply(write.ops);
         expect(after.getState()).toEqual(reference.getState());
       });
-      if (!o.ok && !changed) {
-        // Surface unexpected failures with their cause.
-        checks.push(() => {
-          throw o.error;
-        });
-      }
     });
     settled.push(done);
-    if (c.async) open.push({ release, done });
+    if (c.async) open.push(release);
   };
 
   const pending = env.controllable.pending;
-  const network: Promise<unknown>[] = [];
+  const requests: Promise<unknown>[] = [];
+  let lineageChanged = false;
+  /** Delivers a pending call; a logout is answered (no user on this server). */
+  const deliver = async (call: PendingCall) => {
+    if (call.method === "logout") call.respondWith({ ok: 1 });
+    else await call.deliver();
+  };
   for (const c of commands) {
     switch (c.kind) {
       case "tx":
         runTx(c);
         break;
       case "release":
-        open.shift()?.release();
+        open.shift()?.();
         break;
       case "commit":
-        network.push(
+        requests.push(
           client
             .commit({
               entityName: ENTITY,
               id: ids[c.op.target],
               operation: c.op.operation,
             })
-            .catch(() => {})
+            .then(
+              () => committed.push(c.op),
+              () => {}
+            )
         );
         break;
       case "push":
-        network.push(
+        requests.push(
           client.push({ entityName: ENTITY, id: ids[c.target] }).catch(() => {})
         );
         break;
       case "pull":
-        network.push(
+        requests.push(
           client.pull({ entityName: ENTITY, id: ids[c.target] }).catch(() => {})
         );
         break;
@@ -275,79 +296,115 @@ async function run(commands: Command[]) {
         if (pending.length === 0) break;
         const index = c.index % pending.length;
         const [call] = pending.splice(index, 1) as PendingCall[];
-        await call.deliver();
+        await deliver(call);
         break;
       }
       case "followAgain":
+        lineageChanged = true;
         await followFromServer(c.target);
         break;
+      case "unfollow":
+        lineageChanged = true;
+        generations[c.target]++;
+        followed[c.target] = false;
+        await client.unfollow({ entityName: ENTITY, id: ids[c.target] });
+        break;
+      case "logout":
+        lineageChanged = true;
+        // In flight until a "deliver" answers it; the reset then happens
+        // in the store (`session++`).
+        requests.push(client.logout({} as any).catch(() => {}));
+        break;
       case "reset":
+        lineageChanged = true;
         client.reset();
-        session++;
-        await client.useEntities([ENTITY]);
-        await followFromServer(0);
-        await followFromServer(1);
         break;
     }
     await flush(2);
+    // Keep both entities followed after a logout / reset / unfollow, so
+    // that the following commands have something to work on.
+    if (!followed[0] || !followed[1]) await followMissing();
   }
   // Close every transaction, then drain the network.
-  while (open.length > 0) open.shift()!.release();
+  while (open.length > 0) open.shift()!();
   await Promise.all(settled);
   for (let round = 0; round < 20; round++) {
     while (pending.length > 0) {
-      await pending.shift()!.deliver();
+      await deliver(pending.shift()!);
       await flush(2);
     }
+    await followMissing();
     const state = client.getState();
     const left = ids.filter(
       (id) => state.entities[ENTITY][id].commits.length > 0
     );
-    if (left.length === 0) break;
+    if (left.length === 0 && pending.length === 0) break;
     for (const id of left) {
-      network.push(client.push({ entityName: ENTITY, id }).catch(() => {}));
+      requests.push(client.push({ entityName: ENTITY, id }).catch(() => {}));
     }
     await flush(2);
   }
-  await Promise.all(network);
+  await Promise.all(requests);
   for (const check of checks) check();
 
-  for (const id of ids) {
+  for (const [t, id] of ids.entries()) {
     const pulled = client.pull({ entityName: ENTITY, id });
     await flush(2);
-    while (pending.length > 0) await pending.shift()!.deliver();
+    while (pending.length > 0) await deliver(pending.shift()!);
     await pulled;
     const info = client.getState().entities[ENTITY][id];
     expect(info.commits).toEqual([]);
     const server = (await env.server.get({ entityName: ENTITY, id })).entity;
     expect(info.origin).toEqual(server);
-    expect(info.head ?? info.origin).toEqual(server);
-  }
-  // No operation id applied twice.
-  const applied = JSON.stringify(env.dbClient.entityState).match(
-    /op-\d+-x{16}/g
-  );
-  const counts = new Map<string, number>();
-  for (const a of applied ?? []) counts.set(a, (counts.get(a) ?? 0) + 1);
-  for (const [opId, count] of counts) {
-    expect([opId, count]).toEqual([opId, 1]);
+    if (!lineageChanged) {
+      // Every committed operation reached the server exactly once.
+      const mine = committed.filter((o) => o.target === t);
+      const n = mine.reduce(
+        (sum, o) => sum + ((o.operation as any).$inc?.n ?? 0),
+        0
+      );
+      const tags = mine
+        .map((o) => (o.operation as any).$push?.tags)
+        .filter((tag): tag is string => tag !== undefined);
+      expect(server.n).toBe(n);
+      expect([...server.tags].sort()).toEqual([...tags].sort());
+      stats.arithmetic++;
+    }
   }
 }
 
-describe("transactions interleaved with push / pull / follow / reset (property)", () => {
+describe("transactions interleaved with push / pull / follow / logout (property)", () => {
   it("are applied in one write equal to the same commits, or not at all", async () => {
+    stats.applied = stats.aborted = stats.arithmetic = 0;
     await fc.assert(
       fc.asyncProperty(
-        fc.array(command, { minLength: 1, maxLength: 25 }),
+        fc.array(anyCommand, { minLength: 1, maxLength: 25 }),
+        async (commands) => {
+          await run(commands);
+        }
+      ),
+      { numRuns: 80 }
+    );
+    // The properties were exercised, not vacuous.
+    expect(stats.applied).toBeGreaterThan(0);
+    expect(stats.aborted).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("lose no commit and apply none twice when nothing drops local commits", async () => {
+    stats.arithmetic = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(networkCommand, { minLength: 1, maxLength: 25 }),
         async (commands) => {
           await run(commands);
         }
       ),
       { numRuns: 60 }
     );
+    expect(stats.arithmetic).toBeGreaterThan(0);
   }, 120_000);
 
-  it("a transaction held open across a push in flight, its response, a pull response and a reset", async () => {
+  it("a transaction held open across a push in flight, its response, a pull response and a logout", async () => {
     await run([
       { kind: "commit", op: { target: 0, operation: { $inc: { n: 1 } } } },
       { kind: "push", target: 0 },
@@ -368,7 +425,8 @@ describe("transactions interleaved with push / pull / follow / reset (property)"
         async: true,
         ops: [{ target: 1, operation: { $inc: { n: 3 } } }],
       },
-      { kind: "reset" },
+      { kind: "logout" },
+      { kind: "deliver", index: 0 },
       { kind: "release" },
     ]);
   });
