@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/express",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Express middleware to use Phenyl in it.",
   "repository": {
     "type": "git",

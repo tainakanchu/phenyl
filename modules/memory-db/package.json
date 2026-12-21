@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/memory-db",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "In-memory database client for Phenyl, for tests and local development.",
   "repository": {
     "type": "git",

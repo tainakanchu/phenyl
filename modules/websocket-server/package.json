@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/websocket-server",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "WebSocket server that sends entity update operations to subscribed Phenyl clients.",
   "repository": {
     "type": "git",

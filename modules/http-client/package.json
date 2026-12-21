@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/http-client",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "HTTP client of a Phenyl REST API: entity reads and MongoDB-like update operations.",
   "repository": {
     "type": "git",

@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/devtools",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Developer tools for @phenylene/sync-client: a recorder of sync events, a Redux DevTools bridge, a React hook and a web panel.",
   "repository": {
     "type": "git",

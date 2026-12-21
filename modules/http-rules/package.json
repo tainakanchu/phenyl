@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/http-rules",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "(Mostly internal) Rules that translate HTTP requests and responses to and from Phenyl RequestData / ResponseData.",
   "repository": {
     "type": "git",

@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/sync-core",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Framework-independent, pure state transitions for syncing entities with a Phenyl server.",
   "repository": {
     "type": "git",

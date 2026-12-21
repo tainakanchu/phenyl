@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/rest-api",
-  "version": "4.1.0",
+  "version": "5.0.0",
   "description": "Server-side request handling of Phenyl: the PhenylRestApi and its functional groups.",
   "repository": {
     "type": "git",

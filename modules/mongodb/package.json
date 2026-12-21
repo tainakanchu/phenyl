@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/mongodb",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "MongoDB database client for Phenyl.",
   "repository": {
     "type": "git",

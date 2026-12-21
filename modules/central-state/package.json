@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/central-state",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Database-independent base classes of the Phenyl entity and session clients, with versioning (used by memory-db and mongodb).",
   "repository": {
     "type": "git",

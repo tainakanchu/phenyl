@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/api-explorer",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Automatically renders API explorer pages like swagger",
   "repository": {
     "type": "git",

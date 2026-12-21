@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/standards",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Standard definitions for Phenyl, e.g. StandardUserDefinition for authentication and password handling.",
   "repository": {
     "type": "git",

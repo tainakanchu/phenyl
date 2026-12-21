@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/state",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "(Mostly internal) Reader and writer of the Phenyl entity state.",
   "repository": {
     "type": "git",

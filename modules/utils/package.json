@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/utils",
-  "version": "4.1.0",
+  "version": "5.0.0",
   "description": "(Mostly internal) Utility functions shared by the Phenyl packages.",
   "repository": {
     "type": "git",

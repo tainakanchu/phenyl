@@ -1,6 +1,6 @@
 {
   "name": "@phenylene/sync-client",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Framework-independent sync engine that keeps a local state in sync with a Phenyl server.",
   "repository": {
     "type": "git",
