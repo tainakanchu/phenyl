@@ -23,20 +23,29 @@ const TRANSACTION_OPTIONS: TransactionOptions = {
 const supported = new WeakSet<MongoClient>();
 
 /**
- * Refuses a standalone server. Asked before the transaction, since the errors
- * of its operations are misleading (a write suggests `retryWrites=false`).
+ * Asked before the transaction, since the errors of its operations on a
+ * standalone server are misleading (a write suggests `retryWrites=false`).
  */
-async function assertTransactionsSupported(client: MongoClient) {
-  if (supported.has(client)) return;
+async function supportsTransactions(client: MongoClient): Promise<boolean> {
+  if (supported.has(client)) return true;
   const hello = await client.db("admin").command({ hello: 1 });
   // A replica set has a name; "isdbgrid" is a mongos (sharded cluster).
-  if (hello.setName == null && hello.msg !== "isdbgrid") {
-    throw createServerError(
-      "MongoDB transactions need a replica set (a single node is enough) or a sharded cluster, but the server is a standalone one. Start mongod with --replSet and run rs.initiate(). Nothing was executed.",
-      "InternalServer"
-    );
-  }
+  if (hello.setName == null && hello.msg !== "isdbgrid") return false;
   supported.add(client);
+  return true;
+}
+
+function unsupported(message: string): {
+  status: "unsupported";
+  error: unknown;
+} {
+  return {
+    status: "unsupported",
+    error: createServerError(
+      `${message} Nothing was executed.`,
+      "InternalServer"
+    ),
+  };
 }
 
 function hasLabel(e: unknown, label: string): boolean {
@@ -83,12 +92,15 @@ export async function attemptMongoTransaction<R>(
   fn: (session: ClientSession) => Promise<R>
 ): Promise<DbTransactionOutcome<R>> {
   if (client == null) {
-    throw createServerError(
-      "This MongoDbConnection does not support transactions: it has no `dbClient` (the MongoClient). Use `connect()`. Nothing was executed.",
-      "InternalServer"
+    return unsupported(
+      "This MongoDbConnection does not support transactions: it has no `dbClient` (the MongoClient). Use `connect()`."
     );
   }
-  await assertTransactionsSupported(client);
+  if (!(await supportsTransactions(client))) {
+    return unsupported(
+      "MongoDB transactions need a replica set (a single node is enough) or a sharded cluster, but the server is a standalone one. Start mongod with --replSet and run rs.initiate()."
+    );
+  }
   const session = client.startSession();
   try {
     session.startTransaction(TRANSACTION_OPTIONS);

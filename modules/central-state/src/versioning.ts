@@ -134,6 +134,8 @@ export class Versioning {
     updatedEntity,
     versionId,
     deduplication,
+    versionIds = [],
+    isInterrupted = false,
   }: {
     entity: EntityWithMetaInfo<E>;
     updatedEntity: EntityWithMetaInfo<E>;
@@ -145,6 +147,10 @@ export class Versioning {
      * would apply the skipped operations twice on the client.
      */
     deduplication?: { applied: string[]; duplicates: string[] };
+    /** The versions that the push wrote on `entity`, in this order. */
+    versionIds?: string[];
+    /** Whether others wrote versions between those. */
+    isInterrupted?: boolean;
   }): PushCommandResult<E> {
     const ids =
       deduplication === undefined
@@ -153,20 +159,33 @@ export class Versioning {
             appliedOperationIds: deduplication.applied,
             duplicateOperationIds: deduplication.duplicates,
           };
-    const localUncommittedOperations =
-      deduplication !== undefined && deduplication.duplicates.length > 0
+    // The client applies the diff up to `entity`, then its own operations: it
+    // must not get a version that has more than that. So the versions are
+    // those of the push, not the latest ones, and if others wrote between its
+    // operations (only without transactions), there is no diff.
+    const operations =
+      (deduplication !== undefined && deduplication.duplicates.length > 0) ||
+      isInterrupted
         ? null
         : this.getOperationDiffsByVersion(entity, versionId);
-    const prevVersionId = this.getPrevVersionId(updatedEntity);
-    const latestVersionId = this.getVersionId(updatedEntity);
+    const isDiff = operations != null && versionIds.length > 0;
+    const latestVersionId = isDiff
+      ? versionIds[versionIds.length - 1]
+      : this.getVersionId(updatedEntity);
+    // With several operations, an intermediate version (D12).
+    const prevVersionId = !isDiff
+      ? this.getPrevVersionId(updatedEntity)
+      : versionIds.length > 1
+        ? versionIds[versionIds.length - 2]
+        : this.getVersionId(entity);
     if (latestVersionId == null) {
       throw new Error("Entity must contain latestVersionId after PushCommand.");
     }
-    if (localUncommittedOperations != null) {
+    if (operations != null) {
       return {
         n: 1,
         hasEntity: 0,
-        operations: localUncommittedOperations,
+        operations,
         prevVersionId,
         versionId: latestVersionId,
         ...ids,
@@ -312,20 +331,34 @@ export class Versioning {
     return Object.assign({}, command, { operation: newOperation });
   }
 
+  /** The id of the version that `attachMetaInfoToUpdateCommand` attached. */
+  public static newVersionIdOf(command: {
+    operation: GeneralUpdateOperation;
+  }): string {
+    const { $push } = command.operation as unknown as {
+      $push: { "_PhenylMeta.versions": { $each: [EntityVersion] } };
+    };
+    return $push["_PhenylMeta.versions"].$each[0].id;
+  }
+
   /**
-   * Create meta info of starting transaction
+   * Create meta info of starting transaction: the lock `lockId` of a push.
+   *
+   * `id` and the times that the database sets (`renewedAt`, `checkedAt`) are
+   * what counts. The others are for whoever looks at the entity.
    */
   public static createStartTransactionOperation(
     clientHeadVersionId: string | null,
-    operations: GeneralUpdateOperation[]
-  ): GeneralUpdateOperation {
+    operations: GeneralUpdateOperation[],
+    lockId: string
+  ) {
+    // Path by path: `renewedAt` is set by another operator of the same update.
     return {
       $set: {
-        "_PhenylMeta.locked": {
-          timestamp: new Date().toISOString(),
-          clientHeadVersionId,
-          ops: operations.map((op) => JSON.stringify(op)),
-        },
+        "_PhenylMeta.locked.id": lockId,
+        "_PhenylMeta.locked.timestamp": new Date().toISOString(),
+        "_PhenylMeta.locked.clientHeadVersionId": clientHeadVersionId,
+        "_PhenylMeta.locked.ops": operations.map((op) => JSON.stringify(op)),
       },
     };
   }

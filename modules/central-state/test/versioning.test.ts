@@ -207,16 +207,18 @@ describe("Versioning", () => {
     it("creates meta info of starting transaction", () => {
       const result = Versioning.createStartTransactionOperation(
         "headVersionId",
-        [{ $set: { name: "user1" } }]
+        [{ $set: { name: "user1" } }],
+        "lockId"
       );
 
       assert.strictEqual(
-        result["$set"]!["_PhenylMeta.locked"].clientHeadVersionId,
+        result.$set["_PhenylMeta.locked.clientHeadVersionId"],
         "headVersionId"
       );
-      assert.deepStrictEqual(result["$set"]!["_PhenylMeta.locked"].ops, [
+      assert.deepStrictEqual(result.$set["_PhenylMeta.locked.ops"], [
         '{"$set":{"name":"user1"}}',
       ]);
+      assert.strictEqual(result.$set["_PhenylMeta.locked.id"], "lockId");
     });
   });
 

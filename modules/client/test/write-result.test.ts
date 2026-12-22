@@ -13,7 +13,7 @@ import {
   isPushResultUnknownError,
   isServerError,
 } from "../src";
-import { createServerError } from "@phenylene/utils";
+import { createServerError, markWriteResult } from "@phenylene/utils";
 import { createSyncServer, ENTITY, flush, networkFailed } from "./sync-env";
 
 const A = { $inc: { n: 1 } };
@@ -63,15 +63,16 @@ afterEach(() => {
 });
 
 describe("the server's mark", () => {
-  it("a single-op push whose write throws a driver error and is rolled back: failed, pushable again (n = 1)", async () => {
+  it("a single-op push whose write is refused by the database: failed, pushable again (n = 1)", async () => {
     const env = await createEnv();
     const db = env.dbClient.dbClient;
     const original = db.updateAndGet.bind(db);
     let thrown = false;
     db.updateAndGet = (async (command: any) => {
-      if (command.filter == null && !thrown) {
+      if (!thrown) {
         thrown = true;
-        throw new DriverError("connection reset");
+        // As @phenylene/mongodb marks an error with which the server answers.
+        throw markWriteResult(new DriverError("refused"), "notApplied");
       }
       return original(command);
     }) as any;
@@ -93,6 +94,28 @@ describe("the server's mark", () => {
     await retry;
     expect((await env.serverEntity()).n).toBe(1);
     expect(env.counter.info()!.commits).toEqual([]);
+  });
+
+  it("a single-op push whose write throws an unmarked driver error: unknown to the server, and verified by a pull", async () => {
+    const env = await createEnv();
+    vi.spyOn(env.dbClient.dbClient, "updateAndGet").mockRejectedValueOnce(
+      new DriverError("connection reset")
+    );
+    env.counter.commit(A);
+    const outcome = env.client.pushWithOutcome({
+      entityName: ENTITY,
+      id: env.id,
+    });
+    await env.take("push").deliver();
+    await flush();
+    expect(env.sent("pull")).toBe(1);
+    await env.deliverAll("pull");
+    expect((await outcome).status).toBe("failed");
+
+    const retry = env.counter.push();
+    await env.take("push").deliver();
+    await retry;
+    expect((await env.serverEntity()).n).toBe(1);
   });
 
   it("authorize throwing a TypeError: failed, pushable again", async () => {
@@ -152,17 +175,15 @@ describe("the server's mark", () => {
     expect((await env.serverEntity()).n).toBe(1);
   });
 
-  it("a failed rollback after an operation was written: unknown, blocked (the pull finds another versionId)", async () => {
+  it("a push that stops halfway and cannot be undone (no transactions): unknown, blocked (the pull finds another versionId)", async () => {
     const env = await createEnv();
     const db = env.dbClient.dbClient;
-    const updateById = db.updateById.bind(db);
+    (db as { attemptTransaction?: unknown }).attemptTransaction = undefined;
+    const updateAndGet = db.updateAndGet.bind(db);
     let calls = 0;
-    db.updateById = (async (command: any) => {
-      if (++calls === 2) throw new DriverError("write failed");
-      return updateById(command);
-    }) as any;
-    db.replaceOne = (async () => {
-      throw new DriverError("rollback failed");
+    db.updateAndGet = (async (command: any) => {
+      if (++calls > 1) throw new DriverError("write failed");
+      return updateAndGet(command);
     }) as any;
     env.counter.commit(A);
     env.counter.commit(B);
@@ -472,7 +493,7 @@ describe("wrapExecution failing without a write, the client behind the server: f
     expect((await env.serverEntity()).n).toBe(101);
   });
 
-  it("a new Error re-thrown around a push rolled back (notApplied): failed, pushable again", async () => {
+  it("a new Error re-thrown around a push that was not applied (notApplied): failed, pushable again", async () => {
     const env = await createEnv({
       definition: {
         wrapExecution: async (reqData: any, session: any, execute: any) => {
@@ -489,9 +510,10 @@ describe("wrapExecution failing without a write, the client behind the server: f
     const original = db.updateAndGet.bind(db);
     let thrown = false;
     db.updateAndGet = (async (command: any) => {
-      if (command.filter == null && !thrown) {
+      if (!thrown) {
         thrown = true;
-        throw new DriverError("connection reset");
+        // As @phenylene/mongodb marks an error with which the server answers.
+        throw markWriteResult(new DriverError("refused"), "notApplied");
       }
       return original(command);
     }) as any;

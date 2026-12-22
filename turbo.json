@@ -39,7 +39,9 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/modules/standards/src/**",
         "$TURBO_ROOT$/modules/standards/test/password-scenarios.ts",
-        "$TURBO_ROOT$/modules/memory-db/test/transaction-scenarios.ts"
+        "$TURBO_ROOT$/modules/memory-db/test/transaction-scenarios.ts",
+        "$TURBO_ROOT$/modules/memory-db/test/push-scenarios.ts",
+        "$TURBO_ROOT$/modules/memory-db/test/legacy-push.ts"
       ]
     },
     "lint": {},

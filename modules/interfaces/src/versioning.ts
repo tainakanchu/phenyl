@@ -13,7 +13,17 @@ export type EntityVersion = {
 
 export type EntityMetaInfo = {
   versions: Array<EntityVersion>;
+  /**
+   * The lock of a push of several operations, on a database without
+   * transactions, or of any push of a server of 4.x (ADR-0022).
+   */
   locked?: {
+    /** Compared by every write of the push. None in a lock of 4.x. */
+    id?: string;
+    /** When the push last wrote, by the clock of the database. */
+    renewedAt?: Date;
+    /** When another push last looked at the lock, by the same clock. */
+    checkedAt?: Date;
     timestamp: string;
     clientHeadVersionId: string | null;
     ops: string[]; // stringified GeneralUpdateOperation

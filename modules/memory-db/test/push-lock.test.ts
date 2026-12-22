@@ -82,6 +82,8 @@ describe("PhenylEntityClient#push lock", () => {
       id: entity.id,
       operation: { $set: { "_PhenylMeta.locked": { timestamp: "t" } } },
     });
+    // Each trial reads the entity, and writes nothing while it is locked.
+    const get = vi.spyOn(client.dbClient, "get");
     const updateAndGet = vi.spyOn(client.dbClient, "updateAndGet");
     const push = client.push({
       entityName: "user",
@@ -101,7 +103,8 @@ describe("PhenylEntityClient#push lock", () => {
       vi.runOnlyPendingTimers();
     }
     expect(waits).toBe(4);
-    expect(updateAndGet).toHaveBeenCalledTimes(5);
+    expect(get).toHaveBeenCalledTimes(5);
+    expect(updateAndGet).not.toHaveBeenCalled();
     expect((await settled).message).toMatch(/Cannot acquire lock/);
   });
 
@@ -206,79 +209,89 @@ describe("PhenylEntityClient#push lock with a DbClient that reports a filter mis
   });
 });
 
+/**
+ * memory-db as a DbClient without transactions, on which the operations of a
+ * push are separate writes (ADR-0022).
+ */
+const setupWithoutTransactions = async () => {
+  vi.useRealTimers();
+  const client = createEntityClient<M>({ validatePushCommand: () => true });
+  (client.dbClient as { attemptTransaction?: unknown }).attemptTransaction =
+    undefined;
+  const { entity, versionId } = await client.insertAndGet({
+    entityName: "user",
+    value: { name: "a" },
+  });
+  return { client, id: entity.id, versionId };
+};
+
 describe("PhenylEntityClient#push errors after the operations may have been written", () => {
   // The client takes InternalServer as "the result of the push is unknown"
   // (ADR-0009), and any other server error as "not applied".
-  const setup = async () => {
-    vi.useRealTimers();
-    const client = createEntityClient<M>({ validatePushCommand: () => true });
-    const { entity, versionId } = await client.insertAndGet({
-      entityName: "user",
-      value: { name: "a" },
-    });
-    return { client, id: entity.id, versionId };
-  };
+  const push = (
+    client: ReturnType<typeof createEntityClient<M>>,
+    id: string,
+    versionId: string
+  ) =>
+    client
+      .push({
+        entityName: "user",
+        id,
+        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
+        versionId,
+      })
+      .catch((e) => e);
 
-  it("a failure of the end-transaction update (operations written) is InternalServer", async () => {
-    const { client, id, versionId } = await setup();
+  it("an error after the last write: the push is applied, and says so", async () => {
+    const { client, id, versionId } = await setupWithoutTransactions();
     const db = client.dbClient;
     const original = db.updateAndGet.bind(db);
+    let calls = 0;
     db.updateAndGet = (async (command: any) => {
-      if (command.filter == null)
-        throw new Error("plain error after the write");
+      const result = await original(command);
+      if (++calls === 2) throw new Error("plain error after the write");
+      return result;
+    }) as any;
+    expect(await push(client, id, versionId)).toMatchObject({
+      hasEntity: 0,
+      operations: [],
+    });
+    const after = await client.get({ entityName: "user", id });
+    expect(after.entity.name).toBe("y");
+  });
+
+  it("a write whose undoing fails too is InternalServer, unknown", async () => {
+    const { client, id, versionId } = await setupWithoutTransactions();
+    const db = client.dbClient;
+    const original = db.updateAndGet.bind(db);
+    let calls = 0;
+    db.updateAndGet = (async (command: any) => {
+      if (++calls > 1) throw new Error("write failed");
       return original(command);
     }) as any;
-    const error: any = await client
-      .push({
-        entityName: "user",
-        id,
-        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
-        versionId,
-      })
-      .catch((e) => e);
+    const error = await push(client, id, versionId);
     expect(error).toMatchObject({ type: "InternalServer", at: "server" });
-    expect(error.message).toMatch(/plain error after the write/);
+    expect(error.message).toMatch(/write failed/);
+    expect(error.detail).toEqual({ writeResult: "unknown" });
   });
 
-  it("a failed rollback is InternalServer", async () => {
-    const { client, id, versionId } = await setup();
+  it("a failure that is undone keeps its own type (not applied)", async () => {
+    const { client, id, versionId } = await setupWithoutTransactions();
     const db = client.dbClient;
-    db.updateById = (async () => {
-      throw new Error("write failed");
-    }) as any;
-    db.replaceOne = (async () => {
-      throw new Error("rollback failed");
-    }) as any;
-    const error: any = await client
-      .push({
-        entityName: "user",
-        id,
-        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
-        versionId,
-      })
-      .catch((e) => e);
-    expect(error).toMatchObject({ type: "InternalServer", at: "server" });
-  });
-
-  it("a failure rolled back keeps its own type (not applied)", async () => {
-    const { client, id, versionId } = await setup();
-    const db = client.dbClient;
-    const updateById = db.updateById.bind(db);
+    const original = db.updateAndGet.bind(db);
     let calls = 0;
-    db.updateById = (async (command: any) => {
-      if (calls++ === 0) throw new Error("write failed");
-      return updateById(command);
+    db.updateAndGet = (async (command: any) => {
+      if (++calls === 2) throw new Error("write failed");
+      return original(command);
     }) as any;
-    const error: any = await client
-      .push({
-        entityName: "user",
-        id,
-        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
-        versionId,
-      })
-      .catch((e) => e);
+    const error = await push(client, id, versionId);
     expect(error.message).toBe("write failed");
     expect(error.type).not.toBe("InternalServer");
+    expect(error.detail).toEqual({ writeResult: "notApplied" });
+    expect(await client.get({ entityName: "user", id })).toEqual({
+      entity: { id, name: "a" },
+      versionId,
+    });
   });
 });
 
@@ -294,72 +307,38 @@ describe("PhenylEntityClient#push / #delete: detail.writeResult", () => {
   };
   class DriverError extends Error {}
 
-  it("ending the transaction failed: unknown", async () => {
-    const { client, id, versionId } = await setup();
-    const db = client.dbClient;
-    const original = db.updateAndGet.bind(db);
-    db.updateAndGet = (async (command: any) => {
-      if (command.filter == null) throw new Error("after the write");
-      return original(command);
-    }) as any;
-    const error: any = await client
-      .push({
-        entityName: "user",
-        id,
-        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
-        versionId,
-      })
-      .catch((e) => e);
-    expect(error.detail).toEqual({ writeResult: "unknown" });
-  });
-
-  it("the rollback failed: unknown", async () => {
-    const { client, id, versionId } = await setup();
-    const db = client.dbClient;
-    db.updateById = (async () => {
-      throw new Error("write failed");
-    }) as any;
-    db.replaceOne = (async () => {
-      throw new Error("rollback failed");
-    }) as any;
-    const error: any = await client
-      .push({
-        entityName: "user",
-        id,
-        operations: [{ $set: { name: "x" } }, { $set: { name: "y" } }],
-        versionId,
-      })
-      .catch((e) => e);
-    expect(error.detail).toEqual({ writeResult: "unknown" });
-  });
-
-  it("a single-op push whose write throws a driver-class error and is rolled back: notApplied", async () => {
-    const { client, id, versionId } = await setup();
-    const db = client.dbClient;
-    const original = db.updateAndGet.bind(db);
-    let thrown = false;
-    db.updateAndGet = (async (command: any) => {
-      // The write of the operation only (the rollback may use updateAndGet).
-      if (command.filter == null && !thrown) {
-        thrown = true;
-        throw new DriverError("connection reset");
+  it.each(["notApplied", "unknown"])(
+    "a single-op push whose write throws a driver-class error: %s, as the DbClient says",
+    async (writeResult) => {
+      const { client, id, versionId } = await setup();
+      const db = client.dbClient;
+      const driverError = Object.assign(
+        new DriverError("connection reset"),
+        writeResult === "notApplied" ? { detail: { writeResult } } : {}
+      );
+      const spy = vi
+        .spyOn(db, "updateAndGet")
+        .mockRejectedValueOnce(driverError);
+      const error: any = await client
+        .push({
+          entityName: "user",
+          id,
+          operations: [{ $set: { name: "x" } }],
+          versionId,
+        })
+        .catch((e) => e);
+      spy.mockRestore();
+      // Unknown: the write may still be under way.
+      if (writeResult === "notApplied") expect(error).toBe(driverError);
+      else {
+        expect(error).toMatchObject({ type: "InternalServer", at: "server" });
+        expect(error.cause).toBe(driverError);
       }
-      return original(command);
-    }) as any;
-    const error: any = await client
-      .push({
-        entityName: "user",
-        id,
-        operations: [{ $set: { name: "x" } }],
-        versionId,
-      })
-      .catch((e) => e);
-    expect(error).toBeInstanceOf(DriverError);
-    expect(error.detail).toEqual({ writeResult: "notApplied" });
-    db.updateAndGet = original;
-    const after = await client.get({ entityName: "user", id });
-    expect(after.versionId).toBe(versionId);
-  });
+      expect(error.detail).toEqual({ writeResult });
+      const after = await client.get({ entityName: "user", id });
+      expect(after.versionId).toBe(versionId);
+    }
+  );
 
   it("a push to a nonexistent id: notApplied", async () => {
     vi.useRealTimers();
@@ -378,10 +357,11 @@ describe("PhenylEntityClient#push / #delete: detail.writeResult", () => {
 
   it("a lock that cannot be acquired: notApplied", async () => {
     const { client, id, versionId } = await setup();
-    const db = client.dbClient;
-    db.updateAndGet = (async () => {
-      throw new Error("locked");
-    }) as any;
+    await client.dbClient.updateById({
+      entityName: "user",
+      id,
+      operation: { $set: { "_PhenylMeta.locked": { timestamp: "t" } } },
+    });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const settled = client
       .push({

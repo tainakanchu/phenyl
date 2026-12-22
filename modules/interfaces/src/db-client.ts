@@ -41,11 +41,14 @@ export type GeneralReplaceOneCommand = ReplaceOneCommand<string, Entity>;
  *   function again may succeed (e.g. a write conflict).
  * - `unknown`: the commit was sent, but whether it was applied is unknown
  *   (e.g. the connection was lost before its acknowledgement).
+ * - `unsupported`: the database has no transactions (e.g. a standalone
+ *   MongoDB); the function was not called.
  */
 export type DbTransactionOutcome<R> =
   | { status: "committed"; result: R }
   | { status: "aborted"; error: unknown; retryable: boolean }
-  | { status: "unknown"; error: unknown };
+  | { status: "unknown"; error: unknown }
+  | { status: "unsupported"; error: unknown };
 
 export interface GeneralDbClient {
   find(query: GeneralWhereQuery): Promise<Entity[]>;
@@ -102,8 +105,26 @@ export interface DbClient<M extends GeneralEntityMap> extends GeneralDbClient {
     command: ReplaceOneCommand<EN, EntityOf<M, EN>>
   ): Promise<void>;
 
+  /**
+   * Updates one entity. Throws `NotFound` if there is none, and `BadRequest`
+   * if it does not match `filter`.
+   *
+   * `push` depends on `filter` (ADR-0022): it must be evaluated in the same
+   * atomic step as the update, and support equality (`{ $eq: value }` of any
+   * value, or the value itself) and `{ $exists: boolean }` on dotted paths,
+   * also with an array index (`_PhenylMeta.versions.3.id`).
+   *
+   * An error of the database after which nothing is written should be marked
+   * `detail.writeResult: "notApplied"` (`markWriteResult` of
+   * `@phenylene/utils`). After any other error, `push` looks whether it was
+   * applied, and else reports an unknown result.
+   */
   updateById<EN extends Key<M>>(command: IdUpdateCommand<EN>): Promise<void>;
 
+  /**
+   * As `updateById`, and returns the entity as this update left it: not as a
+   * later read finds it, which may contain later writes.
+   */
   updateAndGet<EN extends Key<M>>(
     command: IdUpdateCommand<EN>
   ): Promise<EntityOf<M, EN>>;
@@ -123,8 +144,9 @@ export interface DbClient<M extends GeneralEntityMap> extends GeneralDbClient {
    * one transaction. When `fn` resolves, commits; when it rejects, undoes
    * every write and returns `aborted` with that very error, `retryable` if
    * the error says that another attempt may succeed. It does not retry.
-   * It rejects (instead of returning an outcome) only when it cannot start
-   * a transaction, before calling `fn`.
+   * Without calling `fn`, it returns `unsupported` when the database has no
+   * transactions, and rejects when it cannot tell or cannot start one (e.g.
+   * no connection).
    */
   attemptTransaction?<R>(
     fn: (tx: DbClient<M>) => Promise<R>

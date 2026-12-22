@@ -402,6 +402,17 @@ export type EntityTransactionOptions = {
   maxRetryTimeMsec?: number;
 };
 
+export type ReleasePushLocksCommand<EN extends string> = {
+  entityName: EN;
+  /** Locks taken later than this are left. 60,000 by default. */
+  olderThanMsec?: number;
+};
+
+export type ReleasePushLocksResult = {
+  /** The ids of the entities whose lock was removed. */
+  released: string[];
+};
+
 /**
  * An `EntityClient` that can run reads and writes over several entities as
  * one transaction (ADR-0021), e.g. in a custom command.
@@ -429,6 +440,13 @@ export interface TransactionalEntityClient<
    * where this client is not refused inside the callback of `transaction`.
    */
   outsideTransaction<R>(fn: () => R): R;
+  /**
+   * Removes the push locks that crashed servers of 4.x left behind. Once, when
+   * no server of 4.x is running any more (see `docs/migration.md`).
+   */
+  releasePushLocks<EN extends Key<M>>(
+    command: ReleasePushLocksCommand<EN>
+  ): Promise<ReleasePushLocksResult>;
 }
 
 /**

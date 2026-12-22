@@ -24,6 +24,8 @@ import {
   PushCommandResult,
   PushValidation,
   QueryResult,
+  ReleasePushLocksCommand,
+  ReleasePushLocksResult,
   SessionClient,
   SingleInsertCommand,
   SingleInsertCommandResult,
@@ -33,12 +35,18 @@ import {
   GeneralAuthCommandMap,
 } from "@phenylene/interfaces";
 
-import { GeneralUpdateOperation, mergeUpdateOperations } from "sp2";
+import { GeneralUpdateOperation } from "sp2";
+import { createServerError, markWriteResult } from "@phenylene/utils";
 import {
-  assertValidOperationIds,
-  createServerError,
-  markWriteResult,
-} from "@phenylene/utils";
+  EntityPush,
+  assertOperationIds,
+  breakExpiredLock,
+  messageOf,
+  planPush,
+  plannedUpdates,
+  transactionBackOffMsec,
+  wait,
+} from "./push.js";
 import {
   PhenylSessionClient,
   PhenylSessionEntityMap,
@@ -57,128 +65,19 @@ import {
 import { Versioning } from "./versioning.js";
 
 export type PhenylEntityClientOptions<M extends GeneralEntityMap> = {
+  /**
+   * Throws to refuse a push. It may run several times for one push (when
+   * others write the entity meanwhile), so it must have no side effect.
+   */
   validatePushCommand?: PushValidation<M>;
+  /**
+   * Only for DbClients without transactions (ADR-0022): how long a push of
+   * several operations may write nothing before another push takes its lock.
+   * It must exceed the longest time between two of its writes. 60,000 by
+   * default.
+   */
+  pushLockExpiryMsec?: number;
 };
-
-async function wait(msec: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, msec);
-  });
-}
-
-// Exponential Backoff Algorithm. See https://en.wikipedia.org/wiki/Exponential_backoff
-async function exponentialBackOff<R>(
-  fn: () => Promise<{ isSucceeded: boolean; result: R | null }>,
-  durationUnitMsec: number,
-  trialLimit: number
-): Promise<{ isSucceeded: boolean; result: R | null }> {
-  let result: R | null = null;
-  for (let trial = 1; trial <= trialLimit; trial++) {
-    let { isSucceeded, result: fnResult } = await fn();
-    result = fnResult;
-    if (isSucceeded) {
-      return { isSucceeded, result };
-    }
-    // No wait after the last trial: it would only delay the failure.
-    if (trial === trialLimit) break;
-    await wait(durationUnitMsec * (Math.pow(2, trial - 1) + Math.random()));
-  }
-  return { isSucceeded: false, result };
-}
-
-/** The wait before the next attempt of a transaction (as the MongoDB driver). */
-function transactionBackOffMsec(attempts: number): number {
-  return Math.random() * Math.min(5 * Math.pow(1.5, attempts), 500);
-}
-
-function messageOf(e: unknown): string {
-  return e != null && typeof (e as { message?: unknown }).message === "string"
-    ? (e as { message: string }).message
-    : String(e);
-}
-
-/**
- * The error of a push that failed after its operations may have been
- * written (ending the transaction failed, or the rollback failed):
- * `InternalServer`, whatever the DbClient threw, marked
- * `detail.writeResult: "unknown"` (`markWriteResult`). `@phenylene/sync-client`
- * blocks the entity's pushes on it (ADR-0009).
- */
-function appliedOrUnknownError(what: string, e: unknown): Error {
-  return markWriteResult(
-    createServerError(
-      `The push may have been applied, but ${what}: ${messageOf(e)}`,
-      "InternalServer"
-    ),
-    "unknown"
-  ) as Error;
-}
-
-/** The operations of a push to skip, and what its result says of them. */
-type PushPlan = {
-  skip: number;
-  deduplication?: { applied: string[]; duplicates: string[] };
-};
-
-/** Refuses a push with malformed `operationIds` (ADR-0012). */
-function assertOperationIds<EN extends string>({
-  operationIds,
-  operations,
-}: PushCommand<EN>): void {
-  if (operationIds === undefined) return;
-  try {
-    assertValidOperationIds(operationIds, operations.length);
-  } catch (e: any) {
-    throw markWriteResult(
-      createServerError(e.message, "BadRequest"),
-      "notApplied"
-    );
-  }
-}
-
-/**
- * Validates the push against `entity` (with its meta info), and tells how
- * many of its operations to skip. With operationIds (ADR-0012): those
- * already recorded, a prefix of the command.
- */
-function planPush<M extends GeneralEntityMap, EN extends Key<M>>(
-  client: PhenylEntityClient<M>,
-  command: PushCommand<EN>,
-  entity: EntityWithMetaInfo<M[EN]>
-): PushPlan {
-  const { versionId, operations, operationIds } = command;
-  client.validatePushCommand(
-    command,
-    Versioning.stripMeta(entity),
-    Versioning.getOperationDiffsByVersion(entity, versionId)
-  );
-  if (operationIds === undefined) return { skip: 0 };
-
-  const plan = Versioning.planDeduplicatedPush(
-    entity,
-    versionId,
-    operations,
-    operationIds
-  );
-  if ("refuse" in plan) {
-    // Marked "unknown", not "notApplied": the client must not take it
-    // as proof that its operations were never applied.
-    throw markWriteResult(
-      createServerError(
-        `Cannot deduplicate the push: ${plan.refuse}.`,
-        "BadRequest"
-      ),
-      "unknown"
-    );
-  }
-  return {
-    skip: plan.skip,
-    deduplication: {
-      applied: operationIds.slice(plan.skip),
-      duplicates: operationIds.slice(0, plan.skip),
-    },
-  };
-}
 
 /** How one attempt of a transaction ended, for the retry loop. */
 type AttemptOutcome<R> =
@@ -187,6 +86,7 @@ type AttemptOutcome<R> =
   | { status: "retry"; error: unknown };
 
 const DEFAULT_MAX_RETRY_TIME_MSEC = 10_000;
+const DEFAULT_PUSH_LOCK_EXPIRY_MSEC = 60_000;
 
 /**
  * EntityClient used in PhenylRestApi.
@@ -201,11 +101,13 @@ export class PhenylEntityClient<
     refuseInsideTransaction(this.prototype, [
       ...Object.keys(ENTITY_METHODS),
       "transaction",
+      "releasePushLocks",
     ]);
   }
 
   dbClient: DbClient<M>;
   validatePushCommand: PushValidation<M>;
+  private readonly pushLockExpiryMsec: number;
 
   constructor(
     dbClient: DbClient<M>,
@@ -215,6 +117,13 @@ export class PhenylEntityClient<
     // compatible-optional-function-type
     this.validatePushCommand =
       options.validatePushCommand || this.validWhenDiffsFound.bind(this);
+    const { pushLockExpiryMsec = DEFAULT_PUSH_LOCK_EXPIRY_MSEC } = options;
+    if (!(pushLockExpiryMsec > 0)) {
+      throw new RangeError(
+        `pushLockExpiryMsec must be a positive number: ${pushLockExpiryMsec}`
+      );
+    }
+    this.pushLockExpiryMsec = pushLockExpiryMsec;
   }
 
   getDbClient() {
@@ -394,113 +303,71 @@ export class PhenylEntityClient<
   }
 
   /**
-   *
+   * Applies the operations all together or not at all, if the DbClient has
+   * transactions; for what remains without them, see ADR-0022.
    */
   async push<EN extends Key<M>>(
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
-    const { entityName, id, versionId, operations, operationIds } = command;
-    assertOperationIds(command);
-    // Nothing is written until the lock is acquired: any failure up to
-    // there (NotFound, the lock timeout) is marked "notApplied".
-    const { isSucceeded, result: entity } = await this.acquireLock(
+    return new EntityPush<M, EN>(
+      this.dbClient,
+      this.validatePushCommand.bind(this),
+      this.pushLockExpiryMsec,
       command
-    ).catch((e) => {
-      throw markWriteResult(e, "notApplied");
-    });
-    if (!isSucceeded || entity == null) {
-      throw markWriteResult(
-        new Error(
-          `Operation timed out. Cannot acquire lock.\nentityName: ${entityName}\nid: ${id}`
-        ),
-        "notApplied"
-      );
-    }
-    let skip = 0;
-    let deduplication: PushPlan["deduplication"];
+    ).run();
+  }
 
-    try {
-      // A refusal is rolled back below (nothing was written): the lock is
-      // released.
-      ({ skip, deduplication } = planPush<M, EN>(this, command, entity));
-      const toApply = operations.slice(skip);
-      const opIdOf = (i: number) => operationIds?.[skip + i];
-
-      if (toApply.length === 1) {
-        const transactionEndOperation =
-          Versioning.createEndTransactionOperation();
-        // The lock is released by the same write, but the version records
-        // the pushed operation only (D36).
-        const metaInfoAttachedCommand =
-          Versioning.attachMetaInfoToUpdateCommand(
-            {
-              entityName,
-              id,
-              operation: mergeUpdateOperations(
-                toApply[0],
-                transactionEndOperation
-              ),
-            },
-            toApply[0],
-            opIdOf(0)
-          );
-        const updatedEntity = (await this.dbClient.updateAndGet(
-          metaInfoAttachedCommand
-        )) as EntityWithMetaInfo<M[EN]>;
-        return Versioning.createPushCommandResult({
-          entity,
-          updatedEntity,
-          versionId,
-          deduplication,
-        });
-      }
-
-      for (let i = 0; i < toApply.length; i++) {
-        const operation = toApply[i];
-        await this.dbClient.updateById(
-          Versioning.attachMetaInfoToUpdateCommand(
-            {
-              entityName,
-              id,
-              operation,
-            },
-            operation,
-            opIdOf(i)
-          )
-        );
-      }
-    } catch (e) {
+  /**
+   * Removes the push locks of the entities `entityName` that are older than
+   * `olderThanMsec` (by default, `pushLockExpiryMsec`): those that crashed
+   * servers of 4.x left behind. What their pushes had applied stays.
+   *
+   * Only while no server of 4.x is running: one that is only slow would go on
+   * writing, and could erase what others wrote (ADR-0022).
+   */
+  async releasePushLocks<EN extends Key<M>>({
+    entityName,
+    olderThanMsec = this.pushLockExpiryMsec,
+  }: ReleasePushLocksCommand<EN>): Promise<ReleasePushLocksResult> {
+    const locked = (await this.dbClient.find({
+      entityName,
+      where: { "_PhenylMeta.locked": { $exists: true } },
+    })) as EntityWithMetaInfo<M[EN]>[];
+    const released: string[] = [];
+    for (const { id, _PhenylMeta } of locked) {
+      const lock = _PhenylMeta.locked!;
       try {
-        await this.rollBack(entityName, id, entity);
-      } catch (rollbackError) {
-        // Some operations may be written: whether the push was applied is
-        // unknown (see `appliedOrUnknownError`).
-        throw appliedOrUnknownError("the rollback failed", rollbackError);
+        const age = await breakExpiredLock<M, EN>(
+          this.dbClient,
+          { entityName, id },
+          lock,
+          olderThanMsec
+        );
+        if (age === "active") continue;
+        if (age === "unknown") {
+          // Of 4.x: only the server that took it tells when. Without a
+          // readable time, it is of no running push.
+          const { timestamp, id: lockId } = lock;
+          if (Date.now() - Date.parse(timestamp) < olderThanMsec) continue;
+          await this.dbClient.updateById({
+            entityName,
+            id,
+            operation: Versioning.createEndTransactionOperation(),
+            // The very lock that was found, not one taken since.
+            filter: {
+              "_PhenylMeta.locked": { $exists: true },
+              "_PhenylMeta.locked.timestamp": timestamp ?? { $exists: false },
+              "_PhenylMeta.locked.id": lockId ?? { $exists: false },
+            },
+          });
+        }
+        released.push(id);
+      } catch (e: any) {
+        // Released or taken again meanwhile.
+        if (e?.type !== "NotFound" && e?.type !== "BadRequest") throw e;
       }
-      // Rolled back (or nothing was written, e.g. the validation failed):
-      // the push was not applied, whatever the error is.
-      throw markWriteResult(e, "notApplied");
     }
-
-    // Every operation is written from here on: a failure must not read as
-    // "not applied" to the client (see `appliedOrUnknownError`).
-    const transactionEndOperation = Versioning.createEndTransactionOperation();
-    let updatedEntity: EntityWithMetaInfo<M[EN]>;
-    try {
-      updatedEntity = (await this.dbClient.updateAndGet({
-        entityName,
-        id,
-        operation: transactionEndOperation,
-      })) as EntityWithMetaInfo<M[EN]>;
-    } catch (e) {
-      throw appliedOrUnknownError("ending the transaction failed", e);
-    }
-    return Versioning.createPushCommandResult({
-      entity,
-      updatedEntity,
-      versionId,
-      deduplication,
-    });
+    return { released };
   }
 
   /**
@@ -634,11 +501,11 @@ export class PhenylEntityClient<
         return result as R;
       });
       if (outcome.status === "committed") return outcome;
-      if (outcome.status === "unknown") {
+      if (outcome.status === "unknown" || outcome.status === "unsupported") {
         return {
           status: "failed",
           error: outcome.error,
-          writeResult: "unknown",
+          writeResult: outcome.status === "unknown" ? "unknown" : "notApplied",
         };
       }
       if (outcome.retryable || scope.lockHeld) {
@@ -650,8 +517,7 @@ export class PhenylEntityClient<
         writeResult: "notApplied",
       };
     } catch (error) {
-      // The DbClient could not start the transaction (e.g. a standalone
-      // MongoDB), or broke its contract after the callback had ended.
+      // The DbClient could not start the transaction, or broke its contract after the callback had ended.
       return {
         status: "failed",
         error,
@@ -674,79 +540,6 @@ export class PhenylEntityClient<
         "Cannot apply push operations: Too many diffs from master (over 100)."
       );
     }
-  }
-
-  /**
-   * Restores `entity` (the entity as it was locked by the push), then
-   * releases the lock.
-   */
-  private async rollBack<EN extends Key<M>>(
-    entityName: EN,
-    id: string,
-    entity: EntityWithMetaInfo<M[EN]>
-  ): Promise<void> {
-    await this.dbClient.replaceOne({ entityName, id, entity });
-    await this.dbClient.updateById({
-      entityName,
-      id,
-      operation: Versioning.createEndTransactionOperation(),
-    });
-  }
-
-  /**
-   * Whether the entity exists (`dbClient.get`): false only when `get`
-   * throws NotFound. Any other error of `get` tells nothing, and is taken
-   * as "exists" (contention: retried with backoff, as before NotFound was
-   * rethrown).
-   */
-  private async exists<EN extends Key<M>>(
-    entityName: EN,
-    id: string
-  ): Promise<boolean> {
-    try {
-      await this.dbClient.get({ entityName, id });
-      return true;
-    } catch (e: any) {
-      return !(e != null && e.type === "NotFound");
-    }
-  }
-
-  private async acquireLock<EN extends Key<M>>(command: PushCommand<EN>) {
-    return await exponentialBackOff<EntityWithMetaInfo<M[EN]>>(
-      async () => {
-        const { entityName, id, operations, versionId } = command;
-        const transactionStartOperation =
-          Versioning.createStartTransactionOperation(versionId, operations);
-        try {
-          const lockedEntity = (await this.dbClient.updateAndGet({
-            entityName,
-            id,
-            operation: transactionStartOperation,
-            filter: { "_PhenylMeta.locked": { $exists: false } },
-          })) as EntityWithMetaInfo<M[EN]>;
-          return { isSucceeded: true, result: lockedEntity };
-        } catch (e: any) {
-          // A missing entity is not a lock held by another push: rethrown
-          // at once (no backoff). Any other error is taken as contention
-          // (the DbClient's error when the entity does not match the
-          // filter, i.e. the lock is held) and retried.
-          // Some DbClients (older @phenylene/memory-db / @phenylene/mongodb,
-          // third-party ones) report a filter mismatch as NotFound too, so
-          // a NotFound is rethrown only once `get` confirms that the entity
-          // does not exist; if it exists, it is contention.
-          if (
-            e != null &&
-            e.type === "NotFound" &&
-            !(await this.exists(entityName, id))
-          ) {
-            throw e;
-          }
-          return { isSucceeded: false, result: null };
-        }
-      },
-      200,
-      5
-    );
   }
 }
 
@@ -862,34 +655,35 @@ class TransactionEntityClient<
   async push<EN extends Key<M>>(
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
-    const { entityName, id, versionId, operations, operationIds } = command;
+    const { entityName, id } = command;
     assertOperationIds(command);
     const entity = await this.getUnlocked({ entityName, id });
-    const { skip, deduplication } = planPush<M, EN>(this, command, entity);
+    const plan = planPush<M, EN>(
+      this.validatePushCommand.bind(this),
+      command,
+      entity
+    );
+    const updates = plannedUpdates(command, plan);
 
     let updatedEntity = entity;
-    for (let i = skip; i < operations.length; i++) {
-      const operation = operations[i];
+    for (const [i, update] of updates.entries()) {
       try {
         updatedEntity = (await this.dbClient.updateAndGet(
-          Versioning.attachMetaInfoToUpdateCommand(
-            { entityName, id, operation },
-            operation,
-            operationIds?.[i]
-          )
+          update
         )) as EntityWithMetaInfo<M[EN]>;
       } catch (e) {
         // Half of the push is written: never committed, even if the
         // callback catches the error.
-        if (i > skip) this.scope.fail(e);
+        if (i > 0) this.scope.fail(e);
         throw e;
       }
     }
     return Versioning.createPushCommandResult({
       entity,
       updatedEntity,
-      versionId,
-      deduplication,
+      versionId: command.versionId,
+      deduplication: plan.deduplication,
+      versionIds: updates.map(Versioning.newVersionIdOf),
     });
   }
 

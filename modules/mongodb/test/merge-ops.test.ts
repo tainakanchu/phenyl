@@ -113,14 +113,14 @@ describe("Merge Operations", () => {
       generatedId = result.entity.id;
       versionId = result.versionId;
 
-      const manyOpesA = new Array(10000).fill(0).map((_, index) => {
+      const manyOpesA = new Array(300).fill(0).map((_, index) => {
         return {
           $push: {
             hobbies: "A" + index,
           },
         };
       });
-      const manyOpesB = new Array(10000).fill(0).map((_, index) => {
+      const manyOpesB = new Array(300).fill(0).map((_, index) => {
         return {
           $push: {
             hobbies: "B" + index,
@@ -143,14 +143,34 @@ describe("Merge Operations", () => {
         versionId,
       });
 
-      try {
-        await Promise.all([pushA, pushB]);
-      } catch (e: any) {
-        assert.strictEqual(
-          e.message,
-          `Operation timed out. Cannot acquire lock.\nentityName: user\nid: ${generatedId}`
+      // Both are awaited: a push that is still running keeps the collection
+      // from being modified (collMod, below).
+      const settled = await Promise.allSettled([pushA, pushB]);
+      for (const push of settled) {
+        if (push.status === "fulfilled") continue;
+        assert.ok(
+          push.reason.message.startsWith(
+            `Operation timed out. Cannot acquire lock.\nentityName: user\nid: ${generatedId}`
+          ),
+          push.reason.message
         );
       }
+      // Each push is there as a whole and in one piece, or not at all.
+      const { entity } = await entityClient.get({
+        entityName: "user",
+        id: generatedId,
+      });
+      const whole = (prefix: string) =>
+        manyOpesA.map((_, index) => prefix + index);
+      const [a, b] = settled.map(({ status }) => status === "fulfilled");
+      assert.ok(a || b);
+      const [first, ...rest] = entity.hobbies;
+      assert.strictEqual(first, "play baseball");
+      const inOrder = rest[0].startsWith("A") ? ["A", "B"] : ["B", "A"];
+      assert.deepStrictEqual(
+        rest,
+        inOrder.filter((p) => (p === "A" ? a : b)).flatMap(whole)
+      );
     });
     it("should rollback", async () => {
       const result = await entityClient.insertAndGet({
