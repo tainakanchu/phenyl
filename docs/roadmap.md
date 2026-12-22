@@ -140,3 +140,8 @@ As a result, "turn the middleware into a thin layer on top of the engine", which
   (the timeout paths are covered by a separate test that compares each step with and without the recorder). Also tested on React 18
 - ✅ Kept as is (decided): the intermediate `prevVersionId` of a multi-op push (D12; deferred from Phase 5 to Phase 6: `compatibility.md` §5-10, `migration.md` "Decided not to change in Phase 5").
   Reason for not changing it: the bug in v4.2.0 clients' patch (D4) assumes the intermediate version, and the push VersionDiff does not carry operations, so fixing it would bring no benefit to new clients
+
+## Follow-ups
+
+- Splitting large pushes on the client: it sends all commits of an entity in one push. On MongoDB, one of roughly 20,000–35,000 operations does not fit into a transaction (`transactionLifetimeLimitSeconds`) and fails each time it is sent, so the entity stays stuck until the
+  server's limit is raised (ADR-0022). Send at most some thousand commits per push and the rest afterwards. To decide: what the outcome of the operation is when a later part fails, and keeping the commits of one local transaction (ADR-0020) in one push.

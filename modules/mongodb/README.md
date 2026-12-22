@@ -71,8 +71,14 @@ A custom `MongoDbConnection` (one not made by `connect()`) needs the optional `d
 Such a push runs in a transaction too. If its server is killed at that moment, MongoDB keeps other writes of the entity waiting until it drops the transaction, after `transactionLifetimeLimitSeconds` (60 by default; up to about 90 s).
 `collMod` and other changes of a collection wait for running pushes. A push of hundreds of operations can occasionally take several seconds.
 
-A push that takes longer than `transactionLifetimeLimitSeconds` cannot be applied, however often it is sent. That is roughly 15,000 operations or more (10,000 took 9–24 s in a test). `@phenylene/sync-client` sends all commits of an entity in one push: if clients collect that many offline, raise the
-limit on the server (`db.adminCommand({ setParameter: 1, transactionLifetimeLimitSeconds: 300 })`). Writes also wait that much longer after a crash.
+A push that takes longer than `transactionLifetimeLimitSeconds` cannot be applied, however often it is sent. The default of 60 seconds is enough for roughly 20,000–35,000 operations in 60 seconds on the machines measured, fewer on a slower one
+(10,000 took 9–24 s). `@phenylene/sync-client` sends all commits of an entity in one push and keeps them when it fails, so it sends the same push again, and **the entity stays stuck**. The error is `Cannot acquire lock`, with the reason
+that the transaction was aborted. What to do:
+
+- Raise the limit on the server: `db.adminCommand({ setParameter: 1, transactionLifetimeLimitSeconds: 300 })`. The stuck push then goes through. After a crash, writes also wait that much longer.
+- Push more often, so that commits do not collect. Clients that work offline for long, or commit at each keystroke, are the ones to look at.
+
+On a standalone server there is no such limit, but from about 1,000 operations a push takes 1.7–3 times as long as with 4.x.
 
 ## Atlas upgrade checklist
 
