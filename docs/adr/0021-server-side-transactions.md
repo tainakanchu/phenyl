@@ -1,6 +1,6 @@
 # ADR-0021: Server-side transactions over several entities
 
-- Status: Accepted
+- Status: Implemented
 - Date: 2026-12-22
 - Related: ADR-0009, ADR-0012, ADR-0013, ADR-0020
 
@@ -114,9 +114,16 @@ The rules are the same on every DbClient, so a mistake shows on memory-db too:
   that transaction, which waits for the callback. It is detected with `AsyncLocalStorage`, taken from `process.getBuiltinModule` so
   that central-state gains no Node.js import (memory-db also runs in browsers).
 
-**Not detected**, documented instead: the outer client on runtimes without `process.getBuiltinModule` (Node.js before 20.16, browsers);
-the outer `DbClient` or `SessionClient` used directly; a helper that is not awaited and happens to be between two operations when the
-callback returns (its next operation is rejected, but the transaction has been committed).
+**Not detected**, documented instead:
+
+- another entity client over the same database: each `createEntityClient(connection)` has its own DbClient, and refusing every entity
+  client would also refuse one of another database;
+- the outer client on runtimes without `process.getBuiltinModule` (Node.js before 20.16, browsers);
+- the outer `DbClient` or `SessionClient` used directly;
+- a helper that is not awaited and happens to be between two operations when the callback returns (its next operation is rejected, but
+  the transaction has been committed).
+
+`tx.getDbClient()` is as low-level as the ordinary one: its writes add no version and do not check the push lock.
 
 `tx.getDbClient()` and `tx.createSessionClient()` are bound to the transaction and guarded in the same way. The session client of `tx`
 awaits the deletion of an expired session, which the ordinary one leaves running.

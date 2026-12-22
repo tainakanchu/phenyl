@@ -60,7 +60,8 @@ Rules for `fn`:
   outlive it. No new attempt starts after `maxRetryTimeMsec` (default 10,000; `0` for a single attempt).
 - **Await each call of `tx` before the next one.** Parallel calls (`Promise.all`) and calls that are not awaited make the transaction fail.
 - **Use `tx`, not the outer `entityClient`**, whose calls would not belong to the transaction. They are refused inside `fn`, and so are nested
-  transactions (on Node.js 20.16 or later). The outer `DbClient` and `SessionClient` are not checked.
+  transactions (on Node.js 20.16 or later). What is not checked: the outer `DbClient` and `SessionClient`,
+  and a second entity client created on the same connection. Create one entity client per database and share it.
 - `NotFound` and `BadRequest` errors of `tx` may be caught. After any other error of the database, or a push that failed halfway, the
   transaction rejects even if `fn` catches the error.
 - Keep it short. On MongoDB, a transaction ends after 60 seconds (`transactionLifetimeLimitSeconds`), and other writes of the same

@@ -255,6 +255,9 @@ ignored as before. This is the same kind of addition as `phenyl/resolveUnknown` 
 
 ## Server-side atomic push of a transaction (follow-up; proposed, not implemented)
 
+> ADR-0021 has since added transactions to `DbClient` (as `attemptTransaction`, instead of the `withTransaction` sketched below) and
+> `push` on them. The per-entity step and the retries of this section can use it.
+
 This section designs, for a later decision, a push of a transaction's commits that the server applies for **all** of
 its entities or for **none**. Nothing here is implemented; the local API above reserves `push: "atomic"` for it.
 

@@ -587,8 +587,8 @@ To move a custom command to it:
 
 - `EntityClient` and `DbClient` get no required member, so implementations of them compile as they are. A variable typed as `EntityClient<M>` has no
   `transaction`: type it as `TransactionalEntityClient<M>`.
-- A type error is possible only if a subclass of `PhenylEntityClient` already has a `transaction` or `attemptTransaction` member, a DbClient an
-  unrelated `attemptTransaction`, or a custom `MongoDbConnection` a `dbClient` that is not a `MongoClient`. Rename it.
+- A type error is possible only if a subclass of `PhenylEntityClient` already has a `transaction` or `attemptTransaction` member, a subclass of
+  `PhenylSessionClient` a `discardExpired` member (new, protected), a DbClient an unrelated `attemptTransaction`, or a custom `MongoDbConnection` a `dbClient` that is not a `MongoClient`. Rename it.
 - Methods overridden in a subclass of `PhenylEntityClient` are not used by `tx`.
 - This is not `client.transaction` of ADR-0020, whose commits are still pushed entity by entity.
 

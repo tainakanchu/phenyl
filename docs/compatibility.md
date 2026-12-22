@@ -246,7 +246,7 @@ Shape of error responses: authorize false → `{type:"error", payload: ServerErr
 | `PhenylEntityClient<M>` | `new PhenylEntityClient(dbClient, { validatePushCommand? })`. Implements `EntityClient<M>`. Locking/versioning/`pull`/`push` | must keep |
 | `PhenylEntityClient#transaction(fn, { maxRetryTimeMsec? })` (added in 5.0.0, ADR-0021) | Implements `TransactionalEntityClient<M>`. All writes made through `tx`, or none; runs `fn` again on a conflict; refuses parallel calls of `tx` and the outer client inside `fn`; errors marked `detail.writeResult` | must keep |
 | `PhenylEntityClientOptions` | `{ validatePushCommand?: PushValidation<M> }` | must keep |
-| `PhenylSessionClient<AM>` | `new PhenylSessionClient(dbClient)`. `get/create/set/delete`. Reserved entity name `_PhenylSession` | must keep (`_PhenylSession` is a persisted data name) |
+| `PhenylSessionClient<AM>` | `new PhenylSessionClient(dbClient)`. `get/create/set/delete`, protected `discardExpired(id)` (added in 5.0.0). Reserved entity name `_PhenylSession` | must keep (`_PhenylSession` is a persisted data name) |
 | (not exported) `Versioning` | Static helpers. `createPullQueryResult`, `createPushCommandResult` etc. | may change (not exported from index, but its behavior determines the wire format) |
 | Default `validatePushCommand` | Rejects `masterOperations == null` (`entity-client.ts:373-383`) | should keep (behavior; if relaxed, consider the compatibility impact) |
 
