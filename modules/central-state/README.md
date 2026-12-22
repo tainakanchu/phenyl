@@ -73,6 +73,7 @@ Rules for `fn`:
   `fn` runs again on fresh data. It must have no side effect other than through `tx`: do not send mails, publish or change variables that
   outlive it. No new attempt starts after `maxRetryTimeMsec` (default 10,000; `0` for a single attempt). See [Time](#time).
 - **Await each call of `tx` before the next one.** Parallel calls (`Promise.all`) and calls that are not awaited make the transaction fail.
+  A call that is not awaited and itself fails, e.g. with `NotFound`, is also an ordinary unhandled rejection, which ends the Node.js process by default.
 - **Use `tx`, not the outer `entityClient`**, whose calls would not belong to the transaction. They are refused inside `fn`, and so are nested
   transactions (on Node.js 20.16 or later), and the transaction fails even if `fn` catches the error. What is not checked: the outer `DbClient` and `SessionClient`,
   and a second entity client created on the same connection. Create one entity client per database and share it.
@@ -89,7 +90,7 @@ Two transactions that each read what the other one writes can both be committed 
 decision depends on.
 
 Reads of `tx` never return an entity that an ordinary push of several operations has half done: the transaction is retried instead. But a `where`
-that the half-done state does not match misses that entity, in `find`, `findOne`, `updateMulti`, `updateAndFetch` and `delete`. When missing it would be wrong, read
+that the half-done state does not match misses that entity, in `find`, `findOne`, `updateMulti`, `updateAndFetch` and `delete`, and `sort`, `skip` and `limit` can select other entities because of it. When missing it would be wrong, read
 the entity by id. `tx.getDbClient()` does not check this at all.
 
 The DbClient must support transactions: `@phenylene/memory-db` does, and so does `@phenylene/mongodb` on a replica set
@@ -123,7 +124,10 @@ if (!looping) entityClient.outsideTransaction(() => void loop());
 ready ??= entityClient.outsideTransaction(() => init());
 ```
 
-What runs in it is not part of the transaction and is not undone. Do not use it to silence the error for a write that belongs to the transaction. On
+The opposite is not detected: a job queued from a callback runs in the context of the loop. If the loop was started outside a transaction, a job that calls the
+outer `entityClient` is not refused, and its write stays when the transaction is undone. Do not queue writes that belong to the transaction.
+
+What runs in `outsideTransaction` is not part of the transaction and is not undone. Do not use it to silence the error for a write that belongs to the transaction. On
 MongoDB, do not await in the callback an outside write of an entity that the transaction has written: each waits for the other.
 
 ### An entity that stays locked
