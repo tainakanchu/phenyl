@@ -17,6 +17,39 @@ is rejected with `BadRequest` (`detail.writeResult: "unknown"`) without applying
 While rolling out to multiple nodes, run `PhenylRestApi` with `respondWithOperationIds: false` (recording mode: it records and deduplicates but does not put the IDs in the response),
 and switch to the default `true` once all nodes are on the new version (Phase 6 in `docs/migration.md`).
 
+## How a push is written (ADR-0022)
+
+A push is applied as a whole or not at all, and leaves nothing locked, **if the DbClient has transactions** (`@phenylene/memory-db`; `@phenylene/mongodb` on a replica set, for which one node is enough) or if there is only one
+operation to apply. No acknowledged write of others is lost when a push fails, whatever the DbClient.
+
+- When others write the entity at the same time, the push is planned and validated again. `validatePushCommand` may therefore run several times for one push, and must have no side effect. After about 3.5 seconds, the push
+  fails with "Cannot acquire lock" (`detail.writeResult: "notApplied"`).
+- After a server is killed in the middle of a push of several operations, MongoDB holds its transaction for `transactionLifetimeLimitSeconds` (60 by default; it may take up to 90 s). Until then, writes of that entity wait or fail, `updateById` included. Reads do not.
+
+### Without transactions
+
+On a standalone MongoDB, or a DbClient without `attemptTransaction`, the operations of a push are written one by one under a lock. **This mode is weaker. Prefer a replica set.**
+
+- Others see the operations one by one.
+- If the server crashes, the operations written so far stay, and other pushes of the entity fail until the lock expires. The client's resend with the same operation ids applies the rest; without ids, it applies them twice.
+- If an operation fails, those before it are undone, unless someone else wrote one of the same top-level fields meanwhile. Then **they stay**, and the push fails with `"unknown"`; a resend fails again at the same operation.
+- `pushLockExpiryMsec` (option of the entity client, 60,000 by default) is how long a push may write nothing before another one takes its lock. It must exceed the longest pause between two writes of a push (a slow database, a stopped process). It is measured by
+  the clock of the database, so the clocks of the servers do not matter. A push that loses its lock this way erases nothing, but stays half done, as after a crash.
+- A resend that comes after more than 100 other versions of the entity is refused, and what was applied stays; if the client has pulled in between, it is applied twice.
+
+### Locks of 4.x
+
+A server of 4.x that crashed during a push leaves a lock that nothing removes by itself, and pushes and transactions of the entity fail until it is removed. **After every 4.x server has been stopped**, once per entity name:
+
+```ts
+const { released } = await entityClient.releasePushLocks({ entityName: "order" });
+```
+
+It removes locks that are older than `olderThanMsec` (by default, `pushLockExpiryMsec`) and returns the ids of their entities. The first operations of those pushes may be applied. They stay; check the entities if clients do not send operation ids. Do not call it while
+a 4.x server is running: a push that is only slow would go on writing, and may erase what others wrote since.
+
+Going back from this version to 4.x: on a database without transactions, call it before (with all servers of this version stopped), since 4.x never removes a lock.
+
 ## Transactions over several entities (ADR-0021)
 
 `entityClient.transaction(fn, options?)` runs reads and writes over several entities as one transaction: when `fn` resolves, every write
@@ -69,7 +102,7 @@ Helpers that take an `EntityClient` work with `tx`. To type a variable that has 
 
 Rules for `fn`:
 
-- **It may run several times.** When another write conflicts (or an ordinary push holds the lock of an entity it reads or writes), all is undone and
+- **It may run several times.** When another write conflicts (or a push of a 4.x server holds the lock of an entity it reads or writes), all is undone and
   `fn` runs again on fresh data. It must have no side effect other than through `tx`: do not send mails, publish or change variables that
   outlive it. No new attempt starts after `maxRetryTimeMsec` (default 10,000; `0` for a single attempt). See [Time](#time).
 - **Await each call of `tx` before the next one.** Parallel calls (`Promise.all`) and calls that are not awaited make the transaction fail.
@@ -89,7 +122,7 @@ command has written. As for any custom command, no VersionDiff is published.
 Two transactions that each read what the other one writes can both be committed (snapshot isolation). To prevent it, write to the entity that the
 decision depends on.
 
-Reads of `tx` never return an entity that an ordinary push of several operations has half done: the transaction is retried instead. But a `where`
+Reads of `tx` never return an entity that a push of a 4.x server has half done (those of this version are never half done where there are transactions): the transaction is retried instead. But a `where`
 that the half-done state does not match misses that entity, in `find`, `findOne`, `updateMulti`, `updateAndFetch` and `delete`, and `sort`, `skip` and `limit` can select other entities because of it. When missing it would be wrong, read
 the entity by id. `tx.getDbClient()` does not check this at all.
 
@@ -130,24 +163,10 @@ outer `entityClient` is not refused, and its write stays when the transaction is
 What runs in `outsideTransaction` is not part of the transaction and is not undone. Do not use it to silence the error for a write that belongs to the transaction. On
 MongoDB, do not await in the callback an outside write of an entity that the transaction has written: each waits for the other.
 
-### An entity that stays locked
+### Entities locked by a server of 4.x
 
-If a process stops in the middle of an ordinary push of several operations, the entity keeps the lock (`_PhenylMeta.locked`). Each push to it, and each
-transaction that reads or writes it, then fails with "Cannot use an entity locked by a push" (a push: "Cannot acquire lock") after its time limit, while an ordinary `updateById` or `get` succeeds.
-Locks do not expire. To repair it:
-
-1. Make sure that no push to the entity is running: `_PhenylMeta.locked.timestamp` is when the lock was taken.
-2. Check the entity. The first operations of that push may be applied: compare `_PhenylMeta.locked.ops`, the operations of the push, with the last ones of
-   `_PhenylMeta.versions`. Correct the entity with an ordinary update if needed.
-3. Remove the lock:
-
-```ts
-await entityClient.getDbClient().updateById({
-  entityName: "order",
-  id: "...",
-  operation: { $unset: { "_PhenylMeta.locked": "" } },
-});
-```
+A transaction never uses an entity that is locked by a push (`_PhenylMeta.locked`): it is retried, and fails with "Cannot use an entity locked by a push" after its time limit. Pushes of this
+version take no lock where there are transactions, so only a server of 4.x can hold one. If it crashed, the lock stays: see [Locks of 4.x](#locks-of-4x).
 
 ### External APIs
 

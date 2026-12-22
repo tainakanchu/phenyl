@@ -277,15 +277,15 @@ However, the following changes alter the behavior **even on the default path (wi
 | Case | Old behavior | New behavior |
 |---|---|---|
 | The same Entity is re-followed while a delete is being sent, and then the delete succeeds in time | Unfollows on the success response (losing the commits made after re-following) | **Does not unfollow** (unfollows only if the lineage is the same as when it was sent. The same lineage rules as for push responses). As a result, an Entity already deleted on the server remains followed (a ghost). It remains until the app unfollows it, and the next push / pull fails with `NotFound`. If you re-follow after a delete, check whether it exists on the server, or unfollow on `NotFound` |
-| A push in time (push / commitAndPush / pushAndCommit / repush) failed with an error that the server marked with `detail.writeResult: "unknown"` (on a new server: a failure of rollback or of ending the transaction, a throw after execution) | Records the error, and the commits can be pushed again (applied twice if the server had applied it) | **Unknown result**: records an error with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` (`InvalidData`; `isPushResultUnknownError`), keeps the commits, but rejects pushes of that Entity (a rejected push also records an error with the same prefix). Not put in `unreachedCommits`. The operation of a pushAndCommit is not committed. Checks immediately with a pull, and if the versionId at sending is returned, unblocks and treats it as a failure. If that does not resolve it, it is resolved by a later pull, `resolveUnknown`, or re-following (if the client was behind when sending, a pull cannot resolve it, and `resolveUnknown` or re-following is needed). The app does not re-commit |
+| A push in time (push / commitAndPush / pushAndCommit / repush) failed with an error that the server marked with `detail.writeResult: "unknown"` (on a new server: a write whose answer was lost, a push that stopped halfway on a database without transactions, a throw after execution) | Records the error, and the commits can be pushed again (applied twice if the server had applied it) | **Unknown result**: records an error with `PUSH_RESULT_UNKNOWN_ERROR_PREFIX` (`InvalidData`; `isPushResultUnknownError`), keeps the commits, but rejects pushes of that Entity (a rejected push also records an error with the same prefix). Not put in `unreachedCommits`. The operation of a pushAndCommit is not committed. Checks immediately with a pull, and if the versionId at sending is returned, unblocks and treats it as a failure. If that does not resolve it, it is resolved by a later pull, `resolveUnknown`, or re-following (if the client was behind when sending, a pull cannot resolve it, and `resolveUnknown` or re-following is needed). The app does not re-commit |
 | A push in time failed with an unmarked `InternalServer` (old server) | Same as above | Likewise checked with a pull as an unknown result (if the versionId is still the one at sending, it is treated as a failure and can be pushed again. If the client was behind, it cannot be checked, and `resolveUnknown` or re-following is needed) |
-| A push in time failed with an `InternalServer` marked `"notApplied"` (on a new server: a push whose DB error was rolled back, a `TypeError` in authorize, etc.) | Records the error and can be pushed again | Unchanged (a failure; can be pushed again) |
+| A push in time failed with an `InternalServer` marked `"notApplied"` (on a new server: a push that the database refused, a `TypeError` in authorize, etc.) | Records the error and can be pushed again | Unchanged (a failure; can be pushed again) |
 | A delete in time failed with the `"unknown"` mark or an unmarked `InternalServer` | Records the error | Recorded as an unknown delete result (`DELETE_RESULT_UNKNOWN_ERROR_PREFIX`), and pushes of that Entity are rejected. Checked with a pull (on `NotFound`, unfollowed as deleted; if the Entity exists, unblocked as a failure regardless of the versionId) |
 | A malformed push response | Records an error (`InvalidData`), but the commits could be pushed again | Blocked as an unknown result and checked with a pull |
 | (With `requestTimeoutMs`) the late response of a timed-out push / delete is a server error that does not indicate the result | Treated as the result being known, and unblocked | Stays unknown (the block remains). Then checked with a pull |
 | Clearing the unknown-result error | Decided only by the last tag of the record that blocked first (with multiple records, rejection errors could remain) | Decided by the tag of the latest unknown-result error per Entity, and cleared when nothing blocks that Entity any more. Also decided after the response of a push handled in time, after unblocking by a pull, and after follow / followAll (e.g. after a delete of an id that is not followed times out, following it and pushing successfully clears the delete's unknown-result error) |
 | A delete of an id that is not followed times out, and the late response is a client-side failure | Not recorded | Records an unknown-result error (the same as a failure in time) |
-| Server (`@phenylene/rest-api` / `@phenylene/central-state`): the error of a failed request | No mark | Adds `detail.writeResult` (`"notApplied"` / `"unknown"`) (type and message are unchanged. ADR-0009 "Server markers and InternalServer"). A push failure after starting to write the operations (failure of ending or rolling back the transaction) is `InternalServer` with `"unknown"`. If `wrapExecution` failed without calling the execution, `"notApplied"`. For methods other than push / delete, a `"notApplied"` mark on an execution error is not trusted (`"unknown"`). If a push's `wrapExecution` called the execution of another method (`updateById` etc.), the mark of that call is not trusted either |
+| Server (`@phenylene/rest-api` / `@phenylene/central-state`): the error of a failed request | No mark | Adds `detail.writeResult` (`"notApplied"` / `"unknown"`) (type and message are unchanged. ADR-0009 "Server markers and InternalServer"). A push of which it is not known whether it was written is `InternalServer` with `"unknown"` (see "Push without a permanent lock"). If `wrapExecution` failed without calling the execution, `"notApplied"`. For methods other than push / delete, a `"notApplied"` mark on an execution error is not trusted (`"unknown"`). If a push's `wrapExecution` called the execution of another method (`updateById` etc.), the mark of that call is not trusted either |
 | Server (`@phenylene/rest-api`): payload of an error response | The thrown error instance (`PhenylRestApiDirectClient` rethrew the same instance) | A marked plain object in wire format (`markedServerErrorJSON`). The thrown error is not marked (`createServerError` sets `ok` / `at` / `type` / `toJSON` as before). What the direct client (`ServerLogic.restApiClient`, `createDirectClient`) throws is a marked copy of the same class as the original error (`instanceof` holds) with its own properties (`code` etc.) (not the same instance. `errorOfResponsePayload`). Limitations of the copy: `stack` keeps the original value as is. Methods and getters that touch `#private` fields throw on the copy, and `Error.isError` / `util.types.isNativeError` are false. Host errors with internal slots such as `DOMException` cannot be copied, so an `Error` created from the payload is thrown. Over HTTP, as before, an `Error` created from the payload |
 | Server (`@phenylene/rest-api`): the `wrapExecution` of a push / delete failed without waiting for the execution (the execution is still running) | Returns an error response immediately | **Does not respond until the execution finishes** (answering before it finishes would let the checking pull arrive before the write, causing double application). A `wrapExecution` that implements a timeout cannot make the response earlier with that timeout. Other methods (reads, writes such as updateById / insertOne, custom query / command) answer immediately as before (writes with `"unknown"`) |
 | Server (`@phenylene/rest-api`): `versionDiffPublisher.publishVersionDiff` threw (or rejected) after the request was executed | Keeps the type of the thrown error (a plain `Error` becomes `BadRequest`; the client reads it as "not applied", resends it and applies it twice) | The request succeeds (the failure is logged) |
@@ -568,7 +568,7 @@ If you do not use transactions, nothing changes. Added APIs:
 ## Server-side transactions (ADR-0021; additions only)
 
 A custom command can run reads and writes over several entities as one transaction. If you do not use it, nothing changes: the wire protocol, the stored
-format and every existing call are the same, and a standalone MongoDB keeps working. Added APIs:
+format and every existing call are the same, and a standalone MongoDB keeps working (for `push`, see the next section). Added APIs:
 
 | Added | Description |
 |---|---|
@@ -586,8 +586,7 @@ To move a custom command to it:
 4. Move external API calls and other side effects out of the callback, which may run several times. They are not undone: make them idempotent and the
    command resumable (see the `@phenylene/central-state` README).
 5. Encrypt passwords before writing users through `tx`: like a direct call of `entityClient`, it does not apply the encryption of `StandardUserDefinition`.
-6. Look for entities whose push lock was left by a crashed process (`_PhenylMeta.locked`): a transaction cannot read or write them until the lock is
-   removed (see the README).
+6. Remove the push locks that crashed 4.x servers left (`releasePushLocks`, next section): a transaction cannot read or write a locked entity.
 
 - `EntityClient` and `DbClient` get no required member, so implementations of them compile as they are. A variable typed as `EntityClient<M>` has no
   `transaction`: type it as `TransactionalEntityClient<M>`.
@@ -595,6 +594,47 @@ To move a custom command to it:
   `PhenylSessionClient` a `discardExpired` member (new, protected), a DbClient an unrelated `attemptTransaction`, or a custom `MongoDbConnection` a `dbClient` that is not a `MongoClient`. Rename it.
 - Methods overridden in a subclass of `PhenylEntityClient` are not used by `tx`.
 - This is not `client.transaction` of ADR-0020, whose commits are still pushed entity by entity.
+
+## Push without a permanent lock (ADR-0022)
+
+In 4.x, a server that crashed during a push left the entity locked for good, and a push that failed could erase writes of others that had been acknowledged. Now a push is one atomic write. The wire protocol and
+the stored versions are the same.
+
+| | 4.x | 5.0.0 |
+|---|---|---|
+| A push of several operations | One write per operation under a lock (`_PhenylMeta.locked`), visible one by one | One database transaction (memory-db, MongoDB replica set). **On a standalone MongoDB or a DbClient without `attemptTransaction`**: still one by one, under a lock that expires. See "Without transactions" in the `@phenylene/central-state` README |
+| A push of one operation | Lock, then write | One write, on the condition that the entity has not changed since it was read |
+| A push that fails or is refused | Restores the whole entity as it was, which erases what `updateById` wrote meanwhile | Writes nothing (refused), or is undone by the database; without transactions, only its own fields are restored, or, if others wrote them, nothing is and the result is `"unknown"` |
+| The answer of a write is lost | Rolled back and reported `"notApplied"`, even if other pushes were acknowledged since; or the entity stays locked | Looks at what is stored: success if it was applied, else `"unknown"` (`InternalServer`; the driver's error is its `cause`). `"notApplied"` only if the database itself answered with an error |
+| `updateById` during a push | The pushing client never got it (its `versionId` was too new) | In the result, or in the next pull |
+| A crash during a push | The entity stays locked, possibly half pushed | Nothing half done. On MongoDB, writes of the entity (`updateById` too) wait for up to about 90 s, until the server drops the transaction (`transactionLifetimeLimitSeconds`) |
+| `validatePushCommand` | Called once per push | Called again when others wrote the entity meanwhile. It must have no side effect |
+| A push of very many operations | Takes long, and holds the lock | On MongoDB, it must fit into `transactionLifetimeLimitSeconds` (60 s; roughly 15,000 operations), or it can never be applied. See the `@phenylene/mongodb` README |
+| Two pushes of an entity at the same time | The second one waits for the lock, 5 trials with back-off | It is tried again at once, for about 3.5 seconds. The message of the failure is the same (`Cannot acquire lock`) |
+
+Upgrade:
+
+1. **Prefer a replica set** (a single node is enough), if you use a standalone MongoDB.
+2. 4.x and 5.0.0 servers may run at the same time on the same database. Until the last 4.x server is gone, its pushes keep the defects above, also towards what new servers write.
+3. **After every 4.x server has been stopped, once per entity name**, remove the locks that crashed ones have left:
+
+   ```ts
+   await entityClient.releasePushLocks({ entityName: "order" });
+   ```
+
+   Never while a 4.x server is running: a push that is only slow would go on writing without its lock.
+4. Going back to 4.x from a database without transactions: stop the servers of 5.0.0 and call `releasePushLocks` first. 4.x never removes a lock.
+
+DbClients of your own (`DbClient` in `@phenylene/interfaces`):
+
+- `filter` of `updateById` and `updateAndGet` must be evaluated in the same atomic step as the update, and support equality (`{ $eq: value }`, or the value itself) and `{ $exists: boolean }` on dotted paths, **also with an array index**
+  (`{ "_PhenylMeta.versions.3.id": "...", "_PhenylMeta.versions.4": { $exists: false } }`). In 4.x, `push` used only `$exists` on `_PhenylMeta.locked`. With a DbClient that does not support it, pushes fail or are not safe.
+- `updateAndGet` should return the entity as its own update left it, not as a later read finds it. That of `@phenylene/mongodb` now does.
+- Without transactions, `$currentDate` must set the time of the database (locks expire by it).
+- Mark an error after which nothing is written with `markWriteResult(error, "notApplied")` (`@phenylene/utils`). Errors of type `NotFound` / `BadRequest` count as such. After any other one, a push reports `"unknown"` where 4.x rolled back and reported a failure.
+- Which methods of the DbClient `push` calls, how often and in which order, is not part of the API; nor is the number of calls of `validatePushCommand`. Tests or wrappers that rely on it (e.g. that count `updateAndGet`, or expect `replaceOne`) must be changed.
+
+Added APIs: `PhenylEntityClient#releasePushLocks({ entityName, olderThanMsec? })` (also in `TransactionalEntityClient`; types `ReleasePushLocksCommand`, `ReleasePushLocksResult`), and the option `pushLockExpiryMsec`.
 
 ## Small bug fixes and stricter public types (D39–D43)
 

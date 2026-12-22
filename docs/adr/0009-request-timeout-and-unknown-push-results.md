@@ -212,6 +212,9 @@ the commits go into `unreachedCommits` and are re-sent by repush (the H7 risk of
 
 ### Relation to waiting for the server's push lock
 
+> Since ADR-0022 (5.0.0), a push takes a lock only on a database without transactions, and is not rolled back when its result is unknown: it looks at what is stored. The waits below still hold for
+> an Entity that another push has locked, and a push of an Entity that others keep changing gives up after about 3.5 seconds with the same error. Errors of the database other than contention are no longer retried. The rest of this section describes the server before that.
+
 `PhenylEntityClient#push` locks the Entity before applying. While the lock cannot be acquired, it tries up to 5 times with exponential backoff
 (the wait of 200 ms × (2^(n-1) + random) is not inserted after the last attempt, so there are 4 waits, at worst about 3.0–3.8 seconds; after that it fails with `Cannot acquire lock`).
 `requestTimeoutMs` should be longer than this. If it is shorter, a push waiting for the lock becomes unknown, and pushes of that Entity stop.

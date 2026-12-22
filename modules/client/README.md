@@ -475,6 +475,7 @@ Without one, a request that never gets a response stops all subsequent communica
   pushes of that lineage are not sent, and an error with the same prefix is recorded. A successful delete (in time or late) unfollows the entity only if it is in the same lineage as at the time of sending
   (an entity followed again in the meantime is kept so that its later commits are not lost).
 - Make `requestTimeoutMs` longer than the server's push lock wait (about 3.0–3.8 seconds in the worst case, ADR-0009). If it is shorter, pushes waiting for the lock become "unknown" results.
+  After a server is killed in the middle of a push on MongoDB, writes of that entity can wait for up to about 90 seconds (ADR-0022); a push that times out meanwhile is an "unknown" result, and is resent as such.
 
 Instead of the prefixes, you can use `isPushResultUnknownError` / `isDeleteResultUnknownError` / `isFollowUpPullError` /
 `isPushResultWriteUnknownError` / `isRequestTimeoutError` / `isServerError` to classify errors (they also accept plain objects such as `state.error`).

@@ -51,7 +51,8 @@ await entityClient.transaction(async (tx) => {
 ```
 
 **MongoDB transactions need a replica set** (or a sharded cluster), also on development machines and in tests. MongoDB Atlas always is one. On a
-standalone server `transaction` rejects before running the callback, and everything else works as before. A single node is enough:
+standalone server `transaction` rejects before running the callback, and a push of several operations is not atomic: a crash can leave it half done
+([what that means](../central-state/README.md#without-transactions)). A single node is enough:
 
 ```sh
 mongod --dbpath ./data --replSet rs0
@@ -65,7 +66,13 @@ member's `host` must be reachable from the application under that name (otherwis
 A commit whose answer is lost is sent again for up to 30 seconds. If its result is still unknown, `transaction` rejects with the driver's error,
 marked `detail.writeResult: "unknown"`.
 
-A custom `MongoDbConnection` (one not made by `connect()`) needs the optional `dbClient` (the `MongoClient`) for transactions.
+A custom `MongoDbConnection` (one not made by `connect()`) needs the optional `dbClient` (the `MongoClient`) for transactions, and for atomic pushes of several operations.
+
+Such a push runs in a transaction too. If its server is killed at that moment, MongoDB keeps other writes of the entity waiting until it drops the transaction, after `transactionLifetimeLimitSeconds` (60 by default; up to about 90 s).
+`collMod` and other changes of a collection wait for running pushes. A push of hundreds of operations can occasionally take several seconds.
+
+A push that takes longer than `transactionLifetimeLimitSeconds` cannot be applied, however often it is sent. That is roughly 15,000 operations or more (10,000 took 9–24 s in a test). `@phenylene/sync-client` sends all commits of an entity in one push: if clients collect that many offline, raise the
+limit on the server (`db.adminCommand({ setParameter: 1, transactionLifetimeLimitSeconds: 300 })`). Writes also wait that much longer after a crash.
 
 ## Atlas upgrade checklist
 

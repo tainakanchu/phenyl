@@ -38,3 +38,8 @@ npm install @phenylene/memory-db
 - A conflict is found at the end of the callback, not at the write.
 - As without a transaction, inserting an id that exists overwrites the entity (MongoDB: a duplicate key error), and an update that cannot be applied is a
   `NotFound` error, which the callback may catch (MongoDB: an error after which the transaction cannot be committed).
+
+## Pushes and transactions
+
+It has transactions, so a push is applied as a whole or not at all ([ADR-0022](../../docs/adr/0022-push-without-a-permanent-lock.md)), and `entityClient.transaction` works
+(see [`@phenylene/central-state`](../central-state/README.md)).

@@ -146,6 +146,9 @@ awaits the deletion of an expired session, which the ordinary one leaves running
 
 ### `push` and the push lock
 
+> ADR-0022 (also 5.0.0) removed the lock from the ordinary `push` wherever there are transactions. So the locks that a transaction meets are those of 4.x servers on the same database, for which the checks below stay. Locks left by crashed ones are removed with
+> `releasePushLocks`. `DbTransactionOutcome` also has the status `unsupported` now, which a standalone server gives instead of rejecting.
+
 The ordinary `push` takes a lock on the entity (`_PhenylMeta.locked`), waits with back-off while another push holds it, and restores the
 entity itself on a failure. None of this works in a transaction: a snapshot never sees the lock released, the rollback would run on an
 aborted transaction, and both replace the driver's error. So `push` on `tx` is separate:

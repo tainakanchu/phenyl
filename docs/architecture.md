@@ -276,7 +276,7 @@ Authorization and validation remain the server's responsibility. The Phase 6 pro
   (headers differ: express adds `charset=utf-8` to content-type). A change in expected values is a change in the wire, and a row is added to `migration.md`.
 - Layers: front (HTTP ↔ `EncodedHttpRequest`) → `http-rules` (decode / encode, `getStatusCode`) → `PhenylRestApi` (session → executor's
   authorize → normalize → validate → `DefinitionExecutor#run`; failures get `detail.writeResult`, ADR-0009) → `PhenylEntityClient`
-  (adding / removing `_PhenylMeta`, push locking and rollback) → `DbClient` (memory-db / mongodb). Decode failures never reach `PhenylRestApi` and
+  (adding / removing `_PhenylMeta`, writing a push atomically, ADR-0022) → `DbClient` (memory-db / mongodb). Decode failures never reach `PhenylRestApi` and
   become errors without `writeResult`.
 - `_PhenylMeta` is server-internal information and is not included in responses (`hasEntity: 1` fixed by D9). A version's `op` is exactly the operation that was pushed
   (server-internal operations such as releasing the lock are not included; D36. For versions saved before the fix, they are removed when read). The storage format (the latest 100 entries, JSON strings) does not change.
