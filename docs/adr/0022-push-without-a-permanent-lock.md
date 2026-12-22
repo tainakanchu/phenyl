@@ -1,99 +1,77 @@
 # ADR-0022: Push without a lock that a crash can leave behind
 
-- Status: Proposed
-- Date: 2026-12-22
+- Status: Implemented (5.0.0)
+- Date: 2026-12-22 (revised the same day after a review: what remains without transactions, whose clock an expiry uses, and how a push is undone)
 - Related: ADR-0009, ADR-0012, ADR-0020, ADR-0021; defect D11 (`current-architecture.md`)
 
 ## Context
 
-`PhenylEntityClient#push` writes a lock into the entity (`_PhenylMeta.locked`), writes its operations one by one, and removes the lock. On a failure it
-restores the entity it had read (`replaceOne`) and removes the lock. If the process dies in between, the lock stays for good:
-
-- every later push of the entity fails after its back-off (3.0–3.8 s);
-- every transaction that reads or writes the entity through `tx` fails after its time limit (ADR-0021);
-- reads and `updateById` go on, on an entity that may be half pushed.
+Up to 4.x, `PhenylEntityClient#push` writes a lock into the entity (`_PhenylMeta.locked`), writes its operations one by one, and removes the lock. On a failure it
+restores the entity it had read (`replaceOne`) and removes the lock. If the process dies in between, the lock stays for good: every later push of the entity fails after its
+back-off, every transaction that uses the entity through `tx` fails after its time limit (ADR-0021), and reads and `updateById` go on, on an entity that may be half pushed.
 
 Wanted: recovery without a person, that never corrupts data. The danger is taking the lock from a push that is only slow, and that then goes on
 writing. Priorities: data integrity > maintainability > compatibility > performance.
 
-### What a crash leaves today
+### What a crash leaves (4.x)
 
-A push of `n` operations (memory-db and MongoDB 8.3 behave alike; each row was produced by stopping the push at that point):
-
-| The process stops | Stored | Can the server tell and repair it from what is stored? |
+| The process stops | Stored | Can the server repair it from what is stored? |
 | --- | --- | --- |
 | before the lock is written | nothing | nothing to repair |
-| after the lock, before the first operation (also for `n` = 1) | lock | not distinguishable from the next row in general (below) |
-| after `k` of `n` operations | lock, `k` operations, `k` versions (with `opId` if the client sent ids) | with operation ids: `k` is known. Without: ambiguous |
+| after the lock, before the first operation (also for `n` = 1) | lock | not distinguishable from the next row in general |
+| after `k` of `n` operations | lock, `k` operations, `k` versions (with `opId` if the client sent ids) | with operation ids, `k` is known; without, ambiguous |
 | after all operations, before the unlock | lock, complete push | same |
 | push deduplicated as a whole, before the unlock | lock only | same |
 | in the rollback, after `replaceOne`, before the unlock | lock, original entity | looks like the second row; harmless |
 
-The lock holds `timestamp`, `clientHeadVersionId` and `ops`. What is missing:
+The lock holds `timestamp`, `clientHeadVersionId` and `ops`. It lacks the version of the entity when it was locked and which versions belong to the push (an `updateById` is allowed during the lock, and equal
+operations look alike), the entity before the push (operations have no inverse), and an owner.
 
-- **The version of the entity when it was locked, and which versions belong to the push.** The client's base is not it. An `updateById` is allowed during the lock,
-  and equal operations (`$inc`) look alike. In a probe, 1 of 2 operations was applied and the last two stored versions matched both of them.
-  With ids, `k` can be read from `versions[].opId`, but only the versions tell, since the lock does not store the ids.
-- **The entity before the push.** Operations have no inverse, so rolling back is impossible once the process is gone. It would need a copy of the whole
-  entity in the lock.
-- **An owner.** Nobody, including the push itself, can tell whose lock it is.
+### Four ways to lose data without any crash
 
-### Other defects of the lock, found by the probes
+Found by probes, on memory-db and MongoDB. An error or a concurrent write is enough:
 
-These need no crash of the process, only an error or a concurrent write. All were reproduced on both databases unless noted:
+1. **The rollback erases acknowledged `updateById`s** made during the push (`replaceOne` with the old entity), also when the push is merely refused by `validatePushCommand`. On memory-db it even resurrects a deleted entity.
+2. **A push of one operation whose read-back fails** has already released the lock. Its rollback erases whatever was acknowledged since, other pushes included, and it reports `notApplied`.
+3. **A lost answer locks for good.** If the lock is written but its answer is lost, the push waits for its own lock, fails, and leaves it.
+4. **Clients diverge silently.** The result has the operations up to the *lock* but the latest `versionId`. An `updateById` made during the push, or (MongoDB) any write between the write and its
+   read-back, is in neither, and later pulls do not send it. With 7 clients that push **and call `updateById`** on one entity on MongoDB, 1–3 of them ended up different from the server in each of 4 runs. Pushes alone also diverge, but only
+   through the read-back, which is rarer.
 
-1. **Taking a lock from a slow push corrupts.** Resumed after its lock had been removed and another push acknowledged, it either interleaves its operations with the
-   others (`a X Y b`), or, if one fails, its rollback **erases the acknowledged push** and reports `notApplied`. So a timeout alone is not an option, and the
-   manual repair of the README is safe only if no push is running, as it says.
-2. **The rollback erases acknowledged `updateById`s** made during the push (`replaceOne` with the old entity). On memory-db it also resurrects a deleted entity.
-3. **A push of one operation whose read-back fails** (on MongoDB `updateAndGet` is an update and then a read) has already released the lock. The
-   rollback then erases whatever was acknowledged since, and the push reports `notApplied`.
-4. **Clients diverge silently.** The result returns the operations up to the *lock* but the latest `versionId`. An `updateById` made during the push, or
-   (MongoDB) a push between the write and its read-back, is in neither, and later pulls do not send it. With 7 clients writing one entity on MongoDB, without any
-   fault, 1–3 of them ended up different from the server in each of 4 runs.
-5. **A lost answer locks for good without a crash.** If the lock is written but its answer is lost, the push waits for its own lock, fails, and leaves it.
+And taking a lock from a slow push corrupts: resumed, it interleaves its operations with those of others, or its rollback erases them.
 
 ## Options
 
 | | Safe against a slow push | Half-done state visible | After a crash | Needs |
 | --- | --- | --- | --- | --- |
-| (a) expiry + fencing on every write | yes, if *every* write compares, the rollback included | yes | half a push stays, others wait for the expiry | an owner id in the lock |
-| (b) heartbeat / lease | no | yes | like (a) | timers, more writes |
+| (a) expiry + fencing on every write | yes, if *every* write compares, the undoing included | yes | half a push stays, others wait for the expiry | an owner id in the lock |
+| (b) heartbeat / lease alone | no | yes | like (a) | timers |
 | (c) one atomic document update, compare-and-set | yes | no | nothing to recover | one operation: nothing. Several: see below |
-| (d) DB transaction | yes | no | the database drops it | a DbClient with transactions |
+| (d) database transaction | yes | no | the database drops it | a DbClient with transactions |
 | (e) repair command only | only if a person checks | yes | a person | nothing |
 
-**(a)** is correct with the `filter` that `updateById` / `updateAndGet` already have: once the lock is replaced, the slow push's next write matches nothing, and it stops. Clocks do
-not matter for safety; a wrong expiry only interrupts a push. But the interrupted push stays half done, and the intermediate states stay visible.
+**(c) for one operation** is possible on every DbClient without a new stored field: the version list identifies the state, so the write has the filter
+`{ "_PhenylMeta.versions.<n-1>.id": head, "_PhenylMeta.versions.<n>": { $exists: false }, "_PhenylMeta.locked": { $exists: false } }`. It also holds at the limit of 100 versions, where index 99 changes with each write.
 
-**(b)** does not solve the problem: a paused process does not renew its lease, and its next write is as unfenced as before. With fencing added, it is (a) with
-more parts, and only shortens the wait. Rejected.
+**(c) for several operations** fails on the operations:
 
-**(c) for one operation** is possible on every DbClient without a new stored field. The version list already identifies the state, so the write carries
-`{ "_PhenylMeta.versions.<n-1>.id": head, "_PhenylMeta.versions.<n>": { $exists: false }, "_PhenylMeta.locked": { $exists: false } }`. Both clients accept this
-filter (dots, not brackets: MongoDB gets the filter as it is), also at the limit of 100 versions, where index 99 changes with each write. Any number of versions can be added in one `$push`, so ids,
-deduplication, the limit of 100 and D12's intermediate `prevVersionId` are no obstacle.
+- *Merging all of them* (`mergeUpdateOperations`) loses their order: `[$inc a 1, $set a 5]` and `[$set a 5, $inc a 1]` give the same operators, and MongoDB refuses two operators on one path.
+- *Merging only those with disjoint paths* is correct, but another path through the code, and does not remove the need for one of the others: two `$inc` of one counter, the ordinary result of two commits, are not disjoint.
+- *Computing the result in the server with sp2* changes what is stored. Of 52 cases, 17 differ from MongoDB: `$inc` by 2 on `"1"` stores `"12"` (MongoDB refuses), 9007199254740993 becomes the
+  string `"90071992547409932"`, a `Decimal128` a string, a `Double` an `Int32`. It would also overwrite writes that bypass versions.
+- *An aggregation-pipeline update* (stages run in order, in one atomic update) has other semantics than the update operators: `$set: { "a.0.b": 1 }` writes a field named `0` into every element of the array `a` instead
+  of `b` into the first one, and adding to a missing field gives `null` instead of the number. Every operator would have to be rewritten and proven equal, for MongoDB only.
 
-**(c) for several operations** is blocked by the operations themselves:
+**(d)** keeps the database's own operators and makes several operations one write.
 
-- *Merging them* (`mergeUpdateOperations`) loses their order: `[$inc a 1, $set a 5]` and `[$set a 5, $inc a 1]` give the same operators, and MongoDB refuses two operators on one path.
-- *Computing the result in the server with sp2* and writing it changes what is stored. Of 52 cases, 17 differ from MongoDB. The worst turn an error or a correct number into
-  garbage: `$inc` by 2 on `"1"` stores `"12"` (MongoDB refuses), a 64-bit integer 9007199254740993 becomes the string `"90071992547409932"` and a `Decimal128` a string
-  (MongoDB adds correctly), and a `Double` next to a changed field becomes an `Int32`. `$unset`, `$addToSet`, `$min`, `$pop`, and `$set` through `null` differ too.
-  It would also overwrite writes that bypass versions. That puts integrity below what we have.
+**(b)** does not help a paused process: it does not renew its lease, and its next write is as unfenced as before.
 
-**(d)** keeps the database's own operators and makes several operations one write. `push` on `tx` (ADR-0021) already works this way without a lock. It is not available on a
-standalone MongoDB or on a DbClient without `attemptTransaction`, and using it for one operation would add cost for nothing.
+## Decision
 
-`wrapExecution` stands in the way of none of these: it wraps the call of `push` as a whole, and runs once, however often `push` retries inside. `validatePushCommand`
-gets the entity as read and runs again on each retry, so it must have no side effect (it may already see any state today).
+**Remove the lock wherever it can be removed: (c) for one operation, (d) for several. Only where the DbClient has no transactions, several operations are written under a lock, fenced as in (a).** That is a
+degraded mode: it is kept so that a standalone MongoDB and simple DbClients go on working, and a replica set (one node is enough) is recommended.
 
-## Decision (proposed)
-
-**Remove the lock wherever it can be removed: (c) for one operation, (d) for several. Where the DbClient has no transactions, keep a lock for several operations
-only, fenced as in (a).** One-operation pushes, the most frequent case, and every push on a MongoDB replica set or memory-db can then never leave a lock.
-
-`push` reads the entity, waits while it is locked, validates and plans the deduplication as today, and then:
+`push` reads the entity, waits while it is locked, validates, plans the deduplication, and then:
 
 | Operations left to apply | DbClient | How |
 | --- | --- | --- |
@@ -102,122 +80,81 @@ only, fenced as in (a).** One-operation pushes, the most frequent case, and ever
 | 2 or more | with transactions | one `attemptTransaction`; the first write has the filter above |
 | 2 or more | without | the fenced lock |
 
-If the filter does not match, someone else wrote: read, validate, plan and try again, with a short back-off, for as long as a push waits for the lock today (about 3.5 s),
-then fail with the present message and `notApplied`. A mismatch with an entity that looks unchanged is retried too (a fenced push may have been rolled back in between), a
-bounded number of times, since DbClients report an invalid operation in the same way.
+- If the filter does not match, someone else wrote: read, validate, plan and try again, for as long as a push waits for a lock (about 3.5 s), then `notApplied` with the message `Cannot acquire lock`. A refusal of an entity that looks unchanged is tried three times
+  (DbClients refuse an invalid operation and a filter that does not match alike).
+- **No rollback of a write whose result is unknown.** After an error, `push` reads the entity: if the id of its last version is there, the push succeeded. Otherwise it is `notApplied` if the DbClient says so, else `unknown`.
+  `@phenylene/mongodb` marks an update that the server answered with an error, so an invalid operation stays `notApplied`.
+- **The result is computed from what was read and written.** `versionId` is the push's own last version, and nothing lies between the returned operations and it. `updateAndGet` of `@phenylene/mongodb` is now one
+  `findOneAndUpdate` instead of an update and a read.
+- `wrapExecution` wraps the call of `push` as a whole, once. `validatePushCommand` runs again on each retry. `push` on `tx` shares the validation, the plan and the versions.
+- `DbTransactionOutcome` gets the status `unsupported`, so that `push` can tell a database without transactions from one that cannot be reached: it never falls back because of a lost connection. (The proposal had a second optional member
+  of `DbClient` for it. As ADR-0021 has not been released either, its contract could be changed instead.) `transaction` still refuses such a database: there is no silent non-atomic fallback *of a transaction*.
 
-**No rollback of a write whose result is unknown.** After an error, `push` reads the entity: if the id of its last version is there, the push succeeded. Otherwise it is
-`notApplied` if the DbClient says so, else `unknown`. `@phenylene/mongodb` marks a statement that the server answered with an error (`markWriteResult`), so
-an invalid operation stays `notApplied`. This removes defects 3 and 5.
+### The degraded mode
 
-**The result is computed from what was read and written**, not from the read-back: `versionId` is the push's own last version, and the filter guarantees that nothing lies between the returned
-operations and it. This removes defect 4. If others wrote between the operations of a fenced push, the whole entity is returned (`hasEntity: 1`).
+- The lock gets an `id`. It is written together with the first operation and removed together with the last one, and every write in between has the filter `locked.id = mine`.
+- **Undoing.** If an operation fails, the push restores the top-level fields that it wrote, takes its versions out, and unlocks, all in one update. Unlike `replaceOne`, this keeps every other field, whoever wrote it. It is done only if
+  it is certain that nobody else wrote *those* fields since the push read them: each write of the push, the undoing included, compares their values (which also finds writes that bypass versions), and the operations of other versions written meanwhile are examined.
+  (The restored values have passed through the driver, as with `replaceOne` in 4.x: a `Double` or `Long` that is a small whole number comes back as an `Int32`.)
+  Versions of others that stay get a new id: a client that pulled one of them has also pulled the operations that were taken out, and so gets the whole entity at its next pull.
+- **Expiry.** A push that finds a lock whose push has written nothing for 60 s (`pushLockExpiryMsec`) removes it. What was applied stays.
 
-**The fenced lock** differs from the present one as follows:
+**What remains without transactions**, stated plainly:
 
-- `locked.id`, a unique id, is added. It is written together with the first operation, and removed together with the last.
-- Every write, the rollback and the unlock included, has the filter `locked.id = mine`. The rollback restores and unlocks in **one** `updateById`, whose filter also requires that the latest version is still
-  the one it read **and that no later one exists**. (The first prototype left out the second half: an `updateById` between the rollback's read and its write was erased, which 1 of 12 random runs caught.) If anybody else
-  wrote meanwhile, it does not roll back: it keeps everything, unlocks, and answers `unknown`.
-- What the fence guarantees is that a push whose lock was taken erases nothing and stops. It does not make the push atomic: such a push stays half done until it is resent, and the rest then
-  lands after what others wrote (`a b X Y c`). This removes defect 2 and the loss in defect 1, but not the interleaving, which only (c) and (d) prevent.
-- A push that finds a lock **with an id** older than 60 s (in either direction, so that a clock running ahead does not hold it) removes it with a filter on that id.
+1. *Other clients see the operations of a push one by one.*
+2. *A crash leaves the first `k` operations stored*, as ordinary versions, until the client resends. With operation ids the resend applies exactly the rest.
+3. *A failed push may leave its first operations stored, without any crash or expiry.* If an operation fails after someone else wrote one of the same top-level fields, the push cannot be undone without undoing that write too. It answers `unknown`, so the client looks at what is stored.
+   But a resend skips the operations that are applied and fails again at the same one (`notApplied`): nobody completes or removes them but the application.
+4. *A push that is slower than the expiry between two of its writes is cut in half.* It erases nothing, stops at its next write, and answers `unknown`; it is then as in 2.
+5. *A resend after more than 100 versions of others is refused*, since the ids of the first operations are no longer stored (ADR-0012); the first operations stay. If the client has pulled before (its base is then a later version), or sends no ids, they are applied twice.
 
-**DbClient** gets one optional member, `supportsTransactions?(): Promise<boolean>`, since `attemptTransaction` may exist while the server is a standalone one. Without it, the presence of
-`attemptTransaction` decides. If asking fails (no connection), the push fails as `notApplied`; it does not fall back.
+Rejected improvements of 3: validating more before the first write (only the database knows whether it accepts an operation; sp2 decides differently, see above), trying the operations on a copy of the entity (visible to queries, and unique indexes refuse it), and
+restoring anyway (it is defect 1 again).
 
-ADR-0021's rule that there is never a silent non-atomic fallback is about `transaction`, and stays. The checks of `tx` for locks stay too: old servers may hold one.
+**Whose clock?** The safety of the data does not depend on it, since a push whose lock was taken stops. But the wholeness of the push does: a server whose clock is ahead by more than the expiry would cut healthy pushes of others in half. So no clock of a server is used. The push
+sets `locked.renewedAt` with `$currentDate` at each write; whoever finds the lock sets `locked.checkedAt` the same way and compares the two. Both are of the clock of the database, and a database without transactions is normally a single server.
+Judging by how long the observer has seen the same lock was considered: it needs no shared clock, but memory between two pushes in one process, which short-lived processes (serverless functions) do not have; there, a lock would never expire. As the time is renewed at each write, the
+expiry must exceed the longest pause *between two writes* of a push, not the longest push, and no clock skew between servers. A lock without readable times is left to `releasePushLocks`.
 
-### Recovery policy
+### Recovery
 
-- **With transactions**: nothing is half done. Readers never see a part of a push. An uncommitted transaction of a killed process is dropped by MongoDB, not at once: with
-  `transactionLifetimeLimitSeconds` set to 20, a write of that entity waited 29.5 s after a `SIGKILL`, so expect 60–90 s with the default of 60. Until then, a push of several operations fails as `notApplied` after its 3.5 s,
-  while a push of one operation and an ordinary `updateById` **wait inside MongoDB, beyond the 3.5 s**: a client with `requestTimeoutMs` gets `unknown`, and resends as below. A stale lock does not
-  block `updateById` today, so this is new for ordinary pushes. Reads are not affected. The window is the few milliseconds between the first write and the commit, and `transaction` has it already.
-- **Fenced lock**: the applied operations are **kept**, and the lock removed. Neither completing nor rolling back is right for the server: other clients may have pulled the versions already (rolling back would
-  take away the version they stand on); completing would race with the client's resend. Each applied operation is an ordinary version. Before recovery, readers see the first `k` operations, as today.
-- **The client of the crashed push** gets no answer: `NetworkFailed` or a timeout. With operation ids, its next push resends them, and the deduplication applies exactly the missing ones. In
-  the probes this completed the push after a crash at every step, also from a lock left by the present version. Without ids it is as today (H7): a resend may apply `k` operations twice.
-- **A slow push whose lock was removed** stops at its next write and answers `unknown`. The client pulls or resends as above.
-- **Locks without an id** (4.x, and 5.0.0 if it ships first) are never removed automatically: their owner does not compare, so it is the case of defect 1. New method:
+- **With transactions** nothing is half done, before or after a crash. MongoDB drops the transaction of a killed process, but only after `transactionLifetimeLimitSeconds` (measured with 20 s: 29.5 s; so 60–90 s with the default of 60). Until then, a push of several operations fails as `notApplied` after
+  its 3.5 s, and a push of one operation and an ordinary `updateById` **wait inside MongoDB, beyond the 3.5 s**; a client with `requestTimeoutMs` gets `unknown`, and resends. Reads are not affected. The window is the few milliseconds between the first write and the commit. This is accepted.
+- **The client of a crashed push** gets no answer (`NetworkFailed`, or a timeout), and its next push resends with the same operation ids. Without ids, a resend may apply `k` operations twice, as before (H7).
+- **Locks without an id (4.x)** are never removed automatically: their owner does not compare. Once, after every 4.x server has been stopped:
 
   ```ts
-  // Once, after every server of the older version has been stopped:
-  await entityClient.releasePushLocks({ entityName: "order", olderThanMsec: 60_000 }); // → { released: string[] }
+  await entityClient.releasePushLocks({ entityName: "order" }); // → { released: ["..."] }
   ```
 
-  It compares the lock's `timestamp`, removes only the lock, and scans the collection. It replaces steps 2–3 of the README. This is the only step left to a person, once per upgrade.
+  It removes the locks of the entities `entityName` that are older than `olderThanMsec` (60 s), and nothing else, and scans the collection. The age of a lock without an id is known only by the `timestamp` of the server that took it; that of a lock with an id is
+  judged as above, by the clock of the database.
 
 ## Compatibility
 
-- **Stored format**: versions are unchanged. `locked` gains the optional `id`, in the fallback only; 5.0.0 ignores it. No migration.
-- **Old and new servers side by side**: safe for what they did before. An old server's lock makes a new push wait, by the filter; in a transaction, taking the lock is a write conflict. An
-  old server's lock needs `locked` to be absent, so it waits for a fenced one, and what a new server writes in one step is complete before or after its lock. Runs with one server of each kind lost and duplicated nothing.
-  Pushes of old servers keep their defects until they are gone. Rolling back is safe for the same reasons.
-- **The wire**: unchanged in shape, D12 included. The *text* of `NotFound` for a push to a missing entity changes (`get` instead of `updateAndGet`) unless it is kept on purpose; the golden test pins it.
-- **Third-party DbClients**: compile unchanged. `filter` of `updateById` / `updateAndGet` must be applied atomically with the update, and support equality and `$exists` on a path with an array index. The type (`SimpleFindOperation`)
-  always allowed it, but `push` used only `$exists` on one field. One that does not would fail every push, so the requirement must be documented before this ships (see below). An unmarked error of an unknown kind is now `unknown` where it
-  was `notApplied` "after the rollback".
-- **Limits of a transaction**: a push that takes longer than 60 s can never commit. 5,000 operations took 5.6 s, so this is far away, but today there is no such limit. A schema change (`collMod`)
-  waits for a running push.
-- **Speed** (single-node replica set, ms per push, present → proposed): 1 operation 4.6 → 3.3; 2: 6.9 → 4.4; 10: 17 → 10; 1,000: 1,509 → 652. Standalone: 2.7 → 2.2; 2.9 → 3.2; 7.6 → 9.5; 416 → 661.
+- **Stored format**: versions are unchanged. `locked` gets the optional `id`, `renewedAt` and `checkedAt`, only in the degraded mode. No migration.
+- **4.x servers side by side** during an upgrade: an old server's lock makes a new push wait, by the filter; in a transaction, taking the lock is a write conflict. An old server needs `locked` to be absent, so it waits for a fenced one. Tested with one of each kind pushing at the same time. The defects of the old
+  servers stay until they are gone: the late rollback of defect 2 and the rollback of defect 1 can still erase what a new server has acknowledged through `updateById`, or (2) through a push. No new server can prevent that.
+- **Going back to 4.x**: a fenced lock left by a crashed new server is then permanent, as any lock is for 4.x. Run `releasePushLocks` before going back, or remove it by hand.
+- **The wire** is unchanged, D12 included (the golden tests pass as they were).
+- **DbClients**: `filter` of `updateById` / `updateAndGet` must be evaluated atomically with the update, and support equality and `$exists` on dotted paths with an array index. `updateAndGet` must return the entity as its update left it. Errors that are certain not to have written anything should be marked. An unmarked error of
+  an unknown kind is now `unknown`, where it was `notApplied` "after the rollback". Which calls `push` makes, and how often it calls `validatePushCommand`, is not API.
+- **Very large pushes** have a limit that 4.x did not have: a transaction that takes longer than `transactionLifetimeLimitSeconds` (60) can never commit, so such a push fails as `notApplied` each time it is sent (`Cannot acquire lock`, with the
+  database's error as the reason). The time grows with the square of the number of operations: 3,000 took 1–3 s, 10,000 took 9 s on MongoDB 8.3 and 17–24 s on 6.0, on entities of 100 B and 50 kB, so the limit is at roughly 15,000–25,000
+  operations. The client sends all commits of an entity in one push, so an application that collects so many offline must raise the limit of the server. Not chosen: writing larger pushes under the lock, or in several transactions (either gives up that a push is applied as a whole).
+  Below that, a transaction is faster than writes under a lock (100 operations: median 23–54 ms instead of 155–218 ms), but one of hundreds of updates now and then stalls (300 operations on 50 kB: up to 3 s; once 7 s for 1,000).
+- `collMod` waits for a running push.
+- `transaction` still retries when an entity is locked: a 4.x server may hold the lock, and would undo the transaction's write. The check can go when 4.x is no longer supported side by side.
 
-**Release: 5.0.0 does not need to wait for the implementation, but should state the `filter` requirement above in the documentation of `DbClient`.** Then this can ship as a minor (5.1.0): the only format change
-is an optional field that 5.0.0 ignores, the wire and the required interfaces do not change, and the two versions can run side by side. If 5.0.0 is published without that sentence, the minor needs an opt-in instead (a
-capability of the DbClient, without which `push` keeps the present path), or it is a major. Waiting would gain one thing: no published `@phenylene` version would ever write a lock without an id, so only locks of 4.x would need `releasePushLocks`. The defects above
-exist in 4.x as well; none is a regression of 5.0.0.
+## Rejected as well
 
-## Evidence
+- **Storing the entity in the lock** so that anybody can roll back: doubles the document (16 MB limit), and takes away versions that others have pulled.
+- **Letting any server complete the push from the lock**: it would race with the client's resend, and an operation that fails halfway still has to be undone.
+- **Only (a) for everything**: one path for all databases, but the degraded mode for everybody.
+- **Refusing several operations without transactions**: removes the lock altogether, but makes a replica set mandatory.
 
-A prototype of the three write paths ran in a copy of the repository, on memory-db and on MongoDB 8.3.17 as a replica set (one node) and as a standalone server. Not in it:
-`releasePushLocks`, the retry when the filter does not match an entity that looks unchanged (it answers `notApplied`), the expiry of timestamps in the future, and the unlock after a refused rollback (it
-leaves that to the expiry).
+## Tests
 
-- **Existing tests.** Unchanged and passing: all deduplication, stored-operation and transaction tests of both databases, `rest-api`, and `redux` with its random comparison against 4.2.0. Failing by design: 8 tests of
-  `memory-db/test/push-lock.test.ts` and 3 of `client/test/write-result.test.ts`, which inject errors into the sequence lock – operations – unlock – `replaceOne`, or count its trials;
-  the golden message above (3 front ends); and the setup of one test in `mongodb/test/merge-ops.test.ts`, which times out on `collMod` while a push of 10,000 operations from an earlier test is still running (it passes alone).
-- **A crash before and after each write**, then a resend with the same ids: every operation applied exactly once, no lock left, in all three modes. On the replica set with
-  `transactionLifetimeLimitSeconds` set to 2, so that the abandoned transaction ended within about 3 s.
-- **A paused push resumed after another push**: nothing of the other push lost, in all three modes. In a transaction, neither is interleaved; with the fenced lock, the paused push stopped, answered `unknown`, and was completed by its
-  resend.
-- **7 concurrent clients** (pushes of 1–3 operations and `updateById`) with random crashes, lost answers, pauses, and a lock expiry shorter than the pauses (which stands for clock skew): 60 runs on the standalone server after the
-  correction of the rollback, 12 on the replica set (transactions limited to 2 s), 6 on memory-db. No acknowledged write lost, none doubled, nothing present that was reported `notApplied`, no client diverged, no lock left. Half
-  pushes only with the fenced lock, each reported `unknown` or never answered.
-
-Not tested: a failover of a real multi-node replica set, a sharded cluster, a network partition.
-
-## Test plan
-
-- The probes above become tests, run on memory-db, a MongoDB replica set, and a DbClient without transactions (memory-db without `attemptTransaction`; a standalone MongoDB needs a second server in the test script).
-- A stop before and after each write, for 1 and 3 operations, all-deduplicated and rolled back; then another push, a transaction, and a resend with and without ids.
-- A push paused before each write, recovery, another push, resume; both when the resumed push goes on and when it fails.
-- Lock timestamps far in the past and in the future; expiry shorter than the push.
-- A foreign write between any two steps of a push, its rollback included (the read and the write of the rollback are two steps).
-- Entities with 0 (no `_PhenylMeta`), 99, 100 and more versions; a fenced rollback when the 100-version limit has removed the head.
-- Lost answers of each write, `supportsTransactions` included; an unknown commit that was, and was not, applied.
-- Random concurrency with convergence of all clients, with a fixed seed; the same with one server of the present version (its `push` kept as a test fixture).
-- A process killed inside a transaction (`SIGKILL`), with a short `transactionLifetimeLimitSeconds`.
-- `releasePushLocks`: only old locks, not one that was taken again meanwhile.
-
-## Size and steps
-
-About 450 lines added and 200 removed in `src` (the prototype: +388 / −186), 800–1,000 lines of tests, and documentation. Medium; the risk is in the tests for errors, not in the amount of code.
-
-1. `compareAndSet` for one operation, transactions for several, results computed from what was written, `supportsTransactions`, error marks in `@phenylene/mongodb`. The present lock remains for the rest. Useful alone.
-2. The fenced lock in place of the present one.
-3. `releasePushLocks`, README, `migration.md`, D11, ADR-0009 (relation to the lock) and ADR-0021 (stale locks).
-
-## Questions for the maintainer
-
-1. **5.0.0 first, with the `filter` requirement documented, and this as 5.1.0?** Proposed: yes. Otherwise: opt-in by the DbClient, or wait.
-2. **Keep pushes of several operations on databases without transactions?** Proposed: yes, with the fenced lock. The alternative is to refuse them, which removes the lock altogether (about 130 lines, and the part where the prototype had a data-loss bug) but makes a replica set mandatory: a
-   breaking change, and then a reason to decide *before* 5.0.0.
-3. **Is it acceptable that after a crash inside a transaction, all writes of that entity (`updateById` too) wait for up to about 90 s**, instead of pushes failing for good? Lowering `transactionLifetimeLimitSeconds` shortens it, for the whole server.
-4. **Is one manual step per upgrade (`releasePushLocks`) acceptable?** The alternative is an option by which the operator declares that no older server runs, and old locks are then removed when met.
-5. **Expiry of the fenced lock**: 60 s, configurable?
-
-## Alternatives rejected
-
-- **Storing the entity in the lock** so that anybody can roll back: doubles the document (16 MB limit), and rolls back versions that others have already pulled.
-- **Letting any server complete the push from the lock** (each step a compare-and-set on a counter): safe, but the server would have to store the ids too, and an operation that fails halfway still needs the rollback.
-- **Only (a) for everything**: the smallest change and one path for all databases, but half pushes stay visible and stay behind after a crash, although most deployments can avoid them.
+`modules/memory-db/test/push-scenarios.ts`, run on memory-db and MongoDB, each with and without transactions, and on a standalone MongoDB: a foreign write at every write of a push, every single answer lost, a crash before and after every write followed by a resend, a paused push, a 4.x server
+(`legacy-push.ts`) at the same time (without faults), and random concurrency with seeded faults (a longer run, once: 240 runs of 5 clients with 40 writes each, over all of these databases, without a lost, doubled or diverging write). The crash of a server in a transaction is simulated with `killAllSessions`; a real `SIGKILL` was tried once by hand (the entity was free after 28.6 s with a limit of 20 s, and the resend applied each operation once).
+Not tested: a failover of a multi-node replica set, a sharded cluster, a network partition.
