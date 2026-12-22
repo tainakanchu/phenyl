@@ -3,6 +3,7 @@ import {
   DeleteCommand,
   DeleteCommandResult,
   EntityClient,
+  EntityTransactionOptions,
   EntityWithMetaInfo,
   GeneralEntityMap,
   GetCommandResult,
@@ -27,6 +28,7 @@ import {
   SingleInsertCommand,
   SingleInsertCommandResult,
   SingleQueryResult,
+  TransactionalEntityClient,
   WhereQuery,
   GeneralAuthCommandMap,
 } from "@phenylene/interfaces";
@@ -41,6 +43,16 @@ import {
   PhenylSessionClient,
   PhenylSessionEntityMap,
 } from "./session-client.js";
+import {
+  ENTITY_METHODS,
+  TransactionScope,
+  assertOutsideTransaction,
+  createTransactionSessionClient,
+  guardDbClient,
+  recordDatabaseErrors,
+  runCallback,
+  wrapMethods,
+} from "./transaction-scope.js";
 import { Versioning } from "./versioning.js";
 
 export type PhenylEntityClientOptions<M extends GeneralEntityMap> = {
@@ -73,6 +85,17 @@ async function exponentialBackOff<R>(
   return { isSucceeded: false, result };
 }
 
+/** The wait before the next attempt of a transaction (as the MongoDB driver). */
+function transactionBackOffMsec(attempts: number): number {
+  return Math.random() * Math.min(5 * Math.pow(1.5, attempts), 500);
+}
+
+function messageOf(e: unknown): string {
+  return e != null && typeof (e as { message?: unknown }).message === "string"
+    ? (e as { message: string }).message
+    : String(e);
+}
+
 /**
  * The error of a push that failed after its operations may have been
  * written (ending the transaction failed, or the rollback failed):
@@ -81,18 +104,28 @@ async function exponentialBackOff<R>(
  * blocks the entity's pushes on it (ADR-0009).
  */
 function appliedOrUnknownError(what: string, e: unknown): Error {
-  const message =
-    e != null && typeof (e as { message?: unknown }).message === "string"
-      ? (e as { message: string }).message
-      : String(e);
   return markWriteResult(
     createServerError(
-      `The push may have been applied, but ${what}: ${message}`,
+      `The push may have been applied, but ${what}: ${messageOf(e)}`,
       "InternalServer"
     ),
     "unknown"
   ) as Error;
 }
+
+/** The operations of a push to skip, and what its result says of them. */
+type PushPlan = {
+  skip: number;
+  deduplication?: { applied: string[]; duplicates: string[] };
+};
+
+/** How one attempt of a transaction ended, for the retry loop. */
+type AttemptOutcome<R> =
+  | { status: "committed"; result: R }
+  | { status: "failed"; error: unknown; writeResult: "notApplied" | "unknown" }
+  | { status: "retry"; error: unknown };
+
+const DEFAULT_MAX_RETRY_TIME_MSEC = 10_000;
 
 /**
  * EntityClient used in PhenylRestApi.
@@ -102,7 +135,7 @@ function appliedOrUnknownError(what: string, e: unknown): Error {
  */
 export class PhenylEntityClient<
   M extends GeneralEntityMap,
-> implements EntityClient<M> {
+> implements TransactionalEntityClient<M> {
   dbClient: DbClient<M>;
   validatePushCommand: PushValidation<M>;
 
@@ -126,6 +159,7 @@ export class PhenylEntityClient<
   async find<EN extends Key<M>>(
     query: WhereQuery<EN>
   ): Promise<QueryResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const entities = (await this.dbClient.find(query)) as EntityWithMetaInfo<
       M[EN]
     >[];
@@ -138,6 +172,7 @@ export class PhenylEntityClient<
   async findOne<EN extends Key<M>>(
     query: WhereQuery<EN>
   ): Promise<SingleQueryResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const entity = (await this.dbClient.findOne(query)) as EntityWithMetaInfo<
       M[EN]
     >;
@@ -150,6 +185,7 @@ export class PhenylEntityClient<
   async get<EN extends Key<M>>(
     query: IdQuery<EN>
   ): Promise<SingleQueryResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const entity = (await this.dbClient.get(query)) as EntityWithMetaInfo<
       M[EN]
     >;
@@ -162,6 +198,7 @@ export class PhenylEntityClient<
   async getByIds<EN extends Key<M>>(
     query: IdsQuery<EN>
   ): Promise<QueryResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const entities = (await this.dbClient.getByIds(
       query
     )) as EntityWithMetaInfo<M[EN]>[];
@@ -174,6 +211,7 @@ export class PhenylEntityClient<
   async pull<EN extends Key<M>>(
     query: PullQuery<EN>
   ): Promise<PullQueryResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const { versionId, entityName, id } = query;
     const entity = (await this.dbClient.get({
       entityName,
@@ -209,6 +247,7 @@ export class PhenylEntityClient<
   async insertAndGet<EN extends Key<M>>(
     command: SingleInsertCommand<EN, PreEntity<M[EN]>>
   ): Promise<GetCommandResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const { entityName, value } = command;
     const valueWithMeta = Versioning.attachMetaInfoToNewEntity(value);
     const entity = (await this.dbClient.insertAndGet({
@@ -224,6 +263,7 @@ export class PhenylEntityClient<
   async insertAndGetMulti<EN extends Key<M>>(
     command: MultiInsertCommand<EN, PreEntity<M[EN]>>
   ): Promise<MultiValuesCommandResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const { entityName, values } = command;
     const valuesWithMeta = values.map((value) =>
       Versioning.attachMetaInfoToNewEntity(value)
@@ -270,6 +310,7 @@ export class PhenylEntityClient<
   async updateAndGet<EN extends Key<M>>(
     command: IdUpdateCommand<EN>
   ): Promise<GetCommandResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const metaInfoAttachedCommand =
       Versioning.attachMetaInfoToUpdateCommand(command);
     const entity = (await this.dbClient.updateAndGet(
@@ -284,6 +325,7 @@ export class PhenylEntityClient<
   async updateAndFetch<EN extends Key<M>>(
     command: MultiUpdateCommand<EN>
   ): Promise<MultiValuesCommandResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const metaInfoAttachedCommand =
       Versioning.attachMetaInfoToUpdateCommand(command);
     const entities = (await this.dbClient.updateAndFetch(
@@ -298,17 +340,9 @@ export class PhenylEntityClient<
   async push<EN extends Key<M>>(
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
+    assertOutsideTransaction(this.dbClient);
     const { entityName, id, versionId, operations, operationIds } = command;
-    if (operationIds !== undefined) {
-      try {
-        assertValidOperationIds(operationIds, operations.length);
-      } catch (e: any) {
-        throw markWriteResult(
-          createServerError(e.message, "BadRequest"),
-          "notApplied"
-        );
-      }
-    }
+    this.assertOperationIds(command);
     // Nothing is written until the lock is acquired: any failure up to
     // there (NotFound, the lock timeout) is marked "notApplied".
     const { isSucceeded, result: entity } = await this.acquireLock(
@@ -324,47 +358,13 @@ export class PhenylEntityClient<
         "notApplied"
       );
     }
-    const masterOperations = Versioning.getOperationDiffsByVersion(
-      entity,
-      versionId
-    );
-    // With operationIds (ADR-0012): the operations already recorded (a
-    // prefix of the command, decided on the locked snapshot) are skipped.
     let skip = 0;
-    let deduplication: { applied: string[]; duplicates: string[] } | undefined;
+    let deduplication: PushPlan["deduplication"];
 
     try {
-      this.validatePushCommand(
-        command,
-        Versioning.stripMeta(entity),
-        masterOperations
-      );
-
-      if (operationIds !== undefined) {
-        const plan = Versioning.planDeduplicatedPush(
-          entity,
-          versionId,
-          operations,
-          operationIds
-        );
-        if ("refuse" in plan) {
-          // Rolled back below (nothing was written): the lock is released.
-          // Marked "unknown", not "notApplied": the client must not take it
-          // as proof that its operations were never applied.
-          throw markWriteResult(
-            createServerError(
-              `Cannot deduplicate the push: ${plan.refuse}.`,
-              "BadRequest"
-            ),
-            "unknown"
-          );
-        }
-        skip = plan.skip;
-        deduplication = {
-          applied: operationIds.slice(skip),
-          duplicates: operationIds.slice(0, skip),
-        };
-      }
+      // A refusal is rolled back below (nothing was written): the lock is
+      // released.
+      ({ skip, deduplication } = this.planPush(command, entity));
       const toApply = operations.slice(skip);
       const opIdOf = (i: number) => operationIds?.[skip + i];
 
@@ -451,6 +451,7 @@ export class PhenylEntityClient<
   async delete<EN extends Key<M>>(
     command: DeleteCommand<EN>
   ): Promise<DeleteCommandResult> {
+    assertOutsideTransaction(this.dbClient);
     try {
       return { n: await this.dbClient.delete(command) };
     } catch (e: any) {
@@ -474,6 +475,120 @@ export class PhenylEntityClient<
       this.dbClient as unknown as DbClient<PhenylSessionEntityMap>
     );
   }
+
+  /**
+   * Runs `fn`, whose reads and writes through `tx` are applied all together
+   * when it resolves, or not at all when it rejects (ADR-0021).
+   *
+   * - `fn` runs again on a write conflict (up to `maxRetryTimeMsec`): it must
+   *   have no side effect other than through `tx`.
+   * - Await each call of `tx` before the next one, and do not use this
+   *   client inside `fn`: both are refused.
+   * - The error is marked (`detail.writeResult`) "notApplied", or "unknown"
+   *   when the result of the commit is unknown.
+   *
+   * Rejects without calling `fn` when the DbClient has no transactions (for
+   * MongoDB: when the server is not a replica set).
+   */
+  async transaction<R>(
+    fn: (tx: EntityClient<M>) => Promise<R>,
+    options: EntityTransactionOptions = {}
+  ): Promise<R> {
+    assertOutsideTransaction(this.dbClient);
+    const { maxRetryTimeMsec = DEFAULT_MAX_RETRY_TIME_MSEC } = options;
+    if (!Number.isFinite(maxRetryTimeMsec) || maxRetryTimeMsec < 0) {
+      throw new RangeError(
+        `maxRetryTimeMsec must be a non-negative finite number: ${maxRetryTimeMsec}`
+      );
+    }
+    const startedAt = Date.now();
+    for (let attempts = 1; ; attempts++) {
+      const outcome = await this.attemptTransaction(fn);
+      if (outcome.status === "committed") return outcome.result;
+      if (outcome.status === "failed") {
+        throw markWriteResult(outcome.error, outcome.writeResult);
+      }
+      const backOffMsec = transactionBackOffMsec(attempts);
+      const elapsedMsec = Date.now() - startedAt;
+      if (elapsedMsec + backOffMsec >= maxRetryTimeMsec) {
+        const error = createServerError(
+          `The transaction was not applied. Gave up after ${attempts} attempt(s) in ${elapsedMsec} ms: ${messageOf(outcome.error)}`,
+          "InternalServer"
+        );
+        (error as { cause?: unknown }).cause = outcome.error;
+        throw markWriteResult(error, "notApplied");
+      }
+      await wait(backOffMsec);
+    }
+  }
+
+  private async attemptTransaction<R>(
+    fn: (tx: EntityClient<M>) => Promise<R>
+  ): Promise<AttemptOutcome<R>> {
+    const { dbClient } = this;
+    if (typeof dbClient.attemptTransaction !== "function") {
+      return {
+        status: "failed",
+        error: createServerError(
+          "The DbClient of this entity client does not support transactions (it has no `attemptTransaction`). Nothing was executed.",
+          "InternalServer"
+        ),
+        writeResult: "notApplied",
+      };
+    }
+    const scope = new TransactionScope();
+    let thrown: { error: unknown } | undefined;
+    let committing = false;
+    try {
+      const outcome = await dbClient.attemptTransaction(async (txDbClient) => {
+        const tx = new TransactionEntityClient<M>(
+          recordDatabaseErrors(txDbClient, scope),
+          { validatePushCommand: this.validatePushCommand },
+          scope
+        );
+        let result: R | undefined;
+        try {
+          result = await runCallback(scope, dbClient, async () =>
+            fn(tx.guarded())
+          );
+        } catch (error) {
+          thrown = { error };
+        }
+        await scope.close(thrown === undefined);
+        // The database's own error first, even if the callback swallowed or
+        // wrapped it: the DbClient reads from it whether to retry.
+        if (scope.failure !== undefined) throw scope.failure.error;
+        if (thrown !== undefined) throw thrown.error;
+        committing = true;
+        return result as R;
+      });
+      if (outcome.status === "committed") return outcome;
+      if (outcome.status === "unknown") {
+        return {
+          status: "failed",
+          error: outcome.error,
+          writeResult: "unknown",
+        };
+      }
+      if (outcome.retryable || scope.lockHeld) {
+        return { status: "retry", error: outcome.error };
+      }
+      return {
+        status: "failed",
+        error: thrown === undefined ? outcome.error : thrown.error,
+        writeResult: "notApplied",
+      };
+    } catch (error) {
+      // The DbClient could not start the transaction (e.g. a standalone
+      // MongoDB), or broke its contract after the callback had ended.
+      return {
+        status: "failed",
+        error,
+        writeResult: committing ? "unknown" : "notApplied",
+      };
+    }
+  }
+
   /**
    * Validate PushCommand only when masterOperations are found.
    * masterOperations are not found when the versionId in PushCommand is over 100 commits older, as entity saves only 100 commits.
@@ -488,6 +603,65 @@ export class PhenylEntityClient<
         "Cannot apply push operations: Too many diffs from master (over 100)."
       );
     }
+  }
+
+  /** Refuses a push with malformed `operationIds` (ADR-0012). */
+  protected assertOperationIds<EN extends Key<M>>({
+    operationIds,
+    operations,
+  }: PushCommand<EN>): void {
+    if (operationIds === undefined) return;
+    try {
+      assertValidOperationIds(operationIds, operations.length);
+    } catch (e: any) {
+      throw markWriteResult(
+        createServerError(e.message, "BadRequest"),
+        "notApplied"
+      );
+    }
+  }
+
+  /**
+   * Validates the push against `entity` (with its meta info), and tells how
+   * many of its operations to skip. With operationIds (ADR-0012): those
+   * already recorded, a prefix of the command.
+   */
+  protected planPush<EN extends Key<M>>(
+    command: PushCommand<EN>,
+    entity: EntityWithMetaInfo<M[EN]>
+  ): PushPlan {
+    const { versionId, operations, operationIds } = command;
+    this.validatePushCommand(
+      command,
+      Versioning.stripMeta(entity),
+      Versioning.getOperationDiffsByVersion(entity, versionId)
+    );
+    if (operationIds === undefined) return { skip: 0 };
+
+    const plan = Versioning.planDeduplicatedPush(
+      entity,
+      versionId,
+      operations,
+      operationIds
+    );
+    if ("refuse" in plan) {
+      // Marked "unknown", not "notApplied": the client must not take it
+      // as proof that its operations were never applied.
+      throw markWriteResult(
+        createServerError(
+          `Cannot deduplicate the push: ${plan.refuse}.`,
+          "BadRequest"
+        ),
+        "unknown"
+      );
+    }
+    return {
+      skip: plan.skip,
+      deduplication: {
+        applied: operationIds.slice(plan.skip),
+        duplicates: operationIds.slice(0, plan.skip),
+      },
+    };
   }
 
   /**
@@ -561,5 +735,159 @@ export class PhenylEntityClient<
       200,
       5
     );
+  }
+}
+
+/**
+ * The entity client bound to one attempt of a transaction (ADR-0021): `tx` is
+ * its `guarded()`. In this file since it extends PhenylEntityClient, which
+ * creates it.
+ *
+ * It takes no push lock: the transaction isolates its writes. An entity
+ * locked by an ordinary push is not written, since that push would undo the
+ * write if it had to roll back; the whole transaction is retried instead
+ * (its snapshot would never see the lock released).
+ */
+class TransactionEntityClient<
+  M extends GeneralEntityMap,
+> extends PhenylEntityClient<M> {
+  private readonly scope: TransactionScope;
+
+  constructor(
+    dbClient: DbClient<M>,
+    options: PhenylEntityClientOptions<M>,
+    scope: TransactionScope
+  ) {
+    super(dbClient, options);
+    this.scope = scope;
+  }
+
+  /** This client for the callback: one call at a time, until the end. */
+  guarded(): EntityClient<M> {
+    const { scope, dbClient } = this;
+    const refuseNested = () =>
+      Promise.reject(
+        createServerError(
+          "Transaction: transactions cannot be nested.",
+          "InternalServer"
+        )
+      );
+    return Object.assign(
+      wrapMethods<EntityClient<M>>(this, ENTITY_METHODS, (name, call) =>
+        scope.operation(name, call)
+      ),
+      {
+        getDbClient: () => guardDbClient(dbClient, scope),
+        createSessionClient: <AM extends GeneralAuthCommandMap>() =>
+          createTransactionSessionClient<AM>(
+            dbClient as unknown as DbClient<PhenylSessionEntityMap>,
+            scope
+          ),
+        // Not in the type of `tx`; for callers without types.
+        transaction: refuseNested,
+      }
+    );
+  }
+
+  async updateAndGet<EN extends Key<M>>(
+    command: IdUpdateCommand<EN>
+  ): Promise<GetCommandResult<M[EN]>> {
+    const entity = (await this.dbClient.updateAndGet(
+      Versioning.attachMetaInfoToUpdateCommand(command)
+    )) as EntityWithMetaInfo<M[EN]>;
+    this.refuseLocked(command.entityName, [entity]);
+    return Versioning.createGetCommandResult(entity);
+  }
+
+  async updateAndFetch<EN extends Key<M>>(
+    command: MultiUpdateCommand<EN>
+  ): Promise<MultiValuesCommandResult<M[EN]>> {
+    const entities = (await this.dbClient.updateAndFetch(
+      Versioning.attachMetaInfoToUpdateCommand(command)
+    )) as EntityWithMetaInfo<M[EN]>[];
+    this.refuseLocked(command.entityName, entities);
+    return Versioning.createMultiValuesCommandResult(entities);
+  }
+
+  async push<EN extends Key<M>>(
+    command: PushCommand<EN>
+  ): Promise<PushCommandResult<M[EN]>> {
+    const { entityName, id, versionId, operations, operationIds } = command;
+    this.assertOperationIds(command);
+    const entity = (await this.dbClient.get({
+      entityName,
+      id,
+    })) as EntityWithMetaInfo<M[EN]>;
+    this.refuseLocked(entityName, [entity]);
+    const { skip, deduplication } = this.planPush(command, entity);
+
+    let updatedEntity = entity;
+    for (let i = skip; i < operations.length; i++) {
+      const operation = operations[i];
+      try {
+        updatedEntity = (await this.dbClient.updateAndGet(
+          Versioning.attachMetaInfoToUpdateCommand(
+            { entityName, id, operation },
+            operation,
+            operationIds?.[i]
+          )
+        )) as EntityWithMetaInfo<M[EN]>;
+      } catch (e) {
+        // Half of the push is written: never committed, even if the
+        // callback catches the error.
+        if (i > skip) this.scope.fail(e);
+        throw e;
+      }
+    }
+    return Versioning.createPushCommandResult({
+      entity,
+      updatedEntity,
+      versionId,
+      deduplication,
+    });
+  }
+
+  /** Does not mark its errors: the transaction does, once it has ended. */
+  async delete<EN extends Key<M>>(
+    command: DeleteCommand<EN>
+  ): Promise<DeleteCommandResult> {
+    this.refuseLocked(command.entityName, await this.findLocked(command));
+    return { n: await this.dbClient.delete(command) };
+  }
+
+  /** An entity locked by a push among those that `command` deletes. */
+  private async findLocked<EN extends Key<M>>(
+    command: DeleteCommand<EN>
+  ): Promise<EntityWithMetaInfo<M[EN]>[]> {
+    const { entityName } = command;
+    if ("id" in command) {
+      if (command.id == null) return [];
+      try {
+        return [
+          (await this.dbClient.get({
+            entityName,
+            id: command.id,
+          })) as EntityWithMetaInfo<M[EN]>,
+        ];
+      } catch (e: any) {
+        if (e?.type === "NotFound") return [];
+        throw e;
+      }
+    }
+    if (command.where == null) return [];
+    const isLocked = { "_PhenylMeta.locked": { $exists: true } };
+    return (await this.dbClient.find({
+      entityName,
+      where: { $and: [command.where, isLocked] },
+      limit: 1,
+    })) as EntityWithMetaInfo<M[EN]>[];
+  }
+
+  private refuseLocked<EN extends Key<M>>(
+    entityName: EN,
+    entities: EntityWithMetaInfo<M[EN]>[]
+  ): void {
+    const locked = entities.find((e) => e._PhenylMeta?.locked !== undefined);
+    if (locked !== undefined) this.scope.failLocked(entityName, locked.id);
   }
 }

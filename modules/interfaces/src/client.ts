@@ -394,6 +394,38 @@ export interface EntityClient<
   ): Promise<DeleteCommandResult>;
 }
 
+export type EntityTransactionOptions = {
+  /**
+   * No attempt starts later than this many milliseconds after the first
+   * one. Default 10,000; 0 for a single attempt.
+   */
+  maxRetryTimeMsec?: number;
+};
+
+/**
+ * An `EntityClient` that can run reads and writes over several entities as
+ * one transaction (ADR-0021), e.g. in a custom command.
+ *
+ * Not to be confused with `client.transaction` of `@phenylene/sync-client`,
+ * which batches commits on the client.
+ */
+export interface TransactionalEntityClient<
+  M extends GeneralEntityMap,
+> extends EntityClient<M> {
+  /**
+   * Runs `fn`, whose reads and writes through `tx` are applied all together
+   * when it resolves, or not at all when it rejects.
+   *
+   * `fn` may run several times (a write conflict): it must have no side
+   * effect other than through `tx`. Calls of `tx` must be awaited one after
+   * another.
+   */
+  transaction<R>(
+    fn: (tx: EntityClient<M>) => Promise<R>,
+    options?: EntityTransactionOptions
+  ): Promise<R>;
+}
+
 /**
  * A client-side client to access to custom queries/commands via RestApi.
  *
@@ -554,4 +586,13 @@ export interface PhenylClients<
 > extends GeneralPhenylClients {
   entityClient: EntityClient<ResponseEntityMapOf<TM>>;
   sessionClient: SessionClient<AuthCommandMapOf<TM>>;
+}
+
+/**
+ * `PhenylClients` whose `entityClient` supports transactions.
+ */
+export interface TransactionalPhenylClients<
+  TM extends GeneralTypeMap,
+> extends PhenylClients<TM> {
+  entityClient: TransactionalEntityClient<ResponseEntityMapOf<TM>>;
 }

@@ -42,7 +42,7 @@ export class PhenylSessionClient<
         id,
       });
       if (new Date(session.expiredAt).getTime() <= Date.now()) {
-        this.delete(id); // Run asynchronously
+        await this.discardExpired(id);
         return;
       }
       return session;
@@ -50,6 +50,14 @@ export class PhenylSessionClient<
       // TODO: Check error message.
       return;
     }
+  }
+
+  /**
+   * Deletes an expired session without waiting for it (overridden in a
+   * transaction, where every operation has to be awaited).
+   */
+  protected discardExpired(id: Id): Promise<void> | void {
+    this.delete(id); // Run asynchronously
   }
 
   /**

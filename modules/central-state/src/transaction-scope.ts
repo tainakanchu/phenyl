@@ -1,0 +1,269 @@
+import {
+  BaseEntityClient,
+  DbClient,
+  GeneralAuthCommandMap,
+  GeneralDbClient,
+  GeneralEntityMap,
+  GeneralSessionClient,
+} from "@phenylene/interfaces";
+import { createServerError } from "@phenylene/utils";
+import {
+  PhenylSessionClient,
+  PhenylSessionEntityMap,
+} from "./session-client.js";
+
+type DbMethod = Exclude<keyof GeneralDbClient, "attemptTransaction">;
+
+/** Exhaustive by type: a method added to an interface must be listed. */
+const DB_METHODS: Record<DbMethod, true> = {
+  find: true,
+  findOne: true,
+  get: true,
+  getByIds: true,
+  insertOne: true,
+  insertMulti: true,
+  insertAndGet: true,
+  insertAndGetMulti: true,
+  replaceOne: true,
+  updateById: true,
+  updateAndGet: true,
+  updateAndFetch: true,
+  delete: true,
+};
+
+export const ENTITY_METHODS: Record<keyof BaseEntityClient, true> = {
+  find: true,
+  findOne: true,
+  get: true,
+  getByIds: true,
+  pull: true,
+  insertOne: true,
+  insertMulti: true,
+  insertAndGet: true,
+  insertAndGetMulti: true,
+  updateById: true,
+  updateMulti: true,
+  updateAndGet: true,
+  updateAndFetch: true,
+  push: true,
+  delete: true,
+};
+
+const SESSION_METHODS: Record<keyof GeneralSessionClient, true> = {
+  get: true,
+  create: true,
+  set: true,
+  delete: true,
+};
+
+/** An object with the methods `names` of `target`, each called by `around`. */
+export function wrapMethods<T extends object>(
+  target: T,
+  names: Record<string, true>,
+  around: <R>(name: string, call: () => Promise<R>) => Promise<R>
+): T {
+  const methods = target as Record<string, (...args: unknown[]) => any>;
+  const wrapped: Record<string, unknown> = {};
+  for (const name of Object.keys(names)) {
+    wrapped[name] = (...args: unknown[]) =>
+      around(name, () => methods[name](...args));
+  }
+  return wrapped as T;
+}
+
+/** NotFound / BadRequest of Phenyl: refused by the DbClient, not failed. */
+function isRefusal(e: unknown): boolean {
+  const { at, type } = (e ?? {}) as { at?: unknown; type?: unknown };
+  return at === "server" && (type === "NotFound" || type === "BadRequest");
+}
+
+function misuse(message: string): Error {
+  return createServerError(`Transaction: ${message}`, "InternalServer");
+}
+
+/**
+ * One attempt of a transaction: which operation of `tx` is running, and the
+ * first failure after which the attempt must not commit.
+ */
+export class TransactionScope {
+  closed = false;
+  /** The attempt must be undone, whatever the callback does. */
+  failure: { error: unknown } | undefined;
+  /** `failure` is a push lock held by another push: worth another attempt. */
+  lockHeld = false;
+  private active: Promise<unknown> | undefined;
+
+  fail(error: unknown): void {
+    this.failure ??= { error };
+  }
+
+  /** Fails the attempt because another push holds the lock of an entity. */
+  failLocked(entityName: string, id: string): never {
+    const error = createServerError(
+      `Cannot write an entity locked by a push.\nentityName: ${entityName}\nid: ${id}`,
+      "InternalServer"
+    );
+    if (this.failure === undefined) this.lockHeld = true;
+    this.fail(error);
+    throw error;
+  }
+
+  /**
+   * Runs a call that the callback makes. One at a time: MongoDB does not
+   * support parallel operations in a transaction (and does not report them).
+   *
+   * Not async: the promise returned is the one `close` marks as handled.
+   */
+  operation<R>(name: string, call: () => Promise<R>): Promise<R> {
+    if (this.closed) {
+      return Promise.reject(
+        misuse(`"${name}" was called after the transaction had ended.`)
+      );
+    }
+    if (this.active !== undefined) {
+      this.fail(
+        misuse(
+          `"${name}" was called while another operation was running. Await each call of "tx" before the next one (no Promise.all).`
+        )
+      );
+    }
+    if (this.failure !== undefined) return Promise.reject(this.failure.error);
+    const running = (async () => {
+      try {
+        return await call();
+      } finally {
+        this.active = undefined;
+      }
+    })();
+    this.active = running;
+    return running;
+  }
+
+  /**
+   * Runs a call to the DbClient. Once the database has reported an error,
+   * the transaction is lost: the error is kept (with its labels), and
+   * nothing more is sent, since the next errors would hide the first one.
+   */
+  async database<R>(call: () => Promise<R>): Promise<R> {
+    if (this.failure !== undefined) throw this.failure.error;
+    try {
+      return await call();
+    } catch (e) {
+      if (!isRefusal(e)) this.fail(e);
+      throw e;
+    }
+  }
+
+  /** Refuses further calls, and waits for one that is still running. */
+  async close(callbackSucceeded: boolean): Promise<void> {
+    this.closed = true;
+    const { active } = this;
+    if (active === undefined) return;
+    if (callbackSucceeded) {
+      this.fail(
+        misuse(
+          `the callback returned while an operation was running. Await every call of "tx".`
+        )
+      );
+    }
+    // Its failure is not an unhandled rejection: the transaction rejects.
+    await active.catch(() => {});
+  }
+}
+
+/** `db` whose errors are recorded in `scope`. */
+export function recordDatabaseErrors<M extends GeneralEntityMap>(
+  db: DbClient<M>,
+  scope: TransactionScope
+): DbClient<M> {
+  return wrapMethods(db, DB_METHODS, (_name, call) => scope.database(call));
+}
+
+/** What `tx.getDbClient()` returns. */
+export function guardDbClient<M extends GeneralEntityMap>(
+  db: DbClient<M>,
+  scope: TransactionScope
+): DbClient<M> {
+  return wrapMethods(db, DB_METHODS, (name, call) =>
+    scope.operation(name, call)
+  );
+}
+
+class TransactionSessionClient<
+  AM extends GeneralAuthCommandMap,
+> extends PhenylSessionClient<AM> {
+  protected async discardExpired(id: string): Promise<void> {
+    await this.delete(id);
+  }
+}
+
+/** What `tx.createSessionClient()` returns. */
+export function createTransactionSessionClient<
+  AM extends GeneralAuthCommandMap,
+>(
+  db: DbClient<PhenylSessionEntityMap>,
+  scope: TransactionScope
+): PhenylSessionClient<AM> {
+  return wrapMethods(
+    new TransactionSessionClient<AM>(db),
+    SESSION_METHODS,
+    (name, call) => scope.operation(name, call)
+  );
+}
+
+/** The transaction whose callback is running, and the one it runs in. */
+type RunningTransaction = {
+  scope: TransactionScope;
+  dbClient: object;
+  outer: RunningTransaction | undefined;
+};
+
+type AsyncContext<T> = {
+  getStore(): T | undefined;
+  run<R>(store: T, fn: () => R): R;
+};
+
+/**
+ * Tells whether code runs inside the callback of a transaction. Taken from
+ * `process.getBuiltinModule` (Node.js 20.16 or later), not imported: this
+ * package is also bundled for browsers (with memory-db), where there is no
+ * detection.
+ */
+const runningTransaction: AsyncContext<RunningTransaction> | undefined =
+  (() => {
+    const { process } = globalThis as {
+      process?: { getBuiltinModule?: (id: string) => any };
+    };
+    const AsyncLocalStorage =
+      process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage;
+    return AsyncLocalStorage == null ? undefined : new AsyncLocalStorage();
+  })();
+
+/** Runs the callback `fn` of a transaction of `dbClient`. */
+export async function runCallback<R>(
+  scope: TransactionScope,
+  dbClient: object,
+  fn: () => Promise<R>
+): Promise<R> {
+  if (runningTransaction === undefined) return fn();
+  const outer = runningTransaction.getStore();
+  return runningTransaction.run({ scope, dbClient, outer }, fn);
+}
+
+/**
+ * Refuses a call of an ordinary entity client of `dbClient` made inside the
+ * callback of one of its transactions: it would not belong to it.
+ */
+export function assertOutsideTransaction(dbClient: object): void {
+  for (
+    let running = runningTransaction?.getStore();
+    running !== undefined;
+    running = running.outer
+  ) {
+    if (running.dbClient === dbClient && !running.scope.closed) {
+      throw misuse(
+        `the outer entity client was used inside the callback of a transaction, where it would not belong to the transaction. Use "tx" (transactions cannot be nested).`
+      );
+    }
+  }
+}

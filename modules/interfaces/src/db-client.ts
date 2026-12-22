@@ -33,6 +33,20 @@ export type ReplaceOneCommand<EN extends string, E extends Entity> = {
 
 export type GeneralReplaceOneCommand = ReplaceOneCommand<string, Entity>;
 
+/**
+ * How one attempt of a transaction (`DbClient#attemptTransaction`) ended.
+ *
+ * - `committed`: every write is applied.
+ * - `aborted`: no write is applied. `retryable` when running the same
+ *   function again may succeed (e.g. a write conflict).
+ * - `unknown`: the commit was sent, but whether it was applied is unknown
+ *   (e.g. the connection was lost before its acknowledgement).
+ */
+export type DbTransactionOutcome<R> =
+  | { status: "committed"; result: R }
+  | { status: "aborted"; error: unknown; retryable: boolean }
+  | { status: "unknown"; error: unknown };
+
 export interface GeneralDbClient {
   find(query: GeneralWhereQuery): Promise<Entity[]>;
   findOne(query: GeneralWhereQuery): Promise<Entity>;
@@ -49,6 +63,10 @@ export interface GeneralDbClient {
   updateAndGet(command: GeneralIdUpdateCommand): Promise<Entity>;
   updateAndFetch(command: GeneralMultiUpdateCommand): Promise<Entity[]>;
   delete(command: GeneralDeleteCommand): Promise<number>;
+  /** See `DbClient#attemptTransaction`. */
+  attemptTransaction?<R>(
+    fn: (tx: GeneralDbClient) => Promise<R>
+  ): Promise<DbTransactionOutcome<R>>;
 }
 
 export interface DbClient<M extends GeneralEntityMap> extends GeneralDbClient {
@@ -95,4 +113,20 @@ export interface DbClient<M extends GeneralEntityMap> extends GeneralDbClient {
   ): Promise<EntityOf<M, EN>[]>;
 
   delete<EN extends Key<M>>(command: DeleteCommand<EN>): Promise<number>;
+
+  /**
+   * Optional: the DbClient supports transactions over several entities
+   * (ADR-0021). `EntityClient`s call it; applications call
+   * `TransactionalEntityClient#transaction` instead.
+   *
+   * Calls `fn` once, with a DbClient whose every read and write belongs to
+   * one transaction. When `fn` resolves, commits; when it rejects, undoes
+   * every write and returns `aborted` with that very error, `retryable` if
+   * the error says that another attempt may succeed. It does not retry.
+   * It rejects (instead of returning an outcome) only when it cannot start
+   * a transaction, before calling `fn`.
+   */
+  attemptTransaction?<R>(
+    fn: (tx: DbClient<M>) => Promise<R>
+  ): Promise<DbTransactionOutcome<R>>;
 }
