@@ -82,6 +82,17 @@ function misuse(message: string): Error {
 }
 
 /**
+ * A rejection that is not reported as unhandled when the caller does not
+ * await it, which would end the process: whoever refuses reports it in
+ * another way (it makes the transaction fail, or logs).
+ */
+function refuse(error: unknown): Promise<never> {
+  const refused = Promise.reject(error);
+  refused.catch(() => {});
+  return refused;
+}
+
+/**
  * One attempt of a transaction: which operation of `tx` is running, and the
  * first failure after which the attempt must not commit.
  */
@@ -97,10 +108,17 @@ export class TransactionScope {
     this.failure ??= { error };
   }
 
+  /** Fails the attempt because of a mistake in the callback. */
+  refuseMisuse(message: string): Promise<never> {
+    const error = misuse(message);
+    this.fail(error);
+    return refuse(error);
+  }
+
   /** Fails the attempt because another push holds the lock of an entity. */
   failLocked(entityName: string, id: string): never {
     const error = createServerError(
-      `Cannot write an entity locked by a push.\nentityName: ${entityName}\nid: ${id}`,
+      `Cannot use an entity locked by a push.\nentityName: ${entityName}\nid: ${id}`,
       "InternalServer"
     );
     if (this.failure === undefined) this.lockHeld = true;
@@ -116,21 +134,29 @@ export class TransactionScope {
    */
   operation<R>(name: string, call: () => Promise<R>): Promise<R> {
     if (this.closed) {
-      return Promise.reject(
-        misuse(`"${name}" was called after the transaction had ended.`)
+      const error = misuse(
+        `"${name}" was called after the transaction had ended. Nothing was executed.`
       );
+      // The transaction can no longer report it.
+      // eslint-disable-next-line no-console
+      console.error(error);
+      return refuse(error);
     }
     if (this.active !== undefined) {
-      this.fail(
-        misuse(
-          `"${name}" was called while another operation was running. Await each call of "tx" before the next one (no Promise.all).`
-        )
+      return this.refuseMisuse(
+        `"${name}" was called while another operation was running. Await each call of "tx" before the next one (no Promise.all).`
       );
     }
-    if (this.failure !== undefined) return Promise.reject(this.failure.error);
+    if (this.failure !== undefined) return refuse(this.failure.error);
     const running = (async () => {
+      // `active` is set first, whatever `call` does (a synchronous throw).
+      await undefined;
       try {
         return await call();
+      } catch (e) {
+        // The transaction reports it, awaited or not (see `refuse`).
+        if (this.failure !== undefined) this.active?.catch(() => {});
+        throw e;
       } finally {
         this.active = undefined;
       }
@@ -229,15 +255,15 @@ type AsyncContext<T> = {
  * package is also bundled for browsers (with memory-db), where there is no
  * detection.
  */
-const runningTransaction: AsyncContext<RunningTransaction> | undefined =
-  (() => {
-    const { process } = globalThis as {
-      process?: { getBuiltinModule?: (id: string) => any };
-    };
-    const AsyncLocalStorage =
-      process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage;
-    return AsyncLocalStorage == null ? undefined : new AsyncLocalStorage();
-  })();
+const runningTransaction:
+  AsyncContext<RunningTransaction | undefined> | undefined = (() => {
+  const { process } = globalThis as {
+    process?: { getBuiltinModule?: (id: string) => any };
+  };
+  const AsyncLocalStorage =
+    process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage;
+  return AsyncLocalStorage == null ? undefined : new AsyncLocalStorage();
+})();
 
 /** Runs the callback `fn` of a transaction of `dbClient`. */
 export async function runCallback<R>(
@@ -251,19 +277,49 @@ export async function runCallback<R>(
 }
 
 /**
- * Refuses a call of an ordinary entity client of `dbClient` made inside the
- * callback of one of its transactions: it would not belong to it.
+ * Makes the methods `names` of an ordinary entity client refuse a call made
+ * inside the callback of a transaction of the same DbClient, to which it
+ * would not belong. The transaction fails too, even if the callback catches
+ * the error.
+ *
+ * Wrapped from outside, since the promise that the caller gets must be the
+ * one of `refuse`: an async method would return another one.
  */
-export function assertOutsideTransaction(dbClient: object): void {
+export function refuseInsideTransaction(
+  prototype: object,
+  names: string[]
+): void {
+  const methods = prototype as Record<
+    string,
+    (this: { dbClient: object }, ...args: unknown[]) => unknown
+  >;
+  for (const name of names) {
+    const method = methods[name];
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value(this: { dbClient: object }, ...args: unknown[]) {
+        const scope = openTransactionOf(this.dbClient);
+        if (scope === undefined) return method.apply(this, args);
+        return scope.refuseMisuse(
+          `"${name}" of the outer entity client was called inside the callback of a transaction, to which it would not belong. Use "tx" instead (transactions cannot be nested).`
+        );
+      },
+    });
+  }
+}
+
+/** The transaction of `dbClient` in whose callback this code runs. */
+function openTransactionOf(dbClient: object): TransactionScope | undefined {
   for (
     let running = runningTransaction?.getStore();
     running !== undefined;
     running = running.outer
   ) {
     if (running.dbClient === dbClient && !running.scope.closed) {
-      throw misuse(
-        `the outer entity client was used inside the callback of a transaction, where it would not belong to the transaction. Use "tx" (transactions cannot be nested).`
-      );
+      return running.scope;
     }
   }
+  return undefined;
 }

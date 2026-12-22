@@ -3,7 +3,15 @@
  * memory-db (`transaction.test.ts`) and mongodb
  * (`modules/mongodb/test/transaction.test.ts`, which imports this file).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import PhenylRestApi from "@phenylene/rest-api";
 import {
   BaseEntityClient,
@@ -943,6 +951,7 @@ export function describeTransactionScenarios(
         });
         const dbClient = leaked!.getDbClient();
         const before = await stored();
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
         for (const call of [
           () => update(leaked!),
           () =>
@@ -955,12 +964,14 @@ export function describeTransactionScenarios(
         ]) {
           expect((await rejection(call())).message).toMatch(/had ended/);
         }
+        // Reported even when the call was not awaited.
+        expect(log).toHaveBeenCalledTimes(3);
+        log.mockRestore();
         expect(await stored()).toEqual(before);
       });
 
-      it("refuses the outer client and nested transactions inside the callback, not after it", async () => {
-        const before = await stored();
-        const outerCalls: (() => Promise<unknown>)[] = [
+      describe("the outer client inside the callback", () => {
+        const outerCalls: ((tx: Tx) => Promise<unknown>)[] = [
           () => client.get({ entityName: "account", id: "a1" }),
           () => client.find({ entityName: "account", where: {} }),
           () => client.findOne({ entityName: "account", where: {} }),
@@ -985,26 +996,38 @@ export function describeTransactionScenarios(
             }),
           () => client.delete({ entityName: "account", id: "a1" }),
           () => client.transaction(async () => {}),
+          (tx) => (tx as Client).transaction(async () => {}),
         ];
-        let later: Promise<unknown> | undefined;
-        const ended = gate();
-        await client.transaction(async (tx) => {
-          for (const call of outerCalls) {
-            expect((await rejection(call())).message).toMatch(
-              /outer entity client/
+
+        it.each(outerCalls.map((call, i) => [i, call] as const))(
+          "is refused, and the transaction fails even if the error is swallowed (%i)",
+          async (_, call) => {
+            const before = await stored();
+            let refusal: any;
+            const e = await rejection(
+              client.transaction(async (tx) => {
+                await update(tx, "a2");
+                refusal = await rejection(call(tx));
+              })
             );
+            expect(refusal.message).toMatch(/outer entity client|nested/);
+            expect(e).toBe(refusal);
+            expect(writeResultOf(e)).toBe("notApplied");
+            expect(await stored()).toEqual(before);
           }
-          expect(
-            (await rejection((tx as Client).transaction(async () => {})))
-              .message
-          ).toMatch(/nested/);
-          later = ended.opened.then(() =>
-            client.get({ entityName: "account", id: "a1" })
-          );
+        );
+
+        it("is not refused once the transaction has ended", async () => {
+          let later: Promise<unknown> | undefined;
+          const ended = gate();
+          await client.transaction(async () => {
+            later = ended.opened.then(() =>
+              client.get({ entityName: "account", id: "a1" })
+            );
+          });
+          ended.open();
+          expect(await later).toMatchObject({ entity: { n: 1 } });
         });
-        expect(await stored()).toEqual(before);
-        ended.open();
-        expect(await later).toMatchObject({ entity: { n: 1 } });
       });
 
       it("keeps the mark of an error that tells of another write", async () => {

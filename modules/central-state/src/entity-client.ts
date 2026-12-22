@@ -46,10 +46,10 @@ import {
 import {
   ENTITY_METHODS,
   TransactionScope,
-  assertOutsideTransaction,
   createTransactionSessionClient,
   guardDbClient,
   recordDatabaseErrors,
+  refuseInsideTransaction,
   runCallback,
   wrapMethods,
 } from "./transaction-scope.js";
@@ -196,6 +196,13 @@ const DEFAULT_MAX_RETRY_TIME_MSEC = 10_000;
 export class PhenylEntityClient<
   M extends GeneralEntityMap,
 > implements TransactionalEntityClient<M> {
+  static {
+    refuseInsideTransaction(this.prototype, [
+      ...Object.keys(ENTITY_METHODS),
+      "transaction",
+    ]);
+  }
+
   dbClient: DbClient<M>;
   validatePushCommand: PushValidation<M>;
 
@@ -219,7 +226,6 @@ export class PhenylEntityClient<
   async find<EN extends Key<M>>(
     query: WhereQuery<EN>
   ): Promise<QueryResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const entities = (await this.dbClient.find(query)) as EntityWithMetaInfo<
       M[EN]
     >[];
@@ -232,7 +238,6 @@ export class PhenylEntityClient<
   async findOne<EN extends Key<M>>(
     query: WhereQuery<EN>
   ): Promise<SingleQueryResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const entity = (await this.dbClient.findOne(query)) as EntityWithMetaInfo<
       M[EN]
     >;
@@ -245,7 +250,6 @@ export class PhenylEntityClient<
   async get<EN extends Key<M>>(
     query: IdQuery<EN>
   ): Promise<SingleQueryResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const entity = (await this.dbClient.get(query)) as EntityWithMetaInfo<
       M[EN]
     >;
@@ -258,7 +262,6 @@ export class PhenylEntityClient<
   async getByIds<EN extends Key<M>>(
     query: IdsQuery<EN>
   ): Promise<QueryResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const entities = (await this.dbClient.getByIds(
       query
     )) as EntityWithMetaInfo<M[EN]>[];
@@ -271,7 +274,6 @@ export class PhenylEntityClient<
   async pull<EN extends Key<M>>(
     query: PullQuery<EN>
   ): Promise<PullQueryResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const { versionId, entityName, id } = query;
     const entity = (await this.dbClient.get({
       entityName,
@@ -307,7 +309,6 @@ export class PhenylEntityClient<
   async insertAndGet<EN extends Key<M>>(
     command: SingleInsertCommand<EN, PreEntity<M[EN]>>
   ): Promise<GetCommandResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const { entityName, value } = command;
     const valueWithMeta = Versioning.attachMetaInfoToNewEntity(value);
     const entity = (await this.dbClient.insertAndGet({
@@ -323,7 +324,6 @@ export class PhenylEntityClient<
   async insertAndGetMulti<EN extends Key<M>>(
     command: MultiInsertCommand<EN, PreEntity<M[EN]>>
   ): Promise<MultiValuesCommandResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const { entityName, values } = command;
     const valuesWithMeta = values.map((value) =>
       Versioning.attachMetaInfoToNewEntity(value)
@@ -370,7 +370,6 @@ export class PhenylEntityClient<
   async updateAndGet<EN extends Key<M>>(
     command: IdUpdateCommand<EN>
   ): Promise<GetCommandResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const metaInfoAttachedCommand =
       Versioning.attachMetaInfoToUpdateCommand(command);
     const entity = (await this.dbClient.updateAndGet(
@@ -385,7 +384,6 @@ export class PhenylEntityClient<
   async updateAndFetch<EN extends Key<M>>(
     command: MultiUpdateCommand<EN>
   ): Promise<MultiValuesCommandResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const metaInfoAttachedCommand =
       Versioning.attachMetaInfoToUpdateCommand(command);
     const entities = (await this.dbClient.updateAndFetch(
@@ -400,7 +398,6 @@ export class PhenylEntityClient<
   async push<EN extends Key<M>>(
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
-    assertOutsideTransaction(this.dbClient);
     const { entityName, id, versionId, operations, operationIds } = command;
     assertOperationIds(command);
     // Nothing is written until the lock is acquired: any failure up to
@@ -511,7 +508,6 @@ export class PhenylEntityClient<
   async delete<EN extends Key<M>>(
     command: DeleteCommand<EN>
   ): Promise<DeleteCommandResult> {
-    assertOutsideTransaction(this.dbClient);
     try {
       return { n: await this.dbClient.delete(command) };
     } catch (e: any) {
@@ -554,7 +550,6 @@ export class PhenylEntityClient<
     fn: (tx: EntityClient<M>) => Promise<R>,
     options: EntityTransactionOptions = {}
   ): Promise<R> {
-    assertOutsideTransaction(this.dbClient);
     const { maxRetryTimeMsec = DEFAULT_MAX_RETRY_TIME_MSEC } = options;
     if (!Number.isFinite(maxRetryTimeMsec) || maxRetryTimeMsec < 0) {
       throw new RangeError(
@@ -745,9 +740,10 @@ export class PhenylEntityClient<
  * creates it.
  *
  * It takes no push lock: the transaction isolates its writes. An entity
- * locked by an ordinary push is not written, since that push would undo the
- * write if it had to roll back; the whole transaction is retried instead
- * (its snapshot would never see the lock released).
+ * locked by an ordinary push is neither read nor written: that push may be
+ * half done, and would undo the write if it had to roll back. The whole
+ * transaction is retried instead (its snapshot would never see the lock
+ * released).
  */
 class TransactionEntityClient<
   M extends GeneralEntityMap,
@@ -766,13 +762,6 @@ class TransactionEntityClient<
   /** This client for the callback: one call at a time, until the end. */
   guarded(): EntityClient<M> {
     const { scope, dbClient } = this;
-    const refuseNested = () =>
-      Promise.reject(
-        createServerError(
-          "Transaction: transactions cannot be nested.",
-          "InternalServer"
-        )
-      );
     return Object.assign(
       wrapMethods<EntityClient<M>>(this, ENTITY_METHODS, (name, call) =>
         scope.operation(name, call)
@@ -785,7 +774,7 @@ class TransactionEntityClient<
             scope
           ),
         // Not in the type of `tx`; for callers without types.
-        transaction: refuseNested,
+        transaction: () => scope.refuseMisuse("transactions cannot be nested."),
       }
     );
   }
@@ -815,11 +804,7 @@ class TransactionEntityClient<
   ): Promise<PushCommandResult<M[EN]>> {
     const { entityName, id, versionId, operations, operationIds } = command;
     assertOperationIds(command);
-    const entity = (await this.dbClient.get({
-      entityName,
-      id,
-    })) as EntityWithMetaInfo<M[EN]>;
-    this.refuseLocked(entityName, [entity]);
+    const entity = await this.getUnlocked({ entityName, id });
     const { skip, deduplication } = planPush<M, EN>(this, command, entity);
 
     let updatedEntity = entity;
@@ -852,36 +837,38 @@ class TransactionEntityClient<
   async delete<EN extends Key<M>>(
     command: DeleteCommand<EN>
   ): Promise<DeleteCommandResult> {
-    this.refuseLocked(command.entityName, await this.findLocked(command));
+    const { entityName } = command;
+    if ("id" in command) {
+      if (command.id == null) return { n: 0 };
+      try {
+        await this.getUnlocked({ entityName, id: command.id });
+      } catch (e: any) {
+        if (e?.type === "NotFound") return { n: 0 };
+        throw e;
+      }
+    } else if (command.where != null) {
+      const isLocked = { "_PhenylMeta.locked": { $exists: true } };
+      const where = { $and: [command.where, isLocked] };
+      this.refuseLocked(
+        entityName,
+        (await this.dbClient.find({
+          entityName,
+          where,
+          limit: 1,
+        })) as EntityWithMetaInfo<M[EN]>[]
+      );
+    }
     return { n: await this.dbClient.delete(command) };
   }
 
-  /** An entity locked by a push among those that `command` deletes. */
-  private async findLocked<EN extends Key<M>>(
-    command: DeleteCommand<EN>
-  ): Promise<EntityWithMetaInfo<M[EN]>[]> {
-    const { entityName } = command;
-    if ("id" in command) {
-      if (command.id == null) return [];
-      try {
-        return [
-          (await this.dbClient.get({
-            entityName,
-            id: command.id,
-          })) as EntityWithMetaInfo<M[EN]>,
-        ];
-      } catch (e: any) {
-        if (e?.type === "NotFound") return [];
-        throw e;
-      }
-    }
-    if (command.where == null) return [];
-    const isLocked = { "_PhenylMeta.locked": { $exists: true } };
-    return (await this.dbClient.find({
-      entityName,
-      where: { $and: [command.where, isLocked] },
-      limit: 1,
-    })) as EntityWithMetaInfo<M[EN]>[];
+  private async getUnlocked<EN extends Key<M>>(
+    query: IdQuery<EN>
+  ): Promise<EntityWithMetaInfo<M[EN]>> {
+    const entity = (await this.dbClient.get(query)) as EntityWithMetaInfo<
+      M[EN]
+    >;
+    this.refuseLocked(query.entityName, [entity]);
+    return entity;
   }
 
   private refuseLocked<EN extends Key<M>>(
