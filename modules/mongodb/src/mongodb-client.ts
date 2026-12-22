@@ -398,14 +398,13 @@ export class PhenylMongoDbClient<
       _id: createObjectId(id),
     });
     const coll = this.collection(entityName);
-    const result = await coll.updateOne(
+    const updated = await coll.findOneAndUpdate(
       filter,
       // sp2's UpdateOperation is not typed against the driver's UpdateFilter.
       toMongoUpdateOperation(operation) as UpdateFilter<PhenylMongoDocument>
     );
-    const { matchedCount } = result;
-    if (matchedCount === 0) {
-      await this.throwUnmatched(
+    if (updated === null) {
+      return this.throwUnmatched(
         coll,
         "updateAndGet",
         entityName,
@@ -413,8 +412,7 @@ export class PhenylMongoDbClient<
         hasFilter
       );
     }
-    // TODO: transactional operation needed
-    return this.get({ entityName, id });
+    return restoreIdInEntity<any>(updated);
   }
 
   // TODO: transactional operation needed

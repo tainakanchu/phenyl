@@ -4,12 +4,37 @@ import {
   CountDocumentsOptions,
   Filter,
   FindOptions,
+  MongoServerError,
+  MongoWriteConcernError,
   OptionalUnlessRequiredId,
   UpdateFilter,
 } from "mongodb";
+import { markWriteResult } from "@phenylene/utils";
 import { PhenylMongoDocument } from "./connection.js";
 
 type Doc = PhenylMongoDocument;
+
+/**
+ * Codes of a server that is shutting down or no longer the primary: it may
+ * have applied the write. The driver labels them only with retryable writes.
+ */
+const STATE_CHANGE_CODES = new Set<unknown>([
+  91, 189, 10107, 11600, 11602, 13435, 13436,
+]);
+
+/**
+ * Marks an error of an update of one document with which the server itself
+ * answered (e.g. an invalid operation, a failed validation): such an update
+ * is not applied (ADR-0009). Any other error tells nothing.
+ */
+function markRefusedUpdate(e: unknown): unknown {
+  return e instanceof MongoServerError &&
+    !(e instanceof MongoWriteConcernError) &&
+    !e.hasErrorLabel("RetryableWriteError") &&
+    !STATE_CHANGE_CODES.has(e.code)
+    ? markWriteResult(e, "notApplied")
+    : e;
+}
 
 /**
  * The operations that `PhenylMongoDbClient` uses of a collection, each
@@ -53,8 +78,24 @@ export class SessionCollection {
     return this.coll.replaceOne(filter, doc, this.options);
   }
 
-  updateOne(filter: Filter<Doc>, update: UpdateFilter<Doc>) {
-    return this.coll.updateOne(filter, update, this.options);
+  async updateOne(filter: Filter<Doc>, update: UpdateFilter<Doc>) {
+    try {
+      return await this.coll.updateOne(filter, update, this.options);
+    } catch (e) {
+      throw markRefusedUpdate(e);
+    }
+  }
+
+  /** The document as this update left it, or null if none matched. */
+  async findOneAndUpdate(filter: Filter<Doc>, update: UpdateFilter<Doc>) {
+    try {
+      return await this.coll.findOneAndUpdate(filter, update, {
+        ...this.options,
+        returnDocument: "after",
+      });
+    } catch (e) {
+      throw markRefusedUpdate(e);
+    }
   }
 
   updateMany(filter: Filter<Doc>, update: UpdateFilter<Doc>) {

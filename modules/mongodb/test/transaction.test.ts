@@ -5,10 +5,6 @@
  * is particular to MongoDB. The server must be a replica set
  * (`scripts/init-mongodb.sh` starts one).
  */
-import { ChildProcess, spawn, spawnSync } from "child_process";
-import { once } from "events";
-import { mkdtempSync, rmSync } from "fs";
-import { tmpdir } from "os";
 import path from "path";
 import {
   afterAll,
@@ -35,6 +31,7 @@ import {
   createEntityClient,
 } from "../src/create-entity-client";
 import { PhenylMongoDbClient } from "../src/mongodb-client";
+import { Standalone, hasMongod, startStandalone } from "./standalone";
 
 const url = process.env.MONGODB_URL ?? "mongodb://localhost:27017";
 const scenarios = path.resolve(
@@ -100,6 +97,7 @@ describe("transaction (mongodb only)", () => {
       ["insertMany", 1],
       ["replaceOne", 2],
       ["updateOne", 2],
+      ["findOneAndUpdate", 2],
       ["updateMany", 2],
       ["deleteOne", 1],
       ["deleteMany", 1],
@@ -340,34 +338,18 @@ describe("transaction (mongodb only)", () => {
   });
 });
 
-// Needs mongod itself, which an external MongoDB (MONGODB_URL) may not come
-// with.
-const hasMongod = spawnSync("mongod", ["--version"]).status === 0;
-
 describe.skipIf(!hasMongod)("a standalone MongoDB", () => {
-  const port = 27518;
-  let dir: string | undefined;
-  let mongod: ChildProcess | undefined;
+  let standalone: Standalone | undefined;
   let conn: MongoDbConnection | undefined;
 
   beforeAll(async () => {
-    dir = mkdtempSync(path.join(tmpdir(), "phenyl-standalone-"));
-    mongod = spawn(
-      "mongod",
-      ["--dbpath", dir, "--port", String(port), "--bind_ip", "127.0.0.1"],
-      { stdio: "ignore" }
-    );
+    standalone = startStandalone(27518);
     // Waits for the server (serverSelectionTimeoutMS: 30 s by default).
-    conn = await connect(`mongodb://127.0.0.1:${port}`, "test");
+    conn = await connect(standalone.url, "test");
   }, 40_000);
   afterAll(async () => {
     conn?.close();
-    if (mongod !== undefined && mongod.exitCode === null) {
-      const exited = once(mongod, "exit");
-      mongod.kill();
-      await exited;
-    }
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+    await standalone?.stop();
   }, 40_000);
 
   it("refuses a transaction before the callback, and says why; the rest works as before", async () => {
