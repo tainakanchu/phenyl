@@ -4,6 +4,17 @@
 
 ### Major Changes
 
+- `push` no longer leaves an entity locked or half pushed when a server crashes, and never erases acknowledged writes of others (ADR-0022).
+
+  - A push is one atomic write: a conditional update for one operation, a transaction of the database for several. No lock is taken. A push that is refused writes nothing.
+  - Fixed: a push that failed or was refused restored the whole entity, and so erased an `updateById` acknowledged meanwhile; a push of one operation whose read-back failed erased later pushes and was reported as not applied; a lost answer of the database left the entity locked for good; the `versionId` of the result could be newer than the operations returned, so that the client never got an `updateById` made at the same time.
+  - **On a DbClient without transactions** (a standalone MongoDB), the operations of a push are still written one by one, under a lock that now expires (`pushLockExpiryMsec`, 60 seconds by default). A crash can leave the first ones applied, and so can a failing push if others wrote the same fields. A replica set (a single node is enough) is recommended.
+  - **Upgrade step:** after every 4.x server has been stopped, call the new `entityClient.releasePushLocks({ entityName })` once per entity name, to remove the locks that crashed 4.x servers left.
+  - `validatePushCommand` may run several times for one push, and must have no side effect. Neither that number nor the sequence of calls to the DbClient is part of the API.
+  - After an error of the database, the result of a push is `"unknown"` (`detail.writeResult`) unless the entity shows that it was applied, or the DbClient marks the error `"notApplied"`.
+
+  See "Push without a permanent lock" in the migration guide (`docs/migration.md` in the repository) and ADR-0022.
+
 - d14274f: Compile to ES2022 (still CommonJS) instead of ES5, and require Node.js 20 or later (`engines.node: ">=20"`).
 
   - Classes are now native `class`es. An application that extends a Phenyl class (for example `StandardUserDefinition` or `PhenylRestApiClient`) and is itself compiled to ES5 (TypeScript `target: "es5"` or Babel's class transform) fails with `Class constructor X cannot be invoked without 'new'`. Compile the application to ES2015 or later, or run `@phenylene/*` through the same transform.

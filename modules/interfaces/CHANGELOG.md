@@ -4,6 +4,12 @@
 
 ### Major Changes
 
+- Types of the push without a permanent lock (ADR-0022): `TransactionalEntityClient#releasePushLocks`, `ReleasePushLocksCommand`, `ReleasePushLocksResult`, optional `id`, `renewedAt` and `checkedAt` of `EntityMetaInfo["locked"]`, and the status `unsupported` of `DbTransactionOutcome`.
+
+  **For DbClients of your own:** `push` now relies on `filter` of `updateById` and `updateAndGet`. It must be evaluated atomically with the update, and support equality and `$exists` on dotted paths, also with an array index. `updateAndGet` should return the entity as its own update left it.
+
+  See "Push without a permanent lock" in the migration guide (`docs/migration.md` in the repository) and ADR-0022.
+
 - d14274f: Compile to ES2022 (still CommonJS) instead of ES5, and require Node.js 20 or later (`engines.node: ">=20"`).
 
   - Classes are now native `class`es. An application that extends a Phenyl class (for example `StandardUserDefinition` or `PhenylRestApiClient`) and is itself compiled to ES5 (TypeScript `target: "es5"` or Babel's class transform) fails with `Class constructor X cannot be invoked without 'new'`. Compile the application to ES2015 or later, or run `@phenylene/*` through the same transform.

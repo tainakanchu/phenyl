@@ -4,6 +4,13 @@
 
 ### Major Changes
 
+- A push of several operations runs in a transaction on a replica set (ADR-0022): it is applied as a whole or not at all, and a crashed server leaves no lock. On a standalone server it is written operation by operation, and a crash can leave it half done: a replica set (a single node is enough) is recommended. If a server is killed during such a push, other writes of the entity wait until MongoDB drops the transaction (`transactionLifetimeLimitSeconds`, 60 seconds by default). A push that takes longer than that (roughly 15,000 operations) can never be applied.
+
+  - `updateAndGet` is one `findOneAndUpdate`: it returns the entity as its own update left it. It was an update followed by a read, which could contain later writes.
+  - Errors of `updateById` and `updateAndGet` with which the server itself answers (e.g. an invalid operation) are marked `detail.writeResult: "notApplied"`.
+
+  See "Push without a permanent lock" in the migration guide (`docs/migration.md` in the repository) and ADR-0022.
+
 - d14274f: `delete` fixes in the database clients:
 
   - A command with both `id` and `where` deletes by `id` (ignoring `where`) in both clients; memory-db used to delete by `where`. `where` is used only when there is no `id` key.

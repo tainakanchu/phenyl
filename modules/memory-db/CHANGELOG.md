@@ -4,6 +4,10 @@
 
 ### Major Changes
 
+- A push is applied as a whole or not at all, without a lock (ADR-0022, see `@phenylene/central-state`). An entity deleted while a push of it fails is no longer brought back.
+
+  See "Push without a permanent lock" in the migration guide (`docs/migration.md` in the repository) and ADR-0022.
+
 - d14274f: `delete` fixes in the database clients:
 
   - A command with both `id` and `where` deletes by `id` (ignoring `where`) in both clients; memory-db used to delete by `where`. `where` is used only when there is no `id` key.
