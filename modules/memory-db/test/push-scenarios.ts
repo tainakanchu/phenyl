@@ -506,6 +506,9 @@ export function describePushScenarios(
             expect(entity._PhenylMeta.locked).toBeUndefined();
             expect(entity.n).toBe(entity.log.length);
             const own = entity.log.filter((t) => t !== "X" && t !== "Y");
+            if (!db.isAtomic && at > 1) {
+              expect(writeResultOf(error)).toBe("unknown");
+            }
             if (error === undefined) expect(own).toEqual(["a", "b", "c"]);
             else if (writeResultOf(error) === "notApplied") {
               expect(own).toEqual([]);
@@ -680,6 +683,33 @@ export function describePushScenarios(
         expect(acknowledged.length).toBeGreaterThan(0);
         expect(entity.n).toBe(entity.log.length);
         expect(entity._PhenylMeta.locked).toBeUndefined();
+      });
+
+      it("a lock taken between the read of a push and its write: nothing is written until it is released", async () => {
+        for (const tokens of [["a"], ["a", "b"]]) {
+          await reset();
+          const lockedAt = { timestamp: new Date().toISOString(), ops: [] };
+          const client = create(async ({ index, call }) => {
+            if (index === 1) {
+              await db.dbClient.updateById({
+                ...doc,
+                operation: { $set: { "_PhenylMeta.locked": lockedAt } },
+              });
+            }
+            return call();
+          });
+          const pushing = client.push(command(tokens));
+          await sleep(100);
+          const { log, _PhenylMeta } = await stored();
+          expect(log).toEqual([]);
+          expect(_PhenylMeta.locked).toEqual(lockedAt);
+          await db.dbClient.updateById({
+            ...doc,
+            operation: { $unset: { "_PhenylMeta.locked": "" } },
+          });
+          await pushing;
+          expect((await stored()).log).toEqual(tokens);
+        }
       });
 
       it("releasePushLocks: old locks, and says which are not old yet; the resend then completes the push", async () => {
@@ -994,6 +1024,161 @@ function describeDegradedMode({
           expect(entity._PhenylMeta.locked).toBeUndefined();
         }
       }
+    });
+
+    it.each([
+      // The writes: the 2nd and 3rd operation.
+      { then: "goes on", fails: false, contended: false, writes: 2 },
+      // The 3rd one possibly twice, and the undoing.
+      { then: "fails", fails: true, contended: false, writes: 3 },
+      // The 2nd one twice, and the release instead of the undoing.
+      {
+        then: "fails and cannot be undone",
+        fails: true,
+        contended: true,
+        writes: 4,
+      },
+    ])(
+      "paused before any of its writes, its lock taken by a push that is still running, and then $then: it erases nothing, leaves that lock, and is unknown",
+      async ({ fails, contended, writes }) => {
+        let reached = 0;
+        for (let at = 2; at <= 7; at++) {
+          await reset();
+          const paused = gate();
+          const resumed = gate();
+          const slow = create(async ({ index, call }) => {
+            if (contended && index === 2) {
+              await direct().updateById({ ...doc, operation: op("other") });
+            }
+            if (index === at) {
+              paused.open();
+              await resumed.opened;
+            }
+            return call();
+          });
+          const slowPush = settle(
+            slow.push({
+              ...command(["a", "b", "c"]),
+              operations: [op("a"), op("b"), fails ? invalid : op("c")],
+            })
+          );
+          const ended = await Promise.race([
+            paused.opened.then(() => false),
+            slowPush.then(() => true),
+          ]);
+          if (ended) break;
+          reached++;
+          const own = (await stored()).log;
+
+          const taken = gate();
+          const finish = gate();
+          await sleep(20);
+          const other = create(
+            async ({ command: { operation }, call }) => {
+              if (JSON.stringify(operation.$push?.log)?.includes("Y")) {
+                taken.open();
+                await finish.opened;
+              }
+              return call();
+            },
+            { lockExpiryMsec: 10 }
+          );
+          const otherPush = other.push(command(["X", "Y"]));
+          await taken.opened;
+          const lock = (await stored())._PhenylMeta.locked!;
+
+          resumed.open();
+          const { error } = await slowPush;
+          expect(writeResultOf(error)).toBe("unknown");
+          const between = await stored();
+          expect(between.log).toEqual([...own, "X"]);
+          expect(between._PhenylMeta.locked).toEqual(lock);
+
+          finish.open();
+          await otherPush;
+          const after = await stored();
+          expect(after.log).toEqual([...own, "X", "Y"]);
+          expect(after.n).toBe(after.log.length);
+          expect(after._PhenylMeta.locked).toBeUndefined();
+        }
+        expect(reached).toBeGreaterThanOrEqual(writes);
+      }
+    );
+
+    it("paused before any of its writes, its lock released and one of a 4.x server taken, which has written nothing yet: it writes nothing and leaves that lock", async () => {
+      const legacy = { timestamp: "2026-01-01T00:00:00.000Z", ops: [] };
+      let reached = 0;
+      for (let at = 2; at <= 7; at++) {
+        await reset();
+        const client = create(async ({ index, call }) => {
+          if (index === at) {
+            reached++;
+            await db().dbClient.updateById({
+              ...doc,
+              operation: { $set: { "_PhenylMeta.locked": legacy } },
+            });
+          }
+          return call();
+        });
+        const { error } = await settle(client.push(failing()));
+        if (reached < at - 1) break;
+        expect(writeResultOf(error)).toBe("unknown");
+        const entity = await stored();
+        // The second operation is the write 2.
+        expect(entity.log).toEqual(at === 2 ? ["a"] : ["a", "b"]);
+        expect(entity._PhenylMeta.locked).toEqual(legacy);
+      }
+      // The operations and the undoing.
+      expect(reached).toBeGreaterThanOrEqual(3);
+    });
+
+    it("a push that writes while another one is about to take its lock keeps it", async () => {
+      const paused = gate();
+      const resumed = gate();
+      const renewed = gate();
+      const finish = gate();
+      const live = create(async ({ index, call }) => {
+        if (index === 2) {
+          paused.open();
+          await resumed.opened;
+        }
+        if (index === 3) {
+          renewed.open();
+          await finish.opened;
+        }
+        return call();
+      });
+      const livePush = live.push(command(["a", "b", "c"]));
+      await paused.opened;
+      await sleep(20);
+      let releases = 0;
+      const other = create(
+        async ({ command: { operation }, call }) => {
+          const isRelease =
+            operation.$push === undefined &&
+            operation.$unset?.["_PhenylMeta.locked"] !== undefined;
+          if (isRelease && ++releases === 1) {
+            // It has found the lock too old. The push writes just now.
+            resumed.open();
+            await renewed.opened;
+            await call().finally(async () => {
+              const { _PhenylMeta, log } = await stored();
+              expect(log).toEqual(["a", "b"]);
+              expect(_PhenylMeta.locked).toBeDefined();
+              finish.open();
+            });
+          }
+          return call();
+        },
+        { lockExpiryMsec: 10 }
+      );
+      const [result] = await Promise.all([
+        settle(livePush),
+        other.push(command(["X"])),
+      ]);
+      expect(releases).toBeGreaterThan(0);
+      expect(result.error).toBeUndefined();
+      expect((await stored()).log).toEqual(["a", "b", "c", "X"]);
     });
 
     it("a lock is taken only from a push that has written nothing for the time given", async () => {
