@@ -45,6 +45,7 @@ The confirmed-ID registry and the unknown-result records are in memory only, so 
    rejected, applying nothing, with a `BadRequest` marked `"unknown"`. The default validator already rejects such a base (Too many diffs), so this is reached only with a lenient custom validator.
 4. Result: if anything was skipped, return `hasEntity: 1` (the whole Entity without `_PhenylMeta`). If the diff (master's operations + the sent operations) were returned,
    the client would also apply the skipped operations to origin as its own commits, duplicating them locally. If nothing was skipped, return the diff as before (D12's intermediate `prevVersionId` also as before).
+   If the rest fails after a leading part was skipped, the error is marked as any other failure of a push: `"notApplied"` means that *this request* applied nothing. The skipped operations stay applied. The client keeps the commits with their IDs and resends them.
 5. A push that skipped everything (applied nothing) does not deliver a VersionDiff (the request that applied that version already delivered it). A push that skipped part of it delivers as before.
 6. **Whether to put IDs in the response (`respondWithOperationIds` of `PhenylRestApi`; default `true`)**: with `false` (recording mode), IDs are recorded and deduplicated in the same way, but
    `appliedOperationIds` / `duplicateOperationIds` are removed from the push response (the VersionDiff decision uses the result before removal; a response where something was skipped

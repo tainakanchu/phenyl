@@ -12,6 +12,7 @@ import {
   createClient,
   createLocalStore,
   PUSH_RESULT_UNKNOWN_ERROR_PREFIX,
+  isNotAppliedError,
 } from "../src";
 import { createServerError, markWriteResult } from "@phenylene/utils";
 import PhenylRestApi from "@phenylene/rest-api";
@@ -302,6 +303,37 @@ describe("lost after apply (H7) with a deduplicating server", () => {
     expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
     expect(env.counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
     expect(env.counter.info()!.commits).toEqual([]);
+  });
+
+  it("a resend whose first operations are skipped and whose rest is refused: failed, but the commits stay as they are, and the next push applies each once", async () => {
+    const env = await createEnv();
+    const push = env.client.commitAndPush({ ...env.ref, operation: A });
+    await flush();
+    const call = env.take("push");
+    await call.executeOnServer();
+    call.fail(networkFailed());
+    await push;
+    env.counter.commit(B);
+
+    // The server skips A, which it has, and the database refuses B.
+    vi.spyOn(env.dbClient.dbClient, "updateAndGet").mockRejectedValueOnce(
+      markWriteResult(new Error("refused"), "notApplied")
+    );
+    const outcome = env.client.pushWithOutcome(env.ref);
+    await flush();
+    await env.take("push").deliver();
+    // About this request, not about A (ADR-0012).
+    expect(isNotAppliedError((await outcome).error)).toBe(true);
+    expect((await env.serverEntity()).n).toBe(1);
+    expect(env.counter.info()!.commits).toHaveLength(2);
+
+    const retry = env.counter.push();
+    await flush();
+    await env.take("push").deliver();
+    await retry;
+    expect(await env.serverEntity()).toMatchObject({ n: 11, tags: ["a", "b"] });
+    expect(env.counter.info()!.commits).toEqual([]);
+    expect(env.counter.get()).toMatchObject({ n: 11, tags: ["a", "b"] });
   });
 });
 
