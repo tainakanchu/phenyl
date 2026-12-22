@@ -707,18 +707,23 @@ export class EntityPush<M extends GeneralEntityMap, EN extends Key<M>> {
   ): Promise<boolean> {
     const { entityName, id } = this.command;
     try {
-      const age = await breakExpiredLock(
+      const { status } = await breakExpiredLock(
         this.dbClient,
         { entityName, id },
         lock,
         this.lockExpiryMsec
       );
-      return age === "expired";
+      return status === "expired";
     } catch {
       return false;
     }
   }
 }
+
+export type LockCheck =
+  | { status: "expired" }
+  | { status: "active"; ageMsec: number }
+  | { status: "unknown" };
 
 /**
  * Removes the `lock` of an entity if its push has written nothing for too
@@ -736,8 +741,8 @@ export async function breakExpiredLock<
   target: { entityName: EN; id: string },
   lock: NonNullable<EntityMetaInfo["locked"]>,
   expiryMsec: number
-): Promise<"expired" | "active" | "unknown"> {
-  if (typeof lock.id !== "string") return "unknown";
+): Promise<LockCheck> {
+  if (typeof lock.id !== "string") return { status: "unknown" };
   const mine = { [LOCK_ID]: lock.id };
   const checked = lockOf(
     (await dbClient.updateAndGet({
@@ -750,14 +755,14 @@ export async function breakExpiredLock<
   const ageMsec =
     new Date(checked?.checkedAt as any).getTime() -
     new Date(renewedAt).getTime();
-  if (Number.isNaN(ageMsec)) return "unknown";
-  if (ageMsec < expiryMsec) return "active";
+  if (Number.isNaN(ageMsec)) return { status: "unknown" };
+  if (ageMsec < expiryMsec) return { status: "active", ageMsec };
   await dbClient.updateById({
     ...target,
     operation: RELEASE,
     filter: { ...mine, [LOCK_RENEWED_AT]: { $eq: renewedAt } },
   });
-  return "expired";
+  return { status: "expired" };
 }
 
 /** Matches while nobody has written a version or taken a lock. */

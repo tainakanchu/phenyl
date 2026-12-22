@@ -3,6 +3,7 @@ import {
   DeleteCommand,
   DeleteCommandResult,
   EntityClient,
+  EntityMetaInfo,
   EntityTransactionOptions,
   EntityWithMetaInfo,
   GeneralEntityMap,
@@ -73,7 +74,8 @@ export type PhenylEntityClientOptions<M extends GeneralEntityMap> = {
   /**
    * Only for DbClients without transactions (ADR-0022): how long a push of
    * several operations may write nothing before another push takes its lock.
-   * It must exceed the longest time between two of its writes. 60,000 by
+   * It must exceed the longest time between two of its writes: a shorter one
+   * stops pushes that are only slow, half done. At least 1,000; 60,000 by
    * default.
    */
   pushLockExpiryMsec?: number;
@@ -87,6 +89,16 @@ type AttemptOutcome<R> =
 
 const DEFAULT_MAX_RETRY_TIME_MSEC = 10_000;
 const DEFAULT_PUSH_LOCK_EXPIRY_MSEC = 60_000;
+const MIN_PUSH_LOCK_EXPIRY_MSEC = 1_000;
+
+/** Refuses an age at which a push is certainly not given up yet. */
+function assertLockAge(name: string, msec: number): void {
+  if (!Number.isFinite(msec) || msec < MIN_PUSH_LOCK_EXPIRY_MSEC) {
+    throw new RangeError(
+      `${name} must be a finite number of milliseconds, at least ${MIN_PUSH_LOCK_EXPIRY_MSEC}: ${msec}. A push that is only slow loses its lock after this time.`
+    );
+  }
+}
 
 /**
  * EntityClient used in PhenylRestApi.
@@ -118,11 +130,7 @@ export class PhenylEntityClient<
     this.validatePushCommand =
       options.validatePushCommand || this.validWhenDiffsFound.bind(this);
     const { pushLockExpiryMsec = DEFAULT_PUSH_LOCK_EXPIRY_MSEC } = options;
-    if (!(pushLockExpiryMsec > 0)) {
-      throw new RangeError(
-        `pushLockExpiryMsec must be a positive number: ${pushLockExpiryMsec}`
-      );
-    }
+    assertLockAge("pushLockExpiryMsec", pushLockExpiryMsec);
     this.pushLockExpiryMsec = pushLockExpiryMsec;
   }
 
@@ -320,7 +328,8 @@ export class PhenylEntityClient<
   /**
    * Removes the push locks of the entities `entityName` that are older than
    * `olderThanMsec` (by default, `pushLockExpiryMsec`): those that crashed
-   * servers of 4.x left behind. What their pushes had applied stays.
+   * servers of 4.x left behind. What their pushes had applied stays. Younger
+   * ones are reported as `skipped`: call it again until there are none.
    *
    * Only while no server of 4.x is running: one that is only slow would go on
    * writing, and could erase what others wrote (ADR-0022).
@@ -329,45 +338,60 @@ export class PhenylEntityClient<
     entityName,
     olderThanMsec = this.pushLockExpiryMsec,
   }: ReleasePushLocksCommand<EN>): Promise<ReleasePushLocksResult> {
+    assertLockAge("olderThanMsec", olderThanMsec);
     const locked = (await this.dbClient.find({
       entityName,
       where: { "_PhenylMeta.locked": { $exists: true } },
     })) as EntityWithMetaInfo<M[EN]>[];
-    const released: string[] = [];
+    const result: ReleasePushLocksResult = { released: [], skipped: [] };
     for (const { id, _PhenylMeta } of locked) {
-      const lock = _PhenylMeta.locked!;
-      try {
-        const age = await breakExpiredLock<M, EN>(
-          this.dbClient,
-          { entityName, id },
-          lock,
-          olderThanMsec
-        );
-        if (age === "active") continue;
-        if (age === "unknown") {
-          // Of 4.x: only the server that took it tells when. Without a
-          // readable time, it is of no running push.
-          const { timestamp, id: lockId } = lock;
-          if (Date.now() - Date.parse(timestamp) < olderThanMsec) continue;
-          await this.dbClient.updateById({
-            entityName,
-            id,
-            operation: Versioning.createEndTransactionOperation(),
-            // The very lock that was found, not one taken since.
-            filter: {
-              "_PhenylMeta.locked": { $exists: true },
-              "_PhenylMeta.locked.timestamp": timestamp ?? { $exists: false },
-              "_PhenylMeta.locked.id": lockId ?? { $exists: false },
-            },
-          });
-        }
-        released.push(id);
-      } catch (e: any) {
-        // Released or taken again meanwhile.
-        if (e?.type !== "NotFound" && e?.type !== "BadRequest") throw e;
-      }
+      const retryAfterMsec = await this.releasePushLock(
+        { entityName, id },
+        _PhenylMeta.locked!,
+        olderThanMsec
+      );
+      if (retryAfterMsec === undefined) result.released.push(id);
+      else result.skipped.push({ id, retryAfterMsec });
     }
-    return { released };
+    return result;
+  }
+
+  /** Undefined if it was removed, else when it will be old enough. */
+  private async releasePushLock<EN extends Key<M>>(
+    target: { entityName: EN; id: string },
+    lock: NonNullable<EntityMetaInfo["locked"]>,
+    olderThanMsec: number
+  ): Promise<number | undefined> {
+    try {
+      const check = await breakExpiredLock<M, EN>(
+        this.dbClient,
+        target,
+        lock,
+        olderThanMsec
+      );
+      if (check.status === "expired") return undefined;
+      if (check.status === "active") return olderThanMsec - check.ageMsec;
+      // Of 4.x: only the server that took it tells when. Without a readable
+      // time, it is of no running push.
+      const { timestamp, id: lockId } = lock;
+      const ageMsec = Date.now() - Date.parse(timestamp);
+      if (ageMsec < olderThanMsec) return olderThanMsec - ageMsec;
+      await this.dbClient.updateById({
+        ...target,
+        operation: Versioning.createEndTransactionOperation(),
+        // The very lock that was found, not one taken since.
+        filter: {
+          "_PhenylMeta.locked": { $exists: true },
+          "_PhenylMeta.locked.timestamp": timestamp ?? { $exists: false },
+          "_PhenylMeta.locked.id": lockId ?? { $exists: false },
+        },
+      });
+      return undefined;
+    } catch (e: any) {
+      if (e?.type !== "NotFound" && e?.type !== "BadRequest") throw e;
+      // Released, renewed or taken again meanwhile: the next call tells.
+      return olderThanMsec;
+    }
   }
 
   /**

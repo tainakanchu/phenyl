@@ -404,13 +404,21 @@ export type EntityTransactionOptions = {
 
 export type ReleasePushLocksCommand<EN extends string> = {
   entityName: EN;
-  /** Locks taken later than this are left. 60,000 by default. */
+  /**
+   * Locks taken later than this are left: their pushes may be running. At
+   * least 1,000; 60,000 by default.
+   */
   olderThanMsec?: number;
 };
 
 export type ReleasePushLocksResult = {
   /** The ids of the entities whose lock was removed. */
   released: string[];
+  /**
+   * The entities that are still locked, since their lock is not old enough,
+   * and when to call again (in milliseconds from now) to remove it.
+   */
+  skipped: { id: string; retryAfterMsec: number }[];
 };
 
 /**

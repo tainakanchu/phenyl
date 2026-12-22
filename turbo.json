@@ -27,6 +27,15 @@
         "PHENYL_EXPECTED_MONGODB_VERSION"
       ]
     },
+    "@phenylene/memory-db#test": {
+      "dependsOn": [
+        "build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/migration.md"
+      ]
+    },
     "@phenylene/mongodb#test": {
       "dependsOn": [
         "build"

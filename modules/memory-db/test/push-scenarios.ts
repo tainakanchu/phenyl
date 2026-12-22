@@ -59,6 +59,10 @@ type Write = {
 };
 type Fault = (write: Write) => Promise<any>;
 type Client = PhenylEntityClient<PushMap>;
+type Create = (
+  fault?: Fault,
+  options?: PhenylEntityClientOptions<PushMap> & { lockExpiryMsec?: number }
+) => Client;
 
 const ID = "d1";
 const doc = { entityName: "doc" as const, id: ID };
@@ -110,6 +114,24 @@ export function withFaults(
   return wrap(db as unknown as GeneralDbClient, false) as DbClient<PushMap>;
 }
 
+/** Makes the lock of the entity older. */
+async function ageLock(db: DbClient<PushMap>, msec: number) {
+  const { locked } = ((await db.get(doc)) as Entity)._PhenylMeta;
+  const { timestamp, renewedAt } = locked!;
+  const older = (time: any) => new Date(new Date(time).getTime() - msec);
+  await db.updateById({
+    ...doc,
+    operation: {
+      $set: {
+        "_PhenylMeta.locked.timestamp": older(timestamp).toISOString(),
+        ...(renewedAt !== undefined && {
+          "_PhenylMeta.locked.renewedAt": older(renewedAt),
+        }),
+      },
+    },
+  });
+}
+
 /** The DbClient as one that has no transactions. */
 export function withoutTransactions(db: DbClient<PushMap>): DbClient<PushMap> {
   return new Proxy(db, {
@@ -144,14 +166,17 @@ export function describePushScenarios(
     let direct: Client;
     let base: string;
 
-    const create = (
-      fault?: Fault,
-      options: PhenylEntityClientOptions<PushMap> = {}
-    ): Client =>
-      new PhenylEntityClient<PushMap>(
+    /** `lockExpiryMsec`: shorter than the option allows. */
+    const create: Create = (fault, { lockExpiryMsec, ...options } = {}) => {
+      const client = new PhenylEntityClient<PushMap>(
         fault === undefined ? db.dbClient : withFaults(db.dbClient, fault),
         { validatePushCommand: () => {}, ...options }
       );
+      if (lockExpiryMsec !== undefined) {
+        Object.assign(client, { pushLockExpiryMsec: lockExpiryMsec });
+      }
+      return client;
+    };
     const stored = async () => (await db.dbClient.get(doc)) as Entity;
     const count = (entity: Entity, token: string) =>
       entity.log.filter((t) => t === token).length;
@@ -354,7 +379,7 @@ export function describePushScenarios(
           expect(entity.log).toEqual(["a"]);
           // The next one removes the lock once it has expired.
           await sleep(20);
-          const next = create(undefined, { pushLockExpiryMsec: 10 });
+          const next = create(undefined, { lockExpiryMsec: 10 });
           await next.push(command(["a", "b"]));
           expect((await stored()).log).toEqual(["a", "b"]);
         }
@@ -427,7 +452,7 @@ export function describePushScenarios(
               expect(entity.log).toEqual(tokens.slice(0, applied));
 
               await sleep(20);
-              const next = create(undefined, { pushLockExpiryMsec: 10 });
+              const next = create(undefined, { lockExpiryMsec: 10 });
               const result = await next.push(command(tokens));
               expect(result.duplicateOperationIds).toEqual(
                 tokens.slice(0, applied)
@@ -466,7 +491,7 @@ export function describePushScenarios(
             );
             await paused.opened;
             await sleep(20);
-            const pushing = create(undefined, { pushLockExpiryMsec: 10 }).push(
+            const pushing = create(undefined, { lockExpiryMsec: 10 }).push(
               command(["X", "Y"])
             );
             if (db.writesWait && at > 1) await sleep(50);
@@ -620,7 +645,7 @@ export function describePushScenarios(
         const oldPush = old.push(command(["a", "b"]));
         await paused.opened;
         await sleep(20);
-        const newPush = create(undefined, { pushLockExpiryMsec: 1 }).push(
+        const newPush = create(undefined, { lockExpiryMsec: 1 }).push(
           command(["X", "Y"])
         );
         await sleep(100);
@@ -657,7 +682,7 @@ export function describePushScenarios(
         expect(entity._PhenylMeta.locked).toBeUndefined();
       });
 
-      it("releasePushLocks: only old locks; the resend then completes the push", async () => {
+      it("releasePushLocks: old locks, and says which are not old yet; the resend then completes the push", async () => {
         const stopped = gate();
         const old = new LegacyEntityClient<PushMap>(
           withFaults(db.dbClient, ({ index, call }) => {
@@ -670,13 +695,21 @@ export function describePushScenarios(
         void old.push(command(["a", "b"]));
         await stopped.opened;
         expect((await stored())._PhenylMeta.locked).toBeDefined();
-        expect(await direct.releasePushLocks({ entityName: "doc" })).toEqual({
+        const early = await direct.releasePushLocks({ entityName: "doc" });
+        expect(early).toEqual({
           released: [],
+          skipped: [{ id: ID, retryAfterMsec: expect.any(Number) }],
         });
-        await sleep(5);
-        expect(
-          await direct.releasePushLocks({ entityName: "doc", olderThanMsec: 1 })
-        ).toEqual({ released: [ID] });
+        const [{ retryAfterMsec }] = early.skipped;
+        expect(retryAfterMsec).toBeGreaterThan(50_000);
+        expect(retryAfterMsec).toBeLessThanOrEqual(60_000);
+        expect((await stored())._PhenylMeta.locked).toBeDefined();
+
+        await ageLock(db.dbClient, 60_000);
+        expect(await direct.releasePushLocks({ entityName: "doc" })).toEqual({
+          released: [ID],
+          skipped: [],
+        });
         const entity = await stored();
         expect(entity._PhenylMeta.locked).toBeUndefined();
         expect(entity.log).toEqual(["a"]);
@@ -730,10 +763,7 @@ async function stress({
   seed,
   rounds,
 }: {
-  create: (
-    fault?: Fault,
-    options?: PhenylEntityClientOptions<PushMap>
-  ) => Client;
+  create: Create;
   server: () => Promise<Doc>;
   stored: () => Promise<Entity>;
   direct: Client;
@@ -750,7 +780,7 @@ async function stress({
     const random = randomFrom(seed * 1000 + c);
     let entity: any = { id: ID, n: 0, log: [], text: "t" };
     let versionId: string = base;
-    const options = { pushLockExpiryMsec: 30 };
+    const options = { lockExpiryMsec: 30 };
     for (let i = 0; i < rounds; i++) {
       const tokens = Array.from(
         { length: 1 + Math.floor(random() * 3) },
@@ -827,7 +857,7 @@ async function stress({
   // The writes that were paused have ended.
   await sleep(100);
   // Removes a lock that is left, if any.
-  await create(undefined, { pushLockExpiryMsec: 30 }).push({
+  await create(undefined, { lockExpiryMsec: 30 }).push({
     ...doc,
     versionId: null,
     operations: [{ $set: { end: true } }],
@@ -861,10 +891,7 @@ function describeDegradedMode({
   direct,
   db,
 }: {
-  create: (
-    fault?: Fault,
-    options?: PhenylEntityClientOptions<PushMap>
-  ) => Client;
+  create: Create;
   stored: () => Promise<Entity>;
   command: (tokens: string[], versionId?: string | null) => any;
   reset: () => Promise<void>;
@@ -994,15 +1021,17 @@ function describeDegradedMode({
         ...doc,
         operation: { $set: lockedLongAgo },
       });
-      expect(await direct().releasePushLocks({ entityName: "doc" })).toEqual({
+      const early = await direct().releasePushLocks({ entityName: "doc" });
+      expect(early).toEqual({
         released: [],
+        skipped: [{ id: ID, retryAfterMsec: expect.any(Number) }],
       });
-      expect(
-        await direct().releasePushLocks({
-          entityName: "doc",
-          olderThanMsec: 1000,
-        })
-      ).toEqual({ released: [ID] });
+      expect(early.skipped[0].retryAfterMsec).toBeGreaterThan(40_000);
+      await ageLock(db().dbClient, 60_000);
+      expect(await direct().releasePushLocks({ entityName: "doc" })).toEqual({
+        released: [ID],
+        skipped: [],
+      });
       await direct().push(command(["X"]));
       expect((await stored()).log).toEqual(["a", "X"]);
     }, 15_000);
@@ -1024,12 +1053,12 @@ function describeDegradedMode({
           ...doc,
           operation: { $set: { "_PhenylMeta.locked.timestamp": timestamp } },
         });
-        const early = create(undefined, { pushLockExpiryMsec: 3_600_000 });
+        const early = create(undefined, { lockExpiryMsec: 3_600_000 });
         // It gives up at the first look at the lock.
         await Promise.race([settle(early.push(command(["X"]))), sleep(50)]);
         expect((await stored())._PhenylMeta.locked).toBeDefined();
       }
-      await create(undefined, { pushLockExpiryMsec: 1 }).push(command(["Y"]));
+      await create(undefined, { lockExpiryMsec: 1 }).push(command(["Y"]));
       expect((await stored()).log).toContain("Y");
     }, 15_000);
 
@@ -1047,7 +1076,7 @@ function describeDegradedMode({
         await direct().updateById({ ...doc, operation: { $set: { i } } });
       }
       await sleep(20);
-      const next = create(undefined, { pushLockExpiryMsec: 10 });
+      const next = create(undefined, { lockExpiryMsec: 10 });
       const { error } = await settle(next.push(interrupted));
       expect(error).toMatchObject({ type: "BadRequest" });
       expect(writeResultOf(error)).toBe("unknown");

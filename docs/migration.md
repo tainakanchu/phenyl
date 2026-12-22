@@ -605,25 +605,31 @@ the stored versions are the same.
 | A push of several operations | One write per operation under a lock (`_PhenylMeta.locked`), visible one by one | One database transaction (memory-db, MongoDB replica set). **On a standalone MongoDB or a DbClient without `attemptTransaction`**: still one by one, under a lock that expires. See "Without transactions" in the `@phenylene/central-state` README |
 | A push of one operation | Lock, then write | One write, on the condition that the entity has not changed since it was read |
 | A push that fails or is refused | Restores the whole entity as it was, which erases what `updateById` wrote meanwhile | Writes nothing (refused), or is undone by the database; without transactions, only its own fields are restored, or, if others wrote them, nothing is and the result is `"unknown"` |
-| The answer of a write is lost | Rolled back and reported `"notApplied"`, even if other pushes were acknowledged since; or the entity stays locked | Looks at what is stored: success if it was applied, else `"unknown"` (`InternalServer`; the driver's error is its `cause`). `"notApplied"` only if the database itself answered with an error |
+| The answer of a write is lost | Rolled back and reported `"notApplied"`, even if other pushes were acknowledged since; or the entity stays locked | Looks at what is stored: success if it was applied, else `"unknown"` (`InternalServer`; the driver's error is its `cause`). `"notApplied"` only if the error proves that the database refused the write |
 | `updateById` during a push | The pushing client never got it (its `versionId` was too new) | In the result, or in the next pull |
 | A crash during a push | The entity stays locked, possibly half pushed | Nothing half done. On MongoDB, writes of the entity (`updateById` too) wait for up to about 90 s, until the server drops the transaction (`transactionLifetimeLimitSeconds`) |
 | `validatePushCommand` | Called once per push | Called again when others wrote the entity meanwhile. It must have no side effect |
-| A push of very many operations | Takes long, and holds the lock | On MongoDB, it must fit into `transactionLifetimeLimitSeconds` (60 s; roughly 15,000 operations), or it can never be applied. See the `@phenylene/mongodb` README |
+| A push of very many operations | Takes long, and holds the lock | On MongoDB, it must fit into `transactionLifetimeLimitSeconds` (60 s; roughly 20,000–35,000 operations), or it can never be applied: the client sends the same push again, and the entity stays stuck. Raise the limit on the server, and push more often (see the `@phenylene/mongodb` README). On a standalone server, a push takes 1.7–3 times as long as in 4.x from about 1,000 operations |
 | Two pushes of an entity at the same time | The second one waits for the lock, 5 trials with back-off | It is tried again at once, for about 3.5 seconds. The message of the failure is the same (`Cannot acquire lock`) |
 
 Upgrade:
 
 1. **Prefer a replica set** (a single node is enough), if you use a standalone MongoDB.
 2. 4.x and 5.0.0 servers may run at the same time on the same database. Until the last 4.x server is gone, its pushes keep the defects above, also towards what new servers write.
-3. **After every 4.x server has been stopped, once per entity name**, remove the locks that crashed ones have left:
+3. **After every 4.x server has been stopped, for each entity name**, remove the locks that crashed ones have left. Locks younger than 60 seconds are not removed but returned as `skipped`, so repeat it until none is left:
 
    ```ts
-   await entityClient.releasePushLocks({ entityName: "order" });
+   for (;;) {
+     const { released, skipped } = await entityClient.releasePushLocks({ entityName: "order" });
+     console.log("released:", released, "still locked:", skipped);
+     if (skipped.length === 0) break;
+     const msec = Math.max(...skipped.map(({ retryAfterMsec }) => retryAfterMsec));
+     await new Promise((resolve) => setTimeout(resolve, msec));
+   }
    ```
 
    Never while a 4.x server is running: a push that is only slow would go on writing without its lock.
-4. Going back to 4.x from a database without transactions: stop the servers of 5.0.0 and call `releasePushLocks` first. 4.x never removes a lock.
+4. Going back to 4.x from a database without transactions: stop the servers of 5.0.0 and run the loop of step 3 first. 4.x never removes a lock.
 
 DbClients of your own (`DbClient` in `@phenylene/interfaces`):
 

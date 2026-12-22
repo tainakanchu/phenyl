@@ -24,6 +24,7 @@ operation to apply. No acknowledged write of others is lost when a push fails, w
 
 - When others write the entity at the same time, the push is planned and validated again. `validatePushCommand` may therefore run several times for one push, and must have no side effect. After about 3.5 seconds, the push
   fails with "Cannot acquire lock" (`detail.writeResult: "notApplied"`).
+- `"notApplied"` is about the request that failed, not about its operations: in a resend, those that an earlier request had applied are skipped, and they stay applied when the rest fails. Send the push again as it is, with the same operation ids; do not make new operations of it.
 - After a server is killed in the middle of a push of several operations, MongoDB holds its transaction for `transactionLifetimeLimitSeconds` (60 by default; it may take up to 90 s). Until then, writes of that entity wait or fail, `updateById` included. Reads do not.
 
 ### Without transactions
@@ -33,19 +34,20 @@ On a standalone MongoDB, or a DbClient without `attemptTransaction`, the operati
 - Others see the operations one by one.
 - If the server crashes, the operations written so far stay, and other pushes of the entity fail until the lock expires. The client's resend with the same operation ids applies the rest; without ids, it applies them twice.
 - If an operation fails, those before it are undone, unless someone else wrote one of the same top-level fields meanwhile. Then **they stay**, and the push fails with `"unknown"`; a resend fails again at the same operation.
-- `pushLockExpiryMsec` (option of the entity client, 60,000 by default) is how long a push may write nothing before another one takes its lock. It must exceed the longest pause between two writes of a push (a slow database, a stopped process). It is measured by
+- `pushLockExpiryMsec` (option of the entity client, 60,000 by default) is how long a push may write nothing before another one takes its lock. It must exceed the longest pause between two writes of a push (a slow database, a stopped process): **a small value cuts pushes in half that are only slow**. Values below 1,000 are refused. It is measured by
   the clock of the database, so the clocks of the servers do not matter. A push that loses its lock this way erases nothing, but stays half done, as after a crash.
 - A resend that comes after more than 100 other versions of the entity is refused, and what was applied stays; if the client has pulled in between, it is applied twice.
 
 ### Locks of 4.x
 
-A server of 4.x that crashed during a push leaves a lock that nothing removes by itself, and pushes and transactions of the entity fail until it is removed. **After every 4.x server has been stopped**, once per entity name:
+A server of 4.x that crashed during a push leaves a lock that nothing removes by itself, and pushes and transactions of the entity fail until it is removed. **After every 4.x server has been stopped**, for each entity name:
 
 ```ts
-const { released } = await entityClient.releasePushLocks({ entityName: "order" });
+const { released, skipped } = await entityClient.releasePushLocks({ entityName: "order" });
+// released: ["..."], skipped: [{ id: "...", retryAfterMsec: 42000 }]
 ```
 
-It removes locks that are older than `olderThanMsec` (by default, `pushLockExpiryMsec`) and returns the ids of their entities. The first operations of those pushes may be applied. They stay; check the entities if clients do not send operation ids. Do not call it while
+It removes locks that are older than `olderThanMsec` (by default, `pushLockExpiryMsec`; at least 1,000) and returns the ids of their entities. Younger ones are left and returned as `skipped`, with the time after which they can be removed: **repeat it until `skipped` is empty** (a loop is in `docs/migration.md`). The first operations of those pushes may be applied. They stay; check the entities if clients do not send operation ids. Do not call it while
 a 4.x server is running: a push that is only slow would go on writing, and may erase what others wrote since.
 
 Going back from this version to 4.x: on a database without transactions, call it before (with all servers of this version stopped), since 4.x never removes a lock.
