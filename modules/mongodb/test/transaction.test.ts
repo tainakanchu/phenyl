@@ -6,6 +6,7 @@
  * (`scripts/init-mongodb.sh` starts one).
  */
 import { ChildProcess, spawn, spawnSync } from "child_process";
+import { once } from "events";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
@@ -71,7 +72,10 @@ describe("transaction (mongodb only)", () => {
     conn = (await connect(url, "phenyl-transaction-mongodb-test")) as any;
     client = createEntityClient(conn, { validatePushCommand: () => true });
   });
-  afterAll(() => conn.close());
+  afterAll(async () => {
+    await client.delete({ entityName: "item", where: {} });
+    conn.close();
+  });
   beforeEach(async () => {
     await client.delete({ entityName: "item", where: {} });
     await client.insertOne(item("i1"));
@@ -293,11 +297,12 @@ const hasMongod = spawnSync("mongod", ["--version"]).status === 0;
 
 describe.skipIf(!hasMongod)("a standalone MongoDB", () => {
   const port = 27518;
-  const dir = mkdtempSync(path.join(tmpdir(), "phenyl-standalone-"));
-  let mongod: ChildProcess;
-  let conn: MongoDbConnection;
+  let dir: string | undefined;
+  let mongod: ChildProcess | undefined;
+  let conn: MongoDbConnection | undefined;
 
   beforeAll(async () => {
+    dir = mkdtempSync(path.join(tmpdir(), "phenyl-standalone-"));
     mongod = spawn(
       "mongod",
       ["--dbpath", dir, "--port", String(port), "--bind_ip", "127.0.0.1"],
@@ -308,16 +313,16 @@ describe.skipIf(!hasMongod)("a standalone MongoDB", () => {
   }, 40_000);
   afterAll(async () => {
     conn?.close();
-    if (mongod.exitCode === null) {
-      const exited = new Promise((resolve) => mongod.once("exit", resolve));
+    if (mongod !== undefined && mongod.exitCode === null) {
+      const exited = once(mongod, "exit");
       mongod.kill();
       await exited;
     }
-    rmSync(dir, { recursive: true, force: true });
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
   }, 40_000);
 
   it("refuses a transaction before the callback, and says why; the rest works as before", async () => {
-    const client = createEntityClient<ItemMap>(conn, {
+    const client = createEntityClient<ItemMap>(conn!, {
       validatePushCommand: () => true,
     });
     const fn = vi.fn(async () => {});

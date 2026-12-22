@@ -60,6 +60,40 @@ describe("transaction (memory-db only)", () => {
     expect(Object.keys(pool.order)).toEqual(["o1"]);
   });
 
+  it("validatePushCommand is called on the entity client, in a transaction or not", async () => {
+    const receivers: unknown[] = [];
+    const client = createEntityClient<ScenarioMap>({
+      validatePushCommand(this: unknown) {
+        receivers.push(this);
+      },
+    });
+    await client.insertOne(account("a1", 1));
+    const command = {
+      entityName: "account" as const,
+      id: "a1",
+      versionId: null,
+      operations: [{ $inc: { n: 1 } }],
+    };
+    await client.push(command);
+    await client.transaction((tx) => tx.push(command));
+    expect(receivers).toHaveLength(2);
+    expect(receivers.every((receiver) => receiver === client)).toBe(true);
+  });
+
+  it("known limit: an entity client on another DbClient object is not refused inside the callback, and is not part of the transaction", async () => {
+    const client = createEntityClient<ScenarioMap>();
+    const other = createEntityClient<ScenarioMap>();
+    await client
+      .transaction(async (tx) => {
+        await tx.insertOne(account("a1", 1));
+        await other.insertOne(account("a1", 1));
+        throw new Error("boom");
+      })
+      .catch(() => {});
+    expect(client.entityState.pool.account).toBeUndefined();
+    expect(Object.keys(other.entityState.pool.account)).toEqual(["a1"]);
+  });
+
   it("leaves the state as it is (same reference) when nothing was written", async () => {
     const client = createEntityClient<ScenarioMap>();
     await client.insertOne(account("a1", 1));

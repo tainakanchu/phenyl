@@ -372,20 +372,25 @@ export function describeTransactionScenarios(
           : { $unset: { "_PhenylMeta.locked": "" } },
       });
 
-    beforeAll(async () => {
-      db = await setup();
-      client = db.entityClient;
-    });
-    afterAll(async () => {
-      await db.close?.();
-    });
-    beforeEach(async () => {
+    const clear = async () => {
       for (const entityName of ENTITY_NAMES) {
         await (client.getDbClient() as GeneralDbClient).delete({
           entityName,
           where: {},
         });
       }
+    };
+
+    beforeAll(async () => {
+      db = await setup();
+      client = db.entityClient;
+    });
+    afterAll(async () => {
+      await clear();
+      await db.close?.();
+    });
+    beforeEach(async () => {
+      await clear();
       await client.insertMulti({
         entityName: "account",
         values: [
