@@ -119,6 +119,66 @@ type PushPlan = {
   deduplication?: { applied: string[]; duplicates: string[] };
 };
 
+/** Refuses a push with malformed `operationIds` (ADR-0012). */
+function assertOperationIds<EN extends string>({
+  operationIds,
+  operations,
+}: PushCommand<EN>): void {
+  if (operationIds === undefined) return;
+  try {
+    assertValidOperationIds(operationIds, operations.length);
+  } catch (e: any) {
+    throw markWriteResult(
+      createServerError(e.message, "BadRequest"),
+      "notApplied"
+    );
+  }
+}
+
+/**
+ * Validates the push against `entity` (with its meta info), and tells how
+ * many of its operations to skip. With operationIds (ADR-0012): those
+ * already recorded, a prefix of the command.
+ */
+function planPush<M extends GeneralEntityMap, EN extends Key<M>>(
+  client: PhenylEntityClient<M>,
+  command: PushCommand<EN>,
+  entity: EntityWithMetaInfo<M[EN]>
+): PushPlan {
+  const { versionId, operations, operationIds } = command;
+  client.validatePushCommand(
+    command,
+    Versioning.stripMeta(entity),
+    Versioning.getOperationDiffsByVersion(entity, versionId)
+  );
+  if (operationIds === undefined) return { skip: 0 };
+
+  const plan = Versioning.planDeduplicatedPush(
+    entity,
+    versionId,
+    operations,
+    operationIds
+  );
+  if ("refuse" in plan) {
+    // Marked "unknown", not "notApplied": the client must not take it
+    // as proof that its operations were never applied.
+    throw markWriteResult(
+      createServerError(
+        `Cannot deduplicate the push: ${plan.refuse}.`,
+        "BadRequest"
+      ),
+      "unknown"
+    );
+  }
+  return {
+    skip: plan.skip,
+    deduplication: {
+      applied: operationIds.slice(plan.skip),
+      duplicates: operationIds.slice(0, plan.skip),
+    },
+  };
+}
+
 /** How one attempt of a transaction ended, for the retry loop. */
 type AttemptOutcome<R> =
   | { status: "committed"; result: R }
@@ -342,7 +402,7 @@ export class PhenylEntityClient<
   ): Promise<PushCommandResult<M[EN]>> {
     assertOutsideTransaction(this.dbClient);
     const { entityName, id, versionId, operations, operationIds } = command;
-    this.assertOperationIds(command);
+    assertOperationIds(command);
     // Nothing is written until the lock is acquired: any failure up to
     // there (NotFound, the lock timeout) is marked "notApplied".
     const { isSucceeded, result: entity } = await this.acquireLock(
@@ -364,7 +424,7 @@ export class PhenylEntityClient<
     try {
       // A refusal is rolled back below (nothing was written): the lock is
       // released.
-      ({ skip, deduplication } = this.planPush(command, entity));
+      ({ skip, deduplication } = planPush<M, EN>(this, command, entity));
       const toApply = operations.slice(skip);
       const opIdOf = (i: number) => operationIds?.[skip + i];
 
@@ -543,7 +603,7 @@ export class PhenylEntityClient<
       const outcome = await dbClient.attemptTransaction(async (txDbClient) => {
         const tx = new TransactionEntityClient<M>(
           recordDatabaseErrors(txDbClient, scope),
-          { validatePushCommand: this.validatePushCommand },
+          { validatePushCommand: this.validatePushCommand.bind(this) },
           scope
         );
         let result: R | undefined;
@@ -603,65 +663,6 @@ export class PhenylEntityClient<
         "Cannot apply push operations: Too many diffs from master (over 100)."
       );
     }
-  }
-
-  /** Refuses a push with malformed `operationIds` (ADR-0012). */
-  protected assertOperationIds<EN extends Key<M>>({
-    operationIds,
-    operations,
-  }: PushCommand<EN>): void {
-    if (operationIds === undefined) return;
-    try {
-      assertValidOperationIds(operationIds, operations.length);
-    } catch (e: any) {
-      throw markWriteResult(
-        createServerError(e.message, "BadRequest"),
-        "notApplied"
-      );
-    }
-  }
-
-  /**
-   * Validates the push against `entity` (with its meta info), and tells how
-   * many of its operations to skip. With operationIds (ADR-0012): those
-   * already recorded, a prefix of the command.
-   */
-  protected planPush<EN extends Key<M>>(
-    command: PushCommand<EN>,
-    entity: EntityWithMetaInfo<M[EN]>
-  ): PushPlan {
-    const { versionId, operations, operationIds } = command;
-    this.validatePushCommand(
-      command,
-      Versioning.stripMeta(entity),
-      Versioning.getOperationDiffsByVersion(entity, versionId)
-    );
-    if (operationIds === undefined) return { skip: 0 };
-
-    const plan = Versioning.planDeduplicatedPush(
-      entity,
-      versionId,
-      operations,
-      operationIds
-    );
-    if ("refuse" in plan) {
-      // Marked "unknown", not "notApplied": the client must not take it
-      // as proof that its operations were never applied.
-      throw markWriteResult(
-        createServerError(
-          `Cannot deduplicate the push: ${plan.refuse}.`,
-          "BadRequest"
-        ),
-        "unknown"
-      );
-    }
-    return {
-      skip: plan.skip,
-      deduplication: {
-        applied: operationIds.slice(plan.skip),
-        duplicates: operationIds.slice(0, plan.skip),
-      },
-    };
   }
 
   /**
@@ -813,13 +814,13 @@ class TransactionEntityClient<
     command: PushCommand<EN>
   ): Promise<PushCommandResult<M[EN]>> {
     const { entityName, id, versionId, operations, operationIds } = command;
-    this.assertOperationIds(command);
+    assertOperationIds(command);
     const entity = (await this.dbClient.get({
       entityName,
       id,
     })) as EntityWithMetaInfo<M[EN]>;
     this.refuseLocked(entityName, [entity]);
-    const { skip, deduplication } = this.planPush(command, entity);
+    const { skip, deduplication } = planPush<M, EN>(this, command, entity);
 
     let updatedEntity = entity;
     for (let i = skip; i < operations.length; i++) {
