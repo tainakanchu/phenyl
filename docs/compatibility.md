@@ -205,6 +205,8 @@ The shape is `interfaces/src/local-state.ts:39-51` (`LocalState<RM, AM>`):
 | `VersionDiff<EN>` | `versioning.ts:26-31` | `{ entityName: EN; id: string; prevVersionId: string; versionId: string }` (contains no op). `EN` has default `string` (marked TODO for removal) | must keep (WebSocket wire format. For the `updateMulti` family, an extra `operation` field is added at runtime: `rest-api/src/create-version-diff.ts:121`) |
 | `VersionDiffPublisher` / `VersionDiffSubscriber` / `VersionDiffListener` | `versioning.ts:57-65` | `publishVersionDiff(vd)` / `subscribeVersionDiff(listener)` | should keep (replacement point for scale-out) |
 | `EntityMetaInfo` / `EntityVersion` | `versioning.ts:7-23` | `{versions: {id, op: string}[]; locked?: {timestamp, clientHeadVersionId, ops: string[]}}` — the `_PhenylMeta` stored in the DB | **must keep** (persisted data format; changing it requires a migration) |
+| `TransactionalEntityClient<M>`, `TransactionalPhenylClients<TM>`, `EntityTransactionOptions` | `client.ts` (added in 5.0.0, ADR-0021) | `EntityClient<M>` with `transaction(fn, { maxRetryTimeMsec? })`. `EntityClient` itself does not have it, so that its implementers keep compiling | must keep |
+| `DbClient#attemptTransaction?`, `DbTransactionOutcome<R>` | `db-client.ts` (added in 5.0.0, ADR-0021) | Optional member: runs a function once in a transaction and returns `committed` / `aborted` (`retryable`) / `unknown` | must keep (implemented by third-party DbClients; must stay optional) |
 | `PushValidation` | `versioning.ts:72-76` | `(command, entity, masterOperations?) => void` (rejects by throwing) | should keep |
 | `LocalState` family | `local-state.ts` | `LocalEntityInfo` :18, `LocalEntityInfoById` :25, `LocalEntityState` :29, `UnreachedCommit` :33, `LocalState` :39, `LocalStateOf` :53, `GeneralLocalState` :58 | must keep |
 | Action family | `action.ts` | `AssignAction`, `ReplaceAction`, `ResetAction`, `UseEntitiesAction`, `CommitAction`, `PushAction`, `RePushAction`, `CommitAndPushAction`, `DeleteAction`, `FollowAction`, `FollowAllAction`, `LoginAction`, `LogoutAction`, `PatchAction`, `PullAction`, `PushAndCommitAction`, `ResolveErrorAction`, `SetSessionAction`, `UnfollowAction`, `UnsetSessionAction`, `OnlineAction`, `OfflineAction` and each `*Of<TM,...>`, `ActionWithTypeMap`/`GeneralAction` | must keep |
@@ -242,6 +244,7 @@ Shape of error responses: authorize false → `{type:"error", payload: ServerErr
 | Export | Contents | Keep? |
 |---|---|---|
 | `PhenylEntityClient<M>` | `new PhenylEntityClient(dbClient, { validatePushCommand? })`. Implements `EntityClient<M>`. Locking/versioning/`pull`/`push` | must keep |
+| `PhenylEntityClient#transaction(fn, { maxRetryTimeMsec? })` (added in 5.0.0, ADR-0021) | Implements `TransactionalEntityClient<M>`. All writes made through `tx`, or none; runs `fn` again on a conflict; refuses parallel calls of `tx` and the outer client inside `fn`; errors marked `detail.writeResult` | must keep |
 | `PhenylEntityClientOptions` | `{ validatePushCommand?: PushValidation<M> }` | must keep |
 | `PhenylSessionClient<AM>` | `new PhenylSessionClient(dbClient)`. `get/create/set/delete`. Reserved entity name `_PhenylSession` | must keep (`_PhenylSession` is a persisted data name) |
 | (not exported) `Versioning` | Static helpers. `createPullQueryResult`, `createPushCommandResult` etc. | may change (not exported from index, but its behavior determines the wire format) |
@@ -257,6 +260,7 @@ Storage format on the DB side: `_PhenylMeta.versions` holds the latest 100 entri
 |---|---|---|
 | `connect(url, dbName, mongoClientOptions?)` | Returns a `MongoDbConnection`. The third argument is the driver's `MongoClientOptions` | should keep (shape of the arguments; the option type changes with the driver's major version) |
 | `PhenylMongoDbClient` / `createEntityClient` / `PhenylMongoDbEntityClient` / `createPhenylClients` | MongoDB implementations of `DbClient` / `EntityClient`. `watch()` returns the driver's `ChangeStream` | must keep |
+| Transactions (added in 5.0.0, ADR-0021) | `transaction` of the entity clients; refused on a standalone server. Uses the optional `MongoDbConnection#dbClient` | must keep |
 | Storage format | `id` is stored in `_id`. A 24-character lowercase hex string becomes an `ObjectId`; anything else stays a string. Converted back to `id` (string) when read | must keep (persisted data) |
 
 Because the driver's types (`MongoClientOptions`, `Collection`, `ChangeStream`) are exposed, a major driver update is a breaking type change for users. Compatibility with the server is determined by the driver version (official support for MongoDB 8.0 requires driver 6.9 or later).

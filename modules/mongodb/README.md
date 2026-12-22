@@ -32,6 +32,41 @@ const connection = await connect(
 
 Options removed from the driver (`keepAlive`, `sslValidate`, `sslCA` etc., `useNewUrlParser`, `useUnifiedTopology`), booleans other than `true` / `false` and repeated options in the connection string make `connect()` reject at startup. See [ADR-0013](../../docs/adr/0013-staged-mongodb-driver-upgrade.md).
 
+## Transactions
+
+`createEntityClient(connection).transaction(async (tx) => { ... })` runs reads and writes over several entities as one MongoDB transaction
+(read concern `snapshot`, write concern `majority`). See [`@phenylene/central-state`](../central-state/README.md#transactions-over-several-entities-adr-0021)
+for an example of a custom command and the rules for the callback, and [ADR-0021](../../docs/adr/0021-server-side-transactions.md).
+
+```js
+import { connect, createEntityClient } from "@phenylene/mongodb"
+
+const connection = await connect("mongodb://localhost:27017/?replicaSet=rs0", "mydb")
+const entityClient = createEntityClient(connection)
+
+await entityClient.transaction(async (tx) => {
+  await tx.updateById({ entityName: "account", id: "a", operation: { $inc: { balance: -10 } } })
+  await tx.updateById({ entityName: "account", id: "b", operation: { $inc: { balance: 10 } } })
+})
+```
+
+**MongoDB transactions need a replica set** (or a sharded cluster), also on development machines and in tests. MongoDB Atlas always is one. On a
+standalone server `transaction` rejects before running the callback, and everything else works as before. A single node is enough:
+
+```sh
+mongod --dbpath ./data --replSet rs0
+# once, in another terminal:
+mongosh --eval "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] })"
+```
+
+An existing standalone server is converted by restarting it on the same `--dbpath` with `--replSet rs0` and running `rs.initiate(...)` once. The
+member's `host` must be reachable from the application under that name (otherwise, add `directConnection=true` to the connection string).
+
+A commit whose answer is lost is sent again for up to 30 seconds. If its result is still unknown, `transaction` rejects with the driver's error,
+marked `detail.writeResult: "unknown"`.
+
+A custom `MongoDbConnection` (one not made by `connect()`) needs the optional `dbClient` (the `MongoClient`) for transactions.
+
 ## Atlas upgrade checklist
 
 Details: [ADR-0013](../../docs/adr/0013-staged-mongodb-driver-upgrade.md) and [migration.md](../../docs/migration.md).

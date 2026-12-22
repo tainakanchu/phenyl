@@ -565,6 +565,33 @@ If you do not use transactions, nothing changes. Added APIs:
   `ReduxPhenylClient.transaction` detects an older middleware and rejects instead.
 - There is no atomicity on the server: after pushing a transaction's entities, one push may be accepted and another rejected (see the `@phenylene/sync-client` README).
 
+## Server-side transactions (ADR-0021; additions only)
+
+A custom command can run reads and writes over several entities as one transaction. If you do not use it, nothing changes: the wire protocol, the stored
+format and every existing call are the same, and a standalone MongoDB keeps working. Added APIs:
+
+| Added | Description |
+|---|---|
+| `PhenylEntityClient#transaction(fn, { maxRetryTimeMsec? })` (`@phenylene/central-state`, so also the entity clients of `@phenylene/mongodb` and `@phenylene/memory-db`) | The writes that `fn` makes through `tx` are all applied, or none |
+| `TransactionalEntityClient<M>`, `TransactionalPhenylClients<TM>`, `EntityTransactionOptions`, `DbTransactionOutcome<R>` (`@phenylene/interfaces`) | Types. `createPhenylClients` now returns `TransactionalPhenylClients<TM>`, a subtype of `PhenylClients<TM>` |
+| `DbClient#attemptTransaction?` (`@phenylene/interfaces`) | Optional capability of a DbClient. Without it, `transaction` is refused |
+| `MongoDbConnection#dbClient?` (`@phenylene/mongodb`) | Optional; the `MongoClient`, needed for transactions |
+
+To move a custom command to it:
+
+1. Run MongoDB as a replica set in every environment, including development and CI (a single node is enough: see the `@phenylene/mongodb` README).
+2. Wrap the writes in `entityClient.transaction(async (tx) => { ... })`, and use `tx` instead of `entityClient` inside. `entityClient` is refused there.
+3. Replace `Promise.all` over `tx` by awaiting one call after another.
+4. Move external API calls and other side effects out of the callback, which may run several times. They are not undone: make them idempotent and the
+   command resumable (see the `@phenylene/central-state` README).
+
+- `EntityClient` and `DbClient` get no required member, so implementations of them compile as they are. A variable typed as `EntityClient<M>` has no
+  `transaction`: type it as `TransactionalEntityClient<M>`.
+- A type error is possible only if a subclass of `PhenylEntityClient` already has a `transaction` or `attemptTransaction` member, a DbClient an
+  unrelated `attemptTransaction`, or a custom `MongoDbConnection` a `dbClient` that is not a `MongoClient`. Rename it.
+- Methods overridden in a subclass of `PhenylEntityClient` are not used by `tx`.
+- This is not `client.transaction` of ADR-0020, whose commits are still pushed entity by entity.
+
 ## Small bug fixes and stricter public types (D39–D43)
 
 The following bug fixes change runtime behavior. The public type changes (below) may cause compile errors in loosely typed consumer code.
