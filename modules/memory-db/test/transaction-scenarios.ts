@@ -873,6 +873,80 @@ export function describeTransactionScenarios(
         }
       );
 
+      describe("reads of an ordinary push that is half done", () => {
+        /** a1 as an ordinary push of several operations leaves it midway. */
+        const halfDone = (operation: object) =>
+          client.getDbClient().updateById({
+            entityName: "account",
+            id: "a1",
+            operation: operation as any,
+          });
+        const start = () =>
+          halfDone({
+            $set: { n: 99, "_PhenylMeta.locked": { timestamp: "t" } },
+          });
+        const rollBack = () =>
+          halfDone({ $set: { n: 1 }, $unset: { "_PhenylMeta.locked": "" } });
+
+        const byId = { entityName: "account" as const, id: "a1" };
+        const where = { id: "a1" };
+        const reads: [string, (tx: Tx) => Promise<number>][] = [
+          ["get", async (tx) => (await tx.get(byId)).entity.n],
+          [
+            "getByIds",
+            async (tx) =>
+              (await tx.getByIds({ entityName: "account", ids: ["a1"] }))
+                .entities[0].n,
+          ],
+          [
+            "find",
+            async (tx) =>
+              (await tx.find({ entityName: "account", where })).entities[0].n,
+          ],
+          [
+            "findOne",
+            async (tx) =>
+              (await tx.findOne({ entityName: "account", where })).entity.n,
+          ],
+          [
+            "pull",
+            async (tx) =>
+              ((await tx.pull({ ...byId, versionId: null })) as any).entity.n,
+          ],
+        ];
+
+        it.each(reads)(
+          "%s never gives a value that is then rolled back",
+          async (_, read) => {
+            await start();
+            let runs = 0;
+            const running = client.transaction(async (tx) => {
+              runs++;
+              // Even when the callback swallows the refusal.
+              const value = await read(tx).catch(() => -1);
+              await tx.updateById({
+                entityName: "account",
+                id: "a2",
+                operation: { $set: { n: value } },
+              });
+            });
+            await sleep(60);
+            await rollBack();
+            await running;
+            expect(runs).toBeGreaterThan(1);
+            expect(await n("a2")).toBe(1);
+          }
+        );
+
+        it("known limit: a filter that the half-done state does not match misses the entity", async () => {
+          await start();
+          const { entities } = await client.transaction((tx) =>
+            tx.find({ entityName: "account", where: { n: 1 } })
+          );
+          expect(entities).toEqual([]);
+        });
+      });
+
       it("gives up when the lock is not released", async () => {
         await lock("a1", true);
         const before = await stored();

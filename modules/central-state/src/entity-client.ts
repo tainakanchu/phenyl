@@ -795,6 +795,50 @@ class TransactionEntityClient<
     );
   }
 
+  async find<EN extends Key<M>>(
+    query: WhereQuery<EN>
+  ): Promise<QueryResult<M[EN]>> {
+    const entities = (await this.dbClient.find(query)) as EntityWithMetaInfo<
+      M[EN]
+    >[];
+    this.refuseLocked(query.entityName, entities);
+    return Versioning.createQueryResult(entities);
+  }
+
+  async findOne<EN extends Key<M>>(
+    query: WhereQuery<EN>
+  ): Promise<SingleQueryResult<M[EN]>> {
+    const entity = (await this.dbClient.findOne(query)) as EntityWithMetaInfo<
+      M[EN]
+    >;
+    this.refuseLocked(query.entityName, [entity]);
+    return Versioning.createSingleQueryResult(entity);
+  }
+
+  async get<EN extends Key<M>>(
+    query: IdQuery<EN>
+  ): Promise<SingleQueryResult<M[EN]>> {
+    return Versioning.createSingleQueryResult(await this.getUnlocked(query));
+  }
+
+  async getByIds<EN extends Key<M>>(
+    query: IdsQuery<EN>
+  ): Promise<QueryResult<M[EN]>> {
+    const entities = (await this.dbClient.getByIds(
+      query
+    )) as EntityWithMetaInfo<M[EN]>[];
+    this.refuseLocked(query.entityName, entities);
+    return Versioning.createQueryResult(entities);
+  }
+
+  async pull<EN extends Key<M>>(
+    query: PullQuery<EN>
+  ): Promise<PullQueryResult<M[EN]>> {
+    const { entityName, id, versionId } = query;
+    const entity = await this.getUnlocked({ entityName, id });
+    return Versioning.createPullQueryResult(entity, versionId);
+  }
+
   async updateAndGet<EN extends Key<M>>(
     command: IdUpdateCommand<EN>
   ): Promise<GetCommandResult<M[EN]>> {
