@@ -10,16 +10,31 @@
   ],
   "tasks": {
     "build": {
-      "outputs": ["./build/**", "./lib/**"],
-      "dependsOn": ["^build"]
+      "outputs": [
+        "./build/**",
+        "./lib/**"
+      ],
+      "dependsOn": [
+        "^build"
+      ]
     },
     "test": {
-      "dependsOn": ["build"],
-      "env": ["MONGODB_URL", "PHENYL_EXPECTED_MONGODB_VERSION"]
+      "dependsOn": [
+        "build"
+      ],
+      "env": [
+        "MONGODB_URL",
+        "PHENYL_EXPECTED_MONGODB_VERSION"
+      ]
     },
     "@phenylene/mongodb#test": {
-      "dependsOn": ["build"],
-      "env": ["MONGODB_URL", "PHENYL_EXPECTED_MONGODB_VERSION"],
+      "dependsOn": [
+        "build"
+      ],
+      "env": [
+        "MONGODB_URL",
+        "PHENYL_EXPECTED_MONGODB_VERSION"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/modules/standards/src/**",
@@ -32,7 +47,9 @@
       "cache": false
     },
     "type-check": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
     },
     "lint:fix": {
       "cache": false
