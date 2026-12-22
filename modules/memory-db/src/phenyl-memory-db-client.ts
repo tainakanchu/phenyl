@@ -1,5 +1,6 @@
 import {
   DbClient,
+  DbTransactionOutcome,
   DeleteCommand,
   EntityOf,
   EntityState,
@@ -23,6 +24,41 @@ import { getNestedValue, update, retrieve } from "sp2";
 type MemoryClientParams<M extends GeneralEntityMap> = {
   entityState?: EntityState<M>;
 };
+
+/**
+ * `live` with the entities that a transaction changed (from `base`, the state
+ * it started from, to `changed`), or undefined when one of them is no longer
+ * in `live` as it was in `base` (a conflict).
+ *
+ * States are immutable and an update keeps the reference of every entity it
+ * does not touch, so entities are compared by reference.
+ */
+function mergeChangedEntities<M extends GeneralEntityMap>(
+  live: EntityState<M>,
+  base: EntityState<M>,
+  changed: EntityState<M>
+): EntityState<M> | undefined {
+  if (changed === base) return live;
+  type Pool = { [entityName: string]: { [id: string]: unknown } | undefined };
+  const basePool = base.pool as Pool;
+  const changedPool = changed.pool as Pool;
+  const pool = { ...live.pool } as Pool;
+  for (const entityName of Object.keys({ ...basePool, ...changedPool })) {
+    const before = basePool[entityName] ?? {};
+    const after = changedPool[entityName] ?? {};
+    if (before === after) continue;
+    const entities = { ...pool[entityName] };
+    for (const id of Object.keys({ ...before, ...after })) {
+      if (before[id] === after[id]) continue;
+      if (entities[id] !== before[id]) return undefined;
+      if (after[id] === undefined) delete entities[id];
+      else entities[id] = after[id];
+    }
+    pool[entityName] = entities;
+  }
+  return { ...live, pool } as EntityState<M>;
+}
+
 // sp2's update() returns `Object` for a GeneralUpdateOperation (it may be
 // breaking). The operations from PhenylStateUpdater only touch
 // `pool.<entityName>.<id>`, so the result is still an EntityState<M>.
@@ -304,5 +340,36 @@ export class PhenylMemoryDbClient<
     if (n === 0) return 0;
     this.entityState = update(this.entityState, operation) as EntityState<M>;
     return n;
+  }
+
+  /**
+   * Runs `fn` once on a copy-on-write snapshot (ADR-0021). Applications call
+   * `transaction` of the entity client, which retries, instead.
+   */
+  async attemptTransaction<R>(
+    fn: (tx: DbClient<M>) => Promise<R>
+  ): Promise<DbTransactionOutcome<R>> {
+    const base = this.entityState;
+    const tx = new PhenylMemoryDbClient<M>({ entityState: base });
+    let result: R;
+    try {
+      result = await fn(tx);
+    } catch (error) {
+      return { status: "aborted", error, retryable: false };
+    }
+    // No await from here on: the comparison and the write are one step.
+    const merged = mergeChangedEntities(this.entityState, base, tx.entityState);
+    if (merged === undefined) {
+      return {
+        status: "aborted",
+        error: createServerError(
+          "Write conflict: an entity written by the transaction was changed meanwhile.",
+          "InternalServer"
+        ),
+        retryable: true,
+      };
+    }
+    this.entityState = merged;
+    return { status: "committed", result };
   }
 }

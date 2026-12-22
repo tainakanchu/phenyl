@@ -2,7 +2,7 @@ import {
   GeneralTypeMap,
   ResponseEntityMapOf,
   AuthCommandMapOf,
-  PhenylClients,
+  TransactionalPhenylClients,
 } from "@phenylene/interfaces";
 import {
   MemoryClientOptions,
@@ -11,7 +11,7 @@ import {
 
 export function createPhenylClients<TM extends GeneralTypeMap = GeneralTypeMap>(
   params: MemoryClientOptions<ResponseEntityMapOf<TM>> = {}
-): PhenylClients<TM> {
+): TransactionalPhenylClients<TM> {
   const entityClient = createEntityClient<ResponseEntityMapOf<TM>>(params);
   const sessionClient =
     entityClient.createSessionClient<AuthCommandMapOf<TM>>();
