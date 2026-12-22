@@ -1,7 +1,7 @@
 import { PhenylEntityClientOptions } from "@phenylene/central-state";
 import { createEntityClient } from "./create-entity-client.js";
 import {
-  PhenylClients,
+  TransactionalPhenylClients,
   ResponseEntityMapOf,
   GeneralTypeMap,
   AuthCommandMapOf,
@@ -11,7 +11,7 @@ import { MongoDbConnection } from "./connection.js";
 export function createPhenylClients<TM extends GeneralTypeMap>(
   conn: MongoDbConnection,
   options: PhenylEntityClientOptions<ResponseEntityMapOf<TM>> = {}
-): PhenylClients<TM> {
+): TransactionalPhenylClients<TM> {
   const entityClient = createEntityClient<ResponseEntityMapOf<TM>>(
     conn,
     options

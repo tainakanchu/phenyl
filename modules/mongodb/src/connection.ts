@@ -15,6 +15,8 @@ export type PhenylMongoDocument = Document & { _id?: string | ObjectId };
 export interface MongoDbConnection {
   close(): void;
   collection(entityName: string): Collection<PhenylMongoDocument>;
+  /** Needed for transactions only. `connect()` provides it. */
+  readonly dbClient?: MongoClient;
 }
 
 export async function connect(

@@ -11,6 +11,7 @@ import {
 } from "sp2";
 import {
   DbClient,
+  DbTransactionOutcome,
   DeleteCommand,
   Entity,
   EntityOf,
@@ -28,13 +29,15 @@ import {
 } from "@phenylene/interfaces";
 
 import { MongoDbConnection, PhenylMongoDocument } from "./connection.js";
+import { SessionCollection } from "./session-collection.js";
+import { attemptMongoTransaction } from "./transaction.js";
 import { createServerError } from "@phenylene/utils";
 // ObjectId comes from the driver itself (not a separate `bson` dependency),
 // so that `instanceof ObjectId` holds for the _id values it deserializes.
 import {
   ChangeStream,
   ChangeStreamOptions,
-  Collection,
+  ClientSession,
   ObjectId,
   UpdateFilter,
 } from "mongodb";
@@ -175,24 +178,51 @@ export class PhenylMongoDbClient<
   M extends GeneralEntityMap,
 > implements DbClient<M> {
   conn: MongoDbConnection;
+  /** The transaction this client is bound to (see `attemptTransaction`). */
+  private clientSession: ClientSession | undefined;
 
   constructor(conn: MongoDbConnection) {
     this.conn = conn;
+  }
+
+  private collection(entityName: string): SessionCollection {
+    return new SessionCollection(
+      this.conn.collection(entityName),
+      this.clientSession
+    );
+  }
+
+  /**
+   * Runs `fn` once in a MongoDB transaction (ADR-0021). Applications call
+   * `transaction` of the entity client, which retries, instead.
+   */
+  async attemptTransaction<R>(
+    fn: (tx: DbClient<M>) => Promise<R>
+  ): Promise<DbTransactionOutcome<R>> {
+    if (this.clientSession !== undefined) {
+      throw createServerError(
+        "MongoDB transactions cannot be nested.",
+        "InternalServer"
+      );
+    }
+    return attemptMongoTransaction(this.conn.dbClient, (clientSession) => {
+      const tx = new PhenylMongoDbClient<M>(this.conn);
+      tx.clientSession = clientSession;
+      return fn(tx);
+    });
   }
 
   async find<N extends Key<M>>(
     query: WhereQuery<N>
   ): Promise<Array<EntityOf<M, N>>> {
     const { entityName, where, skip, limit, sort } = query;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const options: FindOperation = {};
     if (skip) options.skip = skip;
     if (limit) options.limit = limit;
     if (sort) options.sort = filterSortNotation(sort);
 
-    const result = await coll
-      .find(filterFindOperation(where), options)
-      .toArray();
+    const result = await coll.find(filterFindOperation(where), options);
     // @TODO: use better type to take place of any
     return result.map((entity) => restoreIdInEntity<any>(entity));
   }
@@ -201,13 +231,11 @@ export class PhenylMongoDbClient<
     query: WhereQuery<N>
   ): Promise<EntityOf<M, N>> {
     const { entityName, where, skip, sort } = query;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const options: FindOperation = { limit: 1 };
     if (skip) options.skip = skip;
     if (sort) options.sort = filterSortNotation(sort);
-    const result = await coll
-      .find(filterFindOperation(where), options)
-      .toArray();
+    const result = await coll.find(filterFindOperation(where), options);
     if (result.length === 0) {
       throw createServerError("findOne()", "NotFound");
     }
@@ -217,8 +245,8 @@ export class PhenylMongoDbClient<
 
   async get<N extends Key<M>>(query: IdQuery<N>): Promise<EntityOf<M, N>> {
     const { entityName, id } = query;
-    const coll = this.conn.collection(entityName);
-    const result = await coll.find({ _id: createObjectId(id) }).toArray();
+    const coll = this.collection(entityName);
+    const result = await coll.find({ _id: createObjectId(id) });
     if (result.length === 0) {
       throw createServerError(
         '"PhenylMongodbClient#get()" failed. Could not find any entity with the given query.',
@@ -232,12 +260,10 @@ export class PhenylMongoDbClient<
     query: IdsQuery<E>
   ): Promise<Array<EntityOf<M, E>>> {
     const { entityName, ids } = query;
-    const coll = this.conn.collection(entityName);
-    const result = await coll
-      .find({
-        _id: { $in: ids.map(createObjectId) },
-      })
-      .toArray();
+    const coll = this.collection(entityName);
+    const result = await coll.find({
+      _id: { $in: ids.map(createObjectId) },
+    });
     if (result.length === 0) {
       throw createServerError(
         '"PhenylMongodbClient#getByIds()" failed. Could not find any entity with the given query.',
@@ -254,7 +280,7 @@ export class PhenylMongoDbClient<
     command: SingleInsertCommand<N, PreEntity<M[N]>>
   ): Promise<number> {
     const { entityName, value } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const result = await coll.insertOne(filterInputEntity(value));
     return result.acknowledged ? 1 : 0;
   }
@@ -263,7 +289,7 @@ export class PhenylMongoDbClient<
     command: MultiInsertCommand<N, PreEntity<EntityOf<M, N>>>
   ): Promise<number> {
     const { entityName } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const result = await coll.insertMany(command.values.map(filterInputEntity));
     return result.insertedCount;
   }
@@ -272,7 +298,7 @@ export class PhenylMongoDbClient<
     command: SingleInsertCommand<N, PreEntity<M[N]>>
   ): Promise<M[N]> {
     const { entityName } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const result = await coll.insertOne(filterInputEntity(command.value));
     // TODO transactional operation needed
     // insertedId may be an ObjectId; get() passes it through createObjectId(),
@@ -284,7 +310,7 @@ export class PhenylMongoDbClient<
     command: MultiInsertCommand<N, PreEntity<EntityOf<M, N>>>
   ): Promise<EntityOf<M, N>[]> {
     const { entityName } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
 
     const result = await coll.insertMany(command.values.map(filterInputEntity));
     // The ids may be ObjectIds; getByIds() passes them through
@@ -298,7 +324,7 @@ export class PhenylMongoDbClient<
     command: ReplaceOneCommand<EN, EntityOf<M, EN>>
   ): Promise<void> {
     const { entityName, id, entity } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     await coll.replaceOne(
       { _id: createObjectId(id) },
       filterInputEntity(entity)
@@ -312,7 +338,7 @@ export class PhenylMongoDbClient<
    * BadRequest, so that a caller can tell the two apart.
    */
   private async throwUnmatched(
-    coll: Collection<PhenylMongoDocument>,
+    coll: SessionCollection,
     method: string,
     entityName: string,
     id: string,
@@ -346,7 +372,7 @@ export class PhenylMongoDbClient<
     const filter: Object = Object.assign({}, additionalFilter, {
       _id: createObjectId(id),
     });
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const result = await coll.updateOne(
       filter,
       // sp2's UpdateOperation is not typed against the driver's UpdateFilter.
@@ -371,7 +397,7 @@ export class PhenylMongoDbClient<
     const filter: Object = Object.assign({}, additionalFilter, {
       _id: createObjectId(id),
     });
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     const result = await coll.updateOne(
       filter,
       // sp2's UpdateOperation is not typed against the driver's UpdateFilter.
@@ -396,7 +422,7 @@ export class PhenylMongoDbClient<
     command: MultiUpdateCommand<N>
   ): Promise<EntityOf<M, N>[]> {
     const { entityName, where, operation } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
 
     const findResult = await this.find({
       entityName,
@@ -422,7 +448,7 @@ export class PhenylMongoDbClient<
 
   async delete<N extends Key<M>>(command: DeleteCommand<N>): Promise<number> {
     const { entityName } = command;
-    const coll = this.conn.collection(entityName);
+    const coll = this.collection(entityName);
     // A command with an `id` key is a delete by id, whatever its `where`
     // (also an empty id): a delete that names an id never deletes many
     // (D44, as in memory-db).
@@ -447,6 +473,12 @@ export class PhenylMongoDbClient<
     pipeline?: object[],
     options?: ChangeStreamOptions
   ): ChangeStream {
+    if (this.clientSession !== undefined) {
+      throw createServerError(
+        "watch() cannot be used in a transaction.",
+        "InternalServer"
+      );
+    }
     return this.conn.collection(entityName).watch(pipeline, options);
   }
 }
