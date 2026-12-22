@@ -209,6 +209,35 @@ describe("transaction (mongodb only)", () => {
     expect(await ids()).toEqual(["i1"]);
   });
 
+  it("aborts a failed attempt, and ends every session", async () => {
+    const abort = vi.spyOn(ClientSession.prototype, "abortTransaction");
+    const end = vi.spyOn(ClientSession.prototype, "endSession");
+    await client.transaction((tx) => tx.insertOne(item("i2")));
+    expect(abort).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalledTimes(1);
+
+    let session: ClientSession | undefined;
+    let endsBeforeAbort: number | undefined;
+    abort.mockImplementationOnce(function (this: ClientSession, options) {
+      session = this;
+      endsBeforeAbort = end.mock.calls.length;
+      return this.abortTransaction(options);
+    });
+    await expect(
+      client.transaction(async (tx) => {
+        await tx.insertOne(item("i3"));
+        throw new Error("boom");
+      })
+    ).rejects.toThrow("boom");
+    expect(session).toBeDefined();
+    // Aborted before the session ends, not only as a side effect of it.
+    expect(endsBeforeAbort).toBe(1);
+    expect(end).toHaveBeenCalledTimes(2);
+    expect(session!.hasEnded).toBe(true);
+    // The id is free at once: no open transaction holds it.
+    await client.insertOne(item("i3"));
+  });
+
   describe("a commit of unknown result", () => {
     /** Replaces the results of the next commits (undefined: the real one). */
     const failCommits = (...errors: (Error | undefined)[]) => {
@@ -245,6 +274,26 @@ describe("transaction (mongodb only)", () => {
       expect(writeResultOf(e)).toBe("unknown");
       expect(fn).toHaveBeenCalledTimes(1);
       expect(await ids()).toEqual(["i1", "i2"]);
+    });
+
+    it("is sent again for 30 s, not longer", async () => {
+      const now = Date.now.bind(Date);
+      let offset = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => now() + offset);
+      const original = ClientSession.prototype.commitTransaction;
+      const offsets = [0, 29_000, 31_000, 60_000];
+      const commit = vi
+        .spyOn(ClientSession.prototype, "commitTransaction")
+        .mockImplementation(async function (this: ClientSession) {
+          await original.call(this);
+          offset = offsets[commit.mock.calls.length - 1];
+          throw unknownResult();
+        });
+      const e = await client
+        .transaction((tx) => tx.insertOne(item("i2")))
+        .catch((error) => error);
+      expect(commit).toHaveBeenCalledTimes(3);
+      expect(writeResultOf(e)).toBe("unknown");
     });
 
     it("an aborted commit runs the callback again", async () => {

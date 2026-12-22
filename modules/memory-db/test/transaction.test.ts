@@ -80,6 +80,44 @@ describe("transaction (memory-db only)", () => {
     expect(receivers.every((receiver) => receiver === client)).toBe(true);
   });
 
+  it.each([undefined, 3_000])(
+    "no attempt starts after maxRetryTimeMsec (%s; default 10 s)",
+    async (maxRetryTimeMsec) => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      try {
+        const client = createEntityClient<ScenarioMap>();
+        await client.insertOne(account("a1", 1));
+        await client.dbClient.updateById({
+          entityName: "account",
+          id: "a1",
+          operation: { $set: { "_PhenylMeta.locked": { timestamp: "t" } } },
+        });
+        const startedAt = Date.now();
+        const attempts: number[] = [];
+        const result = client
+          .transaction(
+            async (tx) => {
+              attempts.push(Date.now() - startedAt);
+              await tx.get({ entityName: "account", id: "a1" });
+            },
+            { maxRetryTimeMsec }
+          )
+          .catch((e) => e);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect((await result).message).toMatch(/Gave up/);
+        const limit = maxRetryTimeMsec ?? 10_000;
+        const last = attempts[attempts.length - 1];
+        expect(last).toBeLessThan(limit);
+        // The longest back-off is 500 ms.
+        expect(last).toBeGreaterThanOrEqual(limit - 500);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    }
+  );
+
   it("known limit: an entity client on another DbClient object is not refused inside the callback, and is not part of the transaction", async () => {
     const client = createEntityClient<ScenarioMap>();
     const other = createEntityClient<ScenarioMap>();
