@@ -93,7 +93,9 @@ const result = await entityClient.transaction(
   driver's back-off (5 ms × 1.5ⁿ, at most 500 ms, with jitter). The callback must have no side effect outside `tx`.
 - No attempt starts later than `maxRetryTimeMsec` after the first one (10 s by default; `0` = a single attempt). A running attempt is
   not interrupted (MongoDB ends a transaction after `transactionLifetimeLimitSeconds`, 60 s by default). When time is up,
-  `transaction` rejects with an `InternalServer` error whose `cause` is the last error.
+  `transaction` rejects with an `InternalServer` error whose `cause` is the last error. So the limit does not bound the call: the worst
+  case is about `maxRetryTimeMsec`, plus one attempt, plus the commit (resent for up to 30 s while its result is unknown; the last
+  one sent may itself take up to 30 s on the server).
 - Error labels are never hidden: the first error of the database in an attempt is kept as is and handed to the DbClient, even when
   the callback swallowed it or wrapped it. When it is not retryable, the callback's own error is what `transaction` rejects with.
 
@@ -108,11 +110,24 @@ The rules are the same on every DbClient, so a mistake shows on memory-db too:
   swallowed (`Promise.allSettled`). Queueing them instead was rejected: it would hide that they do not run in parallel.
 - **A call that was not awaited** and is still running when the callback returns: the call is waited for, then everything is undone and
   `transaction` rejects.
-- **`tx` used after the end**: rejected.
+- **`tx` used after the end**: rejected, and logged with `console.error`, since the transaction can no longer report it.
 - **The outer `entityClient` inside the callback**, and so a nested `transaction`: rejected. This is the likeliest mistake (both names
   are in scope), it silently leaves the transaction, and on MongoDB a write of an entity the transaction has already written waits for
   that transaction, which waits for the callback. It is detected with `AsyncLocalStorage`, taken from `process.getBuiltinModule` so
-  that central-state gains no Node.js import (memory-db also runs in browsers).
+  that central-state gains no Node.js import (memory-db also runs in browsers). The transaction fails even if the callback swallows the
+  refusal, as for parallel operations: what was refused was meant to be part of it.
+
+None of these refusals is an unhandled rejection when its promise is not awaited: that would end the process, leave the server's
+transaction open for up to a minute (conflicting with other writes of the same entities), and hide the error that `transaction` rejects
+with. Only the promises that the library returns can be marked so: one that the application derives (its own `async` helper, called without
+`await`) is its own, and so is that of an un-awaited call that failed with `NotFound` / `BadRequest` before the callback returned.
+
+**False positives of the outer-client check.** The async context follows whatever the callback *starts*, also shared code that outlives the
+call: the loop of a queue that the callback happened to be the first to start (it then runs other requests' jobs in this context), or
+a cached initialization (`ready ??= init()`, which would cache the refusal). While the transaction is open, they are refused and make it
+fail. Refusing stays the default, since the opposite mistake loses atomicity silently, and the two cannot be told apart. The error
+names the way out, `entityClient.outsideTransaction(fn)`: `fn` and all it starts run without the context. It is a call, not an option
+of the client, because what must leave the transaction is one piece of code, while the same client is misused elsewhere.
 
 **Not detected**, documented instead:
 
@@ -123,7 +138,8 @@ The rules are the same on every DbClient, so a mistake shows on memory-db too:
 - a helper that is not awaited and happens to be between two operations when the callback returns (its next operation is rejected, but
   the transaction has been committed).
 
-`tx.getDbClient()` is as low-level as the ordinary one: its writes add no version and do not check the push lock.
+`tx.getDbClient()` is as low-level as the ordinary one: it adds no version and does not check the push lock, neither for reads nor
+for writes.
 
 `tx.getDbClient()` and `tx.createSessionClient()` are bound to the transaction and guarded in the same way. The session client of `tx`
 awaits the deletion of an expired session, which the ordinary one leaves running.
@@ -141,10 +157,21 @@ aborted transaction, and both replace the driver's error. So `push` on `tx` is s
 - If an operation fails after an earlier one of the same push was written, the transaction can no longer commit, even when the callback
   catches the error: half a push is never committed.
 
-Updates and deletes on `tx` also retry when the entity is locked, unlike the ordinary ones. An ordinary push of several operations that
+Every other operation on `tx` also retries when the entity is locked, unlike the ordinary ones. An ordinary push of several operations that
 fails restores the entity as it was when locked, which would undo this transaction's write of it and keep the others. The check is free
-for updates (the written entity is read back anyway) and costs one read for deletes. An entity whose lock was left behind by a crashed
-process therefore cannot be written by a transaction, just as it cannot be pushed to today. Reads do not check the lock, as today.
+for updates (the written entity is read back anyway) and for reads, and costs one read for deletes.
+
+Reads check it because such a push is visible while half done (its operations are separate writes): a transaction that read a value
+of it, and stored something computed from it, would commit what the push then rolls back. `get`, `getByIds`, `find`, `findOne` and `pull`
+therefore never return an entity in that state. **What remains:** the check sees the entities that a query returns. An entity whose
+half-done state does not match a filter is missed by `find` and `findOne` (which then reports another entity or `NotFound`), and also
+by `updateMulti`, `updateAndFetch` and `delete` with a `where`; `sort`, `skip` and `limit` can pick others because of it. Finding out would take a
+search of the whole collection for locked entities at each query, and would make every query of an entity name wait for any push to it. A
+decision that must not miss an entity has to read it by id.
+
+An entity whose lock was left behind by a crashed process can be neither read nor written by a transaction: each one fails after
+`maxRetryTimeMsec`, until the lock is removed by hand (see the README), as each push to it fails today. Locks do not expire: when it is safe to
+break one is a separate decision.
 
 ### `detail.writeResult` (ADR-0009)
 
@@ -183,6 +210,10 @@ a custom command. An application that publishes by itself must do so after `tran
   standalone server works as before.
 - External API calls are not undone, and a retry repeats them if they are inside the callback. Applications call them outside the
   callback, with an idempotency key and a stored progress, so that a re-run resumes.
+- On Node.js 22 and older, the first transaction of a process turns on the async hooks that `AsyncLocalStorage` is built on there, for
+  good: awaits get slower everywhere in the process (a `get` of memory-db, almost nothing but awaits: about 240 → 470 ns).
+  Node.js 24 and later are not affected. `outsideTransaction` does not avoid it. A process that already uses `AsyncLocalStorage` (most tracing
+  libraries do) pays it anyway.
 - Methods overridden in an application's subclass of `PhenylEntityClient` (or of a DbClient) are not used by `tx`.
 - A subclass that already has an incompatible `transaction` method no longer compiles, nor does a DbClient with an unrelated
   `attemptTransaction`.
