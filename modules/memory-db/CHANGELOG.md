@@ -41,6 +41,12 @@
 
   The full name mapping is in the migration guide (`docs/migration.md` in the repository).
 
+### Minor Changes
+
+- 80446ed: Server-side transactions (ADR-0021; additions only): `entityClient.transaction(async (tx) => { ... })`, with rollback, isolation and retries on a conflict. `createPhenylClients` returns the narrower `TransactionalPhenylClients`.
+
+  See "Server-side transactions" in the migration guide (`docs/migration.md` in the repository) and ADR-0021.
+
 ### Patch Changes
 
 - Updated dependencies [d14274f]

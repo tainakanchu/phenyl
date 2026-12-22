@@ -51,6 +51,12 @@
 
   See "Phase 6: operation IDs on the wire and server-side deduplication" in the migration guide (`docs/migration.md` in the repository) and ADR-0012.
 
+- 9ce12dd: Transactions over several entities on the server (ADR-0021; additions only). `entityClient.transaction(async (tx) => { ... }, { maxRetryTimeMsec })` applies every write made through `tx`, or none when the callback throws, e.g. in a custom command. `tx` is an `EntityClient` (`push` included). The callback runs again on a write conflict, so it must have no other side effect; external API calls are not undone.
+
+  Refused with an error instead of losing atomicity: a DbClient without transactions, parallel or un-awaited calls of `tx`, and the outer entity client or a nested transaction inside the callback.
+
+  See "Server-side transactions" in the migration guide (`docs/migration.md` in the repository) and ADR-0021.
+
 ### Patch Changes
 
 - Updated dependencies [d14274f]

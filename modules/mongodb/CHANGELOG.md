@@ -51,6 +51,12 @@
 
   The full name mapping is in the migration guide (`docs/migration.md` in the repository).
 
+### Minor Changes
+
+- 66061e5: Server-side transactions (ADR-0021; additions only): `entityClient.transaction(async (tx) => { ... })` runs reads and writes over several entities as one MongoDB transaction (snapshot, majority). It needs a replica set (a single node is enough) or a sharded cluster, also in development and tests; on a standalone server only `transaction` is refused. `MongoDbConnection` gets an optional `dbClient`, and `createPhenylClients` returns the narrower `TransactionalPhenylClients`.
+
+  See "Server-side transactions" in the migration guide (`docs/migration.md` in the repository) and ADR-0021.
+
 ### Patch Changes
 
 - Updated dependencies [d14274f]
