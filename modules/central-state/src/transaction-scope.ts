@@ -276,6 +276,12 @@ export async function runCallback<R>(
   return runningTransaction.run({ scope, dbClient, outer }, fn);
 }
 
+/** Runs `fn`, and all it starts, as if no transaction were running. */
+export function runOutsideTransaction<R>(fn: () => R): R {
+  if (runningTransaction?.getStore() === undefined) return fn();
+  return runningTransaction.run(undefined, fn);
+}
+
 /**
  * Makes the methods `names` of an ordinary entity client refuse a call made
  * inside the callback of a transaction of the same DbClient, to which it
@@ -303,7 +309,8 @@ export function refuseInsideTransaction(
         const scope = openTransactionOf(this.dbClient);
         if (scope === undefined) return method.apply(this, args);
         return scope.refuseMisuse(
-          `"${name}" of the outer entity client was called inside the callback of a transaction, to which it would not belong. Use "tx" instead (transactions cannot be nested).`
+          `"${name}" of the outer entity client was called inside the callback of a transaction, to which it would not belong. Use "tx" instead (transactions cannot be nested). ` +
+            `If the call does not come from the callback, something shared (a queue, a cached initialization) was started in it and still runs in its async context: start it with "entityClient.outsideTransaction(() => ...)".`
         );
       },
     });

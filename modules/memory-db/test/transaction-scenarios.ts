@@ -1028,6 +1028,103 @@ export function describeTransactionScenarios(
           ended.open();
           expect(await later).toMatchObject({ entity: { n: 1 } });
         });
+
+        /** A queue shared by requests, whose loop the first job starts. */
+        const createQueue = (start: (loop: () => void) => void) => {
+          const jobs: (() => Promise<void>)[] = [];
+          let looping = false;
+          const loop = async () => {
+            looping = true;
+            for (let job = jobs.shift(); job; job = jobs.shift()) await job();
+            looping = false;
+          };
+          return <R>(run: () => Promise<R>) =>
+            new Promise<R>((resolve, reject) => {
+              jobs.push(() => run().then(resolve, reject));
+              if (!looping) start(() => void loop());
+            });
+        };
+
+        /** Another request's write, by a loop that the callback started. */
+        const writeByQueue = async (start: (loop: () => void) => void) => {
+          const enqueue = createQueue(start);
+          const started = gate();
+          const queued = gate();
+          const written = gate();
+          const transaction = client.transaction(async (tx) => {
+            const own = enqueue(() => queued.opened);
+            started.open();
+            await update(tx);
+            await own;
+            await written.opened;
+          });
+          await started.opened;
+          const other = enqueue(() =>
+            client.insertOne({
+              entityName: "order",
+              value: { id: "o2", status: "new" },
+            })
+          );
+          queued.open();
+          const results = Promise.allSettled([transaction, other]);
+          await other.catch(() => {});
+          written.open();
+          return results;
+        };
+
+        it("known false positive: shared code started in the callback is refused; the error tells how to avoid it", async () => {
+          const [transaction, other] = await writeByQueue((loop) => loop());
+          for (const result of [transaction, other]) {
+            expect(result).toMatchObject({
+              status: "rejected",
+              reason: {
+                message: expect.stringMatching(/a queue.*outsideTransaction/),
+              },
+            });
+          }
+          expect(await n("a1")).toBe(1);
+        });
+
+        it("outsideTransaction: a shared queue is not refused", async () => {
+          const results = await writeByQueue((loop) =>
+            client.outsideTransaction(loop)
+          );
+          expect(results.map((r) => r.status)).toEqual([
+            "fulfilled",
+            "fulfilled",
+          ]);
+          expect(await n("a1")).toBe(2);
+        });
+
+        it("outsideTransaction: a cached initialization works, is not undone, and does not open the rest", async () => {
+          let cached: Promise<unknown> | undefined;
+          const init = () =>
+            (cached ??= client.outsideTransaction(async () => {
+              await Promise.resolve();
+              return client.insertAndGet({
+                entityName: "order",
+                value: { id: "init", status: "new" },
+              });
+            }));
+          const e = await rejection(
+            client.transaction(async (tx) => {
+              expect(await init()).toMatchObject({ entity: { id: "init" } });
+              await update(tx);
+              throw boom;
+            })
+          );
+          expect(e).toBe(boom);
+          expect(await init()).toMatchObject({ entity: { id: "init" } });
+          expect(await n("a1")).toBe(1);
+
+          const refused = await rejection(
+            client.transaction(async () => {
+              expect(client.outsideTransaction(() => 1)).toBe(1);
+              await update(client);
+            })
+          );
+          expect(refused.message).toMatch(/outer entity client/);
+        });
       });
 
       it("keeps the mark of an error that tells of another write", async () => {

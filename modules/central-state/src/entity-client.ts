@@ -51,6 +51,7 @@ import {
   recordDatabaseErrors,
   refuseInsideTransaction,
   runCallback,
+  runOutsideTransaction,
   wrapMethods,
 } from "./transaction-scope.js";
 import { Versioning } from "./versioning.js";
@@ -575,6 +576,21 @@ export class PhenylEntityClient<
       }
       await wait(backOffMsec);
     }
+  }
+
+  /**
+   * Runs `fn`, and everything it starts, outside of any running transaction:
+   * this client is not refused there, and what it does belongs to no
+   * transaction and is not undone. Returns what `fn` returns.
+   *
+   * For shared code that a transaction's callback may be the first to start
+   * (the loop of a queue, a cached initialization), and for a write that must
+   * stay when the transaction is undone. On MongoDB, do not await in the
+   * callback a write of an entity that the transaction has written: each
+   * would wait for the other.
+   */
+  outsideTransaction<R>(fn: () => R): R {
+    return runOutsideTransaction(fn);
   }
 
   private async attemptTransaction<R>(

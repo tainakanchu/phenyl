@@ -424,6 +424,11 @@ export interface TransactionalEntityClient<
     fn: (tx: EntityClient<M>) => Promise<R>,
     options?: EntityTransactionOptions
   ): Promise<R>;
+  /**
+   * Runs `fn`, and everything it starts, outside of any running transaction,
+   * where this client is not refused inside the callback of `transaction`.
+   */
+  outsideTransaction<R>(fn: () => R): R;
 }
 
 /**
