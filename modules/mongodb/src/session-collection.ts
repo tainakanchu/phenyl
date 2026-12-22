@@ -15,23 +15,39 @@ import { PhenylMongoDocument } from "./connection.js";
 type Doc = PhenylMongoDocument;
 
 /**
- * Codes of a server that is shutting down or no longer the primary: it may
- * have applied the write. The driver labels them only with retryable writes.
+ * Codes with which the server refuses an update because of what it is, or of
+ * the document that it would make. Only these are certain: with others the
+ * update may be applied (a server that steps down, a mongos that lost the
+ * answer of the shard, a time limit), and there are more of them than the
+ * driver lists.
  */
-const STATE_CHANGE_CODES = new Set<unknown>([
-  91, 189, 10107, 11600, 11602, 13435, 13436,
+const REFUSED_UPDATE_CODES = new Set<unknown>([
+  2, // BadValue
+  9, // FailedToParse
+  13, // Unauthorized
+  14, // TypeMismatch
+  28, // PathNotViable
+  40, // ConflictingUpdateOperators
+  52, // DollarPrefixedFieldName
+  54, // NotSingleValueField
+  56, // EmptyFieldName
+  57, // DottedFieldName
+  66, // ImmutableField
+  121, // DocumentValidationFailure
+  10334, // BSONObjectTooLarge
+  11000, // DuplicateKey
+  17419, // The updated document would be too large
 ]);
 
 /**
- * Marks an error of an update of one document with which the server itself
- * answered (e.g. an invalid operation, a failed validation): such an update
- * is not applied (ADR-0009). Any other error tells nothing.
+ * Marks an error of an update of one document that proves that it is not
+ * applied (ADR-0009). Any other error tells nothing.
  */
 function markRefusedUpdate(e: unknown): unknown {
   return e instanceof MongoServerError &&
     !(e instanceof MongoWriteConcernError) &&
     !e.hasErrorLabel("RetryableWriteError") &&
-    !STATE_CHANGE_CODES.has(e.code)
+    REFUSED_UPDATE_CODES.has(e.code)
     ? markWriteResult(e, "notApplied")
     : e;
 }

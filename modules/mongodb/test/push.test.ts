@@ -136,7 +136,7 @@ describe("push (mongodb only)", () => {
     expect(new Set(results.map((r) => r.versionId)).size).toBe(20);
   });
 
-  it("an error with which the server answers is not applied; a lost connection or a server that steps down is unknown", async () => {
+  it("an error that proves that the update was refused is not applied; any other is unknown", async () => {
     await insert({ n: 0, text: "t" });
     const refused = await client
       .push({
@@ -148,13 +148,31 @@ describe("push (mongodb only)", () => {
     expect(refused).toBeInstanceOf(MongoServerError);
     expect(writeResultOf(refused)).toBe("notApplied");
 
-    const steppedDown = new MongoServerError({
-      message: "stepped down",
-      code: 189,
-    });
+    // Without a label: the driver labels them only with retryable writes.
+    const codes = [
+      // A mongos that lost the answer of the shard, or a time limit.
+      6,
+      7,
+      50,
+      89,
+      202,
+      262,
+      9001,
+      // A server that shuts down or is no longer the primary.
+      91,
+      189,
+      10107,
+      11600,
+      11602,
+      13435,
+      13436,
+      // What the driver does not know either.
+      99999,
+      undefined,
+    ];
     for (const error of [
       new MongoNetworkError("connection closed"),
-      steppedDown,
+      ...codes.map((code) => new MongoServerError({ message: "lost", code })),
     ]) {
       const spy = vi
         .spyOn(conn.collection("item") as Collection<any>, "findOneAndUpdate")
